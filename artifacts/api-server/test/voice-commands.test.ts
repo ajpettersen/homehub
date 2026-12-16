@@ -18,6 +18,9 @@ import {
   voiceNeedsAi,
   remindersReply,
   reminderReply,
+  reminderSavedAskWho,
+  parseReminderPeople,
+  REMINDER_TIME_REPLY,
   speakTime,
   timerReply,
   answerToWhichTimer,
@@ -188,7 +191,7 @@ expectAction("remind me to feed the dog and check the mail at 6", { type: "remin
 expectAction("Remind me in 20 minutes to check the laundry", { type: "reminder.add", time: "14:25", day: 0, title: "Check the laundry" });
 expectAction("remind me in an hour to move the car", { type: "reminder.add", time: "15:05" });
 expectAction("remind me tonight at 8 to lock up", { type: "reminder.add", time: "20:00", day: 0 });
-expectAction("Remind Ella to practice piano at 4", { type: "reminder.add", title: "Ella, practice piano", time: "16:00" });
+expectAction("Remind Ella to practice piano at 4", { type: "reminder.add", title: "Practice piano", time: "16:00", who: { names: ["ella"], self: false, family: false, kids: false } });
 expectAction("remind me at noon to eat lunch", { type: "reminder.add", time: "12:00" }, { localTime: "09:00" });
 expectAction("remind me about the dentist at 3:15 pm", { type: "reminder.add", title: "The dentist", time: "15:15" });
 // No am/pm: the next time it'll be that o'clock (it's 2:05 PM here).
@@ -197,7 +200,9 @@ expectAction("remind me at 9 to take my medicine", { type: "reminder.add", time:
 expectAction("remind me at 11 to stretch", { type: "reminder.add", time: "11:00", day: 0 }, { localTime: "08:00" });
 // Late evening: "in 2 hours" rolls over to tomorrow.
 expectAction("remind me in 2 hours to turn off the heater", { type: "reminder.add", time: "00:30", day: 1 }, { localTime: "22:30" });
-expectType("remind me at 9 am to water the plants", "not_understood"); // already past today
+// Past today and no day said: tomorrow (like a kid's preset); with "today" said, it says it's past.
+expectAction("remind me at 9 am to water the plants", { type: "reminder.add", day: 1, time: "09:00" });
+expectType("remind me today at 9 am to water the plants", "not_understood");
 expectType("remind me to buy milk", "not_understood"); // no time
 expectType("remind me at 5", "not_understood"); // nothing to remind
 // Today or any of the next six days (it's a Wednesday here: weekday 3).
@@ -213,15 +218,39 @@ expectAction("remind me in 3 days at 10 am to renew the passport", { type: "remi
 expectType("remind me next week at 5 to renew the passport", "refused", wed);
 expectAction("remind me in six days at 5 to renew the passport", { type: "reminder.add", day: 6, time: "17:00" }, wed);
 expectType("remind me in 7 days at 5 to renew the passport", "refused", wed);
-expectAction("remind Ella on Thursday at 4 to practice piano", { type: "reminder.add", day: 1, title: "Ella, practice piano" }, wed);
+expectAction("remind Ella on Thursday at 4 to practice piano", { type: "reminder.add", day: 1, title: "Practice piano", who: { names: ["ella"], self: false, family: false, kids: false } }, wed);
 expectType("remind me on Friday at 5 to call the plumber", "refused", { localTime: "14:05" }); // no day of the week to go by
 expectType("remind me every day at 7 to take vitamins", "refused", wed);
 expectType("remind me in 10 days at 7 to call mom", "refused", wed);
 expectType("remind me on the 20th at 7 to call mom", "refused", wed);
 expectType("remind me friday to call mom", "not_understood", wed); // no time
-assert.equal(reminderReply("Call the dentist", 5, "09:00", "2026-12-14"), "Okay, I'll remind you on Monday at 9 AM: Call the dentist.");
-assert.equal(reminderReply("Pack", 1, "18:00", "2026-12-10"), "Okay, I'll remind you tomorrow at 6 PM: Pack.");
-assert.equal(reminderReply("Pack", 0, "18:00", "2026-12-09"), "Okay, I'll remind you at 6 PM: Pack.");
+assert.equal(reminderReply("Call the dentist", 5, "09:00", "2026-12-14"), "Okay, I'll remind everyone on Monday at 9 AM: Call the dentist.");
+assert.equal(reminderReply("Pack", 1, "18:00", "2026-12-10"), "Okay, I'll remind everyone tomorrow at 6 PM: Pack.");
+assert.equal(reminderReply("Pack", 0, "18:00", "2026-12-09"), "Okay, I'll remind everyone at 6 PM: Pack.");
+// AJ's example: a person, a day and "to …".
+assert.equal(reminderReply("Take his library book", 1, "07:30", "2026-12-16", ["Holden"], true), "Okay, I'll remind Holden tomorrow at 7:30 AM to take his library book.");
+assert.equal(reminderReply("Pack", 0, "18:00", undefined, ["Holden", "Brody", "Daphne"], true), "Okay, I'll remind Holden, Brody and Daphne at 6 PM to pack.");
+assert.equal(reminderSavedAskWho("Pack", 1, "18:00", "2026-12-10"), "Okay, tomorrow at 6 PM: Pack. Who's the reminder for?");
+
+// Who a reminder is for, as said.
+const nobody = { names: [], self: false, family: false, kids: false };
+expectAction("remind Holden to take his library book tomorrow at 7:30", { type: "reminder.add", day: 1, time: "07:30", title: "Take his library book", toDo: true, who: { ...nobody, names: ["holden"] } });
+expectAction("remind me and Daphne to pack at 6", { type: "reminder.add", title: "Pack", who: { ...nobody, names: ["daphne"], self: true } });
+expectAction("remind Holden and Brody to feed the dog at 6", { type: "reminder.add", title: "Feed the dog", who: { ...nobody, names: ["holden", "brody"] } });
+expectAction("remind Holden, Brody and Daphne to brush teeth at 8", { type: "reminder.add", who: { ...nobody, names: ["holden", "brody", "daphne"] } });
+expectAction("remind the kids to brush their teeth at 8", { type: "reminder.add", title: "Brush their teeth", who: { ...nobody, kids: true } });
+expectAction("remind everyone at 5 to leave for church", { type: "reminder.add", title: "Leave for church", who: { ...nobody, family: true } });
+expectAction("remind us to take out the trash at 7 pm", { type: "reminder.add", who: { ...nobody, self: true } });
+expectAction("Set a reminder for 5 pm to feed the dog", { type: "reminder.add", who: nobody });
+expectAction("remind me tomorrow at 8 to call grandma", { type: "reminder.add", who: { ...nobody, self: true } });
+// No time: "What time?" (the answer finishes it in the follow-up).
+expectAction("remind Holden to take his library book", { type: "not_understood", reply: REMINDER_TIME_REPLY });
+assert.equal(voiceNeedsAi({ type: "not_understood", reply: REMINDER_TIME_REPLY }, "remind Holden to take his library book"), false, "asked for free");
+assert.equal(voiceNeedsAi({ type: "not_understood", reply: REMINDER_TIME_REPLY }, "remind me 30 minutes before practice to leave"), true, "worked out from the calendar");
+assert.deepEqual(parseReminderPeople("me and Daphne"), { ...nobody, names: ["daphne"], self: true });
+assert.deepEqual(parseReminderPeople("the kids"), { ...nobody, kids: true });
+assert.equal(parseReminderPeople("what's the weather"), null);
+assert.equal(parseReminderPeople("tomorrow"), null);
 expectType("remind me in 20 minutes to check the oven", "not_understood", {}); // no clock to go by
 
 // --- Chores ------------------------------------------------------------------

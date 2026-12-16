@@ -33,12 +33,15 @@ import {
   MAX_TIMER_SECONDS,
   NOT_UNDERSTOOD_REPLY,
   notUnderstoodReply,
+  NOBODY_NAMED,
   REMINDER_DAYS_AHEAD,
   VOICE_TEXT_MAX,
+  parseReminderPeople,
   speakTime,
   type VoiceAction,
 } from "./voiceCommands";
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
+import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
 import { openAiBrain, type BrainTurn, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
 
@@ -315,6 +318,11 @@ export const VOICE_AI_TOOLS = [
     title: { type: "string", description: "What to remind about, a few words." },
     days_ahead: { type: "integer", description: "0 today, 1 tomorrow … 6 at most. Work it out from today's date (\"Friday\" is the coming Friday)." },
     time: { type: "string", description: "24-hour HH:MM." },
+    for: {
+      type: ["array", "null"],
+      items: { type: "string" },
+      description: "Who it's for, as said: family members' first names from the household data, or \"me\", \"everyone\", \"the kids\". Null when nobody was named: it's then saved for everyone and the screen asks who it's for, so end your reply with \"Who's the reminder for?\" and set expects_reply.",
+    },
   }),
   tool("complete_chore", "Check off one of today's chores after someone says they did it.", {
     chore: { type: "string", description: "The chore's exact name from the household data." },
@@ -463,7 +471,11 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       if (day === 0 && toMinutes(time) <= toMinutes(context.localTime)) {
         return { type: "not_understood", reply: `It's already past ${speakTime(time)}.` };
       }
-      return { type: "reminder.add", title: title.charAt(0).toUpperCase() + title.slice(1), day, time };
+      // Who it's for: the same shapes as a spoken "remind Holden and Daphne…", checked against the family on the server.
+      const said = Array.isArray(a.for) ? a.for.filter((name): name is string => typeof name === "string").slice(0, MAX_PEOPLE_PER_REMINDER).map(name => name.trim().toLowerCase())
+        .filter(Boolean).map(name => (/^(?:the |all |both |everyone|everybody|me\b|us\b)/.test(name) ? name : name.split(/\s+/)[0])) : [];
+      const who = said.length > 0 ? parseReminderPeople(said.join(", ")) ?? NOBODY_NAMED : NOBODY_NAMED;
+      return { type: "reminder.add", title: title.charAt(0).toUpperCase() + title.slice(1), day, time, who };
     }
     case "complete_chore": {
       const choreName = str(a.chore, 120);

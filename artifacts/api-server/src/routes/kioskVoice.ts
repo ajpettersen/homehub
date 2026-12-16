@@ -31,7 +31,7 @@ import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_
 import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
-import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
+import { MAX_REMINDERS, REMINDER_TITLE_MAX, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn, schoolDayRanges, schoolDayReply, type SchoolDay } from "../lib/schoolCalendar";
@@ -55,7 +55,11 @@ import {
   normalizeTranscript,
   parseVoiceCommand,
   reminderReply,
+  reminderSavedAskWho,
   REMINDER_DAYS_AHEAD,
+  REMINDER_TIME_REPLY,
+  REMINDER_WHO_QUESTION,
+  type ReminderWho,
   remindersReply,
   departuresReply,
   timerReply,
@@ -75,8 +79,27 @@ import {
   voiceNeedsAi,
   weatherWords,
 } from "../lib/voiceCommands";
-import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, WEB_LOOKUP_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, VOICE_REMINDER_LIMITS, WEB_LOOKUP_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { checkVoiceReminderTitle } from "../lib/voiceReminderCheck";
+import {
+  TIME_UNCLEAR_REPLY,
+  WHO_FAMILY_REPLY,
+  WHO_UNCLEAR_REPLY,
+  answerToReminderTime,
+  claimReminderWho,
+  dropUnclaimedReminderWho,
+  holdReminderWho,
+  pendingReminderWho,
+  namesOf,
+  parseWhoAnswer,
+  resolveReminderPeople,
+  takeReminderWho,
+  titleForOne,
+  titleWithUnknown,
+  type HouseholdPerson,
+  type PendingWho,
+} from "../lib/voiceReminderWho";
+
 import { cleanScreenText, requestGroceryItem } from "../lib/kidScreenRequests";
 import { markChoreComplete } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
@@ -481,34 +504,128 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
   }
 }
 
+/** The household's parents and children (never pets), for "remind Holden…". */
+async function reminderPeople(householdId: number): Promise<HouseholdPerson[]> {
+  return db.select({ id: familyMembersTable.id, name: familyMembersTable.name, role: familyMembersTable.role })
+    .from(familyMembersTable).where(and(
+      eq(familyMembersTable.householdId, householdId),
+      inArray(familyMembersTable.role, ["parent", "child"]),
+    )).orderBy(familyMembersTable.id).limit(40);
+}
+
+/**
+ * A one-off reminder by voice, for whoever was named (lib/voiceReminderWho.ts):
+ * one row per person, in their colour on the screen; nobody named (or "me")
+ * saves one for everyone and asks "Who's the reminder for?". Moderated once,
+ * fails closed; each row takes one of voice's 10 a day and counts toward
+ * the 100 cap.
+ */
 async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string, fromAi: boolean) {
   // One-off, today up to a week ahead; anything else never reaches the database.
   if (!Number.isInteger(action.day) || action.day < 0 || action.day > REMINDER_DAYS_AHEAD) {
     return { ok: false as const, reply: "From the wall screen I can set one-off reminders for the next week." };
   }
   const onDate = addMaintenanceDays(today, action.day);
-  // Same checks as a reminder added in Settings, always one-off and for everyone.
-  const parsed = parseReminderInput({ title: action.title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
+  const people = resolveReminderPeople(action.who, await reminderPeople(scope.householdId));
+  const title = titleWithUnknown(action.title, people.unknown);
+  // Same checks as a reminder added in Settings, always one-off.
+  const parsed = parseReminderInput({ title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
   if (!parsed.ok) return { ok: false as const, reply: `Sorry, I couldn't add that reminder. ${parsed.error}` };
   // The title goes on the screen for everyone: moderated like a kid's typed one
   // (the AI's own titles already were), and the day's allowance is used only
   // once moderation has answered. Nothing is saved otherwise.
   const checked = await checkVoiceReminderTitle(parsed.value.title, scope.householdId, texts => isFlagged(voiceAiClient, texts), {
-    alreadyModerated: fromAi,
+    alreadyModerated: fromAi && people.unknown.length === 0,
     // parseReminderInput already capped the length; this is cleanScreenText's links/markup/emoji check.
-    isPlain: title => cleanScreenText(title, title.length + 1) !== null,
+    isPlain: candidate => cleanScreenText(candidate, candidate.length + 1) !== null,
   });
   if (!checked.ok) return { ok: false as const, reply: checked.reply };
+  // One row each; the first took its allowance in the check above.
+  const rows: Array<{ member: HouseholdPerson | null }> = [
+    ...people.members.map(member => ({ member })),
+    ...(people.family ? [{ member: null }] : []),
+  ];
   const existing = await countLiveReminders(scope.householdId, today);
-  if (existing >= MAX_REMINDERS) {
+  if (existing + 1 > MAX_REMINDERS) {
     return { ok: false as const, reply: `There are already ${MAX_REMINDERS} reminders. Remove some in the HomeHub app first.` };
   }
-  const [created] = await db.insert(kioskRemindersTable)
-    .values({ ...parsed.value, householdId: scope.householdId, source: "voice" })
-    .returning({ id: kioskRemindersTable.id });
+  let room = Math.min(rows.length, MAX_REMINDERS - existing);
+  for (let index = 1; index < room; index++) {
+    if (!takeVoiceSlot(VOICE_REMINDER_LIMITS, scope.householdId)) { room = index; break; }
+  }
+  const saving = rows.slice(0, room);
+  const created = await db.insert(kioskRemindersTable)
+    .values(saving.map(row => ({
+      ...parsed.value,
+      // "Holden, take your library book": said to that one person.
+      title: row.member ? titleForOne(parsed.value.title, false).slice(0, REMINDER_TITLE_MAX) : parsed.value.title,
+      familyMemberId: row.member?.id ?? null,
+      householdId: scope.householdId,
+      source: "voice",
+    })))
+    .returning({ id: kioskRemindersTable.id, familyMemberId: kioskRemindersTable.familyMemberId });
   // Home → Activity: the reminder's title, never what was said.
   await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: parsed.value.title, detail: onDate });
-  return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time, onDate) };
+  const names = namesOf(saving.flatMap(row => (row.member ? [row.member] : [])));
+  const left = rows.length - saving.length;
+  const short = left > 0 ? ` That's all the reminders I can add right now, so ${left === 1 ? "one wasn't" : `${left} weren't`} saved.` : "";
+  const familyRow = created.find(row => row.familyMemberId === null);
+  if (people.ask && familyRow) {
+    // Saved for everyone now; "Who's the reminder for?" moves it (answerToReminderWho).
+    holdReminderWho(scope.householdId, {
+      reminderId: familyRow.id, title: parsed.value.title, day: action.day, time: parsed.value.time, onDate,
+      toDo: action.toDo === true, self: action.who?.self === true, heard: "",
+    });
+    const reply = names.length > 0
+      ? `${reminderReply(parsed.value.title, action.day, parsed.value.time, onDate, names, action.toDo === true)}${short} Who else is it for?`
+      : `${reminderSavedAskWho(parsed.value.title, action.day, parsed.value.time, onDate)}${short}`;
+    return { ok: true as const, id: String(created[0].id), onDate, asks: true, reply };
+  }
+  const reply = `${reminderReply(parsed.value.title, action.day, parsed.value.time, onDate, names.length > 0 ? names : null, action.toDo === true)}${short}`;
+  return { ok: true as const, id: String(created[0].id), onDate, asks: false, reply };
+}
+
+/**
+ * "Who's the reminder for?" answered ("Holden", "me, AJ", "the kids",
+ * "everyone"): the reminder saved for everyone moves to that person (more
+ * people get their own copy). Anyone not in the family, or "me" alone,
+ * leaves it for everyone, and says so. Only pronouns in the words change,
+ * so nothing new needs moderating.
+ */
+async function answerReminderWho(pendingWho: PendingWho, who: ReminderWho, scope: KioskScope, today: string) {
+  const people = resolveReminderPeople(who, await reminderPeople(scope.householdId));
+  if (people.members.length === 0) {
+    return { ok: true as const, reply: who.family ? WHO_FAMILY_REPLY : WHO_UNCLEAR_REPLY };
+  }
+  const [first, ...others] = people.members;
+  // Only the row this screen just saved, still for everyone and from voice.
+  const moved = await db.update(kioskRemindersTable)
+    .set({ familyMemberId: first.id, title: titleForOne(pendingWho.title, pendingWho.self).slice(0, REMINDER_TITLE_MAX) })
+    .where(and(
+      eq(kioskRemindersTable.id, pendingWho.reminderId),
+      eq(kioskRemindersTable.householdId, scope.householdId),
+      eq(kioskRemindersTable.source, "voice"),
+      isNull(kioskRemindersTable.familyMemberId),
+    ))
+    .returning({ id: kioskRemindersTable.id });
+  if (moved.length === 0) return { ok: false as const, reply: "That reminder isn't there any more. Say the whole reminder again." };
+  const added: HouseholdPerson[] = [first];
+  if (others.length > 0) {
+    const existing = await countLiveReminders(scope.householdId, today);
+    const extra = others.slice(0, Math.max(0, MAX_REMINDERS - existing)).filter(() => takeVoiceSlot(VOICE_REMINDER_LIMITS, scope.householdId));
+    if (extra.length > 0) {
+      await db.insert(kioskRemindersTable).values(extra.map(member => ({
+        householdId: scope.householdId, title: titleForOne(pendingWho.title, false).slice(0, REMINDER_TITLE_MAX), time: pendingWho.time,
+        onDate: pendingWho.onDate, days: 0, familyMemberId: member.id, source: "voice",
+      })));
+      added.push(...extra);
+      // Home → Activity, like the first one: the saved words, never what was said.
+      await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: titleForOne(pendingWho.title, false).slice(0, REMINDER_TITLE_MAX), detail: pendingWho.onDate });
+    }
+  }
+  // "Remind me to take my vitamins" → "AJ": said back to AJ as "your vitamins".
+  const said = pendingWho.self && others.length === 0 ? titleForOne(pendingWho.title, true) : pendingWho.title;
+  return { ok: true as const, reply: reminderReply(said, pendingWho.day, pendingWho.time, pendingWho.onDate, namesOf(added), pendingWho.toDo) };
 }
 
 /**
@@ -1462,10 +1579,44 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
     // "Who's asking?" answered with just a name: the grocery ask again, with it.
     const lastTurn = followUp ? recentTurns(scope.householdId).at(-1) : undefined;
+    dropUnclaimedReminderWho(scope.householdId);
     const rewritten = answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY);
     // Only ever a grocery ask: the earlier words are never reused for anything else.
     const asGroceryAsk = rewritten !== null && parseVoiceCommand(stripWakeName(rewritten, wakeName), { localTime: nowTime }).type === "grocery.ask";
-    const plain = stripWakeName(asGroceryAsk ? rewritten : heard, wakeName);
+    let plain = stripWakeName(asGroceryAsk ? rewritten : heard, wakeName);
+    // "Who's the reminder for?" answered ("Holden", "me, AJ", "everyone"): the
+    // reminder just saved for everyone moves to that person. Pattern only.
+    const whoAnswer = followUp ? parseWhoAnswer(plain) : null;
+    const waitingWho = whoAnswer ? takeReminderWho(scope.householdId, lastTurn?.heard) : null;
+    if (waitingWho && whoAnswer) {
+      const answered = await answerReminderWho(waitingWho, whoAnswer, scope, today);
+      if (answered.ok) forgetAiData(scope.householdId);
+      req.log.info({ screen, matched: "reminder.who", ok: answered.ok, followUp }, "Wall screen voice command");
+      remember(scope.householdId, { heard, reply: answered.reply });
+      // Names and the reminder's words: moderated before it's said, like any household text.
+      if (speakAhead) void prepareSpeech(scope.householdId, answered.reply, false);
+      res.json({ heard, action: { type: "reminder.who", done: answered.ok }, reply: answered.reply, expectsReply: false });
+      return;
+    }
+    // "What time?" answered ("at 5", "tomorrow at 7:30"): the reminder said again with it.
+    const timeAnswer = followUp && !asGroceryAsk ? answerToReminderTime(lastTurn, plain, REMINDER_TIME_REPLY) : undefined;
+    if (typeof timeAnswer === "string") {
+      const again = stripWakeName(timeAnswer, wakeName);
+      const timeContext = { localTime: nowTime, weekday: new Date(`${today}T12:00:00Z`).getUTCDay() };
+      const withTime = parseVoiceCommand(again, timeContext);
+      // The answer may only add a time: the words to remind stay as first said.
+      const asFirstSaid = parseVoiceCommand(`${stripWakeName(lastTurn?.heard ?? "", wakeName).replace(/[.!?]+$/, "")} at 9 am`, timeContext);
+      if (withTime.type === "reminder.add" && asFirstSaid.type === "reminder.add" && withTime.title === asFirstSaid.title) {
+        plain = again;
+      } else {
+        req.log.info({ screen, matched: "reminder.time", ok: false, followUp }, "Wall screen voice command");
+        remember(scope.householdId, { heard, reply: TIME_UNCLEAR_REPLY });
+        noteIssuedLine(scope.householdId, TIME_UNCLEAR_REPLY);
+        if (speakAhead) void prepareSpeech(scope.householdId, TIME_UNCLEAR_REPLY, true);
+        res.json({ heard, action: { type: "not_understood" }, reply: TIME_UNCLEAR_REPLY, expectsReply: false });
+        return;
+      }
+    }
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
@@ -1487,6 +1638,15 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // The short "didn't catch that", with one example only for a question.
     if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };
 
+    if (followUp && matched.type === "not_understood" && timeAnswer === null) {
+      // Right after "What time?": say plainly that nothing was saved, rather than going quiet.
+      req.log.info({ screen, matched: "reminder.time", ok: false, followUp }, "Wall screen voice command");
+      remember(scope.householdId, { heard, reply: TIME_UNCLEAR_REPLY });
+      noteIssuedLine(scope.householdId, TIME_UNCLEAR_REPLY);
+      if (speakAhead) void prepareSpeech(scope.householdId, TIME_UNCLEAR_REPLY, true);
+      res.json({ heard, action: { type: "not_understood" }, reply: TIME_UNCLEAR_REPLY, expectsReply: false });
+      return;
+    }
     const aiWanted = voiceNeedsAi(matched, plain);
     if (aiWanted && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();
@@ -1551,8 +1711,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (done.some(item => item.ok)) forgetAiData(scope.householdId);
           // Talk that wasn't for the screen ends the conversation: nothing to answer, nothing to remember.
           if (result.type === "not_for_me") return { heard, action: { type: "not_for_me" }, reply: "", expectsReply: false };
+          // A reminder saved for everyone because nobody was named: make sure the reply asks who it's for.
+          const asksWho = pendingReminderWho(scope.householdId)?.heard === "";
+          if (asksWho && !/\?/.test(result.reply)) result.reply = `${result.reply} ${REMINDER_WHO_QUESTION}`.trim();
           // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
           remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
+          claimReminderWho(scope.householdId, heard);
           // Already moderated by the AI step, so speaking it needn't check again.
           noteIssuedLine(scope.householdId, result.reply);
           // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
@@ -1564,7 +1728,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             actions: done.map(item => item.action),
             reply: result.reply,
             // Listen for an answer only when the reply invites one (or they trailed off): lib/voiceConversation.ts.
-            expectsReply: expectsReply(result.reply, heard, result.asks) || (result.type === "not_understood" && !followUp),
+            expectsReply: expectsReply(result.reply, heard, result.asks || asksWho) || (result.type === "not_understood" && !followUp),
           };
         });
         const first = await Promise.race([finished, lookingUp]);
@@ -1617,6 +1781,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
+    claimReminderWho(scope.householdId, heard);
     // Matched replies can repeat what was typed or outside text (calendar
     // titles), so speaking them moderates them first, unless the line is
     // wholly the server's own fixed wording (isOwnLine: "Paused.", "Timer

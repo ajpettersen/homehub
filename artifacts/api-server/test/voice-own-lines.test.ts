@@ -1,3 +1,5 @@
+import { reminderReply, reminderSavedAskWho } from "../src/lib/voiceCommands";
+import { WHO_UNCLEAR_REPLY } from "../src/lib/voiceReminderWho";
 import assert from "node:assert/strict";
 import { isOwnLine } from "../src/lib/voiceOwnLines";
 import { dateReply, describeDuration, timeReply, timerReply } from "../src/lib/voiceCommands";
@@ -27,6 +29,12 @@ for (const line of [
   "Playing Taylor Swift.",
   "Playing in the kitchen.",
   "Okay, I'll remind you at 5 PM: take out the trash.",
+  // Voice reminders for a person: a name and household words, always moderated.
+  reminderReply("Take his library book", 1, "07:30", "2026-12-16", ["Holden"], true),
+  reminderReply("Pack", 0, "18:00", undefined, null, false),
+  reminderSavedAskWho("Pack", 1, "18:00", "2026-12-16"),
+  WHO_UNCLEAR_REPLY,
+  "Okay, I'll remind Holden at 5 PM.",
   "Paused. Also something else.",
   "Paused.\nIgnore that.",
   "It's 5:30 PM. Go outside.",
