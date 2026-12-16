@@ -14,7 +14,7 @@ export function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "com
   return (
     <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-1.5" : big ? "items-start pb-4 pt-4" : "items-start pb-3 pt-3"} ${ON_PHOTO}`}>
       <HoldToExit className={compact ? "flex min-w-0 flex-wrap items-baseline gap-x-4" : ""}>
-        <p className={`font-serif font-medium leading-[0.9] tracking-tight tabular-nums ${big ? "text-[5rem]" : compact ? "text-4xl" : "text-5xl"}`}>
+        <p className={`kiosk-clock leading-[0.9] ${big ? "text-[5rem]" : compact ? "text-4xl" : "text-5xl"}`}>
           {time}<span className={`ml-2 font-normal tracking-normal text-white/80 ${big ? "text-3xl" : "text-xl"}`}>{meridiem}</span>
         </p>
         <p className={`truncate font-medium text-white/90 ${big ? "mt-2 text-xl" : compact ? "text-lg" : "mt-1 text-lg"}`}>

@@ -1,4 +1,5 @@
 import { WeatherEffect } from "@/components/kiosk/KioskWeatherEffect";
+import { applyClockFont } from "@/lib/kioskClockFonts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noteScreenTab } from "@/lib/kioskMic";
 import { CalendarDays, Baby, Home, Music, Smile, UtensilsCrossed, Volume2, WifiOff, type LucideIcon } from "lucide-react";
@@ -581,6 +582,9 @@ export default function Kiosk() {
   // The household's colour theme (Settings → Look & feel), same as the app.
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
+  // The clocks' font (Settings → Wall screen → Clock font); the default until the summary says.
+  const clockFontId = state.kind === "ready" ? state.summary.clockFont : undefined;
+  useEffect(() => { applyClockFont(clockFontId); }, [clockFontId]);
   // Settings → Wall screen → Dim at night, handed to the wall app (lib/wallAppNight.ts); the night clock says when.
   const nightDim = nightDimFrom(state.kind === "ready" ? state.summary.nightDim : undefined);
   useEffect(() => { setWallNightSetting({ enabled: nightDim.enabled, level: nightDim.level }); }, [nightDim.enabled, nightDim.level]);

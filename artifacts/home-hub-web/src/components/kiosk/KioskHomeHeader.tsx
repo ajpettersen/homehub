@@ -40,7 +40,8 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
   // Any part labelled with a day: every label then keeps two lines' room, so the pictures and temperatures line up.
   const twoLines = parts.some(part => part.label.includes(" "));
   // The clock is the biggest thing on Home: most of the bar's height, capped by its width on a narrow screen.
-  const clock = compact ? "min(64cqh, 12cqw)" : stacked ? "min(48cqh, 15cqw, 12rem)" : "min(64cqh, 15cqw, 12rem)";
+  // Its width term follows the clock font: a wide face shrinks to fit, a narrow one may grow (lib/kioskClockFonts.ts).
+  const clock = compact ? "min(64cqh, calc(12cqw / var(--kiosk-clock-width, 1)))" : stacked ? "min(48cqh, calc(15cqw / var(--kiosk-clock-width, 1)), 12rem)" : "min(64cqh, calc(15cqw / var(--kiosk-clock-width, 1)), 12rem)";
   return (
     <section
       className={`relative flex min-w-0 shrink-0 items-stretch overflow-hidden rounded-[1.75rem] ${compact ? "gap-4 px-4 py-2" : stacked ? "gap-4 px-5 py-3" : "gap-6 px-6 py-3"} ${glass}`}
@@ -54,7 +55,7 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
           {greeting}
         </p>
         <HoldToExit className={`flex min-w-0 gap-[0.18em] ${stacked ? "flex-col items-start" : "items-end"}`}>
-          <p className="font-serif font-medium leading-[0.9] tracking-tight tabular-nums text-foreground" style={{ fontSize: clock }}>
+          <p className="kiosk-clock leading-[0.9] text-foreground" style={{ fontSize: clock }}>
             {time}<span className="ml-[0.1em] font-normal tracking-normal text-muted-foreground" style={{ fontSize: `calc(${clock} * 0.3)` }}>{meridiem}</span>
           </p>
           <div className={`flex min-w-0 flex-col ${stacked ? "mt-[0.2em] max-w-full" : "mb-[0.35em] ml-[0.6em] max-w-[15em]"}`} style={{ fontSize: `max(1.125rem, calc(${clock} * 0.17))` }}>

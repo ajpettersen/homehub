@@ -380,6 +380,8 @@
     if (bgFake) { s.background = bgFake; if (bgFake === "theme") s.photoVersion = null; }
     // window.__kioskFakeTheme: "light" or "dark" (the screen's Light & dark setting), for checking both.
     if (window.__kioskFakeTheme) s.display = { ...(s.display || {}), themeMode: window.__kioskFakeTheme };
+    // window.__kioskFakeClockFont: "block", "tall", "clear" or "rounded" (Settings → Wall screen → Clock font).
+    if (window.__kioskFakeClockFont) s.clockFont = window.__kioskFakeClockFont;
     if (mode === "typical") {
       // A few events today and tomorrow (family ones), five chores, the two nearest countdowns.
       const keep = new Set([day(0), day(1)]);

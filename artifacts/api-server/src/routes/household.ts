@@ -69,6 +69,7 @@ import {
   resolveKioskHousehold,
 } from "../lib/kioskAccess";
 import { TooManyScreens } from "../lib/kioskScreens";
+import { CLOCK_FONTS, ClockFontNeedsMigration, DEFAULT_CLOCK_FONT, getClockFont, parseClockFont, saveClockFont } from "../lib/kioskClockFont";
 
 async function saveKioskBackground(householdId: number, background: string) {
   const updatedAt = new Date();
@@ -1537,6 +1538,34 @@ router.put("/household/kiosk-frame", async (req, res) => {
   } catch (err) {
     if (err instanceof FrameNeedsMigration) { res.status(503).json({ error: FRAME_NEEDS_MIGRATION }); return; }
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save wall screen frame settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-clock-font — the wall screen's clock font id. Admins only. */
+router.get("/household/kiosk-clock-font", async (req, res) => {
+  try {
+    const scope = frameAdmin(res);
+    if (!scope) return;
+    res.json({ font: await getClockFont(scope.householdId), fonts: CLOCK_FONTS, defaultFont: DEFAULT_CLOCK_FONT });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to load the wall screen clock font");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-clock-font {font} — one of CLOCK_FONTS. Admins only. */
+router.put("/household/kiosk-clock-font", async (req, res) => {
+  try {
+    const scope = frameAdmin(res);
+    if (!scope) return;
+    const font = parseClockFont(req.body?.font);
+    if (!font) { res.status(400).json({ error: "Pick one of the clock fonts." }); return; }
+    await saveClockFont(scope.householdId, font);
+    res.json({ ok: true, font });
+  } catch (err) {
+    if (err instanceof ClockFontNeedsMigration) { res.status(503).json({ error: "This needs a database update before it can be saved (migration 0128)." }); return; }
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save the wall screen clock font");
     res.status(500).json({ error: "Internal server error" });
   }
 });

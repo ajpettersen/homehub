@@ -2,7 +2,7 @@ import type React from "react";
 import type { UserProfile } from "@workspace/api-client-react";
 
 import {
-  AlarmClock, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -23,6 +23,7 @@ import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPi
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
 import { WallScreenTickerSection } from "@/components/settings/WallScreenTickerSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
+import { WallScreenClockFontSection } from "@/components/settings/WallScreenClockFontSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { MergeDuplicatesSection } from "@/components/settings/MergeDuplicatesSection";
@@ -172,6 +173,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Picture frame after no one touches it", keywords: ["idle", "screensaver", "minutes"], find: "Show it after no one has touched the screen for" },
     ],
     render: () => <AccordionSection icon={<Frame className="w-4 h-4" />} title="Picture frame"><WallScreenFrameSection /></AccordionSection> },
+  { id: "clock-font", group: "wall-screen", subgroup: "How it looks", title: "Clock font", description: "The lettering for the clock, the night clock and countdowns",
+    keywords: ["font", "clock", "time", "numbers", "digits", "lettering", "block", "typeface", "read", "night clock", "timer", "countdown"], icon: Clock3, show: familyAdmin,
+    render: () => <AccordionSection icon={<Clock3 className="w-4 h-4" />} title="Clock font"><WallScreenClockFontSection /></AccordionSection> },
   // ── Voice
   { id: "voice", group: "voice", title: "Wake name, voice & Talk", description: "Wake name, how Homie sounds, and where music plays by voice",
     keywords: ["wake word", "talk", "ai", "microphone", "speech", "questions", "homie", "alexa"], icon: Mic, show: familyAdmin, legacy: ["voice"],

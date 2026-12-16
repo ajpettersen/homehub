@@ -170,3 +170,15 @@ html[data-density="compact"] body {
   from { transform: scale(1.04) translate3d(0, 0, 0); }
   to { transform: scale(1.12) translate3d(-1.5%, -1%, 0); }
 }
+
+/* The wall screen's clocks and countdowns (Settings → Wall screen → Clock font,
+   lib/kioskClockFonts.ts). Outside any layer, so it wins over font-serif and
+   tracking utilities. The faces are single weights: no faked bold. */
+.kiosk-clock {
+  font-family: var(--kiosk-clock-font, var(--font-serif));
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  font-weight: 400;
+  font-synthesis: none;
+  letter-spacing: 0;
+}
