@@ -1383,7 +1383,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
             <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300" aria-hidden="true">
               <Gift className="w-4 h-4" />
             </span>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[9rem] flex-1">
               <h2 id="up-for-grabs-heading" className="font-serif text-xl font-bold text-foreground">Up for grabs</h2>
               <p className="text-sm text-muted-foreground">Bonus chores any kid can take for extra stars.</p>
             </div>
@@ -1395,7 +1395,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
                   setAddingFor(UP_FOR_GRABS);
                   setAdding(true);
                 }}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl border-2 border-border bg-background px-4 text-sm font-bold text-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-2 border-border bg-background px-4 text-sm font-bold text-foreground sm:w-auto hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" /> Post a bonus chore
               </button>
