@@ -159,7 +159,7 @@ export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs =
   waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
   /** Show the Grocery ask button. Off on the Kids tab, where Grocery has its own section. */
   grocery?: boolean;
-  /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx); the button shows only when there are some. */
+  /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx). The line's button shows only when there are some; "More" always lists it. */
   grabs?: number; onGrab?: () => void;
   /** One "More" button that opens My reminder and Up for grabs, instead of a button each (the Kids tab's Chores toolbar). */
   more?: boolean;
@@ -594,7 +594,8 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
 
 /**
  * The Chores toolbar's "More": one button (with the number up for grabs, when
- * there are some) that opens a small menu of My reminder and Up for grabs.
+ * there are some) that opens a small menu of My reminder and Up for grabs
+ * (always listed; "Nothing up for grabs right now" when none are posted).
  * The menu is fixed to the screen under the button, so the toolbar's own
  * clipping can't cut it off; tapping outside closes it.
  */
@@ -614,7 +615,8 @@ function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode)
       ? { top: box.bottom + 8, right: Math.max(8, window.innerWidth - box.right), host }
       : { top: box.bottom + 8, left: Math.max(8, box.left), host });
   };
-  const item = "flex min-h-14 w-full items-center gap-3 whitespace-nowrap rounded-2xl px-4 text-left text-lg font-semibold";
+  const row = "flex h-14 w-full min-w-0 items-center gap-3 whitespace-nowrap rounded-2xl px-4 text-left";
+  const item = `${row} text-lg font-semibold`;
   return (
     <div className={`flex min-w-0 items-center gap-3 ${inline ? "shrink-0" : "shrink-0 border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
       {failed && <FailedNote item={failed} iconOnly={inline} />}
@@ -625,15 +627,20 @@ function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode)
       </button>
       {menu && createPortal(
         <div className="fixed inset-0 z-40" onClick={() => setMenu(null)}>
-          <div role="menu" onClick={event => event.stopPropagation()} className="absolute flex w-72 flex-col gap-1 rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border" style={{ top: menu.top, left: menu.left, right: menu.right }}>
+          <div role="menu" onClick={event => event.stopPropagation()} className="absolute flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border" style={{ top: menu.top, left: menu.left, right: menu.right }}>
             <button type="button" role="menuitem" onClick={() => { setMenu(null); onOpen("reminder"); }} className={`${item} text-sky-900 active:bg-sky-100 dark:text-sky-100 dark:active:bg-sky-500/20`}>
               <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" /> My reminder
             </button>
-            {showGrabs && (
+            {/* Always here, so kids know bonus chores exist; with none posted it's one quiet line in the same spot that does nothing. */}
+            {showGrabs ? (
               <button type="button" role="menuitem" onClick={() => { setMenu(null); onGrab?.(); }} className={`${item} text-amber-900 active:bg-amber-100 dark:text-amber-100 dark:active:bg-amber-500/20`}>
                 <Hand className="h-6 w-6 shrink-0" aria-hidden="true" /> Up for grabs
                 <span className="ml-auto shrink-0 rounded-full bg-amber-700/15 px-2.5 text-base tabular-nums dark:bg-amber-300/20">{grabs}</span>
               </button>
+            ) : (
+              <div role="menuitem" aria-disabled="true" className={`${row} text-base font-medium text-muted-foreground`}>
+                <Hand className="h-6 w-6 shrink-0 opacity-60" aria-hidden="true" /> <span className="truncate">Nothing up for grabs right now</span>
+              </div>
             )}
           </div>
         </div>,

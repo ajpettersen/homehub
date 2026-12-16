@@ -15,6 +15,7 @@
 //   window.__kioskFakeDay = "2026-12-12"  the screen's "today" (try a Saturday or Sunday); with __kioskFakeTime the clock runs on that day too
 // Busy and long include hourly weather (snow at midday), each kid's recess time and one school lunch menu shared by the kids
 // (the school morning card: __kioskFakeLeave = "school" puts the bus 40 minutes out; see __kioskFakeLunch and __kioskFakeKids below).
+//   window.__kioskFakeGrabs = "none"  nothing up for grabs (the Chores tab's More menu then says "Nothing up for grabs right now")
 //   window.__kioskFakeSky = "clear" (a calm day: the forecast folds away after recess) or "rain" (rain from the next hour)
 // It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
@@ -316,6 +317,8 @@
       { id: "u2", title: "Rake the front yard", icon: "outside", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
       { id: "u3", title: "Clean out the garage shelves", icon: "outside", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
     ];
+    // window.__kioskFakeGrabs = "none": nothing up for grabs (Kids → Chores → More says so).
+    if (window.__kioskFakeGrabs === "none") upForGrabs.length = 0;
     // Hourly: cold, light snow around midday today, clear tomorrow and the day after (the header shows as many parts as fit).
     weather.hourly = [0, 1, 2].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
       time: `${day(n)}T${String(h).padStart(2, "0")}:00`,
