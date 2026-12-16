@@ -21,7 +21,7 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
   summary: KioskSummary; now: Date;
   /** Its fixed height: Home works it out (kioskHomeFit.ts), and everything in here scales to it. */
   height: number;
-  /** Today's forecast (morning, afternoon, evening; tomorrow's once today's are over), as many as fit. */
+  /** The coming parts of the day (today's, then tomorrow's and the day after's), up to five: the bar's width decides how many show. */
   parts: DayPart[];
   glass: string;
   /** At most two small pills for things still going on (the bus, a routine, a thermostat). */
@@ -82,11 +82,13 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
             </div>
             <KioskRadarButton show={weather.radar} className="ml-[0.4em] self-center" />
           </div>
-          {/* The rest of today, as many parts as the bar has width for: the ones that don't fit wrap onto a hidden line. */}
+          {/* The coming parts of the day, as many as the bar has width for (AJ, 2026-12-15: the evening left the right
+              side empty): each is as wide as its label, and the ones that don't fit wrap onto a hidden line, so the
+              row only ever ends with whole parts. */}
           <ul className="flex min-w-0 flex-1 flex-wrap justify-evenly overflow-hidden" style={{ height: "100%" }} aria-label="Today's forecast">
             {parts.map(part => (
-              <li key={part.key} className="flex h-full min-w-[8.5rem] max-w-[13rem] flex-col items-center justify-center px-1 text-center">
-                <p className="w-full truncate font-medium leading-tight text-muted-foreground" style={{ fontSize: "max(0.95rem, min(8cqh, 1.125rem))" }}>{part.label}</p>
+              <li key={part.key} className="flex h-full min-w-[6.5rem] flex-none flex-col items-center justify-center px-1.5 text-center">
+                <p className="whitespace-nowrap font-medium leading-tight text-muted-foreground" style={{ fontSize: "max(0.95rem, min(8cqh, 1.125rem))" }}>{part.label}</p>
                 <WeatherPicture code={part.code} isDay={part.isDay} className="my-[4cqh] h-[min(30cqh,3.5rem)] w-[min(30cqh,3.5rem)]" />
                 <p className="font-serif font-medium leading-none tabular-nums text-foreground" style={{ fontSize: "max(1.5rem, min(18cqh, 2.25rem))" }}>{part.tempF}°</p>
               </li>
@@ -96,11 +98,14 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
       )}
       {!weather && <div className="min-w-0 flex-1" />}
 
-      {/* The pills and the fading "Kiosk mode" label, in a column at the right end. */}
-      <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : "max-w-[16rem]"}`}>
-        {pills}
-        <KioskModeBar exitHint={canExit} inHero="inline" />
-      </div>
+      {/* The pills and the fading "Kiosk mode" label, in a column at the right end. With no pills the label floats in
+          the corner instead, so an empty column doesn't take the forecast's room. */}
+      {pills ? (
+        <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : "max-w-[16rem]"}`}>
+          {pills}
+          <KioskModeBar exitHint={canExit} inHero="inline" />
+        </div>
+      ) : <KioskModeBar exitHint={canExit} inHero="top" />}
     </section>
   );
 }

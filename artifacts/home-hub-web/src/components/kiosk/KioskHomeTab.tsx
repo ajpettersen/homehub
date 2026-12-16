@@ -44,6 +44,8 @@ import { timeTile } from "@/lib/kioskTimeTile";
  * jumping when the music and thermostats answer.
  */
 const HOME_LAYOUT_KEY = "homehub-kiosk-home-layout";
+/** The most parts of the day the header offers; its width decides how many show. */
+const HEADER_PARTS = 5;
 interface HomeLayoutMemory { tiles: string[]; alert: boolean }
 function readHomeLayout(): HomeLayoutMemory {
   try {
@@ -166,6 +168,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   // Today's forecast lives in the top bar now. The separate card comes back only in portrait (no room in the
   // bar beside the clock there), and only when rain, snow or a big swing is coming.
   const parts = summary.weather ? dayParts(summary.weather, today, tomorrow, now) : [];
+  // The header shows as many parts as its width has room for (AJ, 2026-12-15: the evening left the right side empty).
+  const headerParts = summary.weather ? dayParts(summary.weather, today, tomorrow, now, HEADER_PARTS) : [];
   const fullForecast = !shape.wide && parts.length > 0 && forecastNotable(parts, summary.weather?.radar);
   const forecastHeight = todayWeatherHeight();
 
@@ -428,7 +432,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
           </div>
         )}
         {!measured || thermostatsView ? null : (
-          <HomeHeader summary={summary} now={now} height={headerHeight} parts={parts} glass={GLASS} pills={pills} compact={compact} stacked={!shape.wide} />
+          <HomeHeader summary={summary} now={now} height={headerHeight} parts={headerParts} glass={GLASS} pills={pills} compact={compact} stacked={!shape.wide} />
         )}
         {!measured || thermostatsView ? null : wide ? (
           <>

@@ -150,13 +150,26 @@ function hourKey(date: string, hour: number): string {
   return `${date}T${String(hour).padStart(2, "0")}:00`;
 }
 
-/** The next three parts of the day that aren't over yet: today's, then tomorrow's. */
-export function dayParts(weather: KioskWeather, today: string, tomorrow: string, now: Date): DayPart[] {
+/** The day after `date` (YYYY-MM-DD), by the calendar. */
+function nextDate(date: string): string {
+  const day = new Date(`${date}T12:00:00`);
+  day.setDate(day.getDate() + 1);
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * The next parts of the day that aren't over yet: today's, then tomorrow's, then the day after's (by weekday,
+ * "Thursday morning"). Three by default; Home's header asks for more and shows as many as its width has room for.
+ */
+export function dayParts(weather: KioskWeather, today: string, tomorrow: string, now: Date, limit = 3): DayPart[] {
   const hours = hoursOf(weather);
   const nowHour = now.getHours();
   const parts: DayPart[] = [];
-  for (const [date, isTomorrow] of [[today, false], [tomorrow, true]] as const) {
+  const after = nextDate(tomorrow);
+  const afterName = new Date(`${after}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" });
+  for (const [date, isTomorrow, prefix] of [[today, false, ""], [tomorrow, true, "Tomorrow"], [after, true, afterName]] as const) {
     for (const part of PARTS) {
+      if (parts.length >= limit) return parts;
       if (!isTomorrow && nowHour >= part.to) continue;
       const main = hours.get(hourKey(date, part.hour));
       if (!main) continue;
@@ -165,10 +178,10 @@ export function dayParts(weather: KioskWeather, today: string, tomorrow: string,
         const found = hours.get(hourKey(date, hour));
         if (found && severity(found.code) > severity(worst)) worst = found.code;
       }
-      parts.push({ key: `${date}-${part.name}`, label: isTomorrow ? `Tomorrow ${part.name.toLowerCase()}` : part.name, tempF: main.tempF, code: worst, isDay: main.isDay, tomorrow: isTomorrow });
+      parts.push({ key: `${date}-${part.name}`, label: prefix ? `${prefix} ${part.name.toLowerCase()}` : part.name, tempF: main.tempF, code: worst, isDay: main.isDay, tomorrow: isTomorrow });
     }
   }
-  return parts.slice(0, 3);
+  return parts;
 }
 
 // ---------------------------------------------------------------------------
