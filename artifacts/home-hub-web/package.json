@@ -56,6 +56,7 @@
     "test:kiosk-ticker-crawl": "node ./test/kiosk-ticker-crawl.test.mjs",
     "test:kiosk-cooking-label": "node ./test/kiosk-cooking-label.test.mjs",
     "test:kiosk-chore-columns": "node ./test/kiosk-chore-columns.test.mjs",
+    "test:kiosk-cameras-tile": "node ./test/kiosk-cameras-tile.test.mjs",
     "test:prompt-over-forms": "node ./test/prompt-over-forms.test.mjs",
     "test:screen-labels": "node ./test/screen-labels.test.mjs",
     "test:calendar-month": "node ./test/calendar-month.test.mjs",
