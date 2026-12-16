@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cctv, Loader2, Music, Pause, Play, ShoppingCart } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
+import { CAMERA_NAME_SEPARATOR, type MeasureText, planCamerasTile } from "./camerasTileFit";
 import type { KioskGroceryRequest } from "./KidRequests";
 import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
 
@@ -97,24 +98,100 @@ export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk
 }
 
 // ── Cameras: "who's out there?" One tap opens the live view (the picker, or the only camera) ──
-// Names and a count only: the tile never shows a camera picture.
+// Names and a count only: the tile never shows a camera picture. A name is never cut mid-word: only whole
+// names that fit, then "+N more" (camerasTileFit.ts), measured against the tile's own width and height.
+
+let measureCanvas: CanvasRenderingContext2D | null = null;
+function textMeasure(family: string): MeasureText {
+  measureCanvas ??= document.createElement("canvas").getContext("2d");
+  return (text, px, weight = 400) => {
+    if (!measureCanvas) return text.length * px * 0.6;
+    measureCanvas.font = `${weight} ${px}px ${family}`;
+    return measureCanvas.measureText(text).width;
+  };
+}
+
+/** The tile's content row: its width, the height its words may use, and the font they're drawn in. */
+function useCameraTileRoom(size: TileSize) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [room, setRoom] = useState({ width: 0, height: 0, family: "", fonts: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => {
+      // Row: TileShell's content area (fixed by the tile's height). Slim: the tile under its 16 px label,
+      // keeping 4 px above and below so two lines never touch the tile's edge.
+      const height = size === "row"
+        ? element.parentElement?.clientHeight ?? 0
+        : Math.max(0, (element.closest("button")?.clientHeight ?? 0) - 16 - 8);
+      const width = element.clientWidth;
+      const family = getComputedStyle(element).fontFamily;
+      setRoom(old => old.width === width && old.height === height && old.family === family ? old : { ...old, width, height, family });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    if (element.parentElement) observer.observe(element.parentElement);
+    let live = true;
+    // A web font that arrives late changes every width.
+    void document.fonts?.ready.then(() => { if (live) setRoom(old => ({ ...old, fonts: old.fonts + 1 })); });
+    return () => { live = false; observer.disconnect(); };
+  }, [size]);
+  return { ref, room };
+}
 
 export function CamerasTile({ size, glass, tone, cameras, onOpen, narrow = false }: {
   size: TileSize; glass: string; tone: string; cameras: { key: string; name: string }[]; onOpen: () => void;
   /** A narrow row tile: no Look pill (the whole tile is the button). */
   narrow?: boolean;
 }) {
+  const { ref, room } = useCameraTileRoom(size);
+  const names = cameras.map(camera => camera.name);
+  const namesKey = names.join("\n");
+  const plan = useMemo(
+    () => planCamerasTile({ names: namesKey.split("\n"), size, width: room.width, height: room.height, narrow, measure: textMeasure(room.family || "sans-serif") }),
+    // room.fonts: measure again once the web font is in.
+    [namesKey, size, room.width, room.height, room.family, room.fonts, narrow],
+  );
   const one = cameras.length === 1 ? cameras[0] : null;
-  const names = cameras.map(camera => camera.name).join(" · ");
   const label = one ? `Camera · ${one.name}` : `Cameras, ${cameras.length}`;
+  const line = "block truncate";
+  let words: ReactNode;
+  if (plan.kind === "one") {
+    const font = plan.font === "lg" ? `${KIOSK_TEXT.value} leading-7` : `text-base font-normal ${plan.font === "tight" ? "leading-5" : "leading-6"}`;
+    words = (
+      <>
+        {plan.lines.map((text, index) => <span key={index} className={`${line} ${font}`}>{text}</span>)}
+        {plan.subtitle && <span className={`${line} text-base leading-6 text-muted-foreground`}>Tap to watch live</span>}
+      </>
+    );
+  } else if (size === "slim") {
+    words = <span className={`${line} ${KIOSK_TEXT.value}`}>{cameras.length} cameras</span>;
+  } else {
+    words = (
+      <>
+        <span className={`${line} ${KIOSK_TEXT.value} leading-7`}>Who's out there?</span>
+        {plan.count !== null
+          ? <span className={`${line} text-base leading-6 text-muted-foreground`}>{plan.count}</span>
+          : plan.lines.map((items, index) => {
+            // "+N more" is the last item of the last line: in the foreground colour, like a link.
+            const more = plan.hidden > 0 && index === plan.lines.length - 1;
+            const names = more ? items.slice(0, -1) : items;
+            return (
+              <span key={index} className={`${line} whitespace-nowrap text-base leading-6 text-muted-foreground`}>
+                {names.join(CAMERA_NAME_SEPARATOR)}
+                {more && <>{names.length > 0 && CAMERA_NAME_SEPARATOR}<span className="text-foreground">{items[items.length - 1]}</span></>}
+              </span>
+            );
+          })}
+      </>
+    );
+  }
   return (
     <TileShell size={size} glass={glass} tone={tone} icon={<Cctv />} label="Cameras" onClick={onOpen} ariaLabel={one ? `Watch ${one.name} live` : `${label}. Pick one to watch live`}>
-      <span className="flex min-w-0 items-center gap-3">
-        <span className="min-w-0 flex-1">
-          <span className={`block truncate ${KIOSK_TEXT.value}`}>{one ? one.name : size === "row" ? "Who's out there?" : `${cameras.length} cameras`}</span>
-          {size === "row" && <span className="block truncate text-base text-muted-foreground">{one ? "Tap to watch live" : names}</span>}
-        </span>
-        {size === "row" && !narrow && (
+      <span ref={ref} className="flex min-w-0 items-center gap-3">
+        <span className="min-w-0 flex-1">{words}</span>
+        {size === "row" && plan.pill && (
           <span className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-base font-medium text-primary-foreground" aria-hidden>
             <Play className="h-5 w-5" /> Look
           </span>
