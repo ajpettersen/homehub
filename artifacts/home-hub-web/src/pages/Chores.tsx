@@ -83,8 +83,11 @@ function ChoreCard({
   members,
   isParent,
   showAssignee = true,
+  takenBy = [],
 }: {
   chore: Chore;
+  /** A posting's takers' names (from their copies in the list). */
+  takenBy?: string[];
   onComplete: () => void;
   onDelete: () => void;
   onEdit: () => void;
@@ -110,6 +113,9 @@ function ChoreCard({
   const [pointsDraft, setPointsDraft] = useState(String(chore.points));
 
   const assignee = members.find(m => m.id === chore.assigneeId);
+  // Only a parent changes or removes a posting (the server refuses anyone else).
+  const canManage = !chore.upForGrabs || isParent;
+  const spotsLeft = Math.max(0, (chore.grabLimit ?? 1) - (chore.grabsTaken ?? 0));
 
   // A brief bounce the moment a chore flips to done — small reward for
   // finishing it, gone before it can feel like it's in the way.
@@ -195,7 +201,8 @@ function ChoreCard({
               </h3>
               {chore.upForGrabs && (
                 <p className="mt-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-                  Up for grabs · {chore.grabsTaken ?? 0} of {chore.grabLimit ?? 1} taken
+                  {spotsLeft === 0 ? "All taken" : spotsLeft === 1 ? "1 spot left" : `${spotsLeft} spots left`}
+                  {takenBy.length > 0 && <span className="font-medium text-muted-foreground"> · Taken by {takenBy.join(", ")}</span>}
                 </p>
               )}
             </div>
@@ -205,7 +212,7 @@ function ChoreCard({
                 <PersonAvatar memberId={assignee.id} name={assignee.name} color={assignee.color} label={assignee.name.charAt(0)} className="w-8 h-8 font-bold text-sm shadow-sm" title={assignee.name} />
               )}
               {/* Edit, snooze and delete live behind one "⋯" so the card stays calm. */}
-              <DropdownMenu>
+              {canManage && <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
@@ -231,7 +238,7 @@ function ChoreCard({
                   )}
                   <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive"><Trash2 className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
                 </DropdownMenuContent>
-              </DropdownMenu>
+              </DropdownMenu>}
             </div>
           </div>
 
@@ -413,7 +420,7 @@ function ChoreForm({
   members: any[];
   /** The chore being edited; absent for a new one. */
   initial?: Chore;
-  /** A new chore started from a kid's column: that kid is already picked. */
+  /** A new chore started from a kid's column: that kid is already picked (or UP_FOR_GRABS, from "Post a bonus chore"). */
   presetAssigneeId?: string;
   isParent: boolean;
   onSubmit: (data: any) => void;
@@ -424,7 +431,8 @@ function ChoreForm({
   const editing = !!initial;
   const [title, setTitle] = useState(initial?.title ?? "");
   const [propertyId, setPropertyId] = useState(initial?.propertyId ?? properties[0]?.id ?? "");
-  const [frequency, setFrequency] = useState<Frequency>((initial?.frequency as Frequency) ?? "weekly");
+  // "+ Post a bonus chore" opens the form already up for grabs, as a one-off.
+  const [frequency, setFrequency] = useState<Frequency>((initial?.frequency as Frequency) ?? (presetAssigneeId === UP_FOR_GRABS ? "once" : "weekly"));
   const [assigneeId, setAssigneeId] = useState(initial?.upForGrabs ? UP_FOR_GRABS : initial?.assigneeId ?? presetAssigneeId ?? "");
   const [grabLimit, setGrabLimit] = useState(initial?.grabLimit ?? 1);
   const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
@@ -1071,7 +1079,6 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       member: member as typeof member | null,
       chores: filteredChores.filter(chore => chore.assigneeId === member.id),
     }));
-    const postings = filteredChores.filter(chore => chore.upForGrabs);
     const unassigned = filteredChores.filter(chore => !chore.upForGrabs && (!chore.assigneeId || !people.some(member => member.id === chore.assigneeId)));
     // Every kid always gets a column (empty ones say so), whatever the filter:
     // a kid with nothing due today used to drop off the page and looked deleted.
@@ -1079,9 +1086,23 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
     return [
       ...columns.filter(column => (filter !== "mine" && column.member?.role === "child") || column.chores.length > 0),
       ...(unassigned.length ? [{ key: "anyone", member: null, chores: unassigned }] : []),
-      ...(postings.length ? [{ key: "grabs", member: null, chores: postings }] : []),
     ];
   }, [members, filteredChores, filter]);
+
+  // "Up for grabs" is its own section, always shown (whatever the filter), so
+  // families know bonus chores exist. Who took each one comes from the kids'
+  // copies in the same list (grabbedFromId).
+  const grabs = useMemo(() => {
+    const all = chores ?? [];
+    return all.filter(chore => chore.upForGrabs && chore.status !== "approved").map(posting => ({
+      posting,
+      takenBy: [...new Set(all
+        .filter(copy => copy.grabbedFromId === posting.id && copy.assigneeId)
+        .map(copy => (members ?? []).find(member => member.id === copy.assigneeId)?.name)
+        .filter((name): name is string => !!name))],
+    }));
+  }, [chores, members]);
+  const hasKids = (members ?? []).some(member => member.role === "child");
 
   const stats = useMemo(() => {
     if (!chores) return { total: 0, pending: 0, done: 0, mine: 0, today: 0 };
@@ -1297,20 +1318,16 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[repeat(auto-fit,minmax(20rem,1fr))] items-start">
           {choreColumns.map(column => (
-            <section key={column.key} aria-label={column.member ? `${column.member.name}'s chores` : column.key === "grabs" ? "Up for grabs" : "Chores for anyone"} className="min-w-0 space-y-3">
+            <section key={column.key} aria-label={column.member ? `${column.member.name}'s chores` : "Chores for anyone"} className="min-w-0 space-y-3">
               <h2 className="flex items-center gap-3 px-1">
                 {column.member ? (
                   <PersonAvatar memberId={column.member.id} name={column.member.name} color={column.member.color} label={column.member.name.charAt(0)} className="w-9 h-9 shrink-0 font-bold text-sm shadow-sm" decorative />
-                ) : column.key === "grabs" ? (
-                  <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300" aria-hidden="true">
-                    <Gift className="w-4 h-4" />
-                  </span>
                 ) : (
                   <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-muted text-muted-foreground" aria-hidden="true">
                     <Users className="w-4 h-4" />
                   </span>
                 )}
-                <span className="font-serif text-xl font-bold text-foreground truncate" title={column.member?.name}>{column.member?.name ?? (column.key === "grabs" ? "Up for grabs" : "Anyone")}</span>
+                <span className="font-serif text-xl font-bold text-foreground truncate" title={column.member?.name}>{column.member?.name ?? "Anyone"}</span>
                 <span className="ml-auto rounded-lg bg-muted px-2 py-0.5 text-xs font-bold tabular-nums text-muted-foreground">{column.chores.length}</span>
               </h2>
               {column.member && (
@@ -1358,6 +1375,66 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
             </section>
           ))}
         </div>
+      )}
+
+      {!isLoading && !isChoresError && (
+        <section aria-labelledby="up-for-grabs-heading" className="rounded-[2rem] border-2 border-dashed border-amber-300/70 bg-amber-50/40 p-4 sm:p-5 dark:border-amber-500/30 dark:bg-amber-500/5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300" aria-hidden="true">
+              <Gift className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 id="up-for-grabs-heading" className="font-serif text-xl font-bold text-foreground">Up for grabs</h2>
+              <p className="text-sm text-muted-foreground">Bonus chores any kid can take for extra stars.</p>
+            </div>
+            {isParent && hasKids && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearError("createChore");
+                  setAddingFor(UP_FOR_GRABS);
+                  setAdding(true);
+                }}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border-2 border-border bg-background px-4 text-sm font-bold text-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" /> Post a bonus chore
+              </button>
+            )}
+          </div>
+          {grabs.length === 0 ? (
+            <p className="mt-3 px-1 text-sm text-muted-foreground">
+              Nothing up for grabs right now.{isParent && hasKids ? " Post one and the kids can take it on the wall screen." : ""}
+            </p>
+          ) : (
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] items-start">
+              {grabs.map(({ posting, takenBy }) => (
+                <ChoreCard
+                  key={posting.id}
+                  chore={posting}
+                  members={members ?? []}
+                  isParent={isParent}
+                  showAssignee={false}
+                  takenBy={takenBy}
+                  updating={
+                    (updateChore.isPending && updateChore.variables?.id === posting.id) ||
+                    (deleteChore.isPending && deleteChore.variables?.id === posting.id)
+                  }
+                  error={actionErrors[posting.id] ?? null}
+                  onComplete={() => {}}
+                  onUpdateDueDate={(date) => handleUpdateDueDate(posting.id, date)}
+                  onApprove={() => {}}
+                  onReject={() => {}}
+                  onUpdatePoints={(points) => handleUpdatePoints(posting.id, points)}
+                  onEdit={() => {
+                    clearError("editChore");
+                    setEditingChore(posting);
+                  }}
+                  onDelete={() => handleDelete(posting)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
       )}
       </>)}
 
