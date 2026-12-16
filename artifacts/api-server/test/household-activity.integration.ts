@@ -59,7 +59,9 @@ try {
       [1, 1, 3, "Milk"], [1, 1, 1, "Nails"], [1, 2, 1, "Candy"], [2, null, 1, "Milk"],
     ]);
     assert.equal(lists[3].actorLabel, "Wall screen");
-    assert.equal(lists[0].link, "/meals?view=shopping");
+    // Grocery adds link to the list they went on, so Kitchen opens that list.
+    assert.equal(lists[0].link, "/meals?view=shopping&list=5");
+    assert.equal(lists[1].link, "/meals?view=shopping&list=6");
 
     // An old group isn't added to: a new item starts.
     await tx.update(householdActivityTable).set({ updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }).where(eq(householdActivityTable.id, lists[0].id));
