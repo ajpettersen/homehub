@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
-import { Cctv, Loader2, Music, Pause, Play, ShoppingCart, Thermometer } from "lucide-react";
+import { Cctv, Loader2, Music, Pause, Play, ShoppingCart } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
 import type { KioskGroceryRequest } from "./KidRequests";
 import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
-import { formatMainTemp, mainThermostat, type KioskThermostatsData } from "./KioskThermostats";
 
 // The tiles under Home's calendar (pages/Kiosk.tsx → HomeTab). Each one either
 // answers a question at a glance or does something in one tap; a tile that is
@@ -200,36 +199,5 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
   );
 }
 
-// ── Temperature: the main floor at a glance; tap for every thermostat (read-only) ──
-// The data, the all-thermostats view and the alert line come from KioskThermostats.tsx.
-
-export function TemperatureTile({ size, glass, tone, data, onOpen }: {
-  size: TileSize; glass: string; tone: string; data: KioskThermostatsData; onOpen: () => void;
-}) {
-  const main = mainThermostat(data);
-  if (!main) return null;
-  const { temp, status } = formatMainTemp(main);
-  const others = data.thermostats.filter(t => t !== main);
-  const label = main.name === main.place ? main.place : main.name;
-  const statusTone = main.running === "heating" ? "text-orange-600 dark:text-orange-300" : main.running === "cooling" ? "text-sky-600 dark:text-sky-300" : "text-muted-foreground";
-  const degrees = (value: number | null) => (value === null ? "–" : `${Math.round(value)}°`);
-  return (
-    <TileShell size={size} glass={glass} tone={tone} icon={<Thermometer />} label={label} onClick={onOpen} ariaLabel={`${label} ${temp}, ${status}. All thermostats`}>
-      {size === "row" ? (
-        <span className="flex min-w-0 items-end gap-4">
-          <span className="font-serif text-5xl font-medium leading-none tabular-nums">{temp}</span>
-          <span className="min-w-0 flex-1 pb-0.5">
-            <span className={`block truncate text-base ${statusTone}`}>{status}</span>
-            {others.length > 0 && (
-              <span className="block truncate text-base text-muted-foreground">
-                {others.map(t => `${t.place === main.place ? t.name : t.place} ${t.online ? degrees(t.temperature) : "offline"}`).join(" · ")}
-              </span>
-            )}
-          </span>
-        </span>
-      ) : (
-        <span className={`block truncate ${KIOSK_TEXT.value}`}><span className="tabular-nums">{temp}</span> <span className="text-muted-foreground">· {status}</span></span>
-      )}
-    </TileShell>
-  );
-}
+// ── Temperature: the main thermostat as a small dark display (KioskThermostatTile.tsx) ──
+export { TemperatureTile } from "./KioskThermostatTile";

@@ -21,7 +21,8 @@ assert.ok(!/router\.(post|put|patch|delete)/.test(kioskRoute), "no write route f
 assert.deepEqual([...kioskRoute.matchAll(/import \{([^}]*)\} from "\.\.\/lib\/thermostatAlerts"/g)].map(match => match[1].trim()), ["kioskThermostats"], "the kiosk route uses only the read-only shaper");
 for (const dir of ["routes", "lib"]) {
   for (const file of readdirSync(path.join(src, dir))) {
-    if (!/^(kiosk|voice)/i.test(file) || file === "kioskThermostats.ts") continue;
+    // The wall's PIN-checked change (owner's yes, 2026-12-15) has its own checks in test:thermostat-control.
+    if (!/^(kiosk|voice)/i.test(file) || file === "kioskThermostats.ts" || file === "kioskThermostatChange.ts") continue;
     const text = readFileSync(path.join(src, dir, file), "utf8");
     // Voice may read the same cached glance the wall screen shows ("is the cabin cold?", AJ's yes
     // 2026-12-15): only through kioskThermostats and lib/voiceThermostats.ts, never anything else.
@@ -132,6 +133,16 @@ assert.ok(long.thermostats[0].place.length <= 40);
 assert.equal(shaped.thermostats[0].running, "heating");
 const text = JSON.stringify(shaped);
 for (const secret of [KEY_HOME, KEY_CABIN, "limit", "key"]) assert.ok(!text.includes(secret), `nothing the wall screen could use elsewhere: ${secret}`);
+// With controls (the wall's own answer, only while an exit PIN is set): key and range only for a thermostat that can change,
+// and only the setpoints its mode uses.
+const control = { heat: [50, 80] as [number, number], cool: [62, 88] as [number, number], gap: 2, step: 1, held: true };
+const withControls = shapeKioskThermostats(entries, new Map(), [], new Map([[KEY_CABIN, control]]));
+assert.equal(withControls.thermostats[0].key, undefined, "no controls, no key");
+assert.equal(withControls.thermostats[0].control, undefined);
+assert.equal(withControls.thermostats[1].key, KEY_CABIN);
+assert.deepEqual(withControls.thermostats[1].control, { ...control, cool: null }, "heating: only heat can move");
+const staleControls = shapeKioskThermostats(entries.map(entry => ({ ...entry, stale: true })), new Map(), [], new Map([[KEY_CABIN, control]]));
+assert.equal(staleControls.thermostats[1].control, undefined, "a reading kept through an outage can't be changed");
 const picked = shapeKioskThermostats(entries, new Map([[KEY_CABIN, settingsOrDefaults({ alertsEnabled: true, lowLimitF: null, highLimitF: null, showOnWall: true })]]), []);
 assert.deepEqual(picked.thermostats.map(t => t.main), [false, true], "Settings' pick wins");
 assert.equal(shapeKioskThermostats(Array.from({ length: 12 }, (_, i) => ({ ...entries[0], key: String(i).padStart(22, "x") })), new Map(), []).thermostats.length, 8, "at most 8, so the screen never has to scroll");

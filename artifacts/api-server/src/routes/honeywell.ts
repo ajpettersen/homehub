@@ -13,7 +13,8 @@ import {
 } from "../lib/honeywellClient";
 import { deleteHoneywellConnection, getHoneywellConnectionInfo, honeywellTokenStore, saveHoneywellConnection } from "../lib/honeywellConnection";
 import { ThermostatChangeError, changeProblemMessage, changeThermostat, forgetThermostatCache, getThermostats } from "../lib/thermostats";
-import { parseSetpointRequest } from "../lib/thermostatLimits";
+import { THERMOSTAT_CHANGE_LIMITS, parseSetpointRequest } from "../lib/thermostatLimits";
+import { takeVoiceSlot } from "../lib/voiceLimits";
 import { cachedThermostatEntries, refreshThermostatEntries } from "../lib/thermostats";
 import {
   DEFAULT_HIGH_F,
@@ -66,26 +67,6 @@ function canChangeThermostats(scope: PropertyAuthorizationScope): boolean {
   return scope.role === "family" && (scope.isAdmin || isApprovedLinkedAdultScope(scope));
 }
 
-// Changes are limited per household and across the server, so a stuck page
-// (or a stolen session) can't hammer the thermostat or the provider.
-const CHANGE_WINDOW_MS = 10 * 60_000;
-const CHANGES_PER_HOUSEHOLD = 20;
-const CHANGES_PER_SERVER = 200;
-const changeTimes = new Map<number, number[]>();
-let serverChangeTimes: number[] = [];
-
-function allowChange(householdId: number, now = Date.now()): boolean {
-  const recent = (changeTimes.get(householdId) ?? []).filter(at => at > now - CHANGE_WINDOW_MS);
-  serverChangeTimes = serverChangeTimes.filter(at => at > now - CHANGE_WINDOW_MS);
-  if (recent.length >= CHANGES_PER_HOUSEHOLD || serverChangeTimes.length >= CHANGES_PER_SERVER) {
-    changeTimes.set(householdId, recent);
-    return false;
-  }
-  changeTimes.set(householdId, [...recent, now]);
-  serverChangeTimes.push(now);
-  return true;
-}
-
 router.get("/thermostats", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
@@ -124,7 +105,8 @@ router.post("/thermostats/change", async (req, res) => {
     res.status(400).json({ error: "Choose a thermostat and a temperature." });
     return;
   }
-  if (!allowChange(scope.householdId)) {
+  // The same counters as the wall screen's changes (lib/thermostatLimits.ts).
+  if (!takeVoiceSlot(THERMOSTAT_CHANGE_LIMITS, scope.householdId)) {
     res.status(429).json({ problem: "rate_limited", error: changeProblemMessage("rate_limited") });
     return;
   }

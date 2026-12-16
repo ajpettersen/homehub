@@ -10,15 +10,42 @@ import { forgetHoneywellSession, type HoneywellTokenStore } from "../src/lib/hon
 
 const isProblem = (problem: string) => (error: unknown) => (error as ThermostatChangeError)?.problem === problem;
 
-// ── never from the wall screen or by voice ────────────────────────────────────
+// ── never by voice; from the wall screen only through its one PIN route ──────
+// The wall screen may change a setpoint with the exit PIN (owner's yes,
+// 2026-12-15), through exactly one route and one module. No other kiosk file
+// and no voice file may reach a thermostat change, and nothing voice can
+// reach imports the wall's module (so no phrase or AI tool can change one).
 const src = path.resolve("src");
+const WALL_CHANGE_FILES = new Set(["routes/kioskThermostatChange.ts", "lib/kioskThermostatChange.ts"]);
+const CHANGE_WORDS = /changeThermostat|setHoneywellSetpoints|setEcobeeSetpoints|thermostats\/change|lib\/thermostats|kioskThermostatChange|changeThermostatAtWall/;
 for (const dir of ["routes", "lib"]) {
   for (const file of readdirSync(path.join(src, dir))) {
-    if (!/^(kiosk|voice)/i.test(file)) continue;
+    if (!/^(kiosk|voice)/i.test(file) || WALL_CHANGE_FILES.has(`${dir}/${file}`)) continue;
     const text = readFileSync(path.join(src, dir, file), "utf8");
-    assert.ok(!/changeThermostat|setHoneywellSetpoints|setEcobeeSetpoints|thermostats\/change|lib\/thermostats/.test(text), `${dir}/${file} must not change a thermostat`);
+    assert.ok(!CHANGE_WORDS.test(text), `${dir}/${file} must not change a thermostat`);
   }
 }
+// Nothing else in src imports the wall's change module, except its route.
+for (const dir of ["routes", "lib", "middlewares"]) {
+  let files: string[] = [];
+  try { files = readdirSync(path.join(src, dir)); } catch { continue; }
+  for (const file of files) {
+    if (WALL_CHANGE_FILES.has(`${dir}/${file}`) || !file.endsWith(".ts")) continue;
+    const text = readFileSync(path.join(src, dir, file), "utf8");
+    assert.ok(!/from "[^"]*kioskThermostatChange"|import\([^)]*kioskThermostatChange/.test(text) || (dir === "routes" && file === "index.ts"), `${dir}/${file} must not reach the wall's thermostat change`);
+  }
+}
+const wallRoute = readFileSync(path.join(src, "routes/kioskThermostatChange.ts"), "utf8");
+assert.deepEqual([...wallRoute.matchAll(/router\.(get|post|put|patch|delete|use|all)\(\s*"([^"]*)"\s*,\s*(\w+)/g)].map(m => `${m[1]} ${m[2]} ${m[3]}`),
+  ["post /kiosk/thermostats/change requireKioskPairing"], "exactly one wall route, behind the home screen's pairing");
+assert.deepEqual([...wallRoute.matchAll(/^import [^;]*from "([^"]+)";/gm)].map(m => m[1]).sort(),
+  ["../lib/householdActivity", "../lib/kioskAccess", "../lib/kioskThermostatChange", "express"], "the route only calls the wall module");
+assert.ok(!/req\.body\?*\.pin|log[^;]*body/.test(wallRoute.replace(/^\s*\/\/.*$/gm, "")), "the route never reads or logs the PIN itself");
+const wallLib = readFileSync(path.join(src, "lib/kioskThermostatChange.ts"), "utf8");
+assert.match(wallLib, /checkExitPin\)\(householdId/, "every wall change checks the exit PIN");
+assert.ok(wallLib.indexOf("checkExitPin)(householdId") < wallLib.indexOf("changeThermostat)(householdId"), "the PIN is checked before any change");
+assert.match(wallLib, /THERMOSTAT_CHANGE_LIMITS/, "the wall spends the app's own change counters");
+assert.ok(!/hvacMode|setMode|"mode":/.test(wallLib), "the wall never changes the mode");
 const routes = readFileSync(path.join(src, "routes/honeywell.ts"), "utf8");
 assert.match(routes, /router\.post\("\/thermostats\/change"/);
 assert.ok(!/hvacMode|"mode"|setMode/.test(readFileSync(path.join(src, "lib/thermostatLimits.ts"), "utf8").replace(/reading\.mode|mode:/g, "")), "HomeHub never changes the mode");
@@ -227,6 +254,102 @@ assert.equal(ecobeeCanWrite("", ECOBEE_CHANGE_SCOPE), true, "no scope echoed: wh
 assert.equal(ecobeeCanWrite("openid smartRead", ECOBEE_CHANGE_SCOPE), false);
 assert.deepEqual(extraEcobeeScopes("openid smartRead smartWrite", ECOBEE_CHANGE_SCOPE), [], "smartWrite isn't 'extra' when it was asked for");
 assert.deepEqual(extraEcobeeScopes("openid smartRead smartWrite piiRead", ECOBEE_CHANGE_SCOPE), ["piiRead"]);
+
+// ── the wall screen: the app's change, behind the exit PIN ───────────────────
+process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/none";
+const { changeThermostatAtWall, parseWallChange, wallChangeDetail } = await import("../src/lib/kioskThermostatChange");
+const { cachedThermostatControls } = await import("../src/lib/thermostats");
+const { SlidingWindowLimiter } = await import("../src/lib/voiceLimits");
+const rules = (perHousehold: number, server = 1000) => [
+  { limiter: new SlidingWindowLimiter(perHousehold, 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(server, 60_000), perHousehold: false },
+];
+reset(5);
+allowChanges = true;
+ecobeeScope = ECOBEE_CHANGE_SCOPE;
+honeywellChange = "ok";
+const wallSnapshot = await getThermostats(5, { ...deps, viewerCanChange: true });
+const [wallHome, wallCabin, wallBunk] = wallSnapshot.thermostats;
+const controls = cachedThermostatControls(5);
+assert.deepEqual(controls.get(wallCabin.key!), { heat: [50, 80], cool: [62, 88], gap: 2, step: 1, held: false }, "the wall gets the app's limits");
+assert.ok(controls.has(wallHome.key!));
+assert.equal(controls.has(wallBunk.key!), false, "a thermostat that's off gets no controls");
+assert.equal(cachedThermostatControls(6).size, 0, "nothing cached, nothing to change, no provider call");
+
+assert.equal(parseWallChange({ key: wallCabin.key, heat: 60, pin: "1234" })?.key, wallCabin.key);
+assert.deepEqual(parseWallChange({ key: wallCabin.key, heat: 60, pin: "1234" })?.request, { heat: 60, cool: null }, "the PIN never reaches the setpoint parser");
+assert.equal(parseWallChange({ key: wallCabin.key, heat: 60, cool: 75 }), null, "one setpoint at a time from the wall");
+assert.equal(parseWallChange({ key: "../../etc", heat: 60 }), null, "keys are 22 url-safe characters");
+assert.equal(parseWallChange({ key: wallCabin.key, mode: "off" }), null, "no mode, ever");
+assert.deepEqual(parseWallChange({ key: wallCabin.key, resume: true })?.request, { resume: true });
+
+let pinChecks = 0;
+let pinAnswer: "ok" | "wrong" | "locked" | "not_set" = "wrong";
+const checkPin = async (_household: number, pin: unknown) => { pinChecks += 1; return pin === "2468" && pinAnswer === "ok" ? "ok" as const : pinAnswer === "ok" ? "wrong" as const : pinAnswer; };
+const wallOptions = () => ({ checkPin, deps, requestLimits: rules(100), dailyLimits: rules(100), changeLimits: rules(100) });
+
+// Bad body: refused before the PIN is even checked (no miss counted).
+let wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: "warm", pin: "2468" }, wallOptions());
+assert.deepEqual([wall.ok, !wall.ok && wall.status, pinChecks], [false, 400, 0]);
+// Wrong PIN, no PIN set, locked: nothing is sent to the thermostat.
+calls.length = 0;
+for (const [answer, status] of [["wrong", 401], ["not_set", 404], ["locked", 429]] as const) {
+  pinAnswer = answer;
+  wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 60, pin: "2468" }, wallOptions());
+  assert.equal(!wall.ok && wall.status, status, answer);
+}
+assert.ok(!calls.some(call => call.method === "POST"), "no change without the right PIN");
+pinAnswer = "ok";
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 60, pin: "1111" }, wallOptions());
+assert.equal(!wall.ok && wall.status, 401, "only the right PIN");
+
+// The right PIN: the same change the app makes (a temporary hold, mode untouched).
+calls.length = 0;
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 60.4, pin: "2468" }, wallOptions());
+assert.ok(wall.ok);
+assert.deepEqual([wall.place, wall.heat, wall.cool, wall.resume], ["Cabin", 60, null, false], "snapped to the step");
+assert.equal(wallChangeDetail(wall), "60°");
+const wallPost = calls.find(call => call.method === "POST" && call.path.startsWith("/v2/devices"))!;
+assert.equal(JSON.parse(wallPost.body).mode, "Heat", "the mode goes back as it was");
+assert.equal(JSON.parse(wallPost.body).thermostatSetpointStatus, "TemporaryHold");
+assert.equal(cachedThermostatControls(5).get(wallCabin.key!)?.held, true, "now held, so Back to schedule shows");
+// The app's rules still apply: range, mode, unknown key.
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 45, pin: "2468" }, wallOptions());
+assert.equal(!wall.ok && wall.problem, "out_of_range");
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, cool: 75, pin: "2468" }, wallOptions());
+assert.equal(!wall.ok && wall.problem, "not_allowed");
+wall = await changeThermostatAtWall(5, { key: wallBunk.key, heat: 60, pin: "2468" }, wallOptions());
+assert.equal(!wall.ok && wall.problem, "not_allowed", "off stays off");
+wall = await changeThermostatAtWall(6, { key: wallCabin.key, heat: 60, pin: "2468" }, wallOptions());
+assert.equal(!wall.ok && wall.problem, "not_found", "a key only works for its own household");
+// Back to schedule, then the cache is read again so the wall still shows it.
+let refreshed = 0;
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, resume: true, pin: "2468" }, { ...wallOptions(), refresh: async (...args) => { refreshed += 1; const { refreshThermostatEntries } = await import("../src/lib/thermostats"); return refreshThermostatEntries(...args); } });
+assert.ok(wall.ok && wall.resume);
+assert.equal(wallChangeDetail(wall as Extract<typeof wall, { ok: true }>), "schedule");
+assert.equal(refreshed, 1);
+assert.ok(cachedThermostatControls(5).has(wallCabin.key!), "still on the wall after going back to the schedule");
+
+// Limits: the wall's daily cap, and the app's shared counters, taken together or not at all.
+const daily = rules(1);
+const shared = rules(100);
+const capped = { ...wallOptions(), dailyLimits: daily, changeLimits: shared };
+assert.ok((await changeThermostatAtWall(5, { key: wallCabin.key, heat: 61, pin: "2468" }, capped)).ok);
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 62, pin: "2468" }, capped);
+assert.equal(!wall.ok && wall.problem, "daily");
+const sharedFull = rules(0);
+const dailyFresh = rules(5);
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 62, pin: "2468" }, { ...wallOptions(), dailyLimits: dailyFresh, changeLimits: sharedFull });
+assert.equal(!wall.ok && wall.problem, "rate_limited", "the app's 20-per-10-minutes counter stops the wall too");
+assert.ok(dailyFresh[0].limiter.allows("household:5") && (await changeThermostatAtWall(5, { key: wallCabin.key, heat: 62, pin: "2468" }, { ...wallOptions(), dailyLimits: rules(1) })).ok, "a refused change didn't use the wall's daily count");
+// The request rate is checked before the PIN.
+pinChecks = 0;
+wall = await changeThermostatAtWall(5, { key: wallCabin.key, heat: 62, pin: "2468" }, { ...wallOptions(), requestLimits: rules(0) });
+assert.deepEqual([!wall.ok && wall.status, pinChecks], [429, 0]);
+// The shared counters are the app's own (routes/honeywell.ts takes the same slots).
+const { THERMOSTAT_CHANGE_LIMITS } = await import("../src/lib/thermostatLimits");
+assert.match(readFileSync(path.join(src, "routes/honeywell.ts"), "utf8"), /takeVoiceSlot\(THERMOSTAT_CHANGE_LIMITS, scope\.householdId\)/);
+assert.equal(THERMOSTAT_CHANGE_LIMITS.length, 2);
 
 server.close();
 console.log("thermostat-control tests passed");
