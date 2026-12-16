@@ -444,12 +444,12 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
         />
         {unplanned.map(person => (
           <div key={person.id} className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2" data-testid={`workout-unplanned-${person.id}`}>
-            <p className="min-w-0 flex-1 text-sm text-muted-foreground"><span className="font-semibold text-foreground">{person.name}</span> has nothing planned this week.</p>
+            <p className="min-w-[12rem] flex-1 text-sm text-muted-foreground"><span className="font-semibold text-foreground">{person.name}</span> has nothing planned this week.</p>
             {onPlanFor && (
-              <>
+              <div className="-ml-3 flex shrink-0 flex-wrap gap-1 sm:ml-0">
                 <button type="button" onClick={() => onPlanFor(person.id, "ai")} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold text-primary hover:bg-primary/10"><Sparkles className="h-4 w-4" /> Plan with AI</button>
                 <button type="button" onClick={() => onPlanFor(person.id, "paste")} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold text-primary hover:bg-primary/10">Paste a plan</button>
-              </>
+              </div>
             )}
           </div>
         ))}

@@ -61,7 +61,7 @@ function EventDetailsBody({ event }: { event: CalendarEvent }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-start gap-2 pr-6 text-left text-xl leading-snug">
+        <DialogTitle className="flex items-start gap-2 pr-10 text-left text-xl leading-snug">
           {isWorkEvent(event) && <WorkMark className="mt-1 h-4 w-4" />}
           <span className="min-w-0 break-words">{event.title}</span>
         </DialogTitle>

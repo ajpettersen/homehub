@@ -453,11 +453,13 @@ function Meals() {
             onClick={() => setActiveTab(tab.key as Tab)}
             role="tab"
             aria-selected={activeTab === tab.key}
-            className={`min-w-0 truncate px-1.5 py-2 rounded-lg font-bold text-xs sm:text-sm transition-all ${activeTab === tab.key ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            className={`flex min-w-0 items-center justify-center gap-1 px-1.5 py-2 rounded-lg font-bold text-xs sm:text-sm transition-all ${activeTab === tab.key ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
           >
-            {"short" in tab ? <><span className="sm:hidden">{tab.short}</span><span className="hidden sm:inline">{tab.label}</span></> : tab.label}
+            <span className="min-w-0 truncate">
+              {"short" in tab ? <><span className="sm:hidden">{tab.short}</span><span className="hidden sm:inline">{tab.label}</span></> : tab.label}
+            </span>
             {tab.key === "shopping" && waitingAsks > 0 && (
-              <span className="ml-1 rounded-md bg-primary px-1.5 text-[11px] tabular-nums text-primary-foreground" aria-label={`${waitingAsks} asks from the kids waiting`}>{waitingAsks}</span>
+              <span className="shrink-0 rounded-md bg-primary px-1 text-[10px] leading-4 tabular-nums text-primary-foreground sm:px-1.5 sm:text-[11px]" aria-label={`${waitingAsks} asks from the kids waiting`}>{waitingAsks}</span>
             )}
           </button>
         ))}
