@@ -52,8 +52,6 @@ export interface SchoolMorningViewProps {
   weather: KioskWeather | null;
   /** Today's school rotation day (1–6), or null/missing. */
   rotationDay?: number | null;
-  /** No longer shown here (2026-12-16); kept until pages/Kiosk.tsx stops passing it. */
-  lunches?: unknown;
   kids: Array<{ name: string; color: string | null }>;
   kidRecesses: KidRecessTimes[] | undefined;
   routines: KioskRoutines;
@@ -79,6 +77,13 @@ const SIZE = {
   normal: { head: 84, hero: 128, gap: 12, colHead: 52 },
   compact: { head: 64, hero: 108, gap: 10, colHead: 44 },
 } as const;
+/** The header's date and rotation pill, biggest first; the date steps down until it fits (never "…" but at the last). */
+const DATE_TYPE = [
+  { date: "text-5xl", pill: "text-4xl" },
+  { date: "text-4xl", pill: "text-3xl" },
+  { date: "text-3xl", pill: "text-2xl" },
+  { date: "text-2xl", pill: "text-xl" },
+] as const;
 /** Narrower columns than this (three or four kids on a small portrait screen) go two to a row instead. */
 const TWO_PER_ROW_BELOW = 200;
 /** A screen narrower than this gives the countdown its width: the weather card keeps just its picture and temperature. */
@@ -97,6 +102,9 @@ const TYPE = [
   { step: "text-xl leading-7", info: "text-lg leading-6", stepRow: 52, infoRow: 40 },
   { step: "text-lg leading-6", info: "text-base leading-6", stepRow: 48, infoRow: 36 },
   { step: "text-base leading-5", info: "text-sm leading-5", stepRow: 48, infoRow: 32 },
+  // Long routines (9+ steps on the landscape tablet): rows under the usual 48 px tap height, still the column's
+  // whole width, so every step shows before any goes behind "+N more" (2026-12-16).
+  { step: "text-base leading-5", info: "text-sm leading-5", stepRow: 40, infoRow: 30 },
 ] as const;
 /** At most two lines a row, then (smallest type, room to spare) up to five. Whole class names, for Tailwind. */
 const LINE_CLAMP = ["line-clamp-2", "line-clamp-3", "line-clamp-4", "line-clamp-5"] as const;
@@ -189,13 +197,25 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
   // shortens the weekday and month ("Wed, Dec 16").
   const rotation = rotationDayText(props.rotationDay);
   const dateText = now.toLocaleDateString(undefined, narrow || !wide ? { weekday: "short", month: "short", day: "numeric" } : { weekday: "long", month: "long", day: "numeric" });
+  // The date never cuts off: where it doesn't fit (portrait, the clock and buttons beside it) its type steps down.
+  const dateRef = useRef<HTMLParagraphElement>(null);
+  const dateKey = `${dateText}|${Math.round(areaSize.width)}|${rotation ?? ""}`;
+  const [dateFit, setDateFit] = useState({ key: "", tier: 0 });
+  const dateTier = Math.max(compact ? 2 : 0, dateFit.key === dateKey ? dateFit.tier : 0);
+  useLayoutEffect(() => {
+    const element = dateRef.current;
+    if (!element) return;
+    const tier = dateFit.key === dateKey ? dateFit.tier : 0;
+    if (element.scrollWidth > element.clientWidth + 1 && dateTier < DATE_TYPE.length - 1) setDateFit({ key: dateKey, tier: dateTier + 1 });
+    else if (dateFit.key !== dateKey) setDateFit({ key: dateKey, tier });
+  });
   const header = (
     <header className="flex shrink-0 items-center gap-3" style={{ height: size.head }}>
       <span className={`flex shrink-0 items-center justify-center rounded-2xl text-orange-700 dark:text-orange-300 ${compact ? "h-11 w-11" : "h-14 w-14"} ${glass}`} aria-label="School morning" role="img"><Backpack className={compact ? "h-6 w-6" : "h-8 w-8"} /></span>
       <div className="flex min-w-0 flex-1 items-center gap-3 px-1 text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]">
-        <p className={`min-w-0 truncate font-semibold leading-tight ${compact ? "text-3xl" : "text-5xl"}`}>{dateText}</p>
+        <p ref={dateRef} className={`min-w-0 truncate font-semibold leading-tight ${DATE_TYPE[dateTier].date}`}>{dateText}</p>
         {rotation && (
-          <span className={`shrink-0 rounded-2xl px-3 py-1 font-semibold leading-tight text-foreground [text-shadow:none] ${compact ? "text-2xl" : "text-4xl"} ${glass}`} aria-label={`School rotation ${rotation}`}>{rotation}</span>
+          <span className={`shrink-0 rounded-2xl px-3 py-1 font-semibold leading-tight text-foreground [text-shadow:none] ${DATE_TYPE[dateTier].pill} ${glass}`} aria-label={`School rotation ${rotation}`}>{rotation}</span>
         )}
       </div>
       {(props.wrapClock ?? (clock => clock))(

@@ -97,7 +97,11 @@
         const now = new Date(); const at = now.getHours() * 60 + now.getMinutes();
         const open = [hhmm(Math.max(0, at - 60)), hhmm(Math.min(1439, at + 60))];
         const long = fakeMode === "long";
-        const morning = long
+        // window.__kioskFakeMorningSteps = "full": the real household's longer morning (9 steps, breakfast first, a
+        // snowy-day step marked onlyWhen) to check every step shows on the School morning view.
+        const morning = window.__kioskFakeMorningSteps === "full"
+          ? [["Eat breakfast", "breakfast"], ["Get dressed", "shirt"], ["Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Make your bed", "bed"], ["Pack school snack", "backpack"], ["Pack snow bag", "coat", "snow_or_cold"], ["Water bottle filled", "cup"], ["Coat, hat and mittens on", "coat"]]
+          : long
           ? [["Get dressed in today's clothes", "shirt"], ["Eat breakfast at the table", "breakfast"], ["Brush teeth and put retainer in", "toothbrush"], ["Brush hair and put it in a ponytail", "hair"], ["Shoes and winter coat on", "shoes"], ["Grab your backpack and lunch box", "backpack"]]
           : [["Get dressed", "shirt"], ["Eat breakfast", "breakfast"], ["Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Shoes on", "shoes"], ["Grab your backpack", "backpack"]];
         const bedtime = [["Pajamas on", "moon"], ["Brush teeth", "toothbrush"], ["Read a book", "book"], ["Lights out", "bed"]];
@@ -108,12 +112,12 @@
         const make = (name, kid, window, steps, doneCount, streak, points) => ({
           id: String(id++), name, kidName: kid[0], kidColor: kid[1], startsAt: window[0], endsAt: window[1], points, streak,
           finished: doneCount >= steps.length,
-          steps: steps.map(([text, icon], i) => ({ id: `${id}-${i}`, text, icon, done: i < doneCount })),
+          steps: steps.map(([text, icon, onlyWhen], i) => ({ id: `${id}-${i}`, text, icon, done: i < doneCount, ...(onlyWhen ? { onlyWhen } : {}) })),
         });
         const list = [
           make(long ? "Weekday morning routine before school" : "Morning", kids[0], open, morning, 3, 4, 10),
           make("Morning", kids[1], open, morning, 6, 12, 10),
-          make("Morning", kids[2], open, morning.slice(0, 5), 0, 0, 0),
+          make("Morning", kids[2], open, window.__kioskFakeMorningSteps === "full" ? morning : morning.slice(0, 5), 0, 0, 0),
           make("Bedtime", kids[0], ["19:30", "20:30"], bedtime, 0, 2, 5),
           make("Bedtime", kids[1], ["19:30", "20:30"], bedtime, 0, 0, 5),
         ];
@@ -347,7 +351,10 @@
     const menus = [
       ["Beef Sambusa", "Cheez Dippin' Bitez"], ["Orange Chicken", "Teriyaki Tofu Bowl"], ["Bean and Cheese Burrito", "Turkey Sub"],
     ];
+    // window.__kioskFakeRotation: the school's rotation day, 1–6 (default 3), or "off" for none.
+    const rotation = window.__kioskFakeRotation === "off" ? null : Number(window.__kioskFakeRotation) || 3;
     const school = {
+      rotationDay: rotation,
       recess: null,
       kidRecesses,
       lunches: lunchMode === "each"
@@ -382,6 +389,9 @@
     if (window.__kioskFakeTheme) s.display = { ...(s.display || {}), themeMode: window.__kioskFakeTheme };
     // window.__kioskFakeClockFont: "block", "tall", "clear" or "rounded" (Settings → Wall screen → Clock font).
     if (window.__kioskFakeClockFont) s.clockFont = window.__kioskFakeClockFont;
+    // window.__kioskFakeAwake: the resting clock's minutes awake after a touch (Settings → Wall screen → Resting
+    // clock; default 15, 1–120). A freshly loaded screen rests at once outside the morning and the night clock.
+    s.idleClock = { awakeMinutes: Number(window.__kioskFakeAwake) || 15 };
     if (mode === "typical") {
       // A few events today and tomorrow (family ones), five chores, the two nearest countdowns.
       const keep = new Set([day(0), day(1)]);

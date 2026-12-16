@@ -63,6 +63,9 @@ import { photoGlassVars } from "@/lib/kioskGlass";
 import { TopBar } from "@/components/kiosk/KioskTopBar";
 import { ExitContext, HoldToExit } from "@/components/kiosk/KioskHoldToExit";
 import { NightClock } from "@/components/kiosk/KioskNightClock";
+import { KioskIdleClock, useIdleClock } from "@/components/kiosk/KioskIdleClock";
+import { awakeMinutesOf } from "@/lib/kioskIdleClock";
+import { activeWeatherAlerts } from "@/components/kiosk/weatherAlerts";
 import { ExitPinPad } from "@/components/kiosk/KioskExitPinPad";
 import { Notice, PairingScreen } from "@/components/kiosk/KioskPairing";
 import { HOME_GAP } from "@/components/kiosk/kioskHomeFit";
@@ -609,6 +612,25 @@ export default function Kiosk() {
   const runningBuildId = useRef<string | null>(null);
   runningBuildId.current = runningBuild(runningBuildId.current, readySummary?.buildId);
   const popupsUp = useOpenPopups(popupItems, now).length > 0;
+  // The resting clock (lib/kioskIdleClock.ts): outside the morning view and the night clock, after
+  // Settings → Wall screen → Resting clock's minutes untouched. Anything time-bound keeps it away and wakes it.
+  const { asleep: idleAsleep, wake: wakeIdle } = useIdleClock({
+    enabled: !!readySummary,
+    // A weather warning (only on Home's banner) keeps it awake for as long as it lasts.
+    blocked: frameBlocked || popupsUp || ringing || activeWeatherAlerts(readySummary?.weatherAlerts, now).length > 0,
+    lastTouch: lastTap,
+    awakeMinutes: awakeMinutesOf(readySummary?.idleClock?.awakeMinutes),
+    night: nightHours,
+    morning: morningShowing,
+    frameIdle: !!frameUsable && frameUsable.idleMinutes > 0,
+  });
+  // Like the frame: waking shows Home, at its top view.
+  useEffect(() => {
+    if (!idleAsleep) return;
+    setTab("home");
+    setKidsSection("chores");
+    setTabReset(count => count + 1);
+  }, [idleAsleep]);
   useEffect(() => {
     let lastReloadAt: number | null = null;
     try { const saved = Number(localStorage.getItem(RELOADED_AT_KEY)); lastReloadAt = Number.isFinite(saved) && saved > 0 ? saved : null; } catch { /* blocked */ }
@@ -712,7 +734,7 @@ export default function Kiosk() {
         <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
         {tab === "home" && morningShowing && morningWindow && (
           <SchoolMorningView morning={morningWindow} config={summary.schoolMorning!} now={now} today={summary.today} weather={summary.weather}
-            lunches={summary.school?.lunches ?? []} kids={summary.kids ?? []} kidRecesses={summary.school?.kidRecesses} routines={routines}
+            rotationDay={summary.school?.rotationDay ?? null} kids={summary.kids ?? []} kidRecesses={summary.school?.kidRecesses} routines={routines}
             reminders={reminders} onReminderDone={completeReminder} schoolDays={summary.school?.days}
             popupsBlocked={ringing || pinPadOpen || kioskCameraOpen()}
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
@@ -793,6 +815,7 @@ export default function Kiosk() {
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} hushed={alarmHushed} voiceStop={wake.kind === "listening"} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
+      <KioskIdleClock asleep={idleAsleep} now={now} weather={summary.weather ?? null} onWake={() => { wakeIdle(); unlockKioskAudio(); }} />
       {frameUsable && <KioskFrame frame={frameUsable} asleep={frameAsleep} dim={isDark} onWake={() => { wakeFrame(); unlockKioskAudio(); }} onBroken={setBrokenFrame} />}
     </div>
     </ExitContext.Provider>
