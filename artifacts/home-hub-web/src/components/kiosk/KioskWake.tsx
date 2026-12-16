@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { kioskChiming, kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
 import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
+import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
@@ -136,6 +137,9 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
   const failures = useRef(0);
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  // Asked at the moment a sound or a "heard it" arrives, not only at the page's last render:
+  // a PIN pad pauses it from the instant it mounts (lib/kioskPinPads.ts).
+  const pausedForPage = () => busyRef.current || kioskPinPadOpen();
   const wakeRef = useRef(onWake);
   wakeRef.current = onWake;
   const ringingRef = useRef(ringing);
@@ -279,11 +283,11 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
           noteWakeLoad(message.load, typeof message.gapMs === "number" ? message.gapMs : null);
         } else if (message.type === "stop") {
           // "Stop" means something only while a timer rings; otherwise it's ignored (and never counts as a wake).
-          if (!ringingRef.current || busyRef.current || Date.now() < quietUntil) return;
+          if (!ringingRef.current || pausedForPage() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
           stopRef.current?.();
         } else if (message.type === "wake") {
-          if (busyRef.current || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
+          if (pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
           wakeHeard();
           // The backstop (lib/kioskWakeBurst.ts: so many wakes of any kind) is checked on every wake.
@@ -340,7 +344,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
         // interrupts (unless the line being said has the name in it).
         const saying = kioskSpeakingText();
         // While a timer rings, its alarm doesn't pause it: "stop" and the name are heard over it.
-        const paused = busyRef.current || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || (saying !== null && mentionsName(saying));
+        const paused = pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || (saying !== null && mentionsName(saying));
         const samples = event.data as Float32Array;
         // Talk records from this same sound (lib/kioskMic.ts), even while the listener itself is paused.
         pushMicChunk(samples, rate);
