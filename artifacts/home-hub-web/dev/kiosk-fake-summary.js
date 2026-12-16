@@ -100,7 +100,7 @@
         // window.__kioskFakeMorningSteps = "full": the real household's longer morning (9 steps, breakfast first, a
         // snowy-day step marked onlyWhen) to check every step shows on the School morning view.
         const morning = window.__kioskFakeMorningSteps === "full"
-          ? [["Eat breakfast", "breakfast"], ["Get dressed", "shirt"], ["Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Make your bed", "bed"], ["Pack school snack", "backpack"], ["Pack snow bag", "coat", "snow_or_cold"], ["Water bottle filled", "cup"], ["Coat, hat and mittens on", "coat"]]
+          ? [["Eat breakfast", "breakfast"], ["Get dressed", "shirt"], ["Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Make your bed", "bed"], ["Pack school snack", "snack"], ["Pack snow bag", "backpack", "snow_or_cold"], ["Water bottle filled", "water"], ["Coat, hat and mittens on", "outside"]]
           : long
           ? [["Get dressed in today's clothes", "shirt"], ["Eat breakfast at the table", "breakfast"], ["Brush teeth and put retainer in", "toothbrush"], ["Brush hair and put it in a ponytail", "hair"], ["Shoes and winter coat on", "shoes"], ["Grab your backpack and lunch box", "backpack"]]
           : [["Get dressed", "shirt"], ["Eat breakfast", "breakfast"], ["Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Shoes on", "shoes"], ["Grab your backpack", "backpack"]];
