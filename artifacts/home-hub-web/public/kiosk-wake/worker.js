@@ -188,11 +188,14 @@ function listen(samples, rate, at, arrived) {
   stream.acceptWaveform(TARGET_RATE, chunk);
   let heard = false;
   let via = "name";
+  // "stop" (the STOP_1 label; a wake label never has a digit) is a second thing it listens for; the page uses it only while a timer rings.
+  let stopHeard = false;
   while (spotter.isReady(stream)) {
     spotter.decode(stream);
     const result = spotter.getResult(stream);
     if (result && result.keyword) {
-      heard = true;
+      if (String(result.keyword).trim().toUpperCase() === "STOP_1") stopHeard = true;
+      else heard = true;
       spotter.reset(stream);
     }
   }
@@ -209,6 +212,7 @@ function listen(samples, rate, at, arrived) {
   // `at`: when the page got the chunk that finished the name, so the page can tell how far behind listening runs.
   // `lagMs` (direct chunks): how long that chunk waited here before the name was heard.
   if (heard) self.postMessage({ type: "wake", via, at, lagMs: arrived === undefined ? undefined : performance.now() - arrived });
+  else if (stopHeard) self.postMessage({ type: "stop" });
   if (Date.now() - statsAt > 30000 && audioMs > 0) {
     // Share of real time spent listening (0.05 = 5% of one CPU core), and the
     // longest wait between two chunks from the audio thread (20 ms is on time).

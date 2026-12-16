@@ -8,7 +8,7 @@ const DURATION = String.raw`\d{1,3} (?:hours?|minutes?|seconds?)(?:(?:, | and )\
 const CLOCK = String.raw`(?:\d{1,2}(?::\d{2})? (?:AM|PM)|noon|midnight)`;
 
 const OWN_LINES: RegExp[] = [
-  /^(?:Playing|Paused|Skipping|Going back|Muted|Done|Okay|Resumed|Stopping the timer|Cancelling all timers|Nothing is playing right now)\.$/,
+  /^(?:Playing|Paused|Skipping|Going back|Muted|Done|Okay|Resumed|Stopped|Stopping the timer|Cancelling all timers|Nothing is playing right now)\.$/,
   /^Volume (?:[0-9]|10)\.$/,
   new RegExp(String.raw`^Timer set for ${DURATION}\.$`),
   new RegExp(String.raw`^It's ${CLOCK}\.$`),

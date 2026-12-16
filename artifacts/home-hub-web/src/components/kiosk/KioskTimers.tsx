@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BellOff, Minus, Plus, Timer, Trash2, Volume2, X } from "lucide-react";
 import { kioskAudioLocked, speak, startAlarm, stopAlarm, stopSpeaking } from "@/lib/kioskAudio";
 import { TIMER_ALARM_DEFAULTS, type KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
-import { adjustTimer, canTakeOff, nextTimerNumber, timerAriaName, timerTitle } from "@/lib/kioskTimerMath";
+import { adjustTimer, canTakeOff, doneLine, nextTimerNumber, ringingTitle, timerAriaName, timerTitle } from "@/lib/kioskTimerMath";
 
 // Timers live only on this screen (in localStorage, so a reload keeps them).
 // Nothing about them goes to the server.
@@ -68,11 +68,6 @@ function minutesLabel(ms: number): string {
   return minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
-function timerName(timer: KioskTimer): string {
-  if (timer.label === "Timer") return timer.number ? timerTitle(timer) : "Your timer";
-  return `The ${timerTitle(timer).toLowerCase()} timer`;
-}
-
 /** Fixed heights and the narrowest a card may get, for fitting timers on Home. */
 export const TIMER_CARD = {
   big: { height: 96, minWidth: 240 },
@@ -84,8 +79,10 @@ export type TimerCardSize = keyof typeof TIMER_CARD;
 export function fitTimers(count: number, width: number, room: number, gap: number): { cols: number; size: TimerCardSize; shown: number; height: number } | null {
   if (count === 0) return null;
   for (const size of ["big", "small"] as const) {
-    const cols = Math.max(1, Math.min(count, Math.floor((width + gap) / (TIMER_CARD[size].minWidth + gap))));
-    const rows = Math.ceil(count / cols);
+    const fit = Math.max(1, Math.min(count, Math.floor((width + gap) / (TIMER_CARD[size].minWidth + gap))));
+    const rows = Math.ceil(count / fit);
+    // Even rows (six as 3 + 3, not 5 + 1): same height, wider cards, longer names.
+    const cols = Math.ceil(count / rows);
     const height = rows * TIMER_CARD[size].height + (rows - 1) * gap;
     if (height <= room) return { cols, size, shown: count, height };
   }
@@ -183,14 +180,18 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
           aria-label={`${timerAriaName(timer)}: open it big`}
           onClick={() => onOpen(timer.id)}
           onKeyDown={event => { if (event.key === "Enter" || event.key === " ") onOpen(timer.id); }}
-          className={`flex h-14 min-w-0 max-w-xs flex-1 cursor-pointer items-center gap-2 rounded-full pl-4 pr-1 active:opacity-80 ${glass}`}
+          className="@container min-w-0 max-w-xs flex-1 cursor-pointer active:opacity-80"
         >
-          <Timer className="h-5 w-5 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1 truncate text-base">{timerTitle(timer)}</span>
-          <span className="shrink-0 font-serif text-xl font-medium tabular-nums">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
-          <button type="button" onClick={event => { event.stopPropagation(); onRemove(timer.id); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted" aria-label={`Cancel ${timerAriaName(timer)}`}>
-            <X className="h-6 w-6" />
-          </button>
+          {/* Many timers on a narrow screen: a chip too small for the name drops it, then the X
+              (the tap opens the timer big, with Cancel), rather than spilling into the next chip. */}
+          <div className={`flex h-14 items-center gap-2 rounded-full pl-4 pr-1 @max-[11rem]:justify-center @max-[11rem]:px-3 ${glass}`}>
+            <Timer className="h-5 w-5 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1 truncate text-base @max-[14rem]:hidden">{timerTitle(timer)}</span>
+            <span className="shrink-0 font-serif text-xl font-medium tabular-nums @max-[14rem]:flex-1 @max-[11rem]:flex-none">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
+            <button type="button" onClick={event => { event.stopPropagation(); onRemove(timer.id); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted @max-[11rem]:hidden" aria-label={`Cancel ${timerAriaName(timer)}`}>
+              <X className="h-6 w-6" />
+            </button>
+          </div>
         </li>
       ))}
     </ul>
@@ -202,8 +203,15 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
  * someone taps Stop (or five minutes pass), over a full-screen overlay that
  * shows on any tab.
  */
-export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm = TIMER_ALARM_DEFAULTS }: {
+export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm = TIMER_ALARM_DEFAULTS, hushed = false, voiceStop = false }: {
   timers: KioskTimer[]; onRemove: (id: string) => void;
+  /**
+   * Its name was said while it rang: quiet, and out of the way of Talk, until
+   * that conversation ends ("stop" there ends it; anything else and it rings on).
+   */
+  hushed?: boolean;
+  /** The wake listener is on, so saying "stop" works: the overlay says so. */
+  voiceStop?: boolean;
   /** Sound, volume, how long it rings and whether it says so first (Settings → Wall screen → Timer alarm). */
   alarm?: KioskTimerAlarm;
   /** Starts a finished timer again for `ms` (adjustTimer). */
@@ -237,18 +245,22 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
     fresh.forEach(timer => announced.current.add(timer.id));
     if (alarmOn) return; // Already sounding: the overlay shows the new one.
     if (!alarmRef.current.sayDone) { setAlarmOn(true); return; }
-    const text = fresh.length === 1 ? `${timerName(fresh[0])} is done.` : `${fresh.length} timers are done.`;
+    // Every timer that's ringing, by name ("Pasta and eggs are done.").
+    const text = doneLine(timers.filter(timer => ringingKey.split(",").includes(timer.id)));
     void Promise.race([speak(text, "timer-alarm"), new Promise(resolve => window.setTimeout(resolve, SPEECH_FIRST_MS))])
       .then(() => { if (stillRinging.current) setAlarmOn(true); });
   }, [ringingKey]);
 
+  // The give-up time counts from when each timer ran out, hushed or not; starting again only re-sounds it.
+  // It sounds until the last one to run out gives up, so a second timer ringing later is heard for its full time.
+  const lastDone = ringing.reduce((last, timer) => Math.max(last, timer.endsAt), 0);
   useEffect(() => {
-    if (!alarmOn) return;
-    startAlarm(ringForMs, alarmRef.current);
+    if (!alarmOn || hushed) return;
+    startAlarm(Math.max(1_000, lastDone + ringForMs - Date.now()), alarmRef.current);
     return () => stopAlarm();
-  }, [alarmOn]);
+  }, [alarmOn, hushed, lastDone]);
 
-  if (ringing.length === 0) return null;
+  if (ringing.length === 0 || hushed) return null;
   const stop = () => {
     stopSpeaking("timer-alarm");
     setAlarmOn(false);
@@ -272,10 +284,20 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
       <Timer className={`relative motion-safe:animate-bounce ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
       <div className="relative">
         <p className={`font-semibold uppercase tracking-[0.2em] opacity-85 ${compact ? "text-base" : "text-xl"}`}>Timer done</p>
-        <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
-          {ringing.length === 1 ? timerTitle(ringing[0]) : `${ringing.length} timers`}
-        </p>
+        {/* Two or three: one name each (wrapping to two lines at most), so every name shows (joined, a long first name clamped the others away). */}
+        {ringing.length === 2 || ringing.length === 3 ? (
+          <ul className={`mx-auto max-w-[min(90vw,64rem)] font-serif font-semibold leading-tight ${compact ? "space-y-1 text-3xl" : "space-y-2 text-5xl"}`}>
+            {ringing.map(timer => <li key={timer.id} className="line-clamp-2 text-balance break-words">{timerTitle(timer)}</li>)}
+          </ul>
+        ) : (
+          <p className={`mx-auto line-clamp-2 max-w-[min(90vw,64rem)] break-words font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
+            {ringingTitle(ringing)}
+          </p>
+        )}
         <p className={`font-medium opacity-80 ${compact ? "mt-1 text-lg" : "mt-3 text-2xl"}`}>{ringing.map(timer => minutesLabel(timer.durationMs)).join(" · ")}</p>
+        {voiceStop && !kioskAudioLocked() && (
+          <p className={`font-medium opacity-80 ${compact ? "mt-1 text-base" : "mt-2 text-xl"}`}>Or just say “stop”</p>
+        )}
         {kioskAudioLocked() && (
           <p className={`mt-3 flex items-center justify-center gap-2 font-medium ${compact ? "text-base" : "text-lg"}`}><Volume2 className="h-5 w-5" /> Tap the screen to hear the alarm</p>
         )}

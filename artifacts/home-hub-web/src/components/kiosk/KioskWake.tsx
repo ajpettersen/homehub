@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
+import { kioskChiming, kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
 import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
@@ -8,8 +8,9 @@ import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHe
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
 // worker, files in public/kiosk-wake/). No audio leaves the tablet until the
 // name is heard; then the ordinary Talk flow starts, with all its limits.
-// While Talk, an alarm or the screen's own voice is going, audio isn't even
-// handed to the listener.
+// While Talk or a chime is going, audio isn't even handed to the listener; it
+// listens through the screen's own voice (the name interrupts it) and through
+// a ringing timer's alarm (the name or a plain "stop" ends it).
 
 export type WakeStatus =
   | { kind: "off" }
@@ -31,6 +32,8 @@ interface WakeConfig {
   enabled: boolean;
   name: string | null;
   keywords: string | null;
+  /** "Stop" and "turn it off", labelled STOP: the page acts on them only while a timer rings. */
+  stopKeywords?: string | null;
   /** How far the listener may lift quiet speech (1 = not at all; "eager" sensitivity sends more). */
   lift?: number;
   /** The spotter's search width (8 unless the eager setting sends more). */
@@ -100,9 +103,17 @@ export function inQuietHours(start: string | null, end: string | null, now: Date
 const CONFIG_RETRY_MIN_MS = 10_000;
 const CONFIG_RETRY_MAX_MS = 2 * 60_000;
 
-export function useWakeWord({ busy, onWake, paired = true }: {
+export function useWakeWord({ busy, onWake, paired = true, ringing = false, onStop }: {
   busy: boolean;
   onWake: () => void;
+  /**
+   * A timer is ringing: the listener keeps hearing through the alarm (only
+   * chimes pause it), the name still wakes (the page hushes the alarm and
+   * opens Talk), and a plain "stop" or "turn it off" calls `onStop`.
+   */
+  ringing?: boolean;
+  /** "Stop" heard while a timer rings (no name needed). */
+  onStop?: () => void;
   /**
    * Whether the screen is paired (the summary loaded). The settings are asked
    * for again the moment it becomes true: a screen paired without a reload
@@ -127,6 +138,10 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   busyRef.current = busy;
   const wakeRef = useRef(onWake);
   wakeRef.current = onWake;
+  const ringingRef = useRef(ringing);
+  ringingRef.current = ringing;
+  const stopRef = useRef(onStop);
+  stopRef.current = onStop;
   const nameRef = useRef<string | null>(null);
   const [pausedUntil, setPausedUntil] = useState(0);
   /** The latest wake's lift (above 1 is Eager, with the tighter burst rule). */
@@ -186,7 +201,8 @@ export function useWakeWord({ busy, onWake, paired = true }: {
     return () => window.clearTimeout(timer);
   }, [pausedUntil]);
 
-  const keywords = config?.enabled ? config.keywords : null;
+  // The name's lines plus "stop" (heard only while a timer rings), one spotter for both.
+  const keywords = config?.enabled && config.keywords ? (config.stopKeywords ? `${config.keywords}\n${config.stopKeywords}` : config.keywords) : null;
   const lift = config?.enabled && typeof config.lift === "number" ? config.lift : 1;
   const paths = config?.enabled && typeof config.paths === "number" ? config.paths : 8;
   // As text, so the listener restarts only when the voices really change (the settings are re-read every 5 minutes).
@@ -261,8 +277,13 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           // How hard the tablet works to listen (share of one core), for tuning.
           (window as unknown as { __homehubWakeLoad?: number }).__homehubWakeLoad = message.load;
           noteWakeLoad(message.load, typeof message.gapMs === "number" ? message.gapMs : null);
+        } else if (message.type === "stop") {
+          // "Stop" means something only while a timer rings; otherwise it's ignored (and never counts as a wake).
+          if (!ringingRef.current || busyRef.current || Date.now() < quietUntil) return;
+          quietUntil = Date.now() + WAKE_COOLDOWN_MS;
+          stopRef.current?.();
         } else if (message.type === "wake") {
-          if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
+          if (busyRef.current || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
           wakeHeard();
           // The backstop (lib/kioskWakeBurst.ts: so many wakes of any kind) is checked on every wake.
@@ -318,7 +339,8 @@ export function useWakeWord({ busy, onWake, paired = true }: {
         // chime is going. It does listen while the screen talks, so its name
         // interrupts (unless the line being said has the name in it).
         const saying = kioskSpeakingText();
-        const paused = busyRef.current || kioskRingingOrChiming() || (saying !== null && mentionsName(saying));
+        // While a timer rings, its alarm doesn't pause it: "stop" and the name are heard over it.
+        const paused = busyRef.current || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || (saying !== null && mentionsName(saying));
         const samples = event.data as Float32Array;
         // Talk records from this same sound (lib/kioskMic.ts), even while the listener itself is paused.
         pushMicChunk(samples, rate);

@@ -195,3 +195,27 @@ export function normalizeClock(value: unknown): string | null {
   if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
   return value;
 }
+
+// While a timer rings, the tablet also listens for a plain "stop" (no name
+// needed): the same spotter, a second label, and the screen ignores it unless
+// a timer is ringing. Fixed phrases and threshold, measured with
+// dev/timer-stop-eval.mjs (12 \`say\` voices, 2 rates, over the alarm's own
+// bells as echo): at 0.4 "stop" was heard 80/96 clean, 74/96 with the bells
+// 10 dB under the voice, 70/96 with them as loud, 11/96 from across the room;
+// TV talk with no "stop" in it stopped a ringing timer 18 times an hour
+// (0.2: 92/96 but 97 an hour; 0.3: 62 an hour). TV saying "stop" or "turn it
+// off" stops it at any threshold: accepted, the alarm itself never waits on
+// the listener.
+// A digit, so no wake name's label (letters and _) can be it.
+export const STOP_LABEL = "STOP_1";
+export const STOP_PHRASES = ["stop", "turn it off"];
+export const STOP_THRESHOLD = 0.4;
+
+/** The spotter's "stop" lines ("▁ST O P :1 #0.4 @STOP_1"), all with the STOP_1 label. */
+export function stopKeywordLines(threshold = STOP_THRESHOLD): string {
+  const lines: string[] = [];
+  for (const phrase of STOP_PHRASES) {
+    for (const pieces of wakeSpellings(phrase) ?? []) lines.push(`${pieces.join(" ")} :1 #${threshold} @${STOP_LABEL}`);
+  }
+  return lines.join("\n");
+}

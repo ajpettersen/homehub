@@ -174,7 +174,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
   assert.deepEqual(body.reasoning, { effort: "none" });
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   const names = (body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name).sort();
-  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
+  assert.deepEqual(names, ["add_reminder", "add_timer_time", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
   for (const tool of VOICE_AI_TOOLS) {
     assert.equal(tool.strict, true, tool.name);
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
@@ -265,6 +265,9 @@ check("room phrases are matched without the AI when Sonos is connected", () => {
 check("each action tool becomes the matching ordinary action", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: "pasta" } }, said("make it 15")), { type: "timer.start", seconds: 900, label: "pasta" });
   assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { timer: 1, all: false } }, said("make it 15")), { type: "timer.cancel", label: "Pasta", all: false, timerId: "t-pasta" });
+  assert.deepEqual(aiCallToAction({ name: "add_timer_time", args: { timer: 1, seconds: 120 } }, said("give the noodle timer two more")), { type: "timer.add", seconds: 120, label: "Pasta", timerId: "t-pasta" });
+  // No cue word, no action: a calendar title can't add time.
+  assert.equal(aiCallToAction({ name: "add_timer_time", args: { timer: 1, seconds: 120 } }, said("what's for dinner")).type, "not_understood");
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "leave for soccer", days_ahead: 0, time: "17:00" } }, said("remind us 30 minutes before practice")),
     { type: "reminder.add", title: "Leave for soccer", day: 0, time: "17:00" });
   assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")),

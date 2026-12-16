@@ -56,3 +56,40 @@ export function adjustTimer(timer: KioskTimer, deltaMs: number, now: number): Ki
 export function canTakeOff(left: number, deltaMs: number): boolean {
   return left + deltaMs >= MIN_LEFT_MS;
 }
+
+/**
+ * The timers a spoken name means: "pasta" (or "pastas") is every Pasta,
+ * "pasta 2" just the second; a number alone ("timer 2") is an unnamed one.
+ */
+export function findTimers(timers: KioskTimer[], label: string | null, number?: number): KioskTimer[] {
+  const wanted = (label ?? (number ? "timer" : "")).toLowerCase().replace(/s$/, "");
+  if (!wanted) return timers;
+  return timers.filter(timer => {
+    const name = timer.label.toLowerCase().replace(/s$/, "");
+    const named = name === wanted || name.includes(wanted) || wanted.includes(name);
+    return named && (!number || (timer.number ?? 1) === number);
+  });
+}
+
+/** How a timer is said in a sentence: "The pasta timer", "Pasta 2", "Your timer", "Timer 2". */
+export function spokenTimerName(timer: KioskTimer): string {
+  if (timer.label === "Timer") return timer.number ? timerTitle(timer) : "Your timer";
+  return timer.number ? timerTitle(timer) : `The ${timer.label.toLowerCase()} timer`;
+}
+
+/** What the alarm says: "Pasta is done.", "Your timer is done.", "Pasta and eggs are done.", "3 timers are done." */
+export function doneLine(timers: KioskTimer[]): string {
+  if (timers.length === 0) return "";
+  const names = timers.map(timer => (timer.label === "Timer" && !timer.number ? "Your timer" : timerTitle(timer)));
+  if (timers.length === 1) return `${names[0]} is done.`;
+  if (timers.length > 3) return `${timers.length} timers are done.`;
+  const lower = names.map((name, index) => (index === 0 ? name : name.charAt(0).toLowerCase() + name.slice(1)));
+  return `${lower.slice(0, -1).join(", ")} and ${lower[lower.length - 1]} are done.`;
+}
+
+/** The alarm's big line: "Pasta", "Pasta & Eggs", "Pasta, Eggs & Timer 2", "4 timers". */
+export function ringingTitle(timers: KioskTimer[]): string {
+  if (timers.length > 3) return `${timers.length} timers`;
+  const names = timers.map(timerTitle);
+  return names.length <= 1 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
+}

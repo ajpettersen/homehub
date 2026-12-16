@@ -116,7 +116,8 @@ export interface AiMusic {
   speakers: string[];
   playlists: string[];
 }
-export interface ScreenTimer { id: string; label: string; secondsLeft: number }
+/** number: "Pasta 2", the second timer with that name. */
+export interface ScreenTimer { id: string; label: string; secondsLeft: number; number?: number }
 /** One Sonos group: rooms that play the same music. */
 export interface AiRoomGroup { rooms: string[]; playing: string | null; isPlaying: boolean; volume: number | null }
 
@@ -245,7 +246,7 @@ export function describeHousehold(context: VoiceAiContext): string {
 
   lines.push(context.timers.length === 0
     ? "Timers on this screen: none."
-    : `Timers on this screen (cancel by number): ${context.timers.slice(0, MAX_SCREEN_TIMERS).map((timer, index) => `#${index + 1} ${clip(timer.label, 30)} (${timer.secondsLeft > 0 ? `${minutesAndSeconds(timer.secondsLeft)} left` : "ringing"})`).join("; ")}.`);
+    : `Timers on this screen (cancel by number): ${context.timers.slice(0, MAX_SCREEN_TIMERS).map((timer, index) => `#${index + 1} ${clip(timer.label, 30)}${timer.number ? ` ${timer.number}` : ""} (${timer.secondsLeft > 0 ? `${minutesAndSeconds(timer.secondsLeft)} left` : "ringing"})`).join("; ")}.`);
   if (context.fantasy?.length) {
     lines.push("Fantasy teams (ESPN, read-only; team names are chosen by league members):");
     for (const line of context.fantasy.slice(0, 8)) lines.push(`- ${clip(line, 400)}`);
@@ -266,7 +267,7 @@ export function systemPrompt(generalQuestions: boolean, webLookups = false): str
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, school-run departures, the forecast, music, the screen's timers, the kids' fantasy teams, school lunch and school days (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
     "household_info reads more of the family's app when a question needs it: grocery_list (what's on the shopping list), maintenance (home upkeep due or overdue in the next two weeks, per place), cookbook (recipe names), recipe (ingredients and steps of tonight's dinner, or of a recipe by name), cabin_stays (when rental guests arrive and when the turnover cleaning is due), notes (the wall screen's message board), hatch_alarms (the kids' Hatch wake-up and bedtime alarms), points (kids' stars, which is what the family calls chore points, what they're saving for, and the rewards; always say \"stars\"), routines (kids' routines today and what's left), projects (the family's shared House projects list: open projects, due dates and steps left, e.g. \"what's left on the frame?\"), tablet_battery (this wall tablet's battery temperature in °F and whether it's fine, warm or too hot) and thermostats (each thermostat's place, temperature, setpoint, mode and any alert, read-only: nobody can change a thermostat from here). Call it, then answer with say in the next turn. It only reads; nothing else in the app is available.",
-    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
+    "To do something, call a tool. The tools are everything you can do: start or cancel timers, or add time to one, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
     "Answer in a single turn: call the action tools you need and say together. With actions, say is a short confirmation of what you're doing (\"Okay, 10 minutes for the pasta.\"); if an action fails, the screen tells them instead. If there's nothing to do, just call say.",
     generalQuestions
       ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\"."
@@ -305,6 +306,10 @@ export const VOICE_AI_TOOLS = [
   tool("cancel_timer", "Cancel one timer on the screen by its number, or all of them.", {
     timer: { type: ["integer", "null"], description: "The timer's number (#1, #2…) from the household data; null only with all." },
     all: { type: "boolean" },
+  }),
+  tool("add_timer_time", "Add time to one timer on the screen (a ringing one starts again for that long).", {
+    timer: { type: ["integer", "null"], description: "The timer's number (#1, #2…) from the household data; null only when there is just one." },
+    seconds: { type: "integer", description: "Seconds to add, 1 to 86400." },
   }),
   tool("add_reminder", "Add a one-off reminder the screen says out loud, today or any of the next six days.", {
     title: { type: "string", description: "What to remind about, a few words." },
@@ -439,6 +444,15 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       const timer = context.timers[index];
       if (!timer) return notUnderstood();
       return { type: "timer.cancel", label: timer.label, all: false, timerId: timer.id };
+    }
+    case "add_timer_time": {
+      if (!cueAllows("timer", context.said)) return notUnderstood();
+      const seconds = a.seconds;
+      if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > MAX_TIMER_SECONDS) return notUnderstood();
+      const index = typeof a.timer === "number" && Number.isInteger(a.timer) ? a.timer - 1 : context.timers.length === 1 ? 0 : -1;
+      const timer = context.timers[index];
+      if (!timer) return notUnderstood();
+      return { type: "timer.add", seconds, label: timer.label, timerId: timer.id };
     }
     case "add_reminder": {
       if (!cueAllows("reminder", context.said)) return notUnderstood();

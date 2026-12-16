@@ -518,18 +518,38 @@ export default function Kiosk() {
 
   const voice = useKioskVoice({
     timeZone,
-    timerControls: { timers, start: startTimer, remove: removeTimer, max: MAX_TIMERS },
+    timerControls: { timers, start: startTimer, remove: removeTimer, adjust: adjustTimer, max: MAX_TIMERS },
     onChanged: () => void load(),
     // After a voice command, show what it did (music, chores…), if this screen has that tab.
     // A section this screen doesn't have (fantasy off): stay put rather than land somewhere else.
     onShowTab: next => openTarget(next, true),
   });
-  // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
+  // Hearing its name opens Talk, like tapping it. Not while Talk or the PIN pad is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
   // While an answer is up (or being said) the name still works: it interrupts and starts over.
   const voiceBusy = voice.phase.kind === "starting" || voice.phase.kind === "listening" || voice.phase.kind === "thinking";
   const [wakeNoteSpace, setWakeNoteSpace] = useState(0);
-  const wake = withFakeWake(useWakeWord({ busy: voiceBusy || pinPadOpen || ringing, onWake: () => void voice.listen(), paired: state.kind === "ready" }));
+  // A ringing timer and its name said: the alarm goes quiet for that conversation
+  // ("stop" there ends it; otherwise it rings on when the conversation is over).
+  const [alarmHushed, setAlarmHushed] = useState(false);
+  useEffect(() => {
+    if (alarmHushed && (voice.phase.kind === "idle" || !ringing)) setAlarmHushed(false);
+  }, [alarmHushed, voice.phase.kind, ringing]);
+  const stopRinging = useCallback(() => {
+    const at = Date.now();
+    timers.filter(timer => timer.endsAt <= at).forEach(timer => removeTimer(timer.id));
+  }, [timers, removeTimer]);
+  const wake = withFakeWake(useWakeWord({
+    busy: voiceBusy || pinPadOpen,
+    paired: state.kind === "ready",
+    ringing,
+    // "Stop" (or "turn it off") while it rings: the ringing timers end, nothing is sent anywhere.
+    onStop: stopRinging,
+    onWake: () => {
+      if (ringing) setAlarmHushed(true);
+      void voice.listen();
+    },
+  }));
 
   const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
   const reminders = useMemo(
@@ -766,7 +786,7 @@ export default function Kiosk() {
       {/* Stars flying to a kid's chip, and "Everyone's ready!" once a school morning (lib/kioskCelebrate.ts). Both wait behind the overlays below. */}
       <KioskStarBurst />
       <ReadyCelebration schoolMorning={morningOn} allDone={allMorningRoutinesDone(routines.routines)} today={summary.today} kids={readyKids} />
-      <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} />
+      <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} hushed={alarmHushed} voiceStop={wake.kind === "listening"} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
       {frameUsable && <KioskFrame frame={frameUsable} asleep={frameAsleep} dim={isDark} onWake={() => { wakeFrame(); unlockKioskAudio(); }} onBroken={setBrokenFrame} />}
