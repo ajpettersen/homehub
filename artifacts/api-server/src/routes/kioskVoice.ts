@@ -619,6 +619,8 @@ async function answerReminderWho(pendingWho: PendingWho, who: ReminderWho, scope
         onDate: pendingWho.onDate, days: 0, familyMemberId: member.id, source: "voice",
       })));
       added.push(...extra);
+      // Home → Activity, like the first one: the saved words, never what was said.
+      await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: titleForOne(pendingWho.title, false).slice(0, REMINDER_TITLE_MAX), detail: pendingWho.onDate });
     }
   }
   // "Remind me to take my vitamins" → "AJ": said back to AJ as "your vitamins".
