@@ -312,8 +312,8 @@
       { id: "u2", title: "Rake the front yard", icon: "outside", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
       { id: "u3", title: "Clean out the garage shelves", icon: "outside", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
     ];
-    // Hourly: cold, light snow around midday today, clear tomorrow.
-    weather.hourly = [0, 1].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
+    // Hourly: cold, light snow around midday today, clear tomorrow and the day after (the header shows as many parts as fit).
+    weather.hourly = [0, 1, 2].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
       time: `${day(n)}T${String(h).padStart(2, "0")}:00`,
       tempF: n === 0 ? Math.round(22 + 12 * Math.sin((h - 9) / 24 * Math.PI * 2 * 0.9)) : 18 + Math.round(h / 3),
       feelsLikeF: n === 0 ? Math.round(16 + 12 * Math.sin((h - 9) / 24 * Math.PI * 2 * 0.9)) : 12 + Math.round(h / 3),

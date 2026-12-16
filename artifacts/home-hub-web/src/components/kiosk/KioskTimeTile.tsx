@@ -1,10 +1,10 @@
 // Home's time-aware tile (Today / Tonight / Tomorrow, lib/kioskTimeTile.ts): a still tile in the
 // `staticTile` slot of the row along the bottom. No tap: it only says what's next.
 
+import { useLayoutEffect, useRef, useState } from "react";
 import { Backpack, Bus, Cake, CalendarDays, CloudSun, Sofa, Trash2, UtensilsCrossed } from "lucide-react";
-import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
-import type { TimeTile, TimeTileLine } from "@/lib/kioskTimeTile";
+import { keepMostUseful, type TimeTile, type TimeTileLine } from "@/lib/kioskTimeTile";
 
 const ICONS: Record<TimeTileLine["icon"], typeof Backpack> = {
   school: Backpack, noschool: Sofa, weather: CloudSun, event: CalendarDays, dinner: UtensilsCrossed, bus: Bus, trash: Trash2, occasion: Cake,
@@ -16,21 +16,66 @@ export function timeTileLines(size: TileSize, compact: boolean): number {
   return compact ? 2 : 4;
 }
 
+/**
+ * Type sizes the tile steps through (px, line height 1.25) before it gives up a line: every line whole is worth
+ * a slightly smaller type, and a smaller type is worth more than a line. 14 px is as small as the wall screen goes.
+ */
+const STEPS = { row: [18, 17, 16, 15, 14], compact: [16, 15, 14] } as const;
+
+/** Each try in order: every size with all the lines, then every size with one line fewer (the least useful), and so on. */
+function tries(count: number, sizes: readonly number[]): Array<{ px: number; lines: number }> {
+  const out: Array<{ px: number; lines: number }> = [];
+  for (let lines = count; lines >= 1; lines--) for (const px of sizes) out.push({ px, lines });
+  return out;
+}
+
 export function TimeTileView({ size, glass, tone, tile, compact }: { size: TileSize; glass: string; tone: string; tile: TimeTile; compact: boolean }) {
-  const lines = tile.lines.slice(0, timeTileLines(size, compact));
+  const all = keepMostUseful(tile.lines, timeTileLines(size, compact));
   const HeadIcon = tile.phase === "today" ? CloudSun : tile.phase === "tonight" ? UtensilsCrossed : CalendarDays;
-  const text = compact || size === "slim" ? "text-base" : KIOSK_TEXT.meta.replace("font-medium", "font-normal");
+  const slim = size === "slim";
+  const steps = tries(all.length, slim ? [16, 15, 14] : compact ? STEPS.compact : STEPS.row);
+  // Rows wrap to two lines; the tile measures itself and takes the first try where nothing is cut or spills over
+  // (AJ, 2026-12-15: "Tomorrow" cut its event off). Back to the first try when the words or the tile's size change.
+  const body = useRef<HTMLSpanElement>(null);
+  const [step, setStep] = useState(0);
+  const [box, setBox] = useState("");
+  const words = all.map(line => line.text).join("|");
+  const [measured, setMeasured] = useState(words);
+  if (measured !== words) { setMeasured(words); setStep(0); }
+  useLayoutEffect(() => {
+    const element = body.current?.parentElement;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      const next = `${Math.round(element.clientWidth)}x${Math.round(element.clientHeight)}`;
+      setBox(previous => { if (previous !== next) setStep(0); return next; });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const at = steps[Math.min(step, steps.length - 1)];
+  useLayoutEffect(() => {
+    const element = body.current;
+    const holder = element?.parentElement;
+    if (!element || !holder || step >= steps.length - 1) return;
+    const spills = element.scrollHeight > holder.clientHeight + 1;
+    const cut = [...element.querySelectorAll<HTMLElement>("[data-line]")].some(line => line.scrollHeight > line.clientHeight + 1 || line.scrollWidth > line.clientWidth + 1);
+    if (spills || cut) setStep(value => value + 1);
+  }, [step, words, box, steps.length]);
+  const lines = keepMostUseful(all, at.lines);
   return (
     <TileShell size={size} glass={glass} tone={tone} icon={<HeadIcon />} label={tile.title} ariaLabel={`${tile.title}: ${tile.lines.map(line => line.text).join(". ")}`}>
-      {lines.map(line => {
-        const Icon = ICONS[line.icon];
-        return (
-          <span key={line.key} className={`flex h-6 min-w-0 shrink-0 items-center gap-2 ${text} ${line.icon === "occasion" ? "text-primary" : ""}`}>
-            {size === "row" && <Icon aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />}
-            <span className="min-w-0 truncate">{line.text}</span>
-          </span>
-        );
-      })}
+      <span ref={body} className={`flex min-w-0 flex-col ${slim ? "" : "gap-0.5"}`} style={{ fontSize: at.px, lineHeight: 1.25 }}>
+        {lines.map(line => {
+          const Icon = ICONS[line.icon];
+          return (
+            <span key={line.key} className={`flex min-w-0 shrink-0 items-start gap-2 ${line.icon === "occasion" ? "text-primary" : ""}`}>
+              {size === "row" && <Icon aria-hidden className="mt-[0.2em] h-[1em] w-[1em] shrink-0 text-muted-foreground" />}
+              {/* Two lines at most; "…" only if even the last try can't fit the words. */}
+              <span data-line className={`min-w-0 break-words ${slim ? "truncate" : "line-clamp-2"}`}>{line.text}</span>
+            </span>
+          );
+        })}
+      </span>
     </TileShell>
   );
 }

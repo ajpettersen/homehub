@@ -46,13 +46,16 @@ assert.deepEqual(timeTile({ ...base, now: at("07:00") }), { phase: "school", tit
 const tonight = timeTile({ ...base, now: at("09:00") });
 assert.equal(tonight.title, "Tonight");
 assert.deepEqual(tonight.lines.map(line => line.text), ["Dinner · Tacos", "5:00pm Piano", "6:30pm Hockey"], "work events never");
+assert.deepEqual(timeTile({ ...base, now: at("09:00"), maxLines: 2 }).lines.map(line => line.text), ["Dinner · Tacos", "5:00pm Piano"], "the later event gives way");
+assert.deepEqual(timeTile({ ...base, now: at("06:10"), maxLines: 2 }).lines.map(line => line.text), ["School day", "8:30am Dentist"], "today's high and low give way before the first event");
 assert.deepEqual(timeTile({ ...base, now: at("09:00"), dinner: null, events: [] }).lines.map(line => line.text), ["Nothing on tonight"]);
 
 const evening = timeTile({ ...base, now: at("16:00") });
 assert.equal(evening.title, "Tomorrow");
-assert.deepEqual(evening.lines.map(line => line.text), ["Late start · 10:00 · bus 7:40", "4:15pm Swim", "High 28° · Low 12°", "Daphne turns 6 tomorrow!"],
-  "the occasion keeps the last line; garbage night waits when there's no room");
-assert.deepEqual(timeTile({ ...base, now: at("16:00"), occasions: [], maxLines: 5 }).lines.map(line => line.text).at(-1), "Garbage & recycling night");
+assert.deepEqual(evening.lines.map(line => line.text), ["Late start · 10:00 · bus 7:40", "4:15pm Swim", "Garbage & recycling night", "Daphne turns 6 tomorrow!"],
+  "the occasion keeps the last line; tomorrow's high and low (the header shows tomorrow) give way first");
+assert.deepEqual(timeTile({ ...base, now: at("16:00"), maxLines: 2 }).lines.map(line => line.text), ["Late start · 10:00 · bus 7:40", "Daphne turns 6 tomorrow!"]);
+assert.deepEqual(timeTile({ ...base, now: at("16:00"), occasions: [], maxLines: 5 }).lines.map(line => line.text), ["Late start · 10:00 · bus 7:40", "4:15pm Swim", "High 28° · Low 12°", "Garbage & recycling night"]);
 // Friday evening: Saturday has no school line.
 assert.deepEqual(timeTile({ ...base, today: "2026-12-18", tomorrow: "2026-12-19", now: at("16:00", 18), events: [], occasions: [], tomorrowInfo: null, weather: null }), null);
 // Occasions: today's only before 3 PM.
