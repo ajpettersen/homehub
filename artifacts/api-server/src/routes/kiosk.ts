@@ -42,6 +42,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { webBuildId } from "../lib/webBuildId";
 import { getTickerSettings } from "../lib/kioskTickerSettings";
+import { getClockFont } from "../lib/kioskClockFont";
 import { pickupOn } from "../lib/kioskTomorrow";
 import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, getScreenMenuWeek, recessTimesFor } from "../lib/schoolLunch";
 import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
@@ -201,6 +202,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
+    // Which bundled face the clocks use (Settings → Wall screen → Clock font); the default on any failure.
+    const clockFont = getClockFont(scope.householdId);
     // How the timer-done alarm sounds (Settings → Wall screen → Timer alarm); never takes the summary down.
     const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));
     // Whether Kids → Coloring shows (Settings → Wall screen → Coloring pages); off on any failure.
@@ -444,6 +447,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
       display: await display,
+      // The clocks' and countdowns' font: one of a fixed list of ids ("block", "tall"…), nothing else.
+      clockFont: await clockFont,
       // The timer-done alarm: a built-in sound name, volume, seconds it rings, and whether it says "done" first.
       timerAlarm: await timerAlarm,
       // Kids → Coloring is on (never the daily limit or anything else).

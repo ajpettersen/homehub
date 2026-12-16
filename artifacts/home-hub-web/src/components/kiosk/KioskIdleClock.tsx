@@ -56,12 +56,10 @@ export function useIdleClock({ enabled, blocked, lastTouch, awakeMinutes, night,
  * The clock itself: a frosted layer over the wall screen's own background (photo, preset or the theme's
  * gradient), so it looks like the same screen at rest. Always mounted while enabled, fading in and out.
  */
-export function KioskIdleClock({ asleep, now, weather, fontClass = "", onWake }: {
+export function KioskIdleClock({ asleep, now, weather, onWake }: {
   asleep: boolean;
   now: Date;
   weather: KioskWeather | null;
-  /** The household's clock font (Settings → Wall screen → Clock font), as a class. */
-  fontClass?: string;
   onWake: () => void;
 }) {
   const [guard, setGuard] = useState(false);
@@ -89,7 +87,8 @@ export function KioskIdleClock({ asleep, now, weather, fontClass = "", onWake }:
         transition: asleep ? "opacity 1.2s ease-in-out, visibility 0s" : "opacity 0.3s ease-out, visibility 0s linear 0.3s",
       }}
     >
-      <span className={`block font-semibold leading-none tracking-tight tabular-nums ${fontClass}`} style={{ fontSize: "clamp(6rem, 30vmin, 24rem)" }}>{time}</span>
+      {/* .kiosk-clock wears the household's clock font (Settings → Wall screen → Clock font); a wide face shrinks to fit. */}
+      <span className="kiosk-clock block leading-none" style={{ fontSize: "min(clamp(6rem, 30vmin, 24rem), calc(22vw / var(--kiosk-clock-width, 1)))" }}>{time}</span>
       <span className="block font-medium leading-tight text-foreground/85" style={{ fontSize: "clamp(1.5rem, 5.2vmin, 4rem)" }}>{date}</span>
       {weather && (
         <span className="mt-[1vmin] flex items-center gap-[2.5vmin] leading-none" style={{ fontSize: "clamp(1.5rem, 5vmin, 3.75rem)" }}>

@@ -199,7 +199,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
         )}
       </div>
       {(props.wrapClock ?? (clock => clock))(
-        <span className={`block shrink-0 tabular-nums font-bold leading-none text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)] ${compact ? "text-5xl" : "text-7xl"}`}>
+        <span className={`kiosk-clock block shrink-0 leading-none text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)] ${compact ? "text-5xl" : "text-7xl"}`}>
           {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "")}
         </span>,
       )}
@@ -281,7 +281,7 @@ function MorningCountdown({ morning, glass, compact, narrow, height }: { morning
           <span className="min-w-0 truncate font-medium">{departure.name}</span>
           <span className="shrink-0 text-muted-foreground">· {gone ? "left at" : "leaves"} {clockText(departure.time)}</span>
         </p>
-        <p className={`whitespace-nowrap font-bold leading-none tabular-nums ${soon || gone ? "text-amber-700 dark:text-amber-300" : ""} ${compact ? "text-5xl" : "text-7xl"}`}>
+        <p className={`kiosk-clock whitespace-nowrap leading-none ${soon || gone ? "text-amber-700 dark:text-amber-300" : ""} ${compact ? "text-5xl" : "text-7xl"}`}>
           {msLeft < -60_000 ? "Gone" : morningCountdownText(msLeft)}
         </p>
         <p className={`mt-1 flex min-w-0 items-center gap-2 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>

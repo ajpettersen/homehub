@@ -47,6 +47,8 @@ export interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** Settings → Wall screen → Clock font: a face id from lib/kioskClockFonts.ts. Missing from an older server (the default then). */
+  clockFont?: string;
   /** Falling snow and rain behind Home; missing (an older server) means on. */
   weatherEffects?: boolean;
   /** Settings → Wall screen → Dim at night: the wall app turns the backlight down while the night clock is up. */

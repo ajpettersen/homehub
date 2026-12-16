@@ -102,6 +102,7 @@ const allowedTests = new Set([
     "ecobee-client.test.ts",
     "thermostat-control.test.ts",
     "thermostat-alerts.test.ts",
+    "kiosk-clock-font.test.ts",
     "simplisafe-client.test.ts",
     "ring-client.test.ts",
   "ring-live-view.test.ts",
