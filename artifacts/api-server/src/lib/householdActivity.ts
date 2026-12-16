@@ -102,6 +102,19 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "alarm.changed": "/kids?view=alarms",
 };
 
+/**
+ * A row's link: the kind's page, plus which shopping list for groceries, so
+ * Kitchen opens the list the items went to (a household can have several).
+ */
+export function activityLink(input: Pick<ActivityInput, "kind" | "groupKey">): string {
+  const base = ACTIVITY_LINKS[input.kind];
+  if (input.kind === "grocery.added") {
+    const list = /^list:(\d{1,12})$/.exec(input.groupKey ?? "")?.[1];
+    if (list) return `${base}&list=${list}`;
+  }
+  return base;
+}
+
 /** Repeats by the same person with the same key within this window become one item. */
 export const GROUP_WINDOW_MINUTES = 30;
 export const KEEP_DAYS = 30;
@@ -182,7 +195,7 @@ async function insert(input: ActivityInput, count: number, groupKey: string | nu
     count,
     target: clip(input.target, 120),
     detail: clip(input.detail, 120),
-    link: ACTIVITY_LINKS[input.kind],
+    link: activityLink(input),
     audience: ADULTS_ONLY.has(input.kind) ? "adults" : "everyone",
     groupKey,
   });

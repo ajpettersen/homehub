@@ -192,7 +192,7 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
       area: "Maintenance (Main House and Cabin)",
       notes: [
         "propertyId picks the home (see /api/properties). scheduleType is 'recurring' (needs frequencyDays 1-3650) or 'one-time' (needs nextDueDate).",
-        "categories: filter, water, seasonal, appliance, yard, cleaning, other.",
+        "categories: filter, water, seasonal, appliance, yard, cleaning, vehicle, other.",
         "Send timezone (IANA) so 'today' and overdue are the household's, not UTC.",
       ],
       endpoints: [

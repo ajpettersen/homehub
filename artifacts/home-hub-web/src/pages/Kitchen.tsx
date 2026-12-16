@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { mainHome } from "@/lib/mainHome";
 import { KitchenErrorBoundary } from "@/components/meals/KitchenErrorBoundary";
 import { KitchenHistoryDialog } from "@/components/meals/history/KitchenHistoryDialog";
 import { clearMealWeek } from "@/components/meals/history/kitchenHistoryApi";
@@ -7,6 +8,7 @@ import {
   useCreateMealPlanEntry, useDeleteMealPlanEntry, useUpdateMealPlanEntry,
   useUpsertMealPlanEntries,
   useGetProperties, getGetPropertiesQueryKey,
+  useGetGroceryRequests, getGetGroceryRequestsQueryKey,
   useGetRecipes, getGetRecipesQueryKey,
   useCreateRecipe, useUpdateRecipe,
   useGetFamilyMembers, getGetFamilyMembersQueryKey,
@@ -72,7 +74,11 @@ function Meals() {
   const members = familyMembers ?? [];
 
   const { data: properties } = useGetProperties({ query: { queryKey: getGetPropertiesQueryKey() } });
-  const houseProperty = properties?.find(p => p.type === "house") ?? properties?.[0];
+  // Kids' grocery asks waiting for a parent (shown above the shopping list).
+  const { data: groceryAsks } = useGetGroceryRequests({ query: { queryKey: getGetGroceryRequestsQueryKey(), retry: false } });
+  // Counted like the list above the shopping list: one per item asked for.
+  const waitingAsks = new Set((groceryAsks ?? []).map(ask => ask.itemKey || `id:${ask.id}`)).size;
+  const houseProperty = mainHome(properties);
   const propertyIdStr = houseProperty ? String(houseProperty.id) : "";
 
   const { data: inventory } = useGetInventory(propertyIdStr);
@@ -450,6 +456,9 @@ function Meals() {
             className={`min-w-0 truncate px-1.5 py-2 rounded-lg font-bold text-xs sm:text-sm transition-all ${activeTab === tab.key ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
           >
             {"short" in tab ? <><span className="sm:hidden">{tab.short}</span><span className="hidden sm:inline">{tab.label}</span></> : tab.label}
+            {tab.key === "shopping" && waitingAsks > 0 && (
+              <span className="ml-1 rounded-md bg-primary px-1.5 text-[11px] tabular-nums text-primary-foreground" aria-label={`${waitingAsks} asks from the kids waiting`}>{waitingAsks}</span>
+            )}
           </button>
         ))}
       </div>

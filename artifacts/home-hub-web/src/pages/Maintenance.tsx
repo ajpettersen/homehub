@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { openingHome } from "@/lib/mainHome";
 import { RowBones } from "@/components/brand/PageSkeleton";
 import { personStyle } from "@/lib/personColors";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
@@ -21,7 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2, Clock, AlertTriangle, Plus, Trash2, X, Check,
   TreePine, Home, CalendarDays, Repeat, Wrench, Droplets,
-  Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil
+  Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil, Car
 } from "lucide-react";
 import { addDays, format, parseISO } from "date-fns";
 import { daysUntilDate, dueDayLabel } from "@/lib/dueDayLabel";
@@ -44,11 +45,80 @@ const CATEGORIES = [
   { key: "filter",    label: "Filter",    Icon: Filter,       color: "text-purple-500" },
   { key: "yard",      label: "Yard",      Icon: Leaf,         color: "text-green-500" },
   { key: "cleaning",  label: "Cleaning",  Icon: Home,         color: "text-primary" },
+  // Cars: listed together under "Vehicles", not under whichever home they're filed at.
+  { key: "vehicle",   label: "Vehicle",   Icon: Car,          color: "text-slate-500" },
   { key: "other",     label: "Other",     Icon: Wrench,       color: "text-muted-foreground" },
 ];
 
 function getCategoryConfig(key: string) {
-  return CATEGORIES.find(c => c.key === key) ?? CATEGORIES[CATEGORIES.length - 1];
+  return CATEGORIES.find(c => c.key === key) ?? CATEGORIES.find(c => c.key === "other")!;
+}
+
+/** The "Vehicles" list: not a home, every home's car tasks. */
+const VEHICLES_VIEW = "vehicles";
+function isVehicleTask(task: { category: string }): boolean {
+  return task.category === "vehicle";
+}
+
+type AttentionTask = { id: string; title: string; propertyId: string; category: string; nextDueDate: string; isOverdue: boolean };
+
+/** Overdue and due-soon tasks from every home, soonest first; five, then "Show all". */
+function MaintenanceAttention({ tasks, placeName, placeKey, onOpenPlace, onComplete, busyId }: {
+  tasks: AttentionTask[];
+  placeName: (task: AttentionTask) => string;
+  placeKey: (task: AttentionTask) => string;
+  onOpenPlace: (key: string) => void;
+  onComplete: (id: string) => void;
+  busyId: string | null;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const overdue = tasks.filter(t => t.isOverdue).length;
+  const shown = showAll ? tasks : tasks.slice(0, 5);
+  return (
+    <section className="rounded-2xl border border-border bg-card p-4 shadow-sm" aria-labelledby="maintenance-attention-heading" data-testid="maintenance-attention">
+      <h2 id="maintenance-attention-heading" className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-foreground">
+        Due soon / Overdue
+        <span className="text-xs font-semibold text-muted-foreground">
+          {overdue > 0 ? `${overdue} overdue · ` : ""}{tasks.length - overdue} due soon · all homes
+        </span>
+      </h2>
+      <ul className="mt-2 divide-y divide-border">
+        {shown.map(task => {
+          const days = daysUntilDate(task.nextDueDate);
+          return (
+            <li key={task.id} className="flex items-center gap-3 py-1.5">
+              <button
+                type="button"
+                onClick={() => onComplete(task.id)}
+                disabled={busyId === task.id}
+                aria-label={`Mark ${task.title} done`}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+              >
+                {busyId === task.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <span className="h-5 w-5 rounded-full border-2 border-current" aria-hidden="true" />}
+              </button>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-foreground">{task.title}</p>
+                <p className="text-xs">
+                  <span className={task.isOverdue ? "font-bold text-destructive" : "font-semibold text-amber-600"}>
+                    {task.isOverdue && days >= 0 ? "Overdue" : dueDayLabel(days)}
+                  </span>
+                  {" · "}
+                  <button type="button" onClick={() => onOpenPlace(placeKey(task))} className="font-semibold text-muted-foreground hover:text-foreground hover:underline">
+                    {placeName(task)}
+                  </button>
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {tasks.length > 5 && (
+        <button type="button" onClick={() => setShowAll(v => !v)} className="mt-1 min-h-11 text-sm font-bold text-primary hover:underline">
+          {showAll ? "Show fewer" : `Show all ${tasks.length}`}
+        </button>
+      )}
+    </section>
+  );
 }
 
 // ── task card ─────────────────────────────────────────────────────────────────
@@ -275,6 +345,7 @@ function AddTaskForm({
   onCancel,
   saving,
   defaultPropertyId,
+  defaultCategory,
   initialTask,
   error,
 }: {
@@ -284,13 +355,14 @@ function AddTaskForm({
   onCancel: () => void;
   saving: boolean;
   defaultPropertyId?: string;
+  defaultCategory?: string;
   initialTask?: any;
   error?: string | null;
 }) {
   const editing = Boolean(initialTask);
   const [title, setTitle] = useState(initialTask?.title ?? "");
   const [propertyId, setPropertyId] = useState(initialTask?.propertyId ?? defaultPropertyId ?? properties[0]?.id ?? "");
-  const [category, setCategory] = useState(initialTask?.category ?? "other");
+  const [category, setCategory] = useState(initialTask?.category ?? defaultCategory ?? "other");
   const [assigneeId, setAssigneeId] = useState(initialTask?.assigneeId ?? "");
   const [scheduleType, setScheduleType] = useState<"recurring" | "one-time">(initialTask?.scheduleType ?? "recurring");
   const [freqDays, setFreqDays] = useState(String(initialTask?.frequencyDays ?? 30));
@@ -837,13 +909,26 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
     );
   };
 
-  const currentProperty = properties?.find(property => property.id === activePropertyId)
-    ?? properties?.find(property => property.type === activePropertyId)
-    ?? properties?.[0];
+  // A link's or Settings' home by id; otherwise the main house (lib/mainHome.ts).
+  // "Vehicles" isn't a home: it lists every home's car tasks, and new tasks
+  // there are filed at the main house.
+  const viewingVehicles = activePropertyId === VEHICLES_VIEW;
+  const currentProperty = openingHome(properties, viewingVehicles ? null : activePropertyId);
+  const vehicleTasks = (tasks ?? []).filter(isVehicleTask);
+  const showVehiclesTab = vehicleTasks.length > 0 || viewingVehicles;
   // A short list gets the bigger "Quick setup" card instead of the button.
-  const shortList = !isLoading && (tasks ?? []).filter(task => task.propertyId === currentProperty?.id).length < SHORT_LIST;
+  const shortList = !viewingVehicles && !isLoading && (tasks ?? []).filter(task => task.propertyId === currentProperty?.id).length < SHORT_LIST;
 
-  const propertyTasks = (tasks ?? []).filter(t => t.propertyId === currentProperty?.id);
+  const propertyTasks = viewingVehicles
+    ? vehicleTasks
+    : (tasks ?? []).filter(t => t.propertyId === currentProperty?.id && !isVehicleTask(t));
+  // Overdue and due soon across every home and the cars, for the card on top.
+  const attention = [...(tasks ?? [])]
+    .filter(t => t.isOverdue || t.isDueSoon)
+    .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+  const placeName = (task: { propertyId: string; category: string }) =>
+    isVehicleTask(task) ? "Vehicles" : (properties ?? []).find(p => p.id === task.propertyId)?.name ?? "";
+  const openPlace = (key: string) => { setActivePropertyId(key); setCategoryFilter("all"); setAdding(false); setEditingTaskId(null); };
 
   const filteredTasks = categoryFilter === "all"
     ? propertyTasks
@@ -941,6 +1026,19 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         </div>
       )}
 
+      {/* Due soon / Overdue across every home and the cars, so nothing waits
+          behind a tab. A row's place opens that home's list. */}
+      {!isLoading && attention.length > 0 && (
+        <MaintenanceAttention
+          tasks={attention}
+          placeName={placeName}
+          placeKey={task => (isVehicleTask(task) ? VEHICLES_VIEW : task.propertyId)}
+          onOpenPlace={openPlace}
+          onComplete={handleComplete}
+          busyId={pendingTaskId}
+        />
+      )}
+
       {/* Property tabs and Actions: one row when they fit; otherwise the
           actions move under the properties as a group. Names never break,
           and a long list of properties scrolls sideways instead of wrapping. */}
@@ -949,14 +1047,15 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
           {(properties ?? []).map(prop => {
             const key = prop.id;
             const label = prop.name;
-            const propTasks = (tasks ?? []).filter(t => t.propertyId === prop?.id);
+            const propTasks = (tasks ?? []).filter(t => t.propertyId === prop?.id && !isVehicleTask(t));
             const urgent = propTasks.filter(t => t.isOverdue || t.isDueSoon).length;
             return (
               <button
                 key={key}
-                onClick={() => { setActivePropertyId(key); setCategoryFilter("all"); setAdding(false); setEditingTaskId(null); }}
+                onClick={() => openPlace(key)}
+                aria-pressed={!viewingVehicles && currentProperty?.id === key}
                 className={`flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-4 py-2 rounded-xl font-bold text-sm transition-all border-2 ${
-                  currentProperty?.id === key
+                  !viewingVehicles && currentProperty?.id === key
                     ? "bg-card border-primary/40 text-foreground shadow-md"
                     : "border-border text-muted-foreground hover:border-border/80 hover:text-foreground"
                 }`}
@@ -970,11 +1069,34 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
               </button>
             );
           })}
+          {showVehiclesTab && (() => {
+            const urgent = vehicleTasks.filter(t => t.isOverdue || t.isDueSoon).length;
+            return (
+              <button
+                key={VEHICLES_VIEW}
+                onClick={() => openPlace(VEHICLES_VIEW)}
+                aria-pressed={viewingVehicles}
+                data-testid="maintenance-vehicles-tab"
+                className={`flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-4 py-2 rounded-xl font-bold text-sm transition-all border-2 ${
+                  viewingVehicles
+                    ? "bg-card border-primary/40 text-foreground shadow-md"
+                    : "border-border text-muted-foreground hover:border-border/80 hover:text-foreground"
+                }`}
+              >
+                <Car className="h-4 w-4 shrink-0" aria-hidden="true" /> Vehicles
+                {urgent > 0 && (
+                  <span className="w-5 h-5 shrink-0 rounded-full bg-amber-500 text-white text-xs font-bold flex items-center justify-center">
+                    {urgent}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           {isParent && currentProperty && !shortList && <QuickSetupButton part="home" propertyId={currentProperty.id} />}
-          {currentProperty && <button onClick={() => setSuggesting(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-primary/30 bg-primary/5 px-3.5 py-2 text-sm font-bold text-primary hover:bg-primary/10"><Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" /> Suggest maintenance</button>}
-          {currentProperty && <button onClick={() => setBulkAdding(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-border px-3.5 py-2 text-sm font-bold hover:bg-muted"><Plus className="h-4 w-4 shrink-0" aria-hidden="true" /> Add many</button>}
+          {currentProperty && !viewingVehicles && <button onClick={() => setSuggesting(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-primary/30 bg-primary/5 px-3.5 py-2 text-sm font-bold text-primary hover:bg-primary/10"><Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" /> Suggest maintenance</button>}
+          {currentProperty && !viewingVehicles && <button onClick={() => setBulkAdding(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-border px-3.5 py-2 text-sm font-bold hover:bg-muted"><Plus className="h-4 w-4 shrink-0" aria-hidden="true" /> Add many</button>}
           {!adding && <button onClick={() => setAdding(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 rounded-xl bg-foreground text-background text-sm font-bold hover:bg-foreground/90 transition-colors shadow-md"><Plus className="h-4 w-4 shrink-0" aria-hidden="true" /> Add Task</button>}
         </div>
       </div>
@@ -989,6 +1111,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
           properties={properties ?? []}
           members={members ?? []}
           defaultPropertyId={currentProperty?.id}
+          defaultCategory={viewingVehicles ? "vehicle" : undefined}
           onSubmit={handleCreate}
           onCancel={() => setAdding(false)}
           saving={createTask.isPending}
@@ -1010,7 +1133,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         onConfirm={performDelete}
       />
 
-      {currentProperty && <RentalTurnovers property={currentProperty} />}
+      {currentProperty && !viewingVehicles && <RentalTurnovers property={currentProperty} />}
 
       {/* Category filter chips */}
       {usedCategories.length > 1 && (
@@ -1045,7 +1168,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         <div className="flex flex-col items-center justify-center py-20 border-2 border-dashed border-border rounded-3xl bg-card text-center px-4">
           <TreePine className="w-12 h-12 text-primary/30 mb-3" />
           <p className="font-serif font-bold text-xl mb-1">No tasks yet</p>
-          <p className="text-muted-foreground text-sm">Add your first maintenance task for {currentProperty?.name ?? "this property"}.</p>
+          <p className="text-muted-foreground text-sm">{viewingVehicles ? "Car tasks (category Vehicle) show here, from every home." : `Add your first maintenance task for ${currentProperty?.name ?? "this property"}.`}</p>
         </div>
       ) : (
         <div className="space-y-6">
@@ -1084,7 +1207,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         </div>
       )}
 
-      {currentProperty && (
+      {currentProperty && !viewingVehicles && (
         <SuppliesSection
           data={supplies.data}
           reload={supplies.reload}

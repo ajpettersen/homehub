@@ -67,6 +67,7 @@ export default function Workouts() {
     setLocation(`${location}?${next.toString()}`, { replace: true });
   }, [searchString, location, setLocation]);
   const [importRequest, setImportRequest] = useState(0);
+  const [plannerRequest, setPlannerRequest] = useState(0);
   useEffect(() => {
     if (!coachOpen) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setCoachOpen(false); };
@@ -171,6 +172,16 @@ export default function Workouts() {
 
   const defaultLogMember = singleSelected ?? null;
 
+  // "Make a plan" for one parent: show just them, open the AI planner or the
+  // paste box on the week. Nothing is planned until they review and save.
+  const planFor = (personId: string | null, how: "ai" | "paste") => {
+    if (personId && parents.some(parent => parent.id === personId)) setSelectedIds([personId]);
+    setShowAnyway(true);
+    setActiveTab("plan");
+    if (how === "ai") setPlannerRequest(count => count + 1);
+    else setImportRequest(count => count + 1);
+  };
+
   return (
     <main className="w-full min-w-0 space-y-4 overflow-x-hidden animate-in fade-in duration-500 sm:space-y-5" data-testid="workouts-page">
       <header className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -198,11 +209,12 @@ export default function Workouts() {
       {showStart ? (
         <section className="rounded-3xl border border-border bg-card p-5 sm:p-6" aria-labelledby="workouts-start-heading" data-testid="workouts-start">
           <Dumbbell className="h-6 w-6 text-primary" aria-hidden="true" />
-          <h2 id="workouts-start-heading" className="mt-3 font-serif text-2xl font-bold text-foreground">No workouts yet</h2>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">Add one, or plan a week with the coach. Workouts appears in the menu once you have one.</p>
+          <h2 id="workouts-start-heading" className="mt-3 font-serif text-2xl font-bold text-foreground">Let's make your plan</h2>
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">You don't have a workout plan yet. Have the AI plan your week, or paste one you already have (from Grok or anywhere). You'll see it before anything is saved. Workouts appears in the menu once you have one.</p>
           <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <button type="button" data-testid="button-start-add-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Plus className="h-4 w-4" />Add a workout</button>
-            <button type="button" onClick={() => setCoachOpen(true)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Sparkles className="h-4 w-4 text-primary" />Plan a week with the coach</button>
+            <button type="button" data-testid="button-start-plan-ai" onClick={() => planFor(myId, "ai")} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Sparkles className="h-4 w-4" />Plan my week with AI</button>
+            <button type="button" data-testid="button-start-paste-plan" onClick={() => planFor(myId, "paste")} className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><ClipboardPaste className="h-4 w-4 text-primary" />Paste a plan</button>
+            <button type="button" data-testid="button-start-add-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Plus className="h-4 w-4" />Add one workout</button>
             {familyHasAny && <button type="button" data-testid="button-start-show-family" onClick={() => setShowAnyway(true)} className="flex min-h-11 items-center justify-center rounded-xl px-3 py-2 text-sm font-bold text-primary transition-colors hover:bg-primary/10">See the family's workouts</button>}
           </div>
         </section>
@@ -286,7 +298,7 @@ export default function Workouts() {
         )}
         
         {activeTab === "plan" && (
-          <WorkoutWeeklyPlan participantIds={selectedIds} parents={parents} importRequest={importRequest} onPlanSaved={() => undefined} onOpenCoach={() => setCoachOpen(true)} onLogWorkout={() => setShowCreateModal(true)} />
+          <WorkoutWeeklyPlan participantIds={selectedIds} parents={parents} importRequest={importRequest} plannerRequest={plannerRequest} onPlanFor={planFor} onPlanSaved={() => undefined} onOpenCoach={() => setCoachOpen(true)} onLogWorkout={() => setShowCreateModal(true)} />
         )}
         
         {activeTab === "health" && <WorkoutHealth />}

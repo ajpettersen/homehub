@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { mainHome } from "@/lib/mainHome";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -47,7 +48,7 @@ export default function KitchenSetup() {
   const isParent = me?.role === "family" && !!me.linkedFamilyMemberId
     && !!members?.some(member => String(member.id) === String(me.linkedFamilyMemberId) && member.role === "parent");
   const { data: status, isLoading, isError, refetch } = useKitchenSetup(isParent);
-  const property = properties?.find(p => p.type === "house") ?? properties?.[0];
+  const property = mainHome(properties);
 
   const [index, setIndex] = useState(0);
   const [editAll, setEditAll] = useState(false);

@@ -470,7 +470,7 @@ export function NewPropertyForm({ onSave, onCancel, saving }: {
   saving: boolean;
   error?: string | null;
 }) {
-  const [form, setForm] = useState<NewPropertyFormState>({ name: "", address: "", type: "cabin" });
+  const [form, setForm] = useState<NewPropertyFormState>({ name: "", address: "", type: "house" });
 
   return (
     <form

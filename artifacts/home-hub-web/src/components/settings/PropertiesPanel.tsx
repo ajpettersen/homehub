@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { openingHome } from "@/lib/mainHome";
 import { Home, Plus } from "lucide-react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -35,9 +36,7 @@ export function PropertiesPanel({ canManageProperties }: { canManageProperties: 
   const [addingProperty, setAddingProperty] = useState(false);
   const [propertyError, setPropertyError] = useState<string | null>(null);
   const invalidateProps = () => queryClient.invalidateQueries({ queryKey: getGetPropertiesQueryKey() });
-  const defaultPropertyId = properties?.some(property => property.id === preferences.tabs.properties.defaultProperty)
-    ? preferences.tabs.properties.defaultProperty
-    : (properties?.find(property => property.type === preferences.tabs.properties.defaultProperty)?.id ?? properties?.[0]?.id);
+  const defaultPropertyId = openingHome(properties, preferences.tabs.properties.defaultProperty)?.id;
 
   return (
     <>

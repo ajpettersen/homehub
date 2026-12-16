@@ -7,6 +7,7 @@ import { calendarColors, type CalendarColor } from "@/components/kiosk/KioskCale
 import { addDays, layoutWeek, mondayOf, rangeLabel } from "@/components/calendar/week";
 import { DayList, WeekGrid, WeekLegend, useAppCalendar, useNow } from "@/components/calendar/AppWeek";
 import { MonthGrid } from "@/components/calendar/AppMonth";
+import { EventDetailsProvider } from "@/components/calendar/EventDetails";
 import { addMonths, monthLabel, monthOf } from "@/components/calendar/month";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { settingsLink } from "@/lib/settingsLinks";
@@ -56,6 +57,7 @@ export default function CalendarPage() {
   );
 
   return (
+    <EventDetailsProvider>
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -193,6 +195,7 @@ export default function CalendarPage() {
         </section>
       )}
     </div>
+    </EventDetailsProvider>
   );
 }
 

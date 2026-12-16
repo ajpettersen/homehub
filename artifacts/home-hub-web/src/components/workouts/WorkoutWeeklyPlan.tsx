@@ -96,7 +96,7 @@ function isMondayWeekStart(value: string) {
 
 type PlanPerson = { id: string; name: string; color?: string | null };
 
-export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest = 0, onPlanSaved, onOpenCoach, onLogWorkout }: { participantIds: string[], parents?: PlanPerson[], importRequest?: number, onPlanSaved: () => void, onOpenCoach?: () => void, onLogWorkout?: () => void }) {
+export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest = 0, plannerRequest = 0, onPlanSaved, onOpenCoach, onLogWorkout, onPlanFor }: { participantIds: string[], parents?: PlanPerson[], importRequest?: number, plannerRequest?: number, onPlanSaved: () => void, onOpenCoach?: () => void, onLogWorkout?: () => void, onPlanFor?: (personId: string, how: "ai" | "paste") => void }) {
   const queryClient = useQueryClient();
   const { data: prefData, isLoading: prefLoading } = useGetWorkoutPreferences({
     query: { queryKey: getGetWorkoutPreferencesQueryKey() }
@@ -122,6 +122,12 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
       setPlanMode("weekly");
     }
   }, [importRequest]);
+  useEffect(() => {
+    if (plannerRequest > 0) {
+      setPlannerOpen(true);
+      setPlanMode("weekly");
+    }
+  }, [plannerRequest]);
   const [dailyDraft, setDailyDraft] = useState<WorkoutDraft | null>(null);
   const [schedulingDaily, setSchedulingDaily] = useState(false);
   const [swapTargetIdx, setSwapTargetIdx] = useState<number | null>(null);
@@ -184,6 +190,13 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
     resolve(session.id, session.sessionStatus === "scheduled" ? "complete" : "reopen");
   };
   const legendPeople = parents.filter(person => participantIds.includes(person.id));
+  // Never "Rest" before the week is in (a week switch starts a new query).
+  const gridStatus = sessionsQuery.isError ? "error" : sessionsQuery.isLoading || !sessionsQuery.data ? "loading" : "ready";
+  // A parent shown with nothing this week (others have workouts): offer to
+  // make one, never make it for them.
+  const unplanned = gridStatus === "ready" && visibleSessions.length > 0 && !planItems && !dailyDraft && !importOpen
+    ? legendPeople.filter(person => !visibleSessions.some(session => session.participantIds.includes(person.id)))
+    : [];
   const selectedSessionDetailQuery = useGetWorkout(selectedSessionId ?? "", {
     query: {
       enabled: Boolean(selectedSessionId),
@@ -427,9 +440,21 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
           busyId={resolvingId}
           onSelect={session => { setSelectedSessionId(current => current === session.id ? null : session.id); setSessionError(session.id, null); }}
           onToggleDone={toggleDone}
+          status={gridStatus}
         />
-        {sessionsQuery.isLoading ? (
-          <p className="mt-3 text-sm text-muted-foreground">Loading this week…</p>
+        {unplanned.map(person => (
+          <div key={person.id} className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2" data-testid={`workout-unplanned-${person.id}`}>
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground"><span className="font-semibold text-foreground">{person.name}</span> has nothing planned this week.</p>
+            {onPlanFor && (
+              <>
+                <button type="button" onClick={() => onPlanFor(person.id, "ai")} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold text-primary hover:bg-primary/10"><Sparkles className="h-4 w-4" /> Plan with AI</button>
+                <button type="button" onClick={() => onPlanFor(person.id, "paste")} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold text-primary hover:bg-primary/10">Paste a plan</button>
+              </>
+            )}
+          </div>
+        ))}
+        {gridStatus === "loading" ? (
+          <p className="mt-3 text-sm text-muted-foreground" role="status">Loading this week…</p>
         ) : sessionsQuery.isError ? (
           <div className="mt-3 p-4 bg-destructive/10 rounded-xl text-center">
             <p className="text-sm font-medium text-destructive mb-2" role="alert">Failed to load weekly schedule.</p>
@@ -531,7 +556,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
         ) : (
           <p className="mt-3 text-xs text-muted-foreground">Tap a workout to see its exercises. Tap the circle when it's done.</p>
         )}
-        {!sessionsQuery.isLoading && visibleSessions.length === 0 && !planItems && !dailyDraft && !importOpen && (
+        {gridStatus === "ready" && visibleSessions.length === 0 && !planItems && !dailyDraft && !importOpen && (
           <div className="mt-4 flex flex-col items-center justify-center p-5 text-center border border-dashed border-border rounded-2xl bg-muted/20">
             <Sparkles className="w-6 h-6 text-muted-foreground mb-2" />
             <h3 className="font-bold text-foreground text-sm">Your week is completely open</h3>
@@ -551,6 +576,9 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                   Generate Daily Plan
                 </button>
               )}
+              <button onClick={() => { setImportOpen(true); setPlanMode("weekly"); }} className="px-4 py-2 bg-card border border-border text-foreground text-xs font-bold rounded-xl hover:bg-muted/50">
+                Paste a plan
+              </button>
               {onOpenCoach && (
                 <button onClick={onOpenCoach} className="px-4 py-2 bg-muted text-foreground text-xs font-bold rounded-xl hover:bg-muted/80">
                   Ask Coach

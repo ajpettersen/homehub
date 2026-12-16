@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Home, CalendarDays, Wrench, Droplets, Filter, Leaf, ChevronDown } from "lucide-react";
+import { Home, CalendarDays, Wrench, Droplets, Filter, Leaf, ChevronDown, Car } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { PERSON_COLORS } from "@/lib/personColors";
 import { PersonColorPicker } from "@/components/PersonColorPicker";
@@ -19,6 +19,7 @@ export const CATEGORIES = [
   { key: "filter",    label: "Filter",    Icon: Filter,       color: "text-purple-500",  bg: "bg-purple-50" },
   { key: "yard",      label: "Yard",      Icon: Leaf,         color: "text-green-500",   bg: "bg-green-50" },
   { key: "cleaning",  label: "Cleaning",  Icon: Home,         color: "text-primary",     bg: "bg-primary/5" },
+  { key: "vehicle",   label: "Vehicle",   Icon: Car,          color: "text-slate-500",   bg: "bg-slate-50" },
   { key: "other",     label: "Other",     Icon: Wrench,       color: "text-muted-foreground", bg: "bg-muted" },
 ] as const;
 

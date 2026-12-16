@@ -14,7 +14,7 @@ import type { RoutineIcon } from "./kidRoutines";
 
 export const AREAS = ["cabin", "heating", "water", "kitchen", "outside", "safety", "vehicles"] as const;
 export type Area = typeof AREAS[number];
-export type MaintenanceCategory = "filter" | "water" | "seasonal" | "appliance" | "yard" | "other" | "cleaning";
+export type MaintenanceCategory = "filter" | "water" | "seasonal" | "appliance" | "yard" | "other" | "cleaning" | "vehicle";
 
 /** A season a job belongs to; the month depends on the winters (and the hemisphere). */
 export type Season = "spring" | "lateSpring" | "summer" | "earlyFall" | "fall" | "lateFall" | "winter";
@@ -351,14 +351,14 @@ export function maintenanceJobs(a: HomeAnswers): Job[] {
   // Vehicles
   for (const [index, vehicle] of a.vehicles.entries()) {
     const name = vehicle.name;
-    add({ key: `oil:${index}`, area: "vehicles", category: "other", title: `${name}: oil change`, days: 180,
+    add({ key: `oil:${index}`, area: "vehicles", category: "vehicle", title: `${name}: oil change`, days: 180,
       description: "Or by the sticker's mileage, whichever comes first." });
-    add({ key: `tires:${index}`, area: "vehicles", category: "other", title: `${name}: rotate tires`, days: 180 });
+    add({ key: `tires:${index}`, area: "vehicles", category: "vehicle", title: `${name}: rotate tires`, days: 180 });
     if (vehicle.winterTires) {
-      add({ key: `winter-on:${index}`, area: "vehicles", category: "seasonal", title: `${name}: winter tires on`, days: 365, seasons: ["fall"] });
-      add({ key: `winter-off:${index}`, area: "vehicles", category: "seasonal", title: `${name}: winter tires off`, days: 365, seasons: ["spring"] });
+      add({ key: `winter-on:${index}`, area: "vehicles", category: "vehicle", title: `${name}: winter tires on`, days: 365, seasons: ["fall"] });
+      add({ key: `winter-off:${index}`, area: "vehicles", category: "vehicle", title: `${name}: winter tires off`, days: 365, seasons: ["spring"] });
     }
-    add({ key: `registration:${index}`, area: "vehicles", category: "other", title: `${name}: renew registration`, days: 365, optional: true,
+    add({ key: `registration:${index}`, area: "vehicles", category: "vehicle", title: `${name}: renew registration`, days: 365, optional: true,
       description: "Set the date to when it's due." });
   }
 

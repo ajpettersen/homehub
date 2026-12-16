@@ -67,11 +67,13 @@ export function GroceryRequests({ listId, listName }: { listId: string; listName
   return (
     <section className="mb-4 rounded-2xl border-2 border-primary/40 bg-primary/5 p-4" aria-labelledby="grocery-requests-heading">
       <h3 id="grocery-requests-heading" className="flex items-center gap-2 font-bold text-foreground">
-        <Hand className="h-4 w-4 text-primary" aria-hidden="true" /> Asked for at the wall screen
-        <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-xs tabular-nums text-primary">{groups.length}</span>
+        <Hand className="h-4 w-4 text-primary" aria-hidden="true" />
+        {groups.length} {groups.length === 1 ? "ask" : "asks"} from the kids waiting
       </h3>
       <p className="mt-0.5 text-sm text-muted-foreground">
-        {isParent ? `Add one to ${listName}, or say no.` : "Waiting for a parent to look."}
+        {isParent
+          ? `Asked for at the wall screen. They aren't on a list yet: Add puts one on ${listName}, or say no.`
+          : "Asked for at the wall screen. Waiting for a parent to look."}
       </p>
       <ul className="mt-3 divide-y divide-border rounded-xl border border-border bg-card">
         {groups.map(asks => { const request = asks[0]; const busy = asks.some(ask => ask.id === busyId); return (
