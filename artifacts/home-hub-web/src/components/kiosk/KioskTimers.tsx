@@ -252,12 +252,13 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
   }, [ringingKey]);
 
   // The give-up time counts from when each timer ran out, hushed or not; starting again only re-sounds it.
-  const firstDone = ringing.reduce((first, timer) => Math.min(first, timer.endsAt), Number.POSITIVE_INFINITY);
+  // It sounds until the last one to run out gives up, so a second timer ringing later is heard for its full time.
+  const lastDone = ringing.reduce((last, timer) => Math.max(last, timer.endsAt), 0);
   useEffect(() => {
     if (!alarmOn || hushed) return;
-    startAlarm(Math.max(1_000, firstDone + ringForMs - Date.now()), alarmRef.current);
+    startAlarm(Math.max(1_000, lastDone + ringForMs - Date.now()), alarmRef.current);
     return () => stopAlarm();
-  }, [alarmOn, hushed]);
+  }, [alarmOn, hushed, lastDone]);
 
   if (ringing.length === 0 || hushed) return null;
   const stop = () => {

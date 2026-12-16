@@ -148,15 +148,26 @@ check("which timer", () => {
   const timers = pastaAndEggs.timers!;
   assert.equal(needsWhichTimer(parse("cancel the timer", pastaAndEggs), timers), true);
   assert.equal(needsWhichTimer(parse("add 2 minutes", pastaAndEggs), timers), true);
-  assert.equal(needsWhichTimer(parse("cancel the pasta timer", pastaAndEggs), timers), false);
+  assert.equal(needsWhichTimer(parse("cancel the eggs", pastaAndEggs), timers), false);
   assert.equal(needsWhichTimer(parse("cancel all timers", pastaAndEggs), timers), false);
   // A ringing timer is what "stop" means: no question.
   assert.equal(needsWhichTimer(parse("stop", pastaRinging), pastaRinging.timers!), false);
   assert.equal(needsWhichTimer(parse("cancel the timer", { ...afternoon, timers: [timers[0]] }), [timers[0]]), false);
-  assert.equal(whichTimerReply(timers), "Which timer? The pasta, the eggs or the pasta 2?");
-  assert.equal(whichTimerReply([{ label: "Timer", ringing: false }, { label: "Timer", number: 2, ringing: false }]), "Which timer? Timer or timer 2?");
+  assert.equal(whichTimerReply(timers), "Which timer? The pasta, the eggs or pasta 2?");
+  assert.equal(whichTimerReply([{ label: "Timer", ringing: false }, { label: "Timer", number: 2, ringing: false }]), "Which timer? Your timer or timer 2?");
+  // A name two timers share asks which; "the pasta" then means the first.
+  assert.equal(needsWhichTimer(parse("cancel the pasta timer", pastaAndEggs), timers), true);
+  assert.equal(needsWhichTimer(parse("add 2 minutes to the pasta timer", pastaAndEggs), timers), true);
+  assert.equal(needsWhichTimer(parse("cancel pasta 2", pastaAndEggs), timers), false);
+  assert.equal(needsWhichTimer(parse("cancel the eggs timer", pastaAndEggs), timers), false);
+  assert.deepEqual(answerToWhichTimer({ heard: "cancel the pasta timer", reply: whichTimerReply(timers) }, "the pasta", pastaAndEggs), { type: "timer.cancel", all: false, label: "pasta", number: 1 });
+  // With two running and none ringing, a bare "stop" is the music's; with one, it's the timer's.
+  assert.equal(parse("stop", pastaAndEggs).type, "music.control");
+  assert.equal(parse("stop", { ...afternoon, timers: [timers[1]] }).type, "timer.cancel");
+  assert.equal(timerReply({ type: "timer.cancel", label: "timer", number: 2, all: false }), "Cancelling timer 2.");
+  assert.equal(timerReply({ type: "timer.cancel", label: "timer", all: false }), "Cancelling the timer.");
   const last = { heard: "cancel the timer", reply: whichTimerReply(timers) };
-  assert.deepEqual(answerToWhichTimer(last, "the pasta", pastaAndEggs), { type: "timer.cancel", all: false, label: "pasta" });
+  assert.deepEqual(answerToWhichTimer(last, "the pasta", pastaAndEggs), { type: "timer.cancel", all: false, label: "pasta", number: 1 });
   assert.deepEqual(answerToWhichTimer(last, "Eggs.", pastaAndEggs), { type: "timer.cancel", all: false, label: "eggs" });
   assert.deepEqual(answerToWhichTimer(last, "pasta two", pastaAndEggs), { type: "timer.cancel", all: false, label: "pasta", number: 2 });
   assert.deepEqual(answerToWhichTimer(last, "all of them", pastaAndEggs), { type: "timer.cancel", label: null, all: true });

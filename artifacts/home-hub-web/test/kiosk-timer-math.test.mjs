@@ -49,6 +49,8 @@ console.log("kiosk timer math tests passed");
   const all = [pasta, pasta2, eggs, plainTimer, timer2];
   assert.deepEqual(findTimers(all, "pasta").map(t => t.id), ["p1", "p2"]);
   assert.deepEqual(findTimers(all, "pasta", 2).map(t => t.id), ["p2"]);
+  // "The pasta" answered to "Which timer?" comes as number 1: the un-numbered one only.
+  assert.deepEqual(findTimers(all, "pasta", 1).map(t => t.id), ["p1"]);
   assert.deepEqual(findTimers(all, "egg").map(t => t.id), ["e"]);
   assert.deepEqual(findTimers(all, null, 2).map(t => t.id), ["t2"]);
   assert.equal(findTimers(all, null).length, all.length);

@@ -485,6 +485,8 @@ function parseTimer(text: string, context: VoiceContext): VoiceAction | null {
   if (ringing && STOP_RINGING.test(text)) return { type: "timer.cancel", label: null, all: false, ringing: true };
 
   // Cancel: "cancel the pasta timer", "stop all timers", "stop" (while one rings).
+  // With two or more running and none ringing, a bare "stop" is the music's ("stop the timer" still asks which).
+  if (timers.length >= 2 && /^(stop|stop it|stop that)$/.test(text)) return { type: "music.control", command: "pause", speaker: null };
   if (/^(stop|silence|quiet|shut up|enough|dismiss)( (it|that|the alarm|the timer|the beeping|the noise))?$/.test(text)) {
     return { type: "timer.cancel", label: null, all: false };
   }
@@ -1210,7 +1212,9 @@ export function timerReply(action: Extract<VoiceAction, { type: `timer.${string}
   }
   if (action.type === "timer.cancel") {
     if (action.all) return "Cancelling all timers.";
-    return action.label ? `Cancelling the ${action.label} timer.` : "Stopping the timer.";
+    if (!action.label) return "Stopping the timer.";
+    const named = action.label.toLowerCase() === "timer" ? "timer" : `${action.label} timer`;
+    return action.number && action.number > 1 ? `Cancelling ${action.label} ${action.number}.` : `Cancelling the ${named}.`;
   }
   // The screen knows how much time is left (and which timer that is), so it words checks and added time itself.
   return "";
@@ -1225,9 +1229,16 @@ export const WHICH_TIMER = "Which timer?";
  */
 export function needsWhichTimer(action: VoiceAction, timers: ContextTimer[]): boolean {
   if (timers.length < 2 || timers.some(timer => timer.ringing)) return false;
-  if (action.type === "timer.cancel") return !action.all && !action.label && !action.number && !action.timerId && !action.ringing;
-  if (action.type === "timer.add") return !action.label && !action.number && !action.timerId;
-  return false;
+  if (action.type !== "timer.cancel" && action.type !== "timer.add") return false;
+  if (action.timerId || action.number) return false;
+  if (action.type === "timer.cancel" && (action.all || action.ringing)) return false;
+  // No name, or a name two timers share ("pasta" with Pasta and Pasta 2 running).
+  return !action.label || timersNamed(action.label, timers).length > 1;
+}
+
+/** The running timers a spoken name fits, any number. */
+function timersNamed(label: string, timers: ContextTimer[]): ContextTimer[] {
+  return timers.filter(timer => namesTimer({ label }, [timer]));
 }
 
 /**
@@ -1250,7 +1261,9 @@ export function answerToWhichTimer(last: { heard: string; reply: string } | unde
   // "timer 2" names an unnamed timer: its label is "Timer".
   const asked = !name.label && name.number ? { label: "timer", number: name.number } : name;
   if (!namesTimer(asked, context.timers ?? [])) return null;
-  const which = { label: asked.label, ...(asked.number ? { number: asked.number } : {}) };
+  // "The pasta" with Pasta and Pasta 2 running is the first one, Pasta.
+  const number = asked.number ?? (asked.label && timersNamed(asked.label, context.timers ?? []).length > 1 ? 1 : undefined);
+  const which = { label: asked.label, ...(number ? { number } : {}) };
   return earlier.type === "timer.cancel" ? { type: "timer.cancel", all: false, ...which } : { type: "timer.add", seconds: earlier.seconds, ...which };
 }
 
@@ -1258,7 +1271,8 @@ export function answerToWhichTimer(last: { heard: string; reply: string } | unde
 export function whichTimerReply(timers: ContextTimer[]): string {
   const names = timers.slice(0, 4).map(timer => {
     const title = timer.number ? `${timer.label} ${timer.number}` : timer.label;
-    return timer.label.toLowerCase() === "timer" ? title.toLowerCase() : `the ${title.toLowerCase()}`;
+    if (timer.number) return title.toLowerCase(); // "pasta 2", "timer 2"
+    return timer.label.toLowerCase() === "timer" ? "your timer" : `the ${title.toLowerCase()}`;
   });
   if (names.length < 2) return `${WHICH_TIMER} Or say "all of them".`;
   const list = names.length === 2 ? `${names[0]} or ${names[1]}` : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
