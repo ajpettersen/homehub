@@ -197,6 +197,7 @@ function CameraOverlay() {
     return () => window.clearInterval(timer);
   }, [open]);
   const showing = camera !== null && picture;
+  const threeAcross = choices.length >= 5 || choices.length === 3;
 
   if (!open) return null;
   // Its own root on <body>, so no frosted card or tab bar can clip it.
@@ -210,20 +211,22 @@ function CameraOverlay() {
         <RingLiveView key={camera.key} api="kiosk" camera={camera} big onPhase={onPhase} closeWhy={closeWhy} />
       ) : (
         // Centred like the camera's own card: room for the X above on narrow screens (and the same below, so it
-        // stays in the middle); on wide ones the card ends well short of the X.
+        // stays in the middle); on wide ones the card ends well short of the X. Names never cut off: each row is a
+        // fixed height with room for two lines, and from 5 cameras (or exactly 3) a wide screen gets three columns.
         <div className="flex h-full w-full items-center justify-center overflow-hidden p-6 pt-24 min-[700px]:pb-24 min-[1100px]:py-6">
-          <div className={`${GLASS} flex max-h-full w-full max-w-4xl flex-col items-center gap-6 overflow-hidden rounded-3xl px-8 py-8`}>
+          <div className={`${GLASS} flex max-h-full w-full ${threeAcross ? "max-w-6xl" : "max-w-4xl"} flex-col items-center gap-6 overflow-hidden rounded-3xl px-6 py-8 min-[700px]:px-8`}>
           <p className="text-3xl font-semibold">Which camera?</p>
-          <div className="grid w-full grid-cols-1 gap-3 min-[700px]:grid-cols-2 min-[700px]:gap-4">
+          <div className={`grid w-full grid-cols-1 gap-3 min-[520px]:grid-cols-2 min-[700px]:gap-4 ${threeAcross ? "min-[1100px]:grid-cols-3" : ""}`}>
             {choices.slice(0, 8).map(choice => (
               <button
                 key={choice.key}
                 type="button"
                 onClick={() => { closeWhy.current = "gone"; setCamera(choice); setIdle(false); }}
-                className="flex h-20 min-w-0 items-center gap-4 rounded-2xl bg-foreground/[0.06] px-5 text-left text-2xl font-semibold active:bg-foreground/15"
+                className="flex h-20 min-w-0 items-center gap-3 rounded-2xl bg-foreground/[0.06] px-4 text-left text-xl font-semibold leading-tight active:bg-foreground/15 min-[700px]:h-24 min-[700px]:gap-4 min-[700px]:px-5 min-[700px]:text-2xl"
               >
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"><Cctv className="h-6 w-6" /></span>
-                <span className="min-w-0 truncate">{choice.name}</span>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary min-[700px]:h-12 min-[700px]:w-12"><Cctv className="h-5 w-5 min-[700px]:h-6 min-[700px]:w-6" /></span>
+                {/* Two lines fit the row; "…" only for a name too long for even that. */}
+                <span className="line-clamp-2 min-w-0 break-words" data-camera-name>{choice.name}</span>
               </button>
             ))}
           </div>
