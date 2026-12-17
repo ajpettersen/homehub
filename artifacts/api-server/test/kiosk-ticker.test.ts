@@ -165,10 +165,26 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   const many = `<rss><channel>${Array.from({ length: 40 }, (_, n) => `<item><title>Story ${n}</title></item>`).join("")}<item><title>never closed</title></channel></rss>`;
   assert.equal(parseNewsRss(many, "nhl").length, 25);
   assert.ok(parseNewsRss(`<rss><channel><item><title>Long</title><description>${"word ".repeat(80)}</description></item></channel></rss>`, "nfl")[0].description!.length <= 160);
-  // A huge run of "<item" with no end stays fast (index scans, not backtracking).
-  const started = Date.now();
-  parseNewsRss(`<rss><channel>${"<item><title>".repeat(60_000)}`, "nfl");
-  assert.ok(Date.now() - started < 1000);
+  // Hostile feeds near the 1 MB cap stay fast (each well under 200 ms; quadratic scans took seconds).
+  const fast = (label: string, xml: string) => {
+    assert.ok(xml.length <= 1024 * 1024 && xml.length > 900_000, label);
+    const started = performance.now();
+    parseNewsRss(xml, "nfl");
+    const ms = performance.now() - started;
+    assert.ok(ms < 200, `${label}: ${Math.round(ms)} ms`);
+  };
+  const rss = (body: string) => `<rss><channel>${body}</channel></rss>`;
+  const fill = (unit: string, prefix = "", suffix = "") => rss(prefix + unit.repeat(Math.floor((1_000_000 - prefix.length - suffix.length) / unit.length)) + suffix);
+  fast("unclosed items", fill("<item><title>"));
+  fast("many <itemx tags", fill("<itemx"));
+  fast("many <item with no >", fill("<item "));
+  fast("a title of '<' with no '>'", fill("<", "<item><title>", "</title></item>"));
+  fast("a description of '<' with no '>'", fill("<", "<item><title>x</title><description>", "</description></item>"));
+  fast("entities", fill("&amp;", "<item><title>", "</title></item>"));
+  fast("unclosed CDATA", fill("<![CDATA[", "<item><title>", "</title></item>"));
+  fast("close tags only", fill("</item >"));
+  // Case-insensitive tags, read from the original string: a letter whose lowercase is longer ("İ") doesn't shift anything.
+  assert.deepEqual(parseNewsRss(`<rss><channel>İİİİ<ITEM><Title>İstanbul wins</Title></ITEM></channel></rss>`, "nfl").map(i => i.headline), ["İstanbul wins"]);
   assert.equal(decodeEntities("&#0; &#xD800; &#65;"), "    A", "control and surrogate code points don't come through");
 
   assert.equal(NEWS_FEEDS["college-football"], "ncf");

@@ -84,54 +84,64 @@ export function decodeEntities(value: string): string {
 
 function text(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
+  // Only a little more than will be kept is read, so stripping and decoding stay cheap whatever the feed holds.
+  const raw = value.slice(0, 4 * max);
   // Entities first (an escaped <b> becomes a tag), then tags out (cleanLine would leave their names), then entities left inside.
-  const plain = decodeEntities(decodeEntities(value).replace(/<[^>]*>/g, " "));
+  const plain = decodeEntities(decodeEntities(raw).replace(/<[^<>]{0,200}>/g, " ").replace(/</g, " "));
   return cleanLine(plain, max + 1);
 }
 
-/** One element's text inside an item: CDATA sections as they are, else the raw text (entities still in it). Index scans only. */
+/** How far past "<tag" its ">" may be (attributes); a longer opening tag isn't one. */
+const TAG_OPEN_MAX = 200;
+
+/**
+ * The next `<tag …>…</tag>` from `from`, matched case-insensitively on the
+ * string itself (never on a lowercased copy, whose positions can differ).
+ * Each search starts after the last, so a whole scan is linear.
+ */
+function nextElement(source: string, tag: string, from: number): { inner: string; end: number } | null {
+  const open = new RegExp(`<${tag}(?=[\\s>])`, "gi");
+  const close = new RegExp(`</${tag}\\s*>`, "gi");
+  open.lastIndex = from;
+  const start = open.exec(source);
+  if (!start) return null;
+  const afterName = start.index + tag.length + 1;
+  const tagEnd = source.slice(afterName, afterName + TAG_OPEN_MAX).indexOf(">");
+  if (tagEnd < 0) return null;
+  const contentStart = afterName + tagEnd + 1;
+  close.lastIndex = contentStart;
+  const end = close.exec(source);
+  if (!end) return null;
+  return { inner: source.slice(contentStart, end.index), end: end.index + end[0].length };
+}
+
+/** One element's text inside an item: CDATA sections as they are, else the raw text (entities still in it). */
 function field(item: string, tag: string): string | null {
-  const lower = item.toLowerCase();
-  let at = 0;
+  const found = nextElement(item, tag, 0);
+  if (!found) return null;
+  const inner = found.inner;
+  if (!inner.includes("<![CDATA[")) return inner;
+  let out = "";
+  let from = 0;
   for (;;) {
-    const open = lower.indexOf(`<${tag}`, at);
-    if (open < 0) return null;
-    const next = lower[open + tag.length + 1];
-    if (next !== ">" && !/\s/.test(next ?? "")) { at = open + tag.length + 1; continue; }
-    const tagEnd = lower.indexOf(">", open);
-    const close = tagEnd < 0 ? -1 : lower.indexOf(`</${tag}>`, tagEnd);
-    if (close < 0) return null;
-    const inner = item.slice(tagEnd + 1, close);
-    if (!inner.includes("<![CDATA[")) return inner;
-    let out = "";
-    let from = 0;
-    for (;;) {
-      const start = inner.indexOf("<![CDATA[", from);
-      if (start < 0) return out;
-      const end = inner.indexOf("]]>", start + 9);
-      if (end < 0) return out;
-      out += inner.slice(start + 9, end);
-      from = end + 3;
-    }
+    const start = inner.indexOf("<![CDATA[", from);
+    if (start < 0) return out;
+    const end = inner.indexOf("]]>", start + 9);
+    if (end < 0) return out;
+    out += inner.slice(start + 9, end);
+    from = end + 3;
   }
 }
 
-/** Each <item>'s inside, first MAX_FEED_ITEMS only (plain index scans: linear, whatever the feed holds). */
+/** Each <item>'s inside, first MAX_FEED_ITEMS only. */
 function feedItems(xml: string): string[] {
   const items: string[] = [];
-  const lower = xml.toLowerCase();
   let at = 0;
   while (items.length < MAX_FEED_ITEMS) {
-    const open = lower.indexOf("<item", at);
-    if (open < 0) break;
-    const next = lower[open + 5];
-    const tagEnd = lower.indexOf(">", open);
-    if (tagEnd < 0) break;
-    if (next !== ">" && !/\s/.test(next ?? "")) { at = open + 5; continue; }
-    const close = lower.indexOf("</item>", tagEnd);
-    if (close < 0) break;
-    items.push(xml.slice(tagEnd + 1, close));
-    at = close + 7;
+    const found = nextElement(xml, "item", at);
+    if (!found) break;
+    items.push(found.inner);
+    at = found.end;
   }
   return items;
 }
