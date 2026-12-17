@@ -18,7 +18,12 @@ import { walletTransactionsTable } from "./walletTransactions";
 // wallet_transactions is still the whole wallet; these entries say how much
 // of it is in each bucket, and the rest is "To split".
 
-/** The household's bucket choices; no row = the defaults. */
+/**
+ * The household's bucket choices; no row = the defaults. Migration 0132
+ * adds wall_move_rule and wall_move_limit_cents (the wall screen's limit on
+ * moves out of Spend), raw-SQL only and left out here on purpose, like
+ * wallet_screen_splits.source: don't drizzle-push over 0132.
+ */
 export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
   investRatePct: integer("invest_rate_pct").notNull().default(10),
@@ -93,6 +98,8 @@ export const walletScreenSplitsTable = pgTable(
     // table on purpose: Drizzle names every column in inserts and selects,
     // so wall-screen splits keep working on a database without 0132. Only
     // the move from Spend (which needs 0132) writes it, in plain SQL.
+    // Don't drizzle-push over 0132: "source" is raw-SQL only, and a push
+    // would drop it (and its check).
     matchedAt: timestamp("matched_at", { withTimezone: true }),
     undoneAt: timestamp("undone_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -125,8 +125,15 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
   );
 }
 
-/** The exit PIN's keypad (same look as Exit's), checked by /api/kiosk/exit-pin. */
-function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; message: string | null; onUnlocked: (pin: string) => void }) {
+/**
+ * The exit PIN's keypad (same look as Exit's), checked by /api/kiosk/exit-pin,
+ * or by `check` (Kids → Money sends the PIN with the move itself): it answers
+ * null when the PIN worked, else the words to show.
+ */
+export function PinStep({ compact, message: initial, onUnlocked, check }: {
+  compact: boolean; message: string | null; onUnlocked: (pin: string) => void;
+  check?: (pin: string) => Promise<string | null>;
+}) {
   // The wake listener hears nothing while the keypad is up (lib/kioskPinPads.ts); the rest of the sheet doesn't pause it.
   useKioskPinPad();
   const [pin, setPin] = useState("");
@@ -138,6 +145,13 @@ function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; 
     setBusy(true);
     setMessage(null);
     try {
+      if (check) {
+        const problem = await check(pin);
+        if (problem === null) { onUnlocked(pin); return; }
+        setMessage(problem);
+        setPin("");
+        return;
+      }
       const response = await fetch("/api/kiosk/exit-pin", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }),
       });

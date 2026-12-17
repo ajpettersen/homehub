@@ -107,7 +107,9 @@
           { memberId: "k2", name: "Liam", color: "#1D4ED8", toSplit: 300, spend: 0, give: 0, invest: { invested: 0, unlocked: 0, askable: 0, nextUnlock: null }, askedCents: 500 },
         ];
         const extra = window.__kioskFakeMoney === "many" ? ["Ava", "Mia", "Leo"].map((name, i) => ({ ...base[1], memberId: `k${3 + i}`, name, color: ["#F59E0B", "#7C3AED", "#0F766E"][i] })) : [];
-        window.__fakeMoney = { available: true, canMove: true, matchPct: 100, ratePct: 10, lockDays: 30, kids: [...base, ...extra] };
+        // window.__kioskFakeMoveRule = "cap" | "pin": a parent's limit on moves out of Spend ($5; the fake PIN is 1234).
+        const rule = window.__kioskFakeMoveRule === "cap" || window.__kioskFakeMoveRule === "pin" ? window.__kioskFakeMoveRule : "none";
+        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, ratePct: 10, lockDays: 30, kids: [...base, ...extra] };
       }
       const money = window.__fakeMoney;
       // Undo of a split made here in the last 15 s (the real route checks this screen and the window).
@@ -137,7 +139,14 @@
         }
         if (match[2] === "move") {
           const invest = body.invest || 0; const give = body.give || 0; const matched = Math.floor(give * money.matchPct / 100);
-          if (invest + give > kid.spend) return new Response(JSON.stringify({ error: `Only $${(kid.spend / 100).toFixed(2)} is in Spend.` }), { status: 409, headers: { "Content-Type": "application/json" } });
+          const refuse = (status, error, extra = {}) => new Response(JSON.stringify({ error, ...extra }), { status, headers: { "Content-Type": "application/json" } });
+          if (money.moveRule === "pin" && invest + give > money.moveLimit) {
+            if (!body.pin) return refuse(403, "A parent's PIN is needed for that much.", { needsPin: true });
+            if (body.pin !== "1234") return refuse(401, "That PIN isn't right.", { needsPin: true });
+          }
+          if (invest + give > kid.spend) return refuse(409, `Only $${(kid.spend / 100).toFixed(2)} is in Spend.`);
+          if (money.moveRule === "cap" && (money.movedToday[kid.memberId] || 0) + invest + give > money.moveLimit) return refuse(409, "That's more than today's limit, ask a parent.");
+          money.movedToday[kid.memberId] = (money.movedToday[kid.memberId] || 0) + invest + give;
           kid.spend -= invest + give; kid.give += give + matched; kid.invest.invested += invest;
           if (invest) kid.invest.nextUnlock = kid.invest.nextUnlock ?? { at: new Date(Date.now() + 30 * 86400000).toISOString(), cents: invest };
           const splitId = `m${Date.now()}`;

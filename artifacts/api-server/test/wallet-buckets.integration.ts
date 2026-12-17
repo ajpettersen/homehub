@@ -26,7 +26,14 @@ import {
   settleScreenMatches,
   splitMoney,
   undoScreenSplit,
+  checkWallMoveRule,
+  movedAtWallToday,
+  saveWallMoveRule,
+  wallMoveRule,
 } from "../src/lib/walletBuckets";
+import { moveAtWall } from "../src/lib/kioskMoneyMove";
+import { checkExitPin, clearExitPinMisses, exitPinLocked } from "../src/lib/kioskExitPin";
+import { hashPassword } from "../src/lib/passwords";
 import { BUCKET_DEFAULTS } from "../src/lib/walletBucketMath";
 import { matchSoonAt, settleMatchSoon } from "../src/lib/walletBucketJob";
 
@@ -282,6 +289,7 @@ try {
 
     // ── Move from Spend (migration 0132) ──────────────────────────────────
     assert.equal(await moveReady(tx), false, "off until 0132");
+    assert.deepEqual(await wallMoveRule(tx, H), { rule: "none" }, "no limit before 0132");
     await tx.execute(sql.raw(moveMigration));
     await tx.execute(sql.raw(moveMigration));
     assert.equal(await moveReady(tx), true, "0132 is safe to run twice");
@@ -336,6 +344,60 @@ try {
     const lines = await kidHistory(tx, H, AVA, 50);
     assert.ok(lines.some(line => line.text === "Moved from Spend" && line.bucket === "give"));
     assert.ok(lines.some(line => line.text === "Moved out of Spend" && line.bucket === "spend"));
+
+    // ── The wall screen's limit on moves out of Spend (0132) ──────────────
+    await recordManual(tx, { householdId: H, memberId: AVA, amountCents: 5000, type: "manual_credit", description: "Gift", bucket: "spend", createdBy: by });
+    const noPin = async () => { throw new Error("no PIN should be asked for"); };
+    const atWall = (m: Record<string, unknown>, extra: { pin?: unknown; checkPin?: Parameters<typeof moveAtWall>[2]["checkPin"] } = {}) =>
+      moveAtWall(tx, { householdId: H, memberId: AVA, move: m, timeZone: "UTC", pin: extra.pin, now: t0 }, { checkPin: extra.checkPin ?? noPin });
+    const undoWall = async (result: Awaited<ReturnType<typeof atWall>>) =>
+      undoScreenSplit(tx, { householdId: H, splitId: result.kind === "ok" ? result.splitId! : 0, createdBy: "wall-screen" });
+    assert.deepEqual(await wallMoveRule(tx, H), { rule: "none" }, "no limit by default (the owner's choice)");
+    assert.equal((await atWall({ give: 2000 })).kind, "ok", "no limit: a big move needs nothing");
+    assert.deepEqual(checkWallMoveRule({ rule: "cap" }), { ok: false, error: "Pick an amount from $1 to $1,000." });
+    assert.deepEqual(checkWallMoveRule({ rule: "pin", limitCents: 99 }).ok, false, "at least $1");
+    assert.deepEqual(checkWallMoveRule({ rule: "pin", limitCents: 100_001 }).ok, false, "at most $1,000");
+    assert.deepEqual(checkWallMoveRule({ rule: "sometimes", limitCents: 500 }).ok, false);
+    assert.deepEqual(checkWallMoveRule({ rule: "none", limitCents: 500 }), { ok: true, value: { rule: "none" } });
+
+    // Daily cap: today's moves at the wall (not undone, not splits, not the app) count.
+    const today = await movedAtWallToday(tx, H, AVA, "UTC");
+    assert.equal(today, 2100, "the kept $1 move and the $20 move; not the undone one or the split");
+    await saveWallMoveRule(tx, H, { rule: "cap", limitCents: today + 300 }, by);
+    assert.deepEqual(await wallMoveRule(tx, H), { rule: "cap", limitCents: today + 300 });
+    await rejects(tx, `UPDATE wallet_bucket_settings SET wall_move_rule = 'pin', wall_move_limit_cents = NULL WHERE household_id = ${H}`, "a cap needs an amount");
+    const first = await atWall({ give: 150 });
+    assert.equal(first.kind, "ok", "under the cap");
+    assert.equal((await atWall({ invest: 151 })).kind, "over_cap", "over today's cap");
+    assert.equal((await undoWall(first)).kind, "ok");
+    assert.equal((await atWall({ invest: 300 })).kind, "ok", "an undone move doesn't count");
+    assert.equal((await atWall({ give: 1 })).kind, "over_cap", "the cap is reached");
+    assert.equal((await move({ give: 1000 })).kind, "ok", "the app is never limited");
+    assert.equal((await splitMoney(tx, { householdId: H, memberId: AVA, split: { give: 50 }, createdBy: "wall-screen", source: "screen", now: t0 })).kind, "ok", "splits of To split aren't limited");
+    assert.equal(await movedAtWallToday(tx, H, AVA, "UTC"), today + 300, "nor counted");
+    assert.equal((await atWall({ give: "x" })).kind, "invalid", "bad amounts still say so");
+
+    // Exit PIN above the amount: checked in the same request, with Exit's misses and lock.
+    await saveWallMoveRule(tx, H, { rule: "pin", limitCents: 200 }, by);
+    assert.equal((await atWall({ give: 200 })).kind, "ok", "at the amount: no PIN");
+    assert.equal((await atWall({ give: 201 })).kind, "needs_pin", "above it: asks for the PIN");
+    assert.equal((await atWall({ give: 201 }, { pin: "1111", checkPin: async () => "wrong" })).kind, "pin_wrong");
+    assert.equal((await atWall({ give: 201 }, { pin: "1111", checkPin: async () => "locked" })).kind, "pin_locked");
+    assert.equal((await atWall({ give: 201 }, { pin: "1111", checkPin: async () => "not_set" })).kind, "pin_not_set", "no PIN set: refused");
+    const pinHash = await hashPassword("2468");
+    const realPin = (h: number, pin: unknown) => checkExitPin(h, pin, async () => pinHash);
+    clearExitPinMisses(H);
+    assert.equal((await atWall({ give: 201 }, { pin: "2468", checkPin: realPin })).kind, "ok", "the right PIN");
+    for (let i = 0; i < 4; i++) assert.equal((await atWall({ give: 201 }, { pin: "0000", checkPin: realPin })).kind, "pin_wrong");
+    assert.equal((await atWall({ give: 201 }, { pin: "0000", checkPin: realPin })).kind, "pin_locked", "5 misses lock it, as for Exit");
+    assert.equal((await atWall({ give: 201 }, { pin: "2468", checkPin: realPin })).kind, "pin_locked", "even the right PIN, for 15 minutes");
+    assert.ok(exitPinLocked(H), "the same lock as leaving the wall screen");
+    clearExitPinMisses(H);
+    assert.equal((await move({ give: 1000 })).kind, "ok", "the app never asks");
+    await saveWallMoveRule(tx, H, { rule: "none" }, by);
+    assert.deepEqual(await wallMoveRule(tx, H), { rule: "none" });
+    const settled = await ava();
+    assert.equal(settled.total, settled.spend + settled.invest + settled.give + settled.toSplit, "still adds up");
 
     // ── No interest on a lot over the ceiling ($1,000,000) ────────────────
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: INTEREST_CEILING_CENTS + 1, type: "manual_credit", description: "Lottery", bucket: "split", createdBy: by });

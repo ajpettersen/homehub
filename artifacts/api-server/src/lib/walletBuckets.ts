@@ -93,6 +93,72 @@ export async function moveReady(ex: Executor = db): Promise<boolean> {
   }
 }
 
+// --- The wall screen's limit on moves out of Spend (migration 0132) -------
+// A parent's choice in Kids → Wallet. "none" (the default, the owner's
+// choice) lets any move through; "cap" allows at most limitCents moved out
+// of Spend at the wall per kid per local day; "pin" asks for the wall
+// screen's exit PIN for a move above limitCents. The app is never limited,
+// and splits of To split never are. Columns are raw SQL only (see the schema).
+
+export type WallMoveRule = { rule: "none" } | { rule: "cap" | "pin"; limitCents: number };
+export const WALL_MOVE_NONE: WallMoveRule = { rule: "none" };
+export const WALL_MOVE_LIMIT_MIN = 100;
+export const WALL_MOVE_LIMIT_MAX = 100_000;
+
+/** The household's rule; "none" with no row, or before 0132. */
+export async function wallMoveRule(ex: Executor, householdId: number): Promise<WallMoveRule> {
+  // Asks whether the columns exist first rather than catching the error, so
+  // it's safe inside a transaction (an error would abort it).
+  if (!(await wallMoveColumns(ex))) return WALL_MOVE_NONE;
+  const rows = await ex.execute(sql`
+    SELECT wall_move_rule AS rule, wall_move_limit_cents AS "limitCents"
+    FROM wallet_bucket_settings WHERE household_id = ${householdId}`);
+  const row = rows.rows[0] as { rule?: string; limitCents?: number | null } | undefined;
+  if ((row?.rule === "cap" || row?.rule === "pin") && typeof row.limitCents === "number") {
+    return { rule: row.rule, limitCents: row.limitCents };
+  }
+  return WALL_MOVE_NONE;
+}
+
+async function wallMoveColumns(ex: Executor): Promise<boolean> {
+  const result = await ex.execute(sql`
+    SELECT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'wallet_bucket_settings' AND column_name = 'wall_move_rule') AS ready`);
+  return (result.rows[0] as { ready?: boolean } | undefined)?.ready === true;
+}
+
+export function checkWallMoveRule(input: { rule?: unknown; limitCents?: unknown }):
+  { ok: true; value: WallMoveRule } | { ok: false; error: string } {
+  if (input.rule === "none") return { ok: true, value: WALL_MOVE_NONE };
+  if (input.rule !== "cap" && input.rule !== "pin") return { ok: false, error: "Pick a choice." };
+  const cents = Number(input.limitCents);
+  if (!Number.isSafeInteger(cents) || cents < WALL_MOVE_LIMIT_MIN || cents > WALL_MOVE_LIMIT_MAX) {
+    return { ok: false, error: "Pick an amount from $1 to $1,000." };
+  }
+  return { ok: true, value: { rule: input.rule, limitCents: cents } };
+}
+
+export async function saveWallMoveRule(ex: Executor, householdId: number, value: WallMoveRule, updatedBy: string) {
+  const limit = value.rule === "none" ? null : value.limitCents;
+  await ex.execute(sql`
+    INSERT INTO wallet_bucket_settings (household_id, wall_move_rule, wall_move_limit_cents, updated_by, updated_at)
+    VALUES (${householdId}, ${value.rule}, ${limit}, ${updatedBy}, now())
+    ON CONFLICT (household_id) DO UPDATE SET wall_move_rule = EXCLUDED.wall_move_rule,
+      wall_move_limit_cents = EXCLUDED.wall_move_limit_cents, updated_by = EXCLUDED.updated_by, updated_at = now()`);
+}
+
+/** Cents moved out of a kid's Spend at the wall since local midnight in `timeZone`, leaving out undone moves. */
+export async function movedAtWallToday(ex: Executor, householdId: number, memberId: number, timeZone: string): Promise<number> {
+  const result = await ex.execute(sql`
+    SELECT coalesce(-sum(e.amount_cents), 0)::bigint AS cents
+    FROM wallet_screen_splits s
+    JOIN wallet_bucket_entries e ON e.split_id = s.id AND e.kind = 'from_spend'
+    WHERE s.household_id = ${householdId} AND s.member_id = ${memberId}
+      AND s.source = 'spend' AND s.undone_at IS NULL
+      AND s.created_at >= (date_trunc('day', now() AT TIME ZONE ${timeZone}) AT TIME ZONE ${timeZone})`);
+  return Number((result.rows[0] as { cents?: string | number } | undefined)?.cents ?? 0);
+}
+
 export async function bucketSettings(ex: Executor, householdId: number): Promise<BucketSettings> {
   const [row] = await ex.select().from(walletBucketSettingsTable)
     .where(eq(walletBucketSettingsTable.householdId, householdId)).limit(1);
@@ -330,7 +396,8 @@ export interface SpendMove { invest: number; give: number }
 export type MoveFromSpendResult =
   | { kind: "ok"; move: SpendMove; match: number; total: number; splitId: number | null; matchPending: boolean }
   | { kind: "missing" }
-  | { kind: "invalid"; error: string };
+  | { kind: "invalid"; error: string }
+  | { kind: "over_cap" };
 
 /** Whole cents, not negative, at least one, together no more than `spend`. */
 export function checkSpendMove(input: Partial<Record<keyof SpendMove, unknown>>, spend: number):
@@ -357,6 +424,8 @@ export async function moveFromSpend(
   args: {
     householdId: number; memberId: number; move: Partial<Record<keyof SpendMove, unknown>>; createdBy: string;
     source?: "app" | "screen"; now?: Date;
+    /** The wall screen's daily cap per kid (cents), counted in `timeZone`'s day. Never set for the app. */
+    dailyCap?: { cents: number; timeZone: string };
   },
 ): Promise<MoveFromSpendResult> {
   const now = args.now ?? new Date();
@@ -367,6 +436,11 @@ export async function moveFromSpend(
     const checked = checkSpendMove(args.move, balance.spend);
     if (!checked.ok) return { kind: "invalid", error: checked.error } as const;
     const { move } = checked;
+    if (args.dailyCap) {
+      // The kid's row is locked (findChild), so two moves at once can't both fit.
+      const moved = await movedAtWallToday(tx, args.householdId, child.id, args.dailyCap.timeZone);
+      if (moved + checked.total > args.dailyCap.cents) return { kind: "over_cap" } as const;
+    }
     const settings = await bucketSettings(tx, args.householdId);
     const matchCents = move.give > 0 ? matchFor(move.give, settings.giveMatchPct) : 0;
     let splitId: number | null = null;

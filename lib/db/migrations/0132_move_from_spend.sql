@@ -139,3 +139,19 @@ DROP TRIGGER IF EXISTS wallet_bucket_entries_check ON "wallet_bucket_entries";
 CREATE TRIGGER wallet_bucket_entries_check
 BEFORE INSERT ON "wallet_bucket_entries"
 FOR EACH ROW EXECUTE FUNCTION check_wallet_bucket_entry();
+
+-- A parent's limit on moves out of Spend at the wall screen (Kids → Wallet,
+-- lib/walletBuckets.ts wallMoveRule; the app is never limited, and splits
+-- of To split aren't either):
+--   none: no limit (the default, the owner's choice);
+--   cap:  at most wall_move_limit_cents moved out of Spend per kid per
+--         local day at the wall;
+--   pin:  a move above wall_move_limit_cents needs the wall screen's exit PIN.
+-- Raw SQL only, like wallet_screen_splits.source (not in the Drizzle schema).
+ALTER TABLE "wallet_bucket_settings" ADD COLUMN IF NOT EXISTS "wall_move_rule" text NOT NULL DEFAULT 'none';
+ALTER TABLE "wallet_bucket_settings" ADD COLUMN IF NOT EXISTS "wall_move_limit_cents" integer;
+ALTER TABLE "wallet_bucket_settings" DROP CONSTRAINT IF EXISTS "wallet_bucket_settings_wall_move_check";
+ALTER TABLE "wallet_bucket_settings" ADD CONSTRAINT "wallet_bucket_settings_wall_move_check" CHECK (
+  ("wall_move_rule" = 'none' AND "wall_move_limit_cents" IS NULL)
+  OR ("wall_move_rule" IN ('cap', 'pin') AND "wall_move_limit_cents" IS NOT NULL AND "wall_move_limit_cents" BETWEEN 100 AND 100000)
+);

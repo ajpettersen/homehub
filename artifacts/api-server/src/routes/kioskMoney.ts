@@ -5,7 +5,9 @@ import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { rememberScreenSplit, takeScreenSplit } from "../lib/kioskMoneyUndo";
 import { settleMatchSoon } from "../lib/walletBucketJob";
-import { SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, moveFromSpend, moveReady, splitMoney, undoScreenSplit } from "../lib/walletBuckets";
+import { SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, moveReady, splitMoney, undoScreenSplit, wallMoveRule } from "../lib/walletBuckets";
+import { moveAtWall } from "../lib/kioskMoneyMove";
+import { resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { parseCents, splitTarget } from "../lib/walletBucketMath";
 
 // The wall screen's Kids → Money (lib/walletBuckets.ts). It may only:
@@ -32,11 +34,17 @@ function kidId(value: unknown) {
 router.get("/kiosk/money", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
-    const [kids, settings, canMove] = await Promise.all([kidsBuckets(db, scope.householdId), bucketSettings(db, scope.householdId), moveReady(db)]);
+    const [kids, settings, canMove, moveRule] = await Promise.all([
+      kidsBuckets(db, scope.householdId), bucketSettings(db, scope.householdId), moveReady(db), wallMoveRule(db, scope.householdId),
+    ]);
     res.setHeader("Cache-Control", "no-store");
     res.json({
       available: true,
       canMove,
+      // A parent's limit on moves out of Spend here: "cap" per kid a day, or
+      // "pin" above the amount (the exit PIN, sent with the move).
+      moveRule: moveRule.rule,
+      moveLimit: moveRule.rule === "none" ? null : moveRule.limitCents,
       matchPct: settings.giveMatchPct,
       ratePct: settings.investRatePct,
       lockDays: settings.investLockDays,
@@ -132,12 +140,13 @@ router.post("/kiosk/money/:memberId/move", requireKioskPairing, async (req, res)
       return;
     }
     const body = req.body ?? {};
-    const result = await moveFromSpend(db, {
+    const result = await moveAtWall(db, {
       householdId: scope.householdId,
       memberId,
       move: { invest: body.invest, give: body.give },
-      createdBy: "wall-screen",
-      source: "screen",
+      // The screen's own day, like coloring pages; only named zones count.
+      timeZone: resolveMaintenanceTimeZone(body.timezone) ?? "UTC",
+      pin: body.pin,
     });
     if (result.kind === "missing") {
       res.status(404).json({ error: "Who's this? Pick your name again." });
@@ -145,6 +154,26 @@ router.post("/kiosk/money/:memberId/move", requireKioskPairing, async (req, res)
     }
     if (result.kind === "invalid") {
       res.status(409).json({ error: result.error });
+      return;
+    }
+    if (result.kind === "over_cap") {
+      res.status(409).json({ error: "That's more than today's limit, ask a parent." });
+      return;
+    }
+    if (result.kind === "needs_pin") {
+      res.status(403).json({ error: "A parent's PIN is needed for that much.", needsPin: true });
+      return;
+    }
+    if (result.kind === "pin_not_set") {
+      res.status(404).json({ error: "That's more than kids can move here. Ask a parent." });
+      return;
+    }
+    if (result.kind === "pin_locked") {
+      res.status(429).json({ error: "Too many wrong PINs. Try again in 15 minutes." });
+      return;
+    }
+    if (result.kind === "pin_wrong") {
+      res.status(401).json({ error: "That PIN isn't right.", needsPin: true });
       return;
     }
     await recordActivity({
