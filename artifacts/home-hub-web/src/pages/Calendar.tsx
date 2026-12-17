@@ -4,7 +4,7 @@ import { Link, useLocation, useSearch } from "wouter";
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
 import { calendarColors, type CalendarColor } from "@/components/kiosk/KioskCalendar";
-import { addDays, layoutWeek, mondayOf, rangeLabel } from "@/components/calendar/week";
+import { ROLLING_WEEKS, layoutWeek, rangeLabel, rollingWeekStart } from "@/components/calendar/week";
 import { DayList, WeekGrid, WeekLegend, useAppCalendar, useNow } from "@/components/calendar/AppWeek";
 import { MonthGrid } from "@/components/calendar/AppMonth";
 import { EventDetailsProvider } from "@/components/calendar/EventDetails";
@@ -15,7 +15,10 @@ import { TabSection } from "@/components/settings/TabSection";
 
 // The app's Calendar: the household's calendars as a week grid, like the wall
 // screen's Calendar tab (same server code via /api/app/calendar, same people
-// and Family colours, this week and next). Unlike the wall screen, it may
+// and Family colours). Unlike the wall screen, the week starts at today: days
+// already over fall off (the owner's ask, 2026-12-17), and a second page shows
+// the seven days after. `today` comes from a clock that ticks every minute, so
+// a page left open rolls over at local midnight. Unlike the wall screen, it may
 // scroll. Phones get one card per day (components/calendar/AppWeek.tsx).
 // Month (?view=month) is a plain grid of this month and the next two
 // (components/calendar/AppMonth.tsx); the server reads that longer window
@@ -42,8 +45,8 @@ export default function CalendarPage() {
   const setView = (next: "week" | "month") => navigate(next === "month" ? "/calendar?view=month" : "/calendar", { replace: true });
 
   const colors = useMemo(() => (calendar ? calendarColors(calendar) : new Map<string, CalendarColor>()), [calendar]);
-  const monday = addDays(mondayOf(today), offset * 7);
-  const week = useMemo(() => layoutWeek(calendar?.events ?? [], monday), [calendar, monday]);
+  const firstDay = rollingWeekStart(today, offset);
+  const week = useMemo(() => layoutWeek(calendar?.events ?? [], firstDay), [calendar, firstDay]);
   const pending = calendar?.pending ?? [];
   const nothingYet = pending.length > 0 && (calendar?.events.length ?? 0) === 0;
 
@@ -64,7 +67,7 @@ export default function CalendarPage() {
           <h1 className="flex items-center gap-3 font-serif text-3xl font-bold text-foreground sm:text-4xl">
             <CalendarDays className="h-8 w-8 text-primary" /> Calendar
           </h1>
-          <p className="mt-2 text-lg text-muted-foreground">{view === "month" ? "The family's calendars, by month." : "The family's calendars, this week and next."}</p>
+          <p className="mt-2 text-lg text-muted-foreground">{view === "month" ? "The family's calendars, by month." : "The family's calendars, today and the next two weeks."}</p>
         </div>
         {calendar?.configured && settingsLink}
       </div>
@@ -140,18 +143,18 @@ export default function CalendarPage() {
         <>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <h2 className="flex items-baseline gap-2">
-              <span className="text-xl font-bold text-foreground">{offset === 0 ? "This week" : "Next week"}</span>
+              <span className="text-xl font-bold text-foreground">{offset === 0 ? "Coming up" : "The week after"}</span>
               <span className="text-base font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>
             </h2>
             <div className="order-last w-full sm:order-none sm:w-auto sm:flex-1"><WeekLegend week={week} colors={colors} /></div>
             <div className="ml-auto flex gap-2 sm:ml-0">
-              <button type="button" disabled={offset === 0} onClick={() => setOffset(0)} aria-label="This week"
+              <button type="button" disabled={offset === 0} onClick={() => setOffset(0)} aria-label="Coming up"
                 className="flex min-h-10 items-center gap-1 rounded-xl border border-border bg-card px-3 text-sm font-bold text-foreground shadow-sm hover:bg-muted disabled:opacity-40">
-                <ChevronLeft className="h-4 w-4" /> This week
+                <ChevronLeft className="h-4 w-4" /> Coming up
               </button>
-              <button type="button" disabled={offset === 1} onClick={() => setOffset(1)} aria-label="Next week"
+              <button type="button" disabled={offset === ROLLING_WEEKS - 1} onClick={() => setOffset(ROLLING_WEEKS - 1)} aria-label="The week after"
                 className="flex min-h-10 items-center gap-1 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-40">
-                Next week <ChevronRight className="h-4 w-4" />
+                Week after <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           </div>

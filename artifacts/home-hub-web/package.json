@@ -61,6 +61,7 @@
     "test:prompt-over-forms": "node ./test/prompt-over-forms.test.mjs",
     "test:screen-labels": "node ./test/screen-labels.test.mjs",
     "test:calendar-month": "node ./test/calendar-month.test.mjs",
+    "test:calendar-week": "node ./test/calendar-week.test.mjs",
     "test:start-here": "node ./test/start-here.test.mjs",
     "test:today-line": "node ./test/today-line.test.mjs",
     "test:family-dates": "node ./test/family-dates.test.mjs",
