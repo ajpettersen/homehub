@@ -1,13 +1,15 @@
 // The wall screen's Kids → Money: each kid's To split, Spend, Invest and Give
 // (server: routes/kioskMoney.ts, lib/walletBuckets.ts). The screen may only
 // split a kid's own To split money among their buckets, and ask (never move)
-// to move unlocked Invest money to Spend; a parent says yes in the app. It
+// to move unlocked Invest money to Spend; a parent says yes in the app. A
+// split can be undone from this screen for 10 s (Undo in the "Nice!" sheet);
+// its Give match is paid once that has passed. It
 // never spends, donates or changes settings, and money is a record only.
 // Nothing scrolls: one column per kid (four a page), fixed-height rows.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Coins, Heart, Loader2, Lock, ShoppingBag, Sprout, X } from "lucide-react";
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Coins, Heart, Loader2, Lock, ShoppingBag, Sprout, Undo2, X } from "lucide-react";
 import { BUCKETS, NO_SPLIT, dollars, dollarsExact, fillRest, leftToSplit, matchOf, shortDate, splitTotal, stepAmount, stepSplit, type MoneyBucket, type Split } from "@/lib/moneySplit";
 import { KioskAvatar } from "./KioskAvatar";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
@@ -41,6 +43,8 @@ function moneyRowHeight(columnHeight: number): number {
   return Math.max(KIOSK_TAP, Math.min(76, Math.floor((columnHeight - 24 - 48 - 24 - 56 - 56) / 4)));
 }
 const SHEET_CLOSE_MS = 120_000;
+/** How long Undo shows after a split (the server allows a little longer, for a slow network). */
+const UNDO_SHOW_MS = 10_000;
 const REFRESH_MS = 60_000;
 
 const LOOK: Record<MoneyBucket, { label: string; Icon: typeof ShoppingBag; tile: string; text: string }> = {
@@ -191,12 +195,12 @@ function KidMoney({ kid, rowHeight, ratePct, onSplit, onAsk }: { kid: KioskMoney
   );
 }
 
-async function post(url: string, body: object): Promise<{ ok: true; match?: number } | { ok: false; error: string }> {
+async function post(url: string, body: object): Promise<{ ok: true; match?: number; splitId?: string | null; undoMs?: number } | { ok: false; error: string }> {
   try {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const found = await response.json().catch(() => null) as { error?: string; match?: number } | null;
+    const found = await response.json().catch(() => null) as { error?: string; match?: number; splitId?: string | null; undoMs?: number } | null;
     if (!response.ok) return { ok: false, error: found?.error ?? "That didn't work. Try again." };
-    return { ok: true, match: found?.match };
+    return { ok: true, match: found?.match, splitId: found?.splitId, undoMs: found?.undoMs };
   } catch {
     return { ok: false, error: "That didn't work. Try again." };
   }
@@ -245,7 +249,9 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
   const [split, setSplit] = useState<Split>(NO_SPLIT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ match: number } | null>(null);
+  const [done, setDone] = useState<{ match: number; splitId: string | null } | null>(null);
+  const [undo, setUndo] = useState<"can" | "working" | "done" | "gone">("gone");
+  const [undoError, setUndoError] = useState<string | null>(null);
   const available = kid.toSplit;
   const left = leftToSplit(split, available);
   const match = matchOf(split.give, matchPct);
@@ -260,17 +266,60 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
       setError(result.error);
       return;
     }
-    setDone({ match: result.match ?? 0 });
-    window.setTimeout(onDone, 3_000);
+    const splitId = result.splitId ?? null;
+    setDone({ match: result.match ?? 0, splitId });
+    setUndo(splitId && (result.undoMs ?? 0) > 0 ? "can" : "gone");
+  };
+
+  // The "Nice!" sheet stays while Undo shows, then closes by itself. (A ref,
+  // so the page's polling re-render doesn't restart the timers.)
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  useEffect(() => {
+    if (!done) return;
+    if (undo === "can") {
+      const timer = window.setTimeout(() => setUndo("gone"), UNDO_SHOW_MS);
+      return () => window.clearTimeout(timer);
+    }
+    if (undo === "working") return;
+    const timer = window.setTimeout(() => doneRef.current(), undo === "done" ? 2_500 : 3_000);
+    return () => window.clearTimeout(timer);
+  }, [done, undo]);
+
+  const takeBack = async () => {
+    if (!done?.splitId || undo !== "can") return;
+    setUndo("working");
+    setUndoError(null);
+    const result = await post(`/api/kiosk/money/splits/${encodeURIComponent(done.splitId)}/undo`, {});
+    if (result.ok) {
+      setUndo("done");
+    } else {
+      setUndoError(result.error);
+      setUndo("gone");
+    }
   };
 
   if (done) {
+    const message = undo === "done"
+      ? "Undone. The money is back in To split."
+      : undoError ?? (done.match > 0 ? `Mom & Dad will match your Give with ${dollars(done.match)}.` : "");
     return (
       <Sheet label="Money split" onClose={onDone}>
         <div className="flex flex-col items-center gap-3 py-10 text-center">
-          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"><Check className="h-9 w-9" /></span>
-          <p className="text-3xl font-semibold">Nice, {kid.name}!</p>
-          {done.match > 0 && <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Mom &amp; Dad matched your Give with {dollars(done.match)}.</p>}
+          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+            {undo === "done" ? <Undo2 className="h-9 w-9" /> : <Check className="h-9 w-9" />}
+          </span>
+          <p className="text-3xl font-semibold">{undo === "done" ? "Okay!" : `Nice, ${kid.name}!`}</p>
+          {/* Fixed heights: the line and the Undo button keep their space, so nothing moves when they change. */}
+          <p className={`h-8 truncate text-muted-foreground ${KIOSK_TEXT.body}`}>{message}</p>
+          <div className="flex h-14 items-center justify-center">
+            {(undo === "can" || undo === "working") && (
+              <button type="button" onClick={() => void takeBack()} disabled={undo === "working"} style={{ minHeight: KIOSK_TAP }}
+                className={`flex h-14 items-center gap-2 rounded-2xl border-2 border-border bg-muted px-6 disabled:opacity-60 ${KIOSK_TEXT.button}`}>
+                {undo === "working" ? <Loader2 className="h-5 w-5 animate-spin" /> : <Undo2 className="h-5 w-5" />} Undo
+              </button>
+            )}
+          </div>
         </div>
       </Sheet>
     );

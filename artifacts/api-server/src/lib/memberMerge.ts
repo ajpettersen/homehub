@@ -81,6 +81,7 @@ const REFS: Ref[] = [
   // and Invest deposits and asks with them.
   { key: "walletBuckets", label: "Spend, Invest and Give", table: "wallet_bucket_entries", column: "member_id", scope: true },
   { key: "investLots", label: "Invest deposits", table: "wallet_invest_lots", column: "member_id", scope: true },
+  { key: "screenSplits", label: "Wall-screen splits", table: "wallet_screen_splits", column: "member_id", scope: true },
   { key: "investAsks", label: "Asks to move Invest money", table: "wallet_invest_requests", column: "member_id", scope: true },
   { key: "groceryRequests", label: "Grocery requests", table: "grocery_requests", column: "member_id", scope: true },
   { key: "reminders", label: "Wall screen reminders", table: "kiosk_reminders", column: "family_member_id" },

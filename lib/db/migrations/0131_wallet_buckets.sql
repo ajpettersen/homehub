@@ -82,6 +82,30 @@ CREATE TABLE IF NOT EXISTS "wallet_invest_requests" (
 CREATE INDEX IF NOT EXISTS "wallet_invest_requests_household_status_idx"
   ON "wallet_invest_requests" ("household_id", "status", "created_at");
 
+-- 4b. Splits made at the wall screen, which the screen can Undo for 15 s
+--     (like a chore's Done). Their Give match is paid only once that window
+--     has passed (match_due_at), by the wallet job: exactly once, since the
+--     match entry is unique per split and this row is locked while paying.
+--     An undone split is never matched. Splits made in the app have no row.
+CREATE TABLE IF NOT EXISTS "wallet_screen_splits" (
+  "id" serial PRIMARY KEY,
+  "household_id" integer NOT NULL REFERENCES "households"("id") ON DELETE CASCADE,
+  "member_id" integer NOT NULL,
+  "match_cents" integer NOT NULL DEFAULT 0 CONSTRAINT "wallet_screen_splits_match_nonnegative" CHECK ("match_cents" >= 0),
+  "match_due_at" timestamp with time zone NOT NULL,
+  -- The kid's newest wallet row when the split was made: money taken out
+  -- after it means the split can no longer be undone.
+  "last_wallet_id" integer,
+  "matched_at" timestamp with time zone,
+  "undone_at" timestamp with time zone,
+  "created_at" timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "wallet_screen_splits_member_household_fk" FOREIGN KEY ("member_id", "household_id")
+    REFERENCES "family_members"("id", "household_id") ON DELETE CASCADE,
+  CONSTRAINT "wallet_screen_splits_one_outcome" CHECK ("matched_at" IS NULL OR "undone_at" IS NULL)
+);
+CREATE INDEX IF NOT EXISTS "wallet_screen_splits_match_due_idx"
+  ON "wallet_screen_splits" ("match_due_at") WHERE "matched_at" IS NULL AND "undone_at" IS NULL AND "match_cents" > 0;
+
 -- 5. How much of the wallet sits in each bucket. Rows are never changed.
 --    kind:
 --      opening      a kid's balance on the day buckets arrived, in Spend
@@ -92,6 +116,7 @@ CREATE INDEX IF NOT EXISTS "wallet_invest_requests_household_status_idx"
 --      from_invest  ... and arriving in Spend
 --      donation     a donation out of Give (wallet 'donation' row): the only way out of Give
 --      manual       a parent adding or taking money in Spend (wallet manual_credit/manual_debit/adjustment row)
+--      undo         a wall-screen split taken back within its Undo window (see 4b), back to To split
 DO $$
 BEGIN
   IF to_regclass('wallet_bucket_entries') IS NULL THEN
@@ -101,8 +126,7 @@ BEGIN
       "member_id" integer NOT NULL,
       "bucket" text NOT NULL CONSTRAINT "wallet_bucket_entries_bucket_check" CHECK ("bucket" IN ('spend', 'invest', 'give')),
       "amount_cents" integer NOT NULL CONSTRAINT "wallet_bucket_entries_nonzero" CHECK ("amount_cents" <> 0),
-      "kind" text NOT NULL CONSTRAINT "wallet_bucket_entries_kind_check"
-        CHECK ("kind" IN ('opening', 'split', 'match', 'interest', 'to_spend', 'from_invest', 'donation', 'manual')),
+      "kind" text NOT NULL,
       "lot_id" integer REFERENCES "wallet_invest_lots"("id") ON DELETE CASCADE,
       "mark" integer,
       "wallet_transaction_id" integer REFERENCES "wallet_transactions"("id") ON DELETE CASCADE,
@@ -111,18 +135,6 @@ BEGIN
       "created_at" timestamp with time zone NOT NULL DEFAULT now(),
       CONSTRAINT "wallet_bucket_entries_member_household_fk" FOREIGN KEY ("member_id", "household_id")
         REFERENCES "family_members"("id", "household_id") ON DELETE CASCADE,
-      -- Which bucket each kind may touch, and which way.
-      CONSTRAINT "wallet_bucket_entries_shape_check" CHECK (
-        ("kind" = 'opening' AND "bucket" = 'spend' AND "lot_id" IS NULL AND "wallet_transaction_id" IS NULL)
-        OR ("kind" = 'split' AND "amount_cents" > 0 AND "wallet_transaction_id" IS NULL
-            AND (("bucket" = 'invest') = ("lot_id" IS NOT NULL)))
-        OR ("kind" = 'match' AND "bucket" = 'give' AND "amount_cents" > 0 AND "lot_id" IS NULL AND "wallet_transaction_id" IS NOT NULL)
-        OR ("kind" = 'interest' AND "bucket" = 'invest' AND "amount_cents" > 0 AND "lot_id" IS NOT NULL AND "wallet_transaction_id" IS NOT NULL)
-        OR ("kind" = 'to_spend' AND "bucket" = 'invest' AND "amount_cents" < 0 AND "lot_id" IS NOT NULL AND "wallet_transaction_id" IS NULL)
-        OR ("kind" = 'from_invest' AND "bucket" = 'spend' AND "amount_cents" > 0 AND "lot_id" IS NULL AND "wallet_transaction_id" IS NULL)
-        OR ("kind" = 'donation' AND "bucket" = 'give' AND "amount_cents" < 0 AND "lot_id" IS NULL AND "wallet_transaction_id" IS NOT NULL)
-        OR ("kind" = 'manual' AND "bucket" = 'spend' AND "lot_id" IS NULL AND "wallet_transaction_id" IS NOT NULL)
-      ),
       CONSTRAINT "wallet_bucket_entries_mark_check" CHECK (("kind" = 'interest') = ("mark" IS NOT NULL AND "mark" >= 1))
     );
     CREATE INDEX "wallet_bucket_entries_member_idx"
@@ -149,16 +161,48 @@ BEGIN
   END IF;
 END $$;
 
+-- Which wall-screen split an entry belongs to (its parts, its later match,
+-- its undo). Added separately so a database that already has the table gets
+-- it too; the two checks below are re-made every run for the same reason.
+ALTER TABLE "wallet_bucket_entries" ADD COLUMN IF NOT EXISTS "split_id" integer
+  REFERENCES "wallet_screen_splits"("id") ON DELETE CASCADE;
+ALTER TABLE "wallet_bucket_entries" DROP CONSTRAINT IF EXISTS "wallet_bucket_entries_kind_check";
+ALTER TABLE "wallet_bucket_entries" ADD CONSTRAINT "wallet_bucket_entries_kind_check"
+  CHECK ("kind" IN ('opening', 'split', 'match', 'interest', 'to_spend', 'from_invest', 'donation', 'manual', 'undo'));
+-- Which bucket each kind may touch, and which way.
+ALTER TABLE "wallet_bucket_entries" DROP CONSTRAINT IF EXISTS "wallet_bucket_entries_shape_check";
+ALTER TABLE "wallet_bucket_entries" ADD CONSTRAINT "wallet_bucket_entries_shape_check" CHECK (
+  ("kind" = 'opening' AND "bucket" = 'spend' AND "lot_id" IS NULL AND "wallet_transaction_id" IS NULL AND "split_id" IS NULL)
+  OR ("kind" = 'split' AND "amount_cents" > 0 AND "wallet_transaction_id" IS NULL
+      AND (("bucket" = 'invest') = ("lot_id" IS NOT NULL)))
+  OR ("kind" = 'match' AND "bucket" = 'give' AND "amount_cents" > 0 AND "lot_id" IS NULL AND "wallet_transaction_id" IS NOT NULL)
+  OR ("kind" = 'interest' AND "bucket" = 'invest' AND "amount_cents" > 0 AND "lot_id" IS NOT NULL AND "wallet_transaction_id" IS NOT NULL AND "split_id" IS NULL)
+  OR ("kind" = 'to_spend' AND "bucket" = 'invest' AND "amount_cents" < 0 AND "lot_id" IS NOT NULL AND "wallet_transaction_id" IS NULL AND "split_id" IS NULL)
+  OR ("kind" = 'from_invest' AND "bucket" = 'spend' AND "amount_cents" > 0 AND "lot_id" IS NULL AND "wallet_transaction_id" IS NULL AND "split_id" IS NULL)
+  OR ("kind" = 'donation' AND "bucket" = 'give' AND "amount_cents" < 0 AND "lot_id" IS NULL AND "wallet_transaction_id" IS NOT NULL AND "split_id" IS NULL)
+  OR ("kind" = 'manual' AND "bucket" = 'spend' AND "lot_id" IS NULL AND "wallet_transaction_id" IS NOT NULL AND "split_id" IS NULL)
+  OR ("kind" = 'undo' AND "amount_cents" < 0 AND "split_id" IS NOT NULL AND "wallet_transaction_id" IS NULL
+      AND (("bucket" = 'invest') = ("lot_id" IS NOT NULL)))
+);
+-- A wall-screen split is matched once and undone once per bucket.
+CREATE UNIQUE INDEX IF NOT EXISTS "wallet_bucket_entries_split_match_unique"
+  ON "wallet_bucket_entries" ("split_id") WHERE "kind" = 'match' AND "split_id" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "wallet_bucket_entries_split_undo_unique"
+  ON "wallet_bucket_entries" ("split_id", "bucket") WHERE "kind" = 'undo';
+
 -- 6. The database's own guards on bucket entries.
 --    a) Linked wallet rows must match: same kid, same amount, the right type.
 --    b) Give and each Invest lot can never go below zero, and Give only ever
---       goes down by a donation (the shape check above).
+--       goes down by a donation, or by undoing a wall-screen split within
+--       30 seconds, before its match (the shape check above).
+--    c) Nothing leaves an Invest lot before it unlocks.
 --    Writers already hold the kid's family_members row lock, so these sums
 --    can't race.
 CREATE OR REPLACE FUNCTION check_wallet_bucket_entry()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   linked record;
+  screen_split record;
   total bigint;
 BEGIN
   IF NEW."wallet_transaction_id" IS NOT NULL THEN
@@ -183,6 +227,41 @@ BEGIN
     WHERE "id" = NEW."lot_id" AND "member_id" = NEW."member_id" AND "household_id" = NEW."household_id"
   ) THEN
     RAISE EXCEPTION 'wallet bucket entry names another kid''s lot';
+  END IF;
+  -- Invest money stays put until its lot unlocks.
+  IF NEW."kind" = 'to_spend' AND EXISTS (
+    SELECT 1 FROM "wallet_invest_lots" WHERE "id" = NEW."lot_id" AND "unlocks_at" > now()
+  ) THEN
+    RAISE EXCEPTION 'invest lot is still locked';
+  END IF;
+  IF NEW."split_id" IS NOT NULL THEN
+    SELECT * INTO screen_split FROM "wallet_screen_splits" WHERE "id" = NEW."split_id";
+    IF NOT FOUND
+      OR screen_split."household_id" <> NEW."household_id"
+      OR screen_split."member_id" <> NEW."member_id"
+    THEN
+      RAISE EXCEPTION 'wallet bucket entry names another kid''s split';
+    END IF;
+    -- A split's match is paid only if it wasn't undone, and only its amount.
+    IF NEW."kind" = 'match' AND (screen_split."undone_at" IS NOT NULL OR NEW."amount_cents" <> screen_split."match_cents") THEN
+      RAISE EXCEPTION 'wallet split match does not fit its split';
+    END IF;
+    -- The one way money leaves Give other than a donation: undoing a
+    -- wall-screen split moments after it was made, before its match is
+    -- paid, and exactly what that split put in each bucket.
+    IF NEW."kind" = 'undo' THEN
+      IF screen_split."matched_at" IS NOT NULL
+        OR screen_split."created_at" < now() - interval '30 seconds'
+      THEN
+        RAISE EXCEPTION 'wallet split can no longer be undone';
+      END IF;
+      SELECT coalesce(sum("amount_cents"), 0) INTO total FROM "wallet_bucket_entries"
+      WHERE "split_id" = NEW."split_id" AND "bucket" = NEW."bucket" AND "kind" = 'split'
+        AND "lot_id" IS NOT DISTINCT FROM NEW."lot_id";
+      IF total + NEW."amount_cents" <> 0 THEN
+        RAISE EXCEPTION 'wallet split undo does not match the split';
+      END IF;
+    END IF;
   END IF;
   IF NEW."bucket" = 'give' AND NEW."amount_cents" < 0 THEN
     SELECT coalesce(sum("amount_cents"), 0) INTO total FROM "wallet_bucket_entries"

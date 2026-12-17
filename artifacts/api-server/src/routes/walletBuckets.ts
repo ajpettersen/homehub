@@ -189,7 +189,7 @@ router.post("/wallet-buckets/:memberId/donate", async (req, res) => {
       res.status(409).json({ error: `Give has $${(result.give / 100).toFixed(2)}.` });
       return;
     }
-    await recordForAccount(scope, { kind: "money.donated", subjectMemberId: memberId, count: cents, target: String(req.body?.to ?? "").trim().slice(0, 60) });
+    await recordForAccount(scope, { kind: "money.donated", subjectMemberId: memberId, count: cents, target: result.to });
     res.status(201).json({ ok: true, amountCents: cents });
   } catch (err) {
     failed(res, req, err, "Failed to record a donation");

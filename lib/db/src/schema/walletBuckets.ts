@@ -76,6 +76,32 @@ export const walletInvestRequestsTable = pgTable(
   ],
 );
 
+/**
+ * A split made at the wall screen: undoable for 15 s, and its Give match is
+ * paid only after that (by the wallet job). Splits made in the app have none.
+ */
+export const walletScreenSplitsTable = pgTable(
+  "wallet_screen_splits",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    matchCents: integer("match_cents").notNull().default(0),
+    matchDueAt: timestamp("match_due_at", { withTimezone: true }).notNull(),
+    lastWalletId: integer("last_wallet_id"),
+    matchedAt: timestamp("matched_at", { withTimezone: true }),
+    undoneAt: timestamp("undone_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "wallet_screen_splits_member_household_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
 /** How much of the wallet sits in each bucket. Never changed (a database trigger). */
 export const walletBucketEntriesTable = pgTable(
   "wallet_bucket_entries",
@@ -85,12 +111,13 @@ export const walletBucketEntriesTable = pgTable(
     memberId: integer("member_id").notNull(),
     bucket: text("bucket").notNull(), // spend | invest | give
     amountCents: integer("amount_cents").notNull(),
-    // opening | split | match | interest | to_spend | from_invest | donation | manual
+    // opening | split | match | interest | to_spend | from_invest | donation | manual | undo
     kind: text("kind").notNull(),
     lotId: integer("lot_id").references(() => walletInvestLotsTable.id, { onDelete: "cascade" }),
     mark: integer("mark"),
     walletTransactionId: integer("wallet_transaction_id").references(() => walletTransactionsTable.id, { onDelete: "cascade" }),
     investRequestId: integer("invest_request_id").references(() => walletInvestRequestsTable.id, { onDelete: "cascade" }),
+    splitId: integer("split_id").references(() => walletScreenSplitsTable.id, { onDelete: "cascade" }),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

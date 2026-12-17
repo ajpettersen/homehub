@@ -24,10 +24,12 @@ import {
   db,
   familyMembersTable,
   householdPointSettingsTable,
+  pointTransactionsTable,
   walletBucketEntriesTable,
   walletBucketSettingsTable,
   walletInvestLotsTable,
   walletInvestRequestsTable,
+  walletScreenSplitsTable,
   walletTransactionsTable,
 } from "@workspace/db";
 import {
@@ -228,8 +230,17 @@ export async function kidsBuckets(ex: Executor, householdId: number, now = new D
   });
 }
 
+/**
+ * How long a split made at the wall screen can be undone from that screen
+ * (its button shows 10 s; the rest is slack for a slow network), and when
+ * its Give match is paid: only after that, so an Undo never has a match to
+ * take back. The database allows an undo for 30 s at most.
+ */
+export const SPLIT_UNDO_MS = 15_000;
+export const SCREEN_MATCH_DELAY_MS = 20_000;
+
 export type SplitResult =
-  | { kind: "ok"; split: SplitInput; match: number; total: number }
+  | { kind: "ok"; split: SplitInput; match: number; total: number; splitId: number | null; matchPending: boolean }
   | { kind: "missing" }
   | { kind: "invalid"; error: string };
 
@@ -239,8 +250,13 @@ export type SplitResult =
  */
 export async function splitMoney(
   ex: Executor,
-  args: { householdId: number; memberId: number; split: Partial<Record<keyof SplitInput, unknown>>; createdBy: string },
+  args: {
+    householdId: number; memberId: number; split: Partial<Record<keyof SplitInput, unknown>>; createdBy: string;
+    /** "screen": undoable for a few seconds, and the Give match waits until that has passed. */
+    source?: "app" | "screen"; now?: Date;
+  },
 ): Promise<SplitResult> {
+  const now = args.now ?? new Date();
   return ex.transaction(async tx => {
     const child = await findChild(tx, args.householdId, args.memberId, true);
     if (!child) return { kind: "missing" } as const;
@@ -249,9 +265,21 @@ export async function splitMoney(
     if (!checked.ok) return { kind: "invalid", error: checked.error } as const;
     const { split } = checked;
     const settings = await bucketSettings(tx, args.householdId);
+    const matchCents = split.give > 0 ? matchFor(split.give, settings.giveMatchPct) : 0;
+    let splitId: number | null = null;
+    if (args.source === "screen") {
+      const [newest] = await tx.select({ id: sql<number | null>`max(${walletTransactionsTable.id})` }).from(walletTransactionsTable)
+        .where(and(eq(walletTransactionsTable.householdId, args.householdId), eq(walletTransactionsTable.memberId, child.id)));
+      const [row] = await tx.insert(walletScreenSplitsTable).values({
+        householdId: args.householdId, memberId: child.id, matchCents, lastWalletId: newest?.id ?? null,
+        matchDueAt: new Date(now.getTime() + SCREEN_MATCH_DELAY_MS),
+      }).returning({ id: walletScreenSplitsTable.id });
+      splitId = row.id;
+    }
     const base = { householdId: args.householdId, memberId: child.id, createdBy: args.createdBy };
+    const parts = { ...base, splitId };
     if (split.spend > 0) {
-      await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "spend", amountCents: split.spend, kind: "split" });
+      await tx.insert(walletBucketEntriesTable).values({ ...parts, bucket: "spend", amountCents: split.spend, kind: "split" });
     }
     if (split.invest > 0) {
       const [lot] = await tx.insert(walletInvestLotsTable).values({
@@ -260,21 +288,117 @@ export async function splitMoney(
         principalCents: split.invest,
         unlocksAt: sql`now() + make_interval(days => ${settings.investLockDays})`,
       }).returning({ id: walletInvestLotsTable.id });
-      await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "invest", amountCents: split.invest, kind: "split", lotId: lot.id });
+      await tx.insert(walletBucketEntriesTable).values({ ...parts, bucket: "invest", amountCents: split.invest, kind: "split", lotId: lot.id });
     }
-    let match = 0;
     if (split.give > 0) {
-      await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "give", amountCents: split.give, kind: "split" });
-      match = matchFor(split.give, settings.giveMatchPct);
-      if (match > 0) {
-        const [wallet] = await tx.insert(walletTransactionsTable).values({
-          ...base, amountCents: match, type: "match", description: "Give match from Mom & Dad",
-        }).returning({ id: walletTransactionsTable.id });
-        await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "give", amountCents: match, kind: "match", walletTransactionId: wallet.id });
-      }
+      await tx.insert(walletBucketEntriesTable).values({ ...parts, bucket: "give", amountCents: split.give, kind: "split" });
+      // In the app the match is paid at once; a wall-screen split's waits
+      // out its Undo window (settleScreenMatches).
+      if (matchCents > 0 && splitId === null) await payMatch(tx, base, matchCents, null);
     }
-    return { kind: "ok", split, match, total: checked.total } as const;
+    return { kind: "ok", split, match: matchCents, total: checked.total, splitId, matchPending: splitId !== null && matchCents > 0 } as const;
   });
+}
+
+async function payMatch(tx: Executor, base: { householdId: number; memberId: number; createdBy: string }, cents: number, splitId: number | null) {
+  const [wallet] = await tx.insert(walletTransactionsTable).values({
+    ...base, amountCents: cents, type: "match", description: "Give match from Mom & Dad",
+  }).returning({ id: walletTransactionsTable.id });
+  await tx.insert(walletBucketEntriesTable).values({
+    ...base, bucket: "give", amountCents: cents, kind: "match", walletTransactionId: wallet.id, splitId,
+  });
+}
+
+export type UndoSplitResult =
+  | { kind: "ok"; memberId: number; total: number }
+  | { kind: "missing" }
+  | { kind: "changed" };
+
+/**
+ * Takes back a split this screen made moments ago (the route checks the
+ * screen and the 15 s, lib/kioskMoneyUndo.ts): the money goes back to To
+ * split. Only once, only before its match is paid, and only while it is
+ * still the last thing that happened to the kid's buckets and nothing has
+ * been taken from the wallet since (no spending, donating or moving the
+ * money it put in). The database checks the same (0131's trigger).
+ */
+export async function undoScreenSplit(
+  ex: Executor,
+  args: { householdId: number; splitId: number; createdBy: string },
+): Promise<UndoSplitResult> {
+  return ex.transaction(async tx => {
+    const [found] = await tx.select({ memberId: walletScreenSplitsTable.memberId }).from(walletScreenSplitsTable)
+      .where(and(eq(walletScreenSplitsTable.id, args.splitId), eq(walletScreenSplitsTable.householdId, args.householdId))).limit(1);
+    if (!found) return { kind: "missing" } as const;
+    // The kid's row first (every bucket writer locks it), then the split.
+    const child = await findChild(tx, args.householdId, found.memberId, true);
+    if (!child) return { kind: "missing" } as const;
+    const [row] = await tx.select().from(walletScreenSplitsTable)
+      .where(eq(walletScreenSplitsTable.id, args.splitId)).limit(1).for("update");
+    if (!row || row.undoneAt || row.matchedAt) return { kind: "changed" } as const;
+    const parts = await tx.select({
+      id: walletBucketEntriesTable.id, bucket: walletBucketEntriesTable.bucket,
+      amountCents: walletBucketEntriesTable.amountCents, lotId: walletBucketEntriesTable.lotId,
+    }).from(walletBucketEntriesTable)
+      .where(and(eq(walletBucketEntriesTable.splitId, row.id), eq(walletBucketEntriesTable.kind, "split")));
+    if (!parts.length) return { kind: "changed" } as const;
+    const lastPart = Math.max(...parts.map(part => part.id));
+    const [later] = await tx.execute(sql`
+      SELECT (EXISTS (SELECT 1 FROM wallet_bucket_entries
+                WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND id > ${lastPart})
+           OR EXISTS (SELECT 1 FROM wallet_transactions
+                WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND amount_cents < 0
+                  AND id > ${row.lastWalletId ?? 0})) AS changed`).then(result => result.rows);
+    if ((later as { changed?: boolean } | undefined)?.changed) return { kind: "changed" } as const;
+    const base = { householdId: args.householdId, memberId: child.id, createdBy: args.createdBy, splitId: row.id };
+    for (const part of parts) {
+      await tx.insert(walletBucketEntriesTable).values({
+        ...base, bucket: part.bucket, amountCents: -part.amountCents, kind: "undo", lotId: part.lotId,
+      });
+    }
+    await tx.update(walletScreenSplitsTable).set({ undoneAt: sql`now()` }).where(eq(walletScreenSplitsTable.id, row.id));
+    return { kind: "ok", memberId: child.id, total: parts.reduce((sum, part) => sum + part.amountCents, 0) } as const;
+  });
+}
+
+export interface MatchPaid { householdId: number; memberId: number; cents: number }
+
+/**
+ * Pays the Give match of wall-screen splits whose Undo window has passed
+ * (and weren't undone). Exactly once: the split row is locked and marked in
+ * the same transaction, and the match entry is unique per split. Safe on two
+ * servers and after a restart (the wallet job picks up whatever is due).
+ */
+export async function settleScreenMatches(ex: Executor = db, now = new Date(), householdId?: number, log?: JobLog): Promise<MatchPaid[]> {
+  const due = await ex.select({
+    id: walletScreenSplitsTable.id,
+    householdId: walletScreenSplitsTable.householdId,
+    memberId: walletScreenSplitsTable.memberId,
+  }).from(walletScreenSplitsTable).where(and(
+    sql`${walletScreenSplitsTable.matchedAt} IS NULL AND ${walletScreenSplitsTable.undoneAt} IS NULL AND ${walletScreenSplitsTable.matchCents} > 0`,
+    sql`${walletScreenSplitsTable.matchDueAt} <= ${now.toISOString()}::timestamptz`,
+    ...(householdId === undefined ? [] : [eq(walletScreenSplitsTable.householdId, householdId)]),
+  )).orderBy(asc(walletScreenSplitsTable.id)).limit(500);
+  const paid: MatchPaid[] = [];
+  for (const item of due) {
+    try {
+      const cents = await ex.transaction(async tx => {
+        const child = await findChild(tx, item.householdId, item.memberId, true);
+        if (!child) return 0;
+        const [row] = await tx.select().from(walletScreenSplitsTable)
+          .where(eq(walletScreenSplitsTable.id, item.id)).limit(1).for("update");
+        if (!row || row.matchedAt || row.undoneAt || row.matchCents <= 0) return 0;
+        await payMatch(tx, { householdId: row.householdId, memberId: row.memberId, createdBy: "match" }, row.matchCents, row.id);
+        await tx.update(walletScreenSplitsTable).set({ matchedAt: sql`now()` }).where(eq(walletScreenSplitsTable.id, row.id));
+        return row.matchCents;
+      });
+      if (cents > 0) paid.push({ householdId: item.householdId, memberId: item.memberId, cents });
+    } catch (err) {
+      if (bucketsMissing(err)) throw err;
+      log?.warn({ reason: (err as Error)?.name ?? "unknown", householdId: item.householdId, memberId: item.memberId, splitId: item.id }, "Give match failed for a split");
+    }
+  }
+  return paid;
 }
 
 export type AskResult =
@@ -401,7 +525,7 @@ export async function decideInvestAsk(
 }
 
 export type DonateResult =
-  | { kind: "ok"; cents: number }
+  | { kind: "ok"; cents: number; to: string }
   | { kind: "missing" }
   | { kind: "invalid"; error: string }
   | { kind: "notEnough"; give: number };
@@ -429,7 +553,7 @@ export async function donateFromGive(
     await tx.insert(walletBucketEntriesTable).values({
       ...base, bucket: "give", amountCents: -args.cents, kind: "donation", walletTransactionId: wallet.id,
     });
-    return { kind: "ok", cents: args.cents } as const;
+    return { kind: "ok", cents: args.cents, to } as const;
   });
 }
 
@@ -455,7 +579,9 @@ export async function recordManual(
   return ex.transaction(async tx => {
     const child = await findChild(tx, args.householdId, args.memberId, true);
     if (!child) return { kind: "missing" } as const;
-    if (args.type === "manual_debit") {
+    // Any money taken (a debit, or a negative adjustment) must be there:
+    // To split and Spend never go below zero, so the buckets always add up.
+    if (args.amountCents < 0) {
       const balance = (await balancesFor(tx, args.householdId, [child.id])).get(child.id)!;
       const available = args.bucket === "spend" ? balance.spend : balance.toSplit;
       if (-args.amountCents > available) return { kind: "notEnough", available: Math.max(0, available) } as const;
@@ -502,6 +628,7 @@ const ENTRY_TEXT: Record<string, string> = {
   interest: "Interest",
   from_invest: "Moved from Invest",
   to_spend: "Moved to Spend",
+  undo: "Split undone at the wall screen",
 };
 
 /** One kid's recent money, newest first: what came in (To split) and what moved between buckets. */
@@ -555,7 +682,16 @@ export interface InterestPaid { householdId: number; memberId: number; cents: nu
  * own transaction with the kid's row and the lot locked; the unique
  * (lot, mark) index is the backstop against paying twice.
  */
-export async function payInterestDue(ex: Executor = db, now = new Date()): Promise<InterestPaid[]> {
+/** Where the job reports a lot or kid it couldn't do: an error's name and ids only. */
+export interface JobLog { warn: (data: object, message: string) => void }
+
+/**
+ * No interest is paid on a lot holding more than this ($1,000,000): far past
+ * any real allowance, and it keeps every amount well inside a 32-bit integer.
+ */
+export const INTEREST_CEILING_CENTS = 100_000_000;
+
+export async function payInterestDue(ex: Executor = db, now = new Date(), log?: JobLog): Promise<InterestPaid[]> {
   const due = await ex.select({
     id: walletInvestLotsTable.id,
     householdId: walletInvestLotsTable.householdId,
@@ -566,8 +702,14 @@ export async function payInterestDue(ex: Executor = db, now = new Date()): Promi
     .limit(500);
   const paid: InterestPaid[] = [];
   for (const lot of due) {
-    const cents = await payLot(ex, lot, now);
-    if (cents > 0) paid.push({ householdId: lot.householdId, memberId: lot.memberId, cents });
+    // One lot's failure never stops the others (or other households).
+    try {
+      const cents = await payLot(ex, lot, now);
+      if (cents > 0) paid.push({ householdId: lot.householdId, memberId: lot.memberId, cents });
+    } catch (err) {
+      if (bucketsMissing(err)) throw err;
+      log?.warn({ reason: (err as Error)?.name ?? "unknown", householdId: lot.householdId, memberId: lot.memberId, lotId: lot.id }, "Interest failed for a lot");
+    }
   }
   return paid;
 }
@@ -597,7 +739,9 @@ async function payLot(ex: Executor, lot: { id: number; householdId: number; memb
         sql`((${walletBucketEntriesTable.kind} = 'interest' AND ${walletBucketEntriesTable.mark} < ${mark})
           OR (${walletBucketEntriesTable.kind} <> 'interest' AND ${walletBucketEntriesTable.createdAt} <= ${at.toISOString()}::timestamptz))`,
       ));
-      const cents = interestFor(Number(amount?.cents ?? 0), investRatePct);
+      const inLot = Number(amount?.cents ?? 0);
+      if (inLot > INTEREST_CEILING_CENTS) continue;
+      const cents = interestFor(inLot, investRatePct);
       if (cents <= 0) continue;
       const base = { householdId: row.householdId, memberId: row.memberId, createdBy: "interest" };
       const [wallet] = await tx.insert(walletTransactionsTable).values({
@@ -616,13 +760,34 @@ async function payLot(ex: Executor, lot: { id: number; householdId: number; memb
 export interface StarsConverted { householdId: number; memberId: number; points: number; cents: number }
 
 /**
+ * Stars from a chore checked off this recently aren't turned into money yet:
+ * the wall screen can still Undo that chore (kioskChoreUndo's 15 s window),
+ * and the Undo takes the stars back, which would leave stars negative with
+ * the money kept. A little longer than the window, for clock slack.
+ */
+export const RECENT_CHORE_STARS_MS = 20_000;
+
+/** Chore stars earned after `since`: not yet safe to turn into money. */
+async function recentChoreStars(ex: Executor, householdId: number, memberId: number, since: Date): Promise<number> {
+  const [row] = await ex.select({
+    total: sql<string>`coalesce(sum(${pointTransactionsTable.points}), 0)`,
+  }).from(pointTransactionsTable).where(and(
+    eq(pointTransactionsTable.householdId, householdId),
+    eq(pointTransactionsTable.memberId, memberId),
+    eq(pointTransactionsTable.type, "chore"),
+    sql`${pointTransactionsTable.createdAt} > ${since.toISOString()}::timestamptz`,
+  ));
+  return Number(row?.total ?? 0);
+}
+
+/**
  * Turns stars into money at the level a parent set (every N stars), for one
  * household or every household that set one. Only the stars a kid could
  * spend (balance less waiting reward asks), only whole steps of N, only when
  * stars have a dollar value. The kid's row is locked while it's worked out,
  * so two runs can't both convert the same stars.
  */
-export async function convertStarsAuto(ex: Executor = db, householdId?: number): Promise<StarsConverted[]> {
+export async function convertStarsAuto(ex: Executor = db, householdId?: number, now = new Date(), log?: JobLog): Promise<StarsConverted[]> {
   const households = await ex.select({
     householdId: walletBucketSettingsTable.householdId,
     every: walletBucketSettingsTable.starsEvery,
@@ -637,19 +802,27 @@ export async function convertStarsAuto(ex: Executor = db, householdId?: number):
   for (const household of households) {
     const kids = await childrenOf(ex, household.householdId);
     for (const kid of kids) {
-      const moved = await ex.transaction(async tx => {
-        const child = await findChild(tx, household.householdId, kid.id, true);
-        if (!child) return null;
-        // Re-read inside the lock: the setting may have changed meanwhile.
-        const settings = await bucketSettings(tx, household.householdId);
-        if (!(await centsPerPoint(tx, household.householdId))) return null;
-        const available = (await balanceOf(tx, household.householdId, child.id)) - (await pendingTotalOf(tx, household.householdId, child.id)).total;
-        const points = starsToConvert(available, settings.starsEvery);
-        if (!points) return null;
-        const result = await movePointsToWallet(tx, { householdId: household.householdId, memberId: child.id, points, createdBy: "auto-stars" });
-        return result.kind === "ok" ? { points: result.points, cents: result.cents } : null;
-      });
-      if (moved) done.push({ householdId: household.householdId, memberId: kid.id, ...moved });
+      // One kid's failure never stops the others (or other households).
+      try {
+        const moved = await ex.transaction(async tx => {
+          const child = await findChild(tx, household.householdId, kid.id, true);
+          if (!child) return null;
+          // Re-read inside the lock: the setting may have changed meanwhile.
+          const settings = await bucketSettings(tx, household.householdId);
+          if (!(await centsPerPoint(tx, household.householdId))) return null;
+          const available = (await balanceOf(tx, household.householdId, child.id))
+            - (await pendingTotalOf(tx, household.householdId, child.id)).total
+            - (await recentChoreStars(tx, household.householdId, child.id, new Date(now.getTime() - RECENT_CHORE_STARS_MS)));
+          const points = starsToConvert(available, settings.starsEvery);
+          if (!points) return null;
+          const result = await movePointsToWallet(tx, { householdId: household.householdId, memberId: child.id, points, createdBy: "auto-stars" });
+          return result.kind === "ok" ? { points: result.points, cents: result.cents } : null;
+        });
+        if (moved) done.push({ householdId: household.householdId, memberId: kid.id, ...moved });
+      } catch (err) {
+        if (bucketsMissing(err)) throw err;
+        log?.warn({ reason: (err as Error)?.name ?? "unknown", householdId: household.householdId, memberId: kid.id }, "Stars into money failed for a kid");
+      }
     }
   }
   return done;

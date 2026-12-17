@@ -1,7 +1,8 @@
 /**
  * The wallet buckets' background work (lib/walletBuckets.ts): Invest
- * interest at each lot's 30-day marks, and stars turned into money at the
- * level a parent set. Both are safe to run on two servers at once or after a
+ * interest at each lot's 30-day marks, the Give match of wall-screen splits
+ * once their Undo window has passed, and stars turned into money at the
+ * level a parent set. All are safe to run on two servers at once or after a
  * restart: interest is one entry per lot per mark (a unique index), and stars
  * are worked out with the kid's row locked from what's left.
  *
@@ -9,7 +10,7 @@
  */
 import { db } from "@workspace/db";
 import { recordActivity } from "./householdActivity";
-import { bucketsMissing, convertStarsAuto, payInterestDue } from "./walletBuckets";
+import { SCREEN_MATCH_DELAY_MS, bucketsMissing, convertStarsAuto, payInterestDue, settleScreenMatches } from "./walletBuckets";
 
 type Log = { info: (data: object, message: string) => void; warn: (data: object, message: string) => void };
 
@@ -22,7 +23,7 @@ function today() {
 
 export async function runWalletJob(log: Log, now = new Date()): Promise<void> {
   try {
-    const paid = await payInterestDue(db, now);
+    const paid = await payInterestDue(db, now, log);
     for (const item of paid) {
       await recordActivity({
         householdId: item.householdId,
@@ -33,9 +34,12 @@ export async function runWalletJob(log: Log, now = new Date()): Promise<void> {
         groupKey: `${item.memberId}:${today()}`,
       });
     }
-    const converted = await convertStarsAuto(db);
+    const matched = await settleScreenMatches(db, now, undefined, log);
+    const converted = await convertStarsAuto(db, undefined, now, log);
     for (const item of converted) await recordStars(item);
-    if (paid.length || converted.length) log.info({ interestLots: paid.length, starsKids: converted.length }, "Wallet buckets job");
+    if (paid.length || matched.length || converted.length) {
+      log.info({ interestLots: paid.length, matchedSplits: matched.length, starsKids: converted.length }, "Wallet buckets job");
+    }
   } catch (err) {
     if (bucketsMissing(err)) return;
     log.warn({ reason: (err as Error)?.name ?? "unknown" }, "Wallet buckets job failed");
@@ -69,6 +73,24 @@ export function convertStarsSoon(householdId: number): void {
   }, 30_000);
   timer.unref?.();
   soon.set(householdId, timer);
+}
+
+const matchSoon = new Map<number, ReturnType<typeof setTimeout>>();
+
+/**
+ * Right after a wall-screen split with a Give match: pays it once its Undo
+ * window has passed. If the server restarts first, the 10-minute job pays
+ * it. Never throws.
+ */
+export function settleMatchSoon(householdId: number): void {
+  if (matchSoon.has(householdId)) return;
+  const timer = setTimeout(() => {
+    matchSoon.delete(householdId);
+    settleScreenMatches(db, new Date(), householdId)
+      .catch(err => { if (!bucketsMissing(err)) console.warn("Couldn't pay a Give match", (err as Error)?.name); });
+  }, SCREEN_MATCH_DELAY_MS + 2_000);
+  timer.unref?.();
+  matchSoon.set(householdId, timer);
 }
 
 export function startWalletJob(log: Log): void {

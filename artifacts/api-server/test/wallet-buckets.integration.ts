@@ -19,8 +19,11 @@ import {
   moveInvestToSpend,
   payInterestDue,
   recordManual,
+  INTEREST_CEILING_CENTS,
   saveBucketSettings,
+  settleScreenMatches,
   splitMoney,
+  undoScreenSplit,
 } from "../src/lib/walletBuckets";
 import { BUCKET_DEFAULTS } from "../src/lib/walletBucketMath";
 
@@ -103,7 +106,7 @@ try {
     assert.equal((await splitMoney(tx, { householdId: H, memberId: OTHER, split: { spend: 1 }, createdBy: by })).kind, "missing", "another household's kid");
     assert.equal((await splitMoney(tx, { householdId: H, memberId: 2, split: { spend: 1 }, createdBy: by })).kind, "missing", "a parent has no buckets");
     const split = await splitMoney(tx, { householdId: H, memberId: SAM, split: { spend: 500, invest: 1000, give: 500 }, createdBy: by });
-    assert.deepEqual(split, { kind: "ok", split: { spend: 500, invest: 1000, give: 500 }, match: 500, total: 2000 });
+    assert.deepEqual(split, { kind: "ok", split: { spend: 500, invest: 1000, give: 500 }, match: 500, total: 2000, splitId: null, matchPending: false }, "an app split is matched at once");
     assert.deepEqual(await sam(), { total: 3750, spend: 1750, invest: 1000, give: 1000, toSplit: 0 }, "Give got the 100% match; sums add up");
 
     // ── Give never leaves except as a donation ────────────────────────────
@@ -119,13 +122,17 @@ try {
     assert.equal((await donateFromGive(tx, { householdId: H, memberId: SAM, cents: 1001, to: "Food shelf", createdBy: by })).kind, "notEnough");
     assert.equal((await donateFromGive(tx, { householdId: H, memberId: SAM, cents: 100, to: "see www.example.com", createdBy: by })).kind, "invalid", "plain words only");
     assert.equal((await donateFromGive(tx, { householdId: H, memberId: SAM, cents: 100, to: "", createdBy: by })).kind, "invalid", "say to whom");
-    assert.deepEqual(await donateFromGive(tx, { householdId: H, memberId: SAM, cents: 400, to: "Food shelf", createdBy: by }), { kind: "ok", cents: 400 });
+    assert.deepEqual(await donateFromGive(tx, { householdId: H, memberId: SAM, cents: 400, to: "Food shelf", createdBy: by }), { kind: "ok", cents: 400, to: "Food shelf" }, "the cleaned words come back for Activity");
     assert.equal((await sam()).give, 600, "the match was never matched again");
     assert.equal((await sam()).total, 3350, "a donation leaves the wallet");
     // A parent's take from the wallet can't come out of Give: only To split or Spend, and no more than is there.
     assert.equal((await recordManual(tx, { householdId: H, memberId: SAM, amountCents: -2000, type: "manual_debit", description: "Toy", bucket: "spend", createdBy: by })).kind, "notEnough");
     assert.equal((await recordManual(tx, { householdId: H, memberId: SAM, amountCents: -250, type: "manual_debit", description: "Toy", bucket: "spend", createdBy: by })).kind, "ok");
     assert.equal((await sam()).spend, 1500);
+    // Nor can a negative adjustment (or a debit) push To split below zero.
+    assert.deepEqual(await recordManual(tx, { householdId: H, memberId: SAM, amountCents: -1, type: "adjustment", description: "Fix", bucket: "split", createdBy: by }), { kind: "notEnough", available: 0 }, "To split is empty");
+    assert.equal((await recordManual(tx, { householdId: H, memberId: SAM, amountCents: -5000, type: "adjustment", description: "Fix", bucket: "spend", createdBy: by })).kind, "notEnough", "nor Spend below zero");
+    assert.equal((await sam()).toSplit, 0);
 
     // ── Invest: locked, compounding, paid once per mark ───────────────────
     assert.deepEqual(await moveInvestToSpend(tx, { householdId: H, memberId: SAM, cents: 100, createdBy: by, now: later(10) }), { kind: "notEnough", unlocked: 0 }, "locked for 30 days");
@@ -143,6 +150,14 @@ try {
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: 5, type: "manual_credit", description: "Found", bucket: "split", createdBy: by });
     await splitMoney(tx, { householdId: H, memberId: AVA, split: { invest: 5 }, createdBy: by });
     assert.deepEqual(await payInterestDue(tx, later(31)), [], "half a cent rounds down to nothing");
+
+    // The database refuses money leaving a lot that's still locked.
+    await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, created_by)
+      SELECT 1, 1, 'invest', -1, 'to_spend', id, 'x' FROM wallet_invest_lots WHERE member_id = 1 LIMIT 1`, "a locked lot");
+    // From here on the test acts 65 days later; the database's clock can't
+    // move, so Sam's lots are marked unlocked by hand (test schema only).
+    await tx.execute(sql.raw(`ALTER TABLE wallet_invest_lots DROP CONSTRAINT wallet_invest_lots_unlock_after_deposit;
+      UPDATE wallet_invest_lots SET unlocks_at = now() - interval '1 second' WHERE member_id = 1`));
 
     // ── Asking and moving to Spend ────────────────────────────────────────
     const now = later(65);
@@ -191,6 +206,60 @@ try {
     assert.deepEqual(await convertStarsAuto(tx, H), [], "nor for one household");
     assert.equal(await balanceOf(tx, H, AVA), 150, "the held 60 stars are still there");
     assert.equal((await balancesFor(tx, H, [AVA])).get(AVA)!.toSplit, avaBefore + 1000, "the money lands in To split");
+    // Stars from a chore checked off in the last 20 s wait (the wall screen may still Undo it).
+    await tx.execute(sql`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by, created_at)
+      VALUES (${H}, ${AVA}, 100, 'chore', 'Dishes', 'wall-screen', ${t0.toISOString()}::timestamptz)`);
+    assert.deepEqual(await convertStarsAuto(tx, H, new Date(t0.getTime() + 5_000)), [], "190 can be spent, but 100 are from a chore just done");
+    assert.deepEqual(await convertStarsAuto(tx, H, new Date(t0.getTime() + 25_000)), [{ householdId: H, memberId: AVA, points: 100, cents: 1000 }], "once the Undo window has passed");
+    // A take-back after that leaves stars negative (the owner's call); the money stays and nothing more converts.
+    await adjustPoints(tx, { householdId: H, memberId: AVA, points: -200, note: "Chore undone", createdBy: by });
+    assert.ok((await balanceOf(tx, H, AVA)) < 0, "stars can go negative");
+    assert.deepEqual(await convertStarsAuto(tx, H, later(1)), [], "nothing converts while stars are negative");
+
+    // ── Splits at the wall screen: Undo, and the match waits ──────────────
+    const ava = async () => (await balancesFor(tx, H, [AVA])).get(AVA)!;
+    const start = await ava();
+    assert.ok(start.toSplit >= 2000);
+    const wall = await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 100, invest: 200, give: 300 }, createdBy: "wall-screen", source: "screen", now: t0 });
+    assert.ok(wall.kind === "ok" && wall.splitId !== null && wall.matchPending && wall.match === 300);
+    const wallId = wall.kind === "ok" ? wall.splitId! : 0;
+    assert.equal((await ava()).give, start.give + 300, "no match yet");
+    assert.deepEqual(await settleScreenMatches(tx, new Date(t0.getTime() + 5_000)), [], "the match waits out the Undo");
+    await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'give', -100, 'undo', ${wallId}, 'x')`, "an undo must be exactly what the split put in");
+    await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 1, 'give', -300, 'undo', ${wallId}, 'x')`, "another kid's split");
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: 2, splitId: wallId, createdBy: "wall-screen" }), { kind: "missing" }, "another household's screen");
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 600 });
+    assert.deepEqual(await ava(), start, "the money is back in To split");
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "changed" }, "once");
+    assert.deepEqual(await settleScreenMatches(tx, later(1)), [], "an undone split is never matched");
+    await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 4, 300, 'match', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, wallet_transaction_id, split_id, created_by) SELECT 1, 4, 'give', 300, 'match', id, ${wallId}, 'x' FROM w`, "nor by hand");
+
+    const kept = await splitMoney(tx, { householdId: H, memberId: AVA, split: { give: 300 }, createdBy: "wall-screen", source: "screen", now: t0 });
+    const keptId = kept.kind === "ok" ? kept.splitId! : 0;
+    assert.deepEqual(await settleScreenMatches(tx, new Date(t0.getTime() + 21_000)), [{ householdId: H, memberId: AVA, cents: 300 }], "matched once the window passed");
+    assert.deepEqual(await settleScreenMatches(tx, later(1)), [], "exactly once");
+    assert.equal((await ava()).give, start.give + 600);
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: keptId, createdBy: "wall-screen" }), { kind: "changed" }, "too late once matched");
+    await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'give', -300, 'undo', ${keptId}, 'x')`, "the database agrees");
+
+    const second = await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 100 }, createdBy: "wall-screen", source: "screen", now: t0 });
+    await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 1 }, createdBy: by });
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: second.kind === "ok" ? second.splitId! : 0, createdBy: "wall-screen" }), { kind: "changed" }, "not once something else happened to the buckets");
+    const third = await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 100 }, createdBy: "wall-screen", source: "screen", now: t0 });
+    await recordManual(tx, { householdId: H, memberId: AVA, amountCents: -50, type: "manual_debit", description: "Candy", bucket: "split", createdBy: by });
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: third.kind === "ok" ? third.splitId! : 0, createdBy: "wall-screen" }), { kind: "changed" }, "nor once money was taken out");
+    const fourth = await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 100 }, createdBy: "wall-screen", source: "screen", now: t0 });
+    await recordManual(tx, { householdId: H, memberId: AVA, amountCents: 500, type: "manual_credit", description: "Gift", bucket: "split", createdBy: by });
+    assert.equal((await undoScreenSplit(tx, { householdId: H, splitId: fourth.kind === "ok" ? fourth.splitId! : 0, createdBy: "wall-screen" })).kind, "ok", "money coming in doesn't stop it");
+    const after = await ava();
+    assert.equal(after.total, after.spend + after.invest + after.give + after.toSplit);
+    assert.ok(after.toSplit >= 0);
+
+    // ── No interest on a lot over the ceiling ($1,000,000) ────────────────
+    await recordManual(tx, { householdId: H, memberId: AVA, amountCents: INTEREST_CEILING_CENTS + 1, type: "manual_credit", description: "Lottery", bucket: "split", createdBy: by });
+    await splitMoney(tx, { householdId: H, memberId: AVA, split: { invest: INTEREST_CEILING_CENTS + 1 }, createdBy: by });
+    assert.ok((await payInterestDue(tx, later(200))).every(item => item.memberId !== AVA), "the huge lot earns nothing");
 
     throw new Rollback();
   });
