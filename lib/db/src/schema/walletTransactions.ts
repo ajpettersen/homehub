@@ -41,7 +41,12 @@ export const walletTransactionsTable = pgTable(
     check("wallet_transactions_points_positive", sql`${table.type} <> 'points' OR ${table.amountCents} > 0`),
     check(
       "wallet_transactions_type_check",
-      sql`${table.type} IN ('chore_reward', 'manual_credit', 'manual_debit', 'adjustment', 'points')`,
+      sql`${table.type} IN ('chore_reward', 'manual_credit', 'manual_debit', 'adjustment', 'points', 'interest', 'match', 'donation')`,
+    ),
+    // Invest interest, the parents' Give match and donations (migration 0131, lib/walletBuckets.ts).
+    check(
+      "wallet_transactions_bucket_sign_check",
+      sql`(${table.type} NOT IN ('interest', 'match') OR ${table.amountCents} > 0) AND (${table.type} <> 'donation' OR ${table.amountCents} < 0)`,
     ),
     check(
       "wallet_transactions_chore_reward_check",

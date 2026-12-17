@@ -7,6 +7,7 @@ import { FantasyTab, type KioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { GroceryAskLine, KID_BAR_HEIGHT, KidRequestSheet, useGroceryOnTheWay, type KioskGroceryRequest } from "@/components/kiosk/KidRequests";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { ColoringSection } from "@/components/kiosk/KioskColoring";
+import { MoneySection } from "@/components/kiosk/KioskMoney";
 import { RoutinesSection, openRoutinesLeft, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import type { KioskSummary } from "./kioskTypes";
 import { GLASS, type ScreenShape, type PagedRow, PagedList, pagerFor } from "./kioskLayout";
@@ -27,6 +28,8 @@ export function KidsTab({ sections, section, onSection, summary, shape, onRefres
   const waiting = (summary.groceryRequests?.length ?? 0) + onTheWay.length;
   const body = section === "routines"
     ? <RoutinesSection data={routines} now={now} glass={GLASS} compact={shape.compact} wide={shape.wide} />
+    : section === "money"
+    ? <MoneySection glass={GLASS} />
     : section === "coloring"
     ? <ColoringSection glass={GLASS} compact={shape.compact} wide={shape.wide} />
     : section === "teams"

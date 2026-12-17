@@ -18,6 +18,8 @@
 /** Kinds that can still need someone after they've been read. */
 export const ACTIONABLE_KINDS = [
   "request.grocery", "request.reward",
+  // A kid's ask to move Invest money to Spend (lib/walletBuckets.ts).
+  "money.ask",
   "thermostat.low", "thermostat.high", "thermostat.offline",
   "tablet.hot",
   "connection.broken",
@@ -43,6 +45,8 @@ export interface OpenThings {
   /** memberId null: an ask said at the wall screen without a name. */
   groceryAsks: { memberId: number | null; createdAt: Date }[];
   rewardAsks: { memberId: number; createdAt: Date }[];
+  /** Asks to move Invest money to Spend (empty before migration 0131). */
+  moneyAsks?: { memberId: number; createdAt: Date }[];
 }
 
 export const NOTHING_OPEN: OpenThings = { thermostatAlerts: [], tabletAlertStartedAt: null, groceryAsks: [], rewardAsks: [] };
@@ -77,6 +81,7 @@ export function stillNeedsAction(row: FeedRow, open: OpenThings): boolean {
     }
     case "request.grocery": return askWaiting(row, open.groceryAsks);
     case "request.reward": return askWaiting(row, open.rewardAsks);
+    case "money.ask": return askWaiting(row, open.moneyAsks ?? []);
     default: return false;
   }
 }

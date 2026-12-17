@@ -82,7 +82,7 @@ export function parseRewardFields(title: unknown, cost: unknown):
   return { ok: true, title: cleanTitle, cost: n };
 }
 
-async function findChild(ex: Executor, householdId: number, memberId: number, lock: boolean) {
+export async function findChild(ex: Executor, householdId: number, memberId: number, lock: boolean) {
   const query = ex.select({ id: familyMembersTable.id, name: familyMembersTable.name })
     .from(familyMembersTable)
     .where(and(
@@ -105,7 +105,7 @@ export async function balanceOf(ex: Executor, householdId: number, memberId: num
   return Number(row?.total ?? 0);
 }
 
-async function pendingTotalOf(ex: Executor, householdId: number, memberId: number) {
+export async function pendingTotalOf(ex: Executor, householdId: number, memberId: number) {
   const [row] = await ex.select({
     total: sql<string>`coalesce(sum(${rewardRequestsTable.cost}), 0)`,
     count: sql<string>`count(*)`,

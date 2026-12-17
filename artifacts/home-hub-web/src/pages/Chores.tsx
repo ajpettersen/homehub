@@ -27,6 +27,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
+import { KidsMoney } from "@/components/kids/KidsMoney";
 import { KidsPoints } from "@/components/kids/KidsPoints";
 import { addDays, differenceInCalendarDays, isToday, parseISO } from "date-fns";
 import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -1207,7 +1208,9 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       </div>}
 
       {/* Wallet */}
+      {/* Spend, Invest and Give (components/kids/KidsMoney.tsx); the plain wallets below until migration 0131 is applied. */}
       {view === "wallet" && members && (
+        <KidsMoney isParent={isParent} activeMemberId={activeMember?.id ?? null} fallback={
         // Three kids read across from tablet width up (more wrap onto the next row); one per row on phones.
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4 items-start">
           {walletsLoading ? (
@@ -1284,6 +1287,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
             });
           })()}
         </div>
+        } />
       )}
 
       {/* Points */}

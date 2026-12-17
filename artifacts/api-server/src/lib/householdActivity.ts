@@ -31,6 +31,8 @@ export const ACTIVITY_KINDS = [
   "chore.undone",
   "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken",
+  // Spend, Invest and Give (lib/walletBuckets.ts, migration 0131).
+  "money.split", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
   "grocery.added", "meal.planned", "recipe.saved",
   "reminder.voice", "reminder.kid",
   "request.grocery", "request.reward",
@@ -53,6 +55,7 @@ export type ActivityKind = typeof ACTIVITY_KINDS[number];
 const ADULTS_ONLY = new Set<ActivityKind>([
   "chore.approved", "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken", "request.grocery", "request.reward",
+  "money.split", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
   // Who looked at a camera, and when, is for parents.
   "camera.viewed",
   // Whether a house is cold, hot or not reporting can say it's empty.
@@ -78,6 +81,12 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "reward.approved": "/kids?view=points",
   "wallet.added": "/kids?view=wallet",
   "wallet.taken": "/kids?view=wallet",
+  "money.split": "/kids?view=wallet",
+  "money.ask": "/kids?view=wallet",
+  "money.moved": "/kids?view=wallet",
+  "money.donated": "/kids?view=wallet",
+  "money.interest": "/kids?view=wallet",
+  "money.stars": "/kids?view=wallet",
   "grocery.added": "/meals?view=shopping",
   "meal.planned": "/meals?view=meal-plan",
   "recipe.saved": "/meals?view=cookbook",
@@ -262,6 +271,13 @@ export function activityText(item: {
     case "reward.approved": return `approved ${who}'s reward ${t ?? ""}`.trim();
     case "wallet.added": return `added ${money(n)} to ${who}'s wallet${t ? ` · ${item.target}` : ""}`;
     case "wallet.taken": return `took ${money(n)} from ${who}'s wallet${t ? ` · ${item.target}` : ""}`;
+    // count is cents; target says where it went ("Spend $5 · Invest $5") or to whom.
+    case "money.split": return `split ${money(n)} into buckets${item.target ? ` · ${item.target}` : ""}`;
+    case "money.ask": return `asked to move ${money(n)} from Invest to Spend`;
+    case "money.moved": return `moved ${money(n)} from ${who}'s Invest to Spend`;
+    case "money.donated": return `gave ${money(n)} from ${who}'s Give${t ? ` to ${t}` : ""}`;
+    case "money.interest": return `paid ${money(n)} interest to ${who}'s Invest`;
+    case "money.stars": return `turned ${item.target ?? "stars"} into ${money(n)}`;
     case "grocery.added": return `added ${n === 1 && t ? t : `${n} ${n === 1 ? "item" : "items"}`} to ${item.detail ?? "the grocery list"}`;
     case "meal.planned": return n > 1 ? `made ${n} changes to the meal plan` : `put ${t ?? "a meal"} on the meal plan${item.detail ? ` for ${item.detail}` : ""}`;
     case "recipe.saved": return n > 1 ? `saved ${n} recipes to the cookbook` : `saved ${t ?? "a recipe"} to the cookbook`;

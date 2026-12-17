@@ -5,6 +5,7 @@ export * from "./rentals";
 export * from "./chores";
 export * from "./walletTransactions";
 export * from "./chorePoints";
+export * from "./walletBuckets";
 export * from "./kidRoutines";
 export * from "./groceryRequests";
 export * from "./groceryLists";

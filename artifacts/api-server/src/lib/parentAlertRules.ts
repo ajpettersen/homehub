@@ -119,7 +119,7 @@ export type DeliveryKind =
   | "parent.tablet-hot" | "parent.tablet-ok"
   | "parent.thermostat" | "parent.thermostat-ok"
   | "parent.doorbell"
-  | "parent.kids-grocery" | "parent.kids-reward"
+  | "parent.kids-grocery" | "parent.kids-reward" | "parent.kids-money"
   | "parent.calendar-ideas";
 
 export interface ParentAlert {
@@ -233,7 +233,7 @@ export interface PlannedAlert {
 export interface PlanInput {
   alerts: ParentAlert[];
   /** Kids' asks still waiting, per kind. */
-  kidAsks: { grocery: KidAsk[]; reward: KidAsk[] };
+  kidAsks: { grocery: KidAsk[]; reward: KidAsk[]; money?: KidAsk[] };
   /** Open get-ready ideas for events still ahead. */
   calendarIdeas?: CalendarIdeaRow[];
   /** Each household's clock, for parents who never saved their own zone. */
@@ -256,13 +256,21 @@ function firstName(name: string | null): string | null {
 }
 
 /** The words for a grouped kids' push. Never what the kid typed or asked for. */
-export function kidsAskMessage(kind: "grocery" | "reward", asks: KidAsk[]): { title: string; body: string } {
+export function kidsAskMessage(kind: "grocery" | "reward" | "money", asks: KidAsk[]): { title: string; body: string } {
   const names = [...new Set(asks.map(ask => firstName(ask.name) ?? "The wall screen"))];
   if (kind === "grocery") {
     const title = asks.length === 1 ? "Grocery ask" : `${asks.length} grocery asks`;
     const body = asks.length === 1
       ? `${names[0]} asked for something on the grocery list. Add it or decline it in Kitchen.`
       : `${listNames(names)} asked for things on the grocery list. Add or decline them in Kitchen.`;
+    return { title, body };
+  }
+  if (kind === "money") {
+    // Never the amount: a lock screen is read by anyone nearby.
+    const title = asks.length === 1 ? "Invest ask" : `${asks.length} Invest asks`;
+    const body = asks.length === 1
+      ? `${names[0]} asked to move Invest money to Spend. Approve or decline it in Kids.`
+      : `${listNames(names)} asked to move Invest money to Spend. Approve or decline them in Kids.`;
     return { title, body };
   }
   const title = asks.length === 1 ? "Reward ask" : `${asks.length} reward asks`;
@@ -281,6 +289,7 @@ function listNames(names: string[]): string {
 const KIDS_KINDS = [
   { ask: "grocery", deliveryKind: "parent.kids-grocery", url: "/meals?view=shopping", tag: "kids-grocery" },
   { ask: "reward", deliveryKind: "parent.kids-reward", url: "/kids?view=points", tag: "kids-reward" },
+  { ask: "money", deliveryKind: "parent.kids-money", url: "/kids?view=wallet", tag: "kids-money" },
 ] as const;
 
 /**
@@ -304,7 +313,7 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
       for (const kind of KIDS_KINDS) {
         const last = input.lastKidsPush.get(lastKidsPushKey(device.subscriptionId, kind.deliveryKind));
         if (last && input.now - last.at < KIDS_ASK_COOLDOWN_MS) continue;
-        const asks = input.kidAsks[kind.ask].filter(ask =>
+        const asks = (input.kidAsks[kind.ask] ?? []).filter(ask =>
           ask.householdId === device.householdId
           && input.now - ask.createdAt <= KIDS_ASK_MAX_AGE_MS
           && (!last || ask.id > last.entityId));

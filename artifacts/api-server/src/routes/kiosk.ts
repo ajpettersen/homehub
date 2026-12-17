@@ -71,6 +71,7 @@ import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { TIMER_ALARM_DEFAULTS, getTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
 import { getColoringSettings } from "../lib/coloringPages";
+import { moneyShown } from "../lib/walletBuckets";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
@@ -209,6 +210,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));
     // Whether Kids → Coloring shows (Settings → Wall screen → Coloring pages); off on any failure.
     const coloringPages = getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
+    // Whether Kids → Money shows (lib/walletBuckets.ts): buckets switched on and the household uses wallets.
+    const money = moneyShown(scope.householdId);
     // The picture frame (Settings → Wall screen → Picture frame): null unless it has a photo and
     // something that brings it up. Never takes the summary down.
     const frame = getFrameSettings(scope.householdId).then(frameForScreen).catch(() => null);
@@ -451,6 +454,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       timerAlarm: await timerAlarm,
       // Kids → Coloring is on (never the daily limit or anything else).
       coloringPages: await coloringPages,
+      money: await money,
       // The picture frame: after idleMinutes untouched and/or on its schedule, the frame photo (null: never).
       frame: await frame,
       theme: await theme,

@@ -1,0 +1,109 @@
+import { sql } from "drizzle-orm";
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { familyMembersTable } from "./familyMembers";
+import { householdsTable } from "./households";
+import { walletTransactionsTable } from "./walletTransactions";
+
+// Spend, Invest and Give buckets (migration 0131, api-server lib/walletBuckets.ts).
+// wallet_transactions is still the whole wallet; these entries say how much
+// of it is in each bucket, and the rest is "To split".
+
+/** The household's bucket choices; no row = the defaults. */
+export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
+  householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
+  investRatePct: integer("invest_rate_pct").notNull().default(10),
+  investLockDays: integer("invest_lock_days").notNull().default(30),
+  giveMatchPct: integer("give_match_pct").notNull().default(100),
+  starsEvery: integer("stars_every"),
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** One deposit into Invest: locked until unlocksAt, earning at each 30-day mark. */
+export const walletInvestLotsTable = pgTable(
+  "wallet_invest_lots",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    principalCents: integer("principal_cents").notNull(),
+    depositedAt: timestamp("deposited_at", { withTimezone: true }).notNull().defaultNow(),
+    unlocksAt: timestamp("unlocks_at", { withTimezone: true }).notNull(),
+    paidMarks: integer("paid_marks").notNull().default(0),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "wallet_invest_lots_member_household_fk",
+    }).onDelete("cascade"),
+    check("wallet_invest_lots_principal_positive", sql`${table.principalCents} > 0`),
+    index("wallet_invest_lots_member_idx").on(table.householdId, table.memberId, table.depositedAt),
+  ],
+);
+
+/** A kid asking to move unlocked Invest money to Spend; moves nothing until a parent approves. */
+export const walletInvestRequestsTable = pgTable(
+  "wallet_invest_requests",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    status: text("status").notNull().default("pending"), // pending | approved | declined
+    source: text("source").notNull().default("screen"), // screen | app
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decidedBy: text("decided_by"),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "wallet_invest_requests_member_household_fk",
+    }).onDelete("cascade"),
+    index("wallet_invest_requests_household_status_idx").on(table.householdId, table.status, table.createdAt),
+  ],
+);
+
+/** How much of the wallet sits in each bucket. Never changed (a database trigger). */
+export const walletBucketEntriesTable = pgTable(
+  "wallet_bucket_entries",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    bucket: text("bucket").notNull(), // spend | invest | give
+    amountCents: integer("amount_cents").notNull(),
+    // opening | split | match | interest | to_spend | from_invest | donation | manual
+    kind: text("kind").notNull(),
+    lotId: integer("lot_id").references(() => walletInvestLotsTable.id, { onDelete: "cascade" }),
+    mark: integer("mark"),
+    walletTransactionId: integer("wallet_transaction_id").references(() => walletTransactionsTable.id, { onDelete: "cascade" }),
+    investRequestId: integer("invest_request_id").references(() => walletInvestRequestsTable.id, { onDelete: "cascade" }),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "wallet_bucket_entries_member_household_fk",
+    }).onDelete("cascade"),
+    index("wallet_bucket_entries_member_idx").on(table.householdId, table.memberId, table.bucket),
+    uniqueIndex("wallet_bucket_entries_interest_unique").on(table.lotId, table.mark).where(sql`${table.kind} = 'interest'`),
+  ],
+);
+
+export type WalletBucketEntry = typeof walletBucketEntriesTable.$inferSelect;
+export type WalletInvestLot = typeof walletInvestLotsTable.$inferSelect;

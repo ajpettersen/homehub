@@ -153,6 +153,12 @@ assert.equal(planParentAlerts(base({ kidAsks: asks, devices: [device(1, { kidsAs
 assert.equal(planParentAlerts(base({ kidAsks: { grocery: [ask(1, "Holden", 13 * 60)], reward: [] }, devices: [device(1, { kidsAsks: true })] })).length, 0);
 // A nameless ask said at the wall screen (migration 0116).
 assert.match(kidsAskMessage("grocery", [ask(1, null, 1)]).body, /^The wall screen asked/);
+// An ask to move Invest money to Spend (lib/walletBuckets.ts): its own grouped push, never the amount.
+const money = planParentAlerts(base({ kidAsks: { grocery: [], reward: [], money: [ask(9, "Holden", 1)] }, devices: [device(1, { kidsAsks: true })] }));
+assert.equal(money.length, 1);
+assert.equal(money[0].alert.deliveryKind, "parent.kids-money");
+assert.equal(money[0].alert.url, "/kids?view=wallet");
+assert.equal(money[0].alert.body, "Holden asked to move Invest money to Spend. Approve or decline it in Kids.");
 
 // ── the words ────────────────────────────────────────────────────────────────
 assert.equal(connectionAlert({ id: 1, householdId: 1, label: "Spotify", problem: "update", link: null }), null, "a fresh sign-in for a newer feature isn't broken");

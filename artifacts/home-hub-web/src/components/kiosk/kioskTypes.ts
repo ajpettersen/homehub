@@ -74,6 +74,8 @@ export interface KioskSummary {
   calendar: KioskCalendar;
   /** Kids' chore points and rewards. Null/missing before the points migration. */
   points?: KioskPoints | null;
+  /** Kids → Money shows (Spend, Invest and Give; the household uses wallets). Missing from older servers. */
+  money?: boolean;
   /** The household's kids, oldest first. Missing from older servers. */
   kids?: KioskKid[];
   /** Kids' grocery requests waiting for a parent. */
