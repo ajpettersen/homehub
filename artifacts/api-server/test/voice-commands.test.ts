@@ -534,6 +534,14 @@ check("replies", () => {
     choresReply([{ title: "Feed the cat", assigneeName: "Sam Smith", awaitingApproval: false }, { title: "Sweep", assigneeName: null, awaitingApproval: false }]),
     "There are 2 chores left: Sam: Feed the cat and Sweep.",
   );
+  // Chores due later this week are read after today's (2026-12-17), and never in "how's today".
+  const later = { title: "Vacuum", assigneeName: "Daphne", awaitingApproval: false, dueLater: "Friday" };
+  assert.equal(
+    choresReply([{ title: "Feed the cat", assigneeName: "Sam Smith", awaitingApproval: false }, later]),
+    "There's 1 chore left: Sam: Feed the cat. Coming up: Daphne: Vacuum, due Friday.",
+  );
+  assert.equal(choresReply([later]), "There are no chores left for today. Nice work! Coming up: Daphne: Vacuum, due Friday.");
+  assert.equal(choresReply([later], false), "There are no chores left for today. Nice work!");
   assert.equal(mealsReply([{ mealType: "dinner", meal: "Tacos" }], "dinner"), "Dinner today is Tacos.");
   assert.equal(mealsReply([], "lunch"), "There's nothing on the meal plan for lunch today.");
   assert.equal(

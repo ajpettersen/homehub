@@ -98,7 +98,8 @@ export interface AiEvent {
 }
 /** A school-run departure a parent set ("School bus" at "07:10"). */
 export interface AiDeparture { day: "today" | "tomorrow"; name: string; time: string }
-export interface AiChore { title: string; person: string | null; waitingForApproval: boolean }
+/** `dueLater`: due after today ("Fri Dec 18"); it can be marked done early. Missing or null: today's. */
+export interface AiChore { title: string; person: string | null; waitingForApproval: boolean; dueLater?: string | null }
 export interface AiMeal { dayLabel: string; mealType: string; meal: string }
 export interface AiReminder { day: "today" | "tomorrow"; title: string; time: string; person: string | null; done: boolean }
 export interface AiForecastDay { dayLabel: string; highF: number; lowF: number; conditions: string; rainChancePct: number }
@@ -196,9 +197,9 @@ export function describeHousehold(context: VoiceAiContext): string {
   lines.push(context.meals.length === 0 ? "Meals this week: none planned." : "Meals this week:");
   for (const meal of context.meals.slice(0, 28)) lines.push(`- ${meal.dayLabel} ${clip(meal.mealType, 20)}: ${clip(meal.meal)}`);
 
-  lines.push(context.chores.length === 0 ? "Chores left today: none." : "Chores left today (exact names):");
+  lines.push(context.chores.length === 0 ? "Chores left today: none." : "Chores (exact names; today's unless it says due later):");
   for (const chore of context.chores.slice(0, 25)) {
-    lines.push(`- ${clip(chore.title)}${chore.person ? ` (for ${clip(chore.person, 40)})` : ""}${chore.waitingForApproval ? ", done and waiting for a parent to approve" : ", to do"}`);
+    lines.push(`- ${clip(chore.title)}${chore.person ? ` (for ${clip(chore.person, 40)})` : ""}${chore.waitingForApproval ? ", done and waiting for a parent to approve" : chore.dueLater ? `, due ${clip(chore.dueLater, 20)} (can be done early)` : ", to do"}`);
   }
 
   lines.push(context.reminders.length === 0 ? "Reminders today and tomorrow: none." : "Reminders today and tomorrow:");

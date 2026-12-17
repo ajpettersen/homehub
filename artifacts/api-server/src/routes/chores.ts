@@ -17,7 +17,7 @@ import {
 } from "../middlewares/requireApprovedHousehold";
 import { KIDS_BY_AGE, awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
-import { choreIsOverdue, choresToReopen, reopenedDueDate } from "../lib/choreRecurrence";
+import { choreIsOverdue, choresToReopen, missedChoreNextDue, namedTimeZoneOrUtc, reopenedDueDate } from "../lib/choreRecurrence";
 import { choreNotStartedYet } from "../lib/kioskChores";
 
 const router = Router();
@@ -166,16 +166,57 @@ export async function reopenDueChores(chores: Array<typeof choresTable.$inferSel
   );
 }
 
-/** The wall screen's version: looks up done recurring chores itself. */
+/**
+ * Missed weekly, biweekly and monthly chores (open, due before yesterday) move
+ * on to their next date (`missedChoreNextDue`): the due date only, guarded on
+ * the exact row that was read, so it never records a completion or stars and
+ * can't race a check-off. Returns the moved chores by id.
+ */
+export async function rollMissedChores(
+  chores: Array<typeof choresTable.$inferSelect>,
+  propertyIds: number[],
+  timeZone: string,
+  exec: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0] = db,
+  now: Date = new Date(),
+) {
+  const today = dateInMaintenanceTimeZone(namedTimeZoneOrUtc(timeZone), now);
+  const moved = await Promise.all(chores.map(async chore => {
+    const nextDue = missedChoreNextDue(chore, today);
+    if (!nextDue || !chore.dueDate) return undefined;
+    const [updated] = await exec.update(choresTable).set({ dueDate: nextDue }).where(and(
+      eq(choresTable.id, chore.id),
+      eq(choresTable.status, "open"),
+      isNull(choresTable.completedAt),
+      eq(choresTable.dueDate, chore.dueDate),
+      inArray(choresTable.propertyId, propertyIds),
+    )).returning();
+    return updated;
+  }));
+  return new Map(
+    moved.filter((chore): chore is typeof choresTable.$inferSelect => Boolean(chore)).map(chore => [chore.id, chore]),
+  );
+}
+
+/** The wall screen's (and the app Home's) version: looks up done recurring chores and missed ones itself. */
 export async function reopenDueChoresIn(propertyIds: number[], timeZone: string) {
   if (!propertyIds.length) return;
-  const done = await db.select().from(choresTable).where(and(
-    inArray(choresTable.propertyId, propertyIds),
-    eq(choresTable.status, "approved"),
-    isNotNull(choresTable.completedAt),
-    ne(choresTable.frequency, "once"),
-  )).limit(500);
-  await reopenDueChores(done, propertyIds, timeZone);
+  const today = dateInMaintenanceTimeZone(namedTimeZoneOrUtc(timeZone));
+  const [done, missed] = await Promise.all([
+    db.select().from(choresTable).where(and(
+      inArray(choresTable.propertyId, propertyIds),
+      eq(choresTable.status, "approved"),
+      isNotNull(choresTable.completedAt),
+      ne(choresTable.frequency, "once"),
+    )).limit(500),
+    db.select().from(choresTable).where(and(
+      inArray(choresTable.propertyId, propertyIds),
+      eq(choresTable.status, "open"),
+      isNull(choresTable.completedAt),
+      inArray(choresTable.frequency, ["weekly", "biweekly", "monthly"]),
+      lt(choresTable.dueDate, addMaintenanceDays(today, -1)),
+    )).limit(500),
+  ]);
+  await Promise.all([reopenDueChores(done, propertyIds, timeZone), rollMissedChores(missed, propertyIds, timeZone)]);
 }
 
 /**
@@ -260,9 +301,11 @@ router.get("/chores", async (req, res) => {
     // passes. Pending paid work is intentionally excluded: it must be reviewed
     // or rejected, never silently reopened by a list request.
     const reopenedById = await reopenDueChores(rows.map(row => row.chore), scopedPropertyIds, timeZone);
+    // A missed weekly/biweekly/monthly chore moves on to its next date (no stars, not done).
+    const rolledById = await rollMissedChores(rows.map(row => row.chore), scopedPropertyIds, timeZone);
     const currentRows = rows.map(row => ({
       ...row,
-      chore: reopenedById.get(row.chore.id) ?? row.chore,
+      chore: reopenedById.get(row.chore.id) ?? rolledById.get(row.chore.id) ?? row.chore,
     }));
 
     let filtered = currentRows;

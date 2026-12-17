@@ -70,11 +70,50 @@ export function withRecentlyDone<C extends { id: string }>(chores: C[], recent: 
 
 /**
  * Today's chores before overdue ones (owner, 2026-12-17: "overdue takes up
- * too much space"), otherwise in the server's order. Home's Today card and
- * the Kids columns show whole rows only, so whatever is left over goes behind
- * "+N more" or the column's pager: that's the overdue ones, not today's.
+ * too much space"), then ones due later (a weekly chore due Friday, listed
+ * all week so it can be done early: api-server lib/kioskChores.ts),
+ * otherwise in the server's order. Home's Today card and the Kids columns
+ * show whole rows only, so whatever is left over goes behind "+N more" or the
+ * column's pager: that's the later ones, then the overdue ones, never today's.
  * (Daily chores are never overdue: api-server lib/choreRecurrence.ts.)
  */
-export function todayChoresFirst<C extends { isOverdue: boolean }>(chores: C[]): C[] {
-  return [...chores.filter(chore => !chore.isOverdue), ...chores.filter(chore => chore.isOverdue)];
+export function todayChoresFirst<C extends { isOverdue: boolean; dueDate?: string | null }>(chores: C[], today?: string): C[] {
+  const later = (chore: C) => !!today && !!chore.dueDate && chore.dueDate > today;
+  return [
+    ...chores.filter(chore => !chore.isOverdue && !later(chore)),
+    ...chores.filter(chore => chore.isOverdue && !later(chore)),
+    ...chores.filter(later),
+  ];
+}
+
+/** Whether a chore is due after `today` (both "YYYY-MM-DD"): on the Kids tab early, never on Home. */
+export function choreDueLater(chore: { dueDate?: string | null }, today: string): boolean {
+  return !!chore.dueDate && chore.dueDate > today;
+}
+
+const SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * The quiet marker on a chore due later: "Due Fri" within the coming week
+ * (`today` + 6), else the date ("Dec 25", an every-two-weeks chore). Null for
+ * one due today or earlier, or with no date.
+ */
+export function dueLaterLabel(dueDate: string | null | undefined, today: string): string | null {
+  if (!dueDate || dueDate <= today) return null;
+  const due = new Date(`${dueDate}T00:00:00Z`);
+  const days = Math.round((due.getTime() - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  return days <= 6 ? `Due ${SHORT_WEEKDAYS[due.getUTCDay()]}` : `${SHORT_MONTHS[due.getUTCMonth()]} ${due.getUTCDate()}`;
+}
+
+/**
+ * "Chores left today", the same count as the app's Home (api-server
+ * lib/kioskChores.ts choreLeftToday): due today or earlier, or undated; not
+ * one waiting for a parent's approval, and not one due later (a one-off's
+ * deadline, a weekly chore due Friday: Kids → Chores lists those so a kid can
+ * get ahead, but Home's Today card, its "+N more" and the School morning's
+ * "Chores after the bus · N waiting" are about today).
+ */
+export function choresLeftToday<C extends { awaitingApproval: boolean; dueDate: string | null }>(chores: C[], today: string): C[] {
+  return chores.filter(chore => !chore.awaitingApproval && (!chore.dueDate || chore.dueDate <= today));
 }

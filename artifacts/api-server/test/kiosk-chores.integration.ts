@@ -8,8 +8,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, pool, choresTable } from "@workspace/db";
-import { SCREEN_CHORE_ORDER, choreLeftToday, choreNotStartedYet, choreOnScreenBy } from "../src/lib/kioskChores";
+import { choreLeftToday, choreNotStartedYet, choreOnScreenBy, screenChoreOrder } from "../src/lib/kioskChores";
 import { grabChore, grabsFor, openPostings, parseGrabFields } from "../src/lib/choreGrabs";
+import { rollMissedChores } from "../src/routes/chores";
 
 // Reading what a parent sends to post a chore up for grabs.
 assert.deepEqual(parseGrabFields(undefined, undefined), { ok: true, value: { upForGrabs: false, grabLimit: null } });
@@ -46,9 +47,22 @@ try {
     await add("Clean room (made in the app, no date)", "once", null);
     await add("Feed the dog (daily, no date)", "daily", null);
     await add("Dishes (due today)", "daily", today);
-    await add("Trash (overdue)", "weekly", "2026-12-10");
+    await add("Trash (weekly, a day overdue)", "weekly", "2026-12-11");
     await add("Science project (one-off, due Friday)", "once", "2026-12-18");
-    await add("Mow (weekly, next one later)", "weekly", "2026-12-15");
+    await add("Mow (weekly, due Tuesday)", "weekly", "2026-12-15");
+    // Shown the whole week before (2026-12-17); further off, not yet.
+    await add("Vacuum (weekly, due next Friday)", "weekly", "2026-12-18");
+    await add("Rake (weekly, due in a week)", "weekly", "2026-12-19");
+    await add("Sheets (every two weeks, due in 13 days)", "biweekly", "2026-12-25");
+    await add("Windows (every two weeks, due in 14 days)", "biweekly", "2026-12-26");
+    await add("Filter (monthly, due in 7 days)", "monthly", "2026-12-19");
+    await add("Garage (monthly, due in 8 days)", "monthly", "2026-12-20");
+    await add("Daily with a far date (a parent's start)", "daily", "2026-12-20");
+    // Overdue by more than a day: off the screen (2026-12-17). A daily chore never is.
+    await add("Poster (one-off, due 2 days ago)", "once", "2026-12-10");
+    await add("Bins (one-off, due yesterday)", "once", "2026-12-11");
+    await add("Old weekly (due 3 days ago)", "weekly", "2026-12-09");
+    await add("Brush the dog (daily, old date)", "daily", "2026-12-01");
     await add("Already done", "once", null, new Date());
     // Start dates (0126): before the day it isn't on the screen, whatever its due date says.
     await tx.insert(choresTable).values({ title: "Piano (starts Monday)", propertyId: 1, frequency: "daily", dueDate: "2026-12-14", startDate: "2026-12-14" });
@@ -60,15 +74,39 @@ try {
 
     const rows = await tx.select({ title: choresTable.title }).from(choresTable)
       .where(and(isNull(choresTable.completedAt), choreOnScreenBy(today)))
-      .orderBy(...SCREEN_CHORE_ORDER);
+      .orderBy(...screenChoreOrder(today));
+    // Today's and overdue first, then undated, then the ones due later, soonest first.
     assert.deepEqual(rows.map(row => row.title), [
-      "Trash (overdue)",
+      "Brush the dog (daily, old date)",
+      "Trash (weekly, a day overdue)",
+      "Bins (one-off, due yesterday)",
       "Dishes (due today)",
-      "Science project (one-off, due Friday)",
       "Clean room (made in the app, no date)",
       "Feed the dog (daily, no date)",
       "Started yesterday (no date)",
+      "Mow (weekly, due Tuesday)",
+      "Science project (one-off, due Friday)",
+      "Vacuum (weekly, due next Friday)",
+      "Filter (monthly, due in 7 days)",
+      "Sheets (every two weeks, due in 13 days)",
     ]);
+    // Missed chores (2026-12-17). The one-off two days overdue is off the screen but still in the
+    // app's list (no filter there), date unchanged, for a parent to reschedule or delete.
+    const all = await tx.select().from(choresTable).where(isNull(choresTable.completedAt));
+    assert.equal(all.find(row => row.title === "Poster (one-off, due 2 days ago)")?.dueDate, "2026-12-10");
+    // The missed weekly moves to its next Wednesday; the one a day overdue, daily ones and one-offs don't.
+    // Saturday noon in Chicago (the test's today).
+    const moved = await rollMissedChores(all, [1], "America/Chicago", tx, new Date("2026-12-12T18:00:00Z"));
+    assert.deepEqual([...moved.values()].map(row => [row.title, row.dueDate, row.status, row.completedAt, row.completedBy]),
+      [["Old weekly (due 3 days ago)", "2026-12-16", "open", null, null]], "due date only: not done, no one did it");
+    assert.equal((await rollMissedChores(all, [1], "America/Chicago", tx, new Date("2026-12-12T18:00:00Z"))).size, 0, "the stale read can't move it twice");
+    assert.equal((await rollMissedChores(all, [2], "America/Chicago", tx, new Date("2026-12-12T18:00:00Z"))).size, 0, "another household's properties: nothing");
+    const afterRoll = await tx.select({ title: choresTable.title }).from(choresTable)
+      .where(and(isNull(choresTable.completedAt), choreOnScreenBy(today)));
+    assert.ok(afterRoll.some(row => row.title === "Old weekly (due 3 days ago)"), "back on the screen in this week's window");
+    assert.ok(!afterRoll.some(row => row.title === "Poster (one-off, due 2 days ago)"));
+    await tx.execute(sql.raw("UPDATE chores SET due_date = '2026-12-09' WHERE title = 'Old weekly (due 3 days ago)'"));
+
     // On its start date it shows like any chore.
     const monday = await tx.select({ title: choresTable.title }).from(choresTable)
       .where(and(isNull(choresTable.completedAt), choreOnScreenBy("2026-12-14")));
@@ -86,9 +124,11 @@ try {
     await tx.insert(choresTable).values({ title: "Vacuum (done, waiting for approval)", propertyId: 1, frequency: "once", dueDate: today, status: "pending", rewardCents: 100 });
     const leftToday = await tx.select({ title: choresTable.title }).from(choresTable)
       .where(and(isNull(choresTable.completedAt), choreLeftToday(today)))
-      .orderBy(...SCREEN_CHORE_ORDER);
+      .orderBy(...screenChoreOrder(today));
     assert.deepEqual(leftToday.map(row => row.title), [
-      "Trash (overdue)",
+      "Brush the dog (daily, old date)",
+      "Trash (weekly, a day overdue)",
+      "Bins (one-off, due yesterday)",
       "Dishes (due today)",
       "Clean room (made in the app, no date)",
       "Feed the dog (daily, no date)",

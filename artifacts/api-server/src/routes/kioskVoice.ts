@@ -102,7 +102,7 @@ import {
 
 import { cleanScreenText, requestGroceryItem } from "../lib/kidScreenRequests";
 import { markChoreComplete } from "./chores";
-import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
+import { SCREEN_CHORE_LIMIT, choreOnScreenBy, screenChoreOrder } from "../lib/kioskChores";
 import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
@@ -252,7 +252,7 @@ function localTimeIn(timeZone: string, now = new Date()): string {
   return `${hour}:${minute}`;
 }
 
-/** Same chores the screen shows: not done yet and due today or earlier. */
+/** Same chores the screen's Chores tab shows: not done yet, today's first, then ones due later this week (lib/kioskChores.ts). */
 async function loadOpenChores(scope: KioskScope, today: string) {
   if (scope.propertyIds.length === 0) return [];
   return db.select({
@@ -260,6 +260,7 @@ async function loadOpenChores(scope: KioskScope, today: string) {
     title: choresTable.title,
     assigneeName: familyMembersTable.name,
     status: choresTable.status,
+    dueDate: choresTable.dueDate,
   }).from(choresTable)
     .leftJoin(familyMembersTable, eq(choresTable.assigneeId, familyMembersTable.id))
     .where(and(
@@ -267,7 +268,7 @@ async function loadOpenChores(scope: KioskScope, today: string) {
       isNull(choresTable.completedAt),
       choreOnScreenBy(today),
     ))
-    .orderBy(...SCREEN_CHORE_ORDER)
+    .orderBy(...screenChoreOrder(today))
     .limit(SCREEN_CHORE_LIMIT);
 }
 
@@ -422,6 +423,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     title: chore.title,
     assigneeName: chore.assigneeName,
     awaitingApproval: chore.status === "pending",
+    dueLater: chore.dueDate && chore.dueDate > today ? spokenDueDay(chore.dueDate, today) : null,
   }));
   switch (action.topic) {
     case "points": {
@@ -987,6 +989,14 @@ async function runVoiceRooms(action: RoomVoiceAction, scope: KioskScope, loaded?
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** A later due date as said aloud: "tomorrow", a weekday within the week, else "Friday, December 25". */
+function spokenDueDay(date: string, today: string): string {
+  if (date === addMaintenanceDays(today, 1)) return "tomorrow";
+  const day = new Date(`${date}T00:00:00Z`);
+  if (date <= addMaintenanceDays(today, 6)) return WEEKDAYS[day.getUTCDay()];
+  return `${WEEKDAYS[day.getUTCDay()]}, ${day.toLocaleString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })}`;
+}
+
 function dayLabel(date: string, today: string): string {
   if (date === today) return "Today";
   if (date === addMaintenanceDays(today, 1)) return "Tomorrow";
@@ -1130,7 +1140,11 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       ...departuresTomorrow.map(item => ({ day: "tomorrow" as const, name: item.name, time: item.time })),
     ],
     meals: meals.map(meal => ({ dayLabel: dayLabel(meal.date, today), mealType: meal.mealType, meal: meal.meal })),
-    chores: chores.map(chore => ({ title: chore.title, person: chore.assigneeName, waitingForApproval: chore.status === "pending" })),
+    chores: chores.map(chore => ({
+      title: chore.title, person: chore.assigneeName, waitingForApproval: chore.status === "pending",
+      // Due later this week: can be done early, but isn't today's.
+      dueLater: chore.dueDate && chore.dueDate > today ? dayLabel(chore.dueDate, today) : null,
+    })),
     reminders: [
       ...remindersToday.map(reminder => ({ day: "today" as const, title: reminder.title, time: reminder.time, person: reminder.personName, done: reminder.doneToday })),
       // Tomorrow's haven't happened yet, whatever was done today.

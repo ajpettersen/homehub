@@ -50,7 +50,7 @@ import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
 import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
-import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
+import { SCREEN_CHORE_LIMIT, choreOnScreenBy, screenChoreOrder } from "../lib/kioskChores";
 import { choreIsOverdue } from "../lib/choreRecurrence";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
@@ -320,7 +320,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         inArray(choresTable.propertyId, scope.propertyIds),
         isNull(choresTable.completedAt),
         choreOnScreenBy(today),
-      )).orderBy(...SCREEN_CHORE_ORDER).limit(SCREEN_CHORE_LIMIT),
+      )).orderBy(...screenChoreOrder(today)).limit(SCREEN_CHORE_LIMIT),
       noProperties ? [] : db.select({
         id: maintenanceTasksTable.id,
         title: maintenanceTasksTable.title,

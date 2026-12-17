@@ -1372,7 +1372,8 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export interface SpokenChore { title: string; assigneeName: string | null; awaitingApproval: boolean }
+/** `dueLater`: a chore due after today, as said aloud ("tomorrow", "Friday"); missing or null for today's. */
+export interface SpokenChore { title: string; assigneeName: string | null; awaitingApproval: boolean; dueLater?: string | null }
 export interface SpokenMeal { mealType: string; meal: string }
 export interface SpokenEvent { title: string; allDay: boolean; time: string | null }
 export interface SpokenReminder { title: string; time: string; personName: string | null; doneToday: boolean }
@@ -1385,11 +1386,21 @@ function capList(items: string[], noun: string): string {
   return `${items.slice(0, SPOKEN_LIST_MAX).join(", ")}, and ${items.length - SPOKEN_LIST_MAX} more ${noun}`;
 }
 
-export function choresReply(chores: SpokenChore[]): string {
+/**
+ * Today's chores, then (unless `withLater` is false) the ones due later that
+ * the wall screen's Chores tab also lists, so a kid can do them early
+ * ("Coming up: Daphne: Vacuum, due Friday.").
+ */
+export function choresReply(chores: SpokenChore[], withLater = true): string {
   const open = chores.filter(chore => !chore.awaitingApproval);
-  if (open.length === 0) return "There are no chores left for today. Nice work!";
-  const items = open.map(chore => (chore.assigneeName ? `${chore.assigneeName.split(" ")[0]}: ${chore.title}` : chore.title));
-  return `${open.length === 1 ? "There's 1 chore" : `There are ${open.length} chores`} left: ${capList(items, "chores")}.`;
+  const todays = open.filter(chore => !chore.dueLater);
+  const later = withLater ? open.filter(chore => chore.dueLater) : [];
+  const who = (chore: SpokenChore) => (chore.assigneeName ? `${chore.assigneeName.split(" ")[0]}: ${chore.title}` : chore.title);
+  const first = todays.length === 0
+    ? "There are no chores left for today. Nice work!"
+    : `${todays.length === 1 ? "There's 1 chore" : `There are ${todays.length} chores`} left: ${capList(todays.map(who), "chores")}.`;
+  if (later.length === 0) return first;
+  return `${first} Coming up: ${capList(later.map(chore => `${who(chore)}, due ${chore.dueLater}`), "chores")}.`;
 }
 
 const MEAL_ORDER = ["breakfast", "lunch", "dinner", "snack"];
@@ -1523,7 +1534,7 @@ export function todayReply(parts: {
   if (parts.events) sentences.push(calendarReply(parts.events));
   const dinner = parts.meals.filter(meal => meal.mealType === "dinner");
   if (dinner.length > 0) sentences.push(mealsReply(parts.meals, "dinner"));
-  sentences.push(choresReply(parts.chores));
+  sentences.push(choresReply(parts.chores, false));
   const reminders = remindersReply(parts.reminders, parts.nowTime);
   if (!reminders.startsWith("There are no")) sentences.push(reminders);
   return sentences.join(" ");
