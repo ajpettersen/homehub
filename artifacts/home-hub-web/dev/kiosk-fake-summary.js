@@ -409,6 +409,13 @@
       chores.splice(5);
       countdowns.splice(2);
     }
+    // Chores due later, last as the server orders them (api-server screenChoreOrder): a weekly one due in 3 days
+    // (Kids → Chores lists it all week with "Due …"; never on Home) and an every-two-weeks one due in 10.
+    // window.__kioskFakeLater = "off" drops them.
+    if (window.__kioskFakeLater !== "off") {
+      const later = [["Vacuum your room", "tidy", "Emma", 3, 10], ["Change your sheets", "bed", "Liam", 10, 15]];
+      chores.push(...later.map(([title, icon, name, inDays, stars], i) => { const p = people.find(entry => entry[0] === name); return { id: `later${i}`, title, icon, assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: day(inDays), isOverdue: false, points: stars, awaitingApproval: false }; }));
+    }
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") for (const r of reminders) if (r.id === "r3") r.title = "Library book and the signed field trip form in your backpack";

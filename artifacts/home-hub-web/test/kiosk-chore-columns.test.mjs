@@ -1,6 +1,6 @@
 // The Kids tab's chore columns and the Undo placeholder (src/components/kiosk/kidChoreColumns.ts).
 import assert from "node:assert/strict";
-import { choreColumns, columnGrid, columnPage, todayChoresFirst, withRecentlyDone } from "../src/components/kiosk/kidChoreColumns.ts";
+import { choreColumns, choreDueLater, choresLeftToday, columnGrid, columnPage, dueLaterLabel, todayChoresFirst, withRecentlyDone } from "../src/components/kiosk/kidChoreColumns.ts";
 
 const kids = [{ name: "Ben" }, { name: "Leo" }, { name: "Nora" }];
 const chore = (id, assigneeName) => ({ id, assigneeName });
@@ -42,6 +42,30 @@ assert.deepEqual(withRecentlyDone([], [{ chore: chore("b", "Ben"), index: 5 }]).
   const c = (id, isOverdue) => ({ id, isOverdue });
   assert.deepEqual(todayChoresFirst([c("a", true), c("b", false), c("c", true), c("d", false)]).map(x => x.id), ["b", "d", "a", "c"]);
   assert.deepEqual(todayChoresFirst([]), []);
+}
+
+// Chores due later this week (2026-12-17): listed after today's and overdue ones, with a quiet "Due Fri".
+{
+  const today = "2026-12-14"; // a Monday
+  const c = (id, isOverdue, dueDate) => ({ id, isOverdue, dueDate });
+  const list = [c("fri", false, "2026-12-18"), c("old", true, "2026-12-13"), c("now", false, today), c("none", false, null), c("tue", false, "2026-12-15")];
+  assert.deepEqual(todayChoresFirst(list, today).map(x => x.id), ["now", "none", "old", "fri", "tue"]);
+  assert.deepEqual(todayChoresFirst(list).map(x => x.id), ["fri", "now", "none", "tue", "old"], "without today: as before");
+  assert.equal(choreDueLater({ dueDate: "2026-12-18" }, today), true);
+  assert.equal(choreDueLater({ dueDate: today }, today), false);
+  assert.equal(choreDueLater({ dueDate: null }, today), false);
+  assert.equal(dueLaterLabel("2026-12-18", today), "Due Fri");
+  assert.equal(dueLaterLabel("2026-12-15", today), "Due Tue");
+  assert.equal(dueLaterLabel("2026-12-20", today), "Due Sun", "six days ahead");
+  assert.equal(dueLaterLabel("2026-12-21", today), "Dec 21", "further off (every two weeks): the date");
+  assert.equal(dueLaterLabel("2027-01-01", "2026-12-28"), "Due Fri", "across the new year");
+  assert.equal(dueLaterLabel(today, today), null);
+  assert.equal(dueLaterLabel("2026-12-10", today), null);
+  assert.equal(dueLaterLabel(null, today), null);
+  // Home (and the School morning's "N waiting") count today's only: Friday's chore never crowds Home.
+  const home = [{ id: "a", dueDate: today, awaitingApproval: false }, { id: "b", dueDate: null, awaitingApproval: false },
+    { id: "c", dueDate: "2026-12-18", awaitingApproval: false }, { id: "d", dueDate: "2026-12-13", awaitingApproval: false }, { id: "e", dueDate: today, awaitingApproval: true }];
+  assert.deepEqual(choresLeftToday(home, today).map(x => x.id), ["a", "b", "d"]);
 }
 
 console.log("kiosk chore columns: ok");

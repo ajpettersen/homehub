@@ -188,12 +188,5 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
   );
 }
 
-/**
- * "Chores left today", the same count as the app's Home (api-server
- * lib/kioskChores.ts choreLeftToday): due today or earlier, or undated; not
- * one waiting for a parent's approval, and not a one-off due later (Kids →
- * Chores still lists those, so a kid can get ahead).
- */
-export function choresLeftToday(chores: KioskChore[], today: string): KioskChore[] {
-  return chores.filter(chore => !chore.awaitingApproval && (!chore.dueDate || chore.dueDate <= today));
-}
+// "Chores left today" lives with the Kids tab's chore helpers (pure, so it's tested there).
+export { choresLeftToday } from "./kidChoreColumns";

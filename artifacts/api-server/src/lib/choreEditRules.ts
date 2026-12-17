@@ -19,9 +19,14 @@ export interface ChoreForEditCheck {
   grabLimit: number | null;
   /** Migration 0126; absent in older callers means none. */
   startDate?: string | null;
+  /** Absent in older callers: due-date changes aren't checked. */
+  dueDate?: string | null;
 }
 
-export type ParentOnlyField = "frequency" | "points" | "reward" | "assignee" | "upForGrabs" | "startDate";
+/** Repeating chores whose due date sets when they come back (lib/choreRecurrence.ts `choreReopensOn`). */
+const SCHEDULED_FREQUENCIES = new Set(["weekly", "biweekly", "monthly"]);
+
+export type ParentOnlyField = "frequency" | "points" | "reward" | "assignee" | "upForGrabs" | "startDate" | "dueDate";
 
 export function parentOnlyChange(existing: ChoreForEditCheck, body: Record<string, unknown>): ParentOnlyField | null {
   if (body.frequency !== undefined && body.frequency !== existing.frequency) return "frequency";
@@ -38,6 +43,13 @@ export function parentOnlyChange(existing: ChoreForEditCheck, body: Record<strin
   if (body.upForGrabs !== undefined && body.upForGrabs !== existing.upForGrabs) return "upForGrabs";
   // When a chore starts decides when it can earn (and a due date before it moves up to it).
   if (body.startDate !== undefined && (body.startDate || null) !== (existing.startDate ?? null)) return "startDate";
+  // A weekly, biweekly or monthly chore comes back on its due date's schedule
+  // (2026-12-17), so moving one that earns stars or money back to today after
+  // each check-off would earn it every day. A parent's call; anyone can still
+  // move the date of a chore that earns nothing, or of a daily or one-off one.
+  if (existing.dueDate !== undefined && body.dueDate !== undefined
+    && SCHEDULED_FREQUENCIES.has(existing.frequency) && (existing.points > 0 || existing.rewardCents > 0)
+    && normalDate(body.dueDate) !== (existing.dueDate ?? null)) return "dueDate";
   if (body.grabLimit !== undefined && body.grabLimit !== null && body.grabLimit !== ""
     && Number(body.grabLimit) !== (existing.grabLimit ?? 1)) return "upForGrabs";
   return null;
@@ -50,4 +62,12 @@ export const PARENT_ONLY_MESSAGE: Record<ParentOnlyField, string> = {
   assignee: "Only a parent can change who a chore is for",
   upForGrabs: "Only a parent can change a chore's up-for-grabs settings",
   startDate: "Only a parent can change when a chore starts",
+  dueDate: "Only a parent can move the due date of a repeating chore that earns stars",
 };
+
+/** "2026-12-18", "2026-12-18T00:00:00.000Z", "" or null → the date part, or null. */
+function normalDate(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  const text = String(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : text;
+}

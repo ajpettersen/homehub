@@ -47,6 +47,15 @@ const FREQUENCIES: { value: Frequency; label: string }[] = [
 
 // The API's isOverdue compares against the server's UTC day, which is already
 // tomorrow during US evenings; compare against the viewer's local day instead.
+/**
+ * Whether only a parent may move this chore's due date: a weekly, biweekly or
+ * monthly chore that earns stars or money comes back on its due date's
+ * schedule (api-server lib/choreEditRules.ts, which refuses it too).
+ */
+function dueDateIsParentOnly(chore: { frequency: string; points?: number; rewardCents?: number }): boolean {
+  return ["weekly", "biweekly", "monthly"].includes(chore.frequency) && ((chore.points ?? 0) > 0 || (chore.rewardCents ?? 0) > 0);
+}
+
 function isChoreOverdue(chore: { completedAt?: string | null; dueDate?: string | null }): boolean {
   return !chore.completedAt && !!chore.dueDate && chore.dueDate < getLocalDateOnly();
 }
@@ -229,11 +238,15 @@ function ChoreCard({
                     <>
                       <DropdownMenuItem onSelect={onEdit}><Pencil className="mr-2 h-4 w-4" /> Edit</DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuLabel className="text-xs text-muted-foreground">Snooze</DropdownMenuLabel>
-                      <DropdownMenuItem onSelect={() => snoozeByDays(1)}><AlarmClock className="mr-2 h-4 w-4" /> Until tomorrow</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => snoozeByDays(7)}><AlarmClock className="mr-2 h-4 w-4" /> Until next week</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setDatePickerOpen(true)}><CalendarClock className="mr-2 h-4 w-4" /> Pick a due date…</DropdownMenuItem>
-                      <DropdownMenuSeparator />
+                      {(isParent || !dueDateIsParentOnly(chore)) && (
+                        <>
+                          <DropdownMenuLabel className="text-xs text-muted-foreground">Snooze</DropdownMenuLabel>
+                          <DropdownMenuItem onSelect={() => snoozeByDays(1)}><AlarmClock className="mr-2 h-4 w-4" /> Until tomorrow</DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => snoozeByDays(7)}><AlarmClock className="mr-2 h-4 w-4" /> Until next week</DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setDatePickerOpen(true)}><CalendarClock className="mr-2 h-4 w-4" /> Pick a due date…</DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                        </>
+                      )}
                     </>
                   )}
                   <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive"><Trash2 className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
@@ -676,18 +689,21 @@ function ChoreForm({
                 id="chore-due"
                 type="date"
                 value={dueDate}
+                disabled={parentOnly && !!initial && dueDateIsParentOnly(initial)}
                 required={frequency === "once"}
                 onChange={e => setDueDate(e.target.value)}
                 className={`${fieldInput} sm:max-w-[14rem]`}
               />
-              {dueDate && frequency !== "once" && (
+              {dueDate && frequency !== "once" && !(parentOnly && initial && dueDateIsParentOnly(initial)) && (
                 <button type="button" onClick={() => setDueDate("")} className="min-h-11 px-3 rounded-xl text-sm font-bold text-muted-foreground hover:bg-muted">
                   Clear
                 </button>
               )}
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
-              {frequency === "once"
+              {parentOnly && initial && dueDateIsParentOnly(initial)
+                ? "Only a parent moves this chore's due date."
+                : frequency === "once"
                 ? "Shows on the wall screen until it's done."
                 : "Without a date it's on the list every day until it's checked off."}
             </p>

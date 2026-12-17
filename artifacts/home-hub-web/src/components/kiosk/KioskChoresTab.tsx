@@ -7,7 +7,7 @@ import { PointsBar, RewardsSheet } from "@/components/kiosk/KioskPoints";
 import { KidRequestSheet, KidRequestsBar, type KioskKid } from "@/components/kiosk/KidRequests";
 import { UpForGrabsSheet } from "@/components/kiosk/UpForGrabs";
 import { KidPicture } from "@/components/kiosk/KidPicture";
-import { choreColumns, columnGrid, columnPage } from "@/components/kiosk/kidChoreColumns";
+import { choreColumns, choreDueLater, columnGrid, columnPage, dueLaterLabel } from "@/components/kiosk/kidChoreColumns";
 import type { KioskChore, KioskSummary } from "./kioskTypes";
 import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLayout";
 import { ChoreActionsContext, DoneButton, OverdueMark } from "./KioskChoreRow";
@@ -49,7 +49,7 @@ export function ChoresTab({ summary, shape, onRefresh, focusKid = null }: { summ
         )}
         {!anyChores
           ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing due. Nice work, everyone. 🎉</div>
-          : <KidChoreColumns chores={summary.chores} kids={kids} compact={shape.compact} focusKid={focusKid} />}
+          : <KidChoreColumns chores={summary.chores} kids={kids} today={summary.today} compact={shape.compact} focusKid={focusKid} />}
       </section>
       {sheet}
     </>
@@ -73,7 +73,7 @@ const FOCUS_MS = 4000;
  * column with more than fits pages itself with arrows in its heading, so
  * every slot below holds a chore (a short laptop window may only fit one).
  */
-function KidChoreColumns({ chores, kids, compact, focusKid }: { chores: KioskChore[]; kids: KioskKid[]; compact: boolean; focusKid: string | null }) {
+function KidChoreColumns({ chores, kids, today, compact, focusKid }: { chores: KioskChore[]; kids: KioskKid[]; today: string; compact: boolean; focusKid: string | null }) {
   // Home's "+N more" names whose chores didn't fit there: that kid's column is ringed for a few seconds.
   const [marked, setMarked] = useState(focusKid);
   useEffect(() => {
@@ -98,7 +98,7 @@ function KidChoreColumns({ chores, kids, compact, focusKid }: { chores: KioskCho
         {size.width > 0 && (
           <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: sizes.gap }}>
             {columns.map(column => (
-              <KidChoreColumn key={column.person ?? "anyone"} person={column.person} chores={column.chores} kid={kids.find(kid => kid.name === column.person) ?? null}
+              <KidChoreColumn key={column.person ?? "anyone"} person={column.person} chores={column.chores} today={today} kid={kids.find(kid => kid.name === column.person) ?? null}
                 fits={fits} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} marked={!!marked && column.person === marked} />
             ))}
           </div>
@@ -108,8 +108,8 @@ function KidChoreColumns({ chores, kids, compact, focusKid }: { chores: KioskCho
   );
 }
 
-function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow, marked }: {
-  person: string | null; chores: KioskChore[]; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean; marked: boolean;
+function KidChoreColumn({ person, chores, today, kid, fits, head, tile, small, narrow, marked }: {
+  person: string | null; chores: KioskChore[]; today: string; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean; marked: boolean;
 }) {
   const [page, setPage] = useState(0);
   const recent = useContext(ChoreActionsContext)?.recent;
@@ -117,7 +117,8 @@ function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow, 
   const first = chores[0];
   const color = kid?.color ?? first?.assigneeColor ?? null;
   const initials = kid?.initials ?? first?.assigneeInitials ?? null;
-  const left = chores.filter(chore => !recent?.has(chore.id)).length;
+  // The count is today's: a chore due later this week is listed (to do early) but isn't "left".
+  const left = chores.filter(chore => !recent?.has(chore.id) && !choreDueLater(chore, today)).length;
   const name = person ?? "Anyone";
   return (
     <section className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border bg-background/45 px-3 transition-shadow duration-500 ${marked ? "border-primary ring-4 ring-primary/40" : "border-border/60"}`} aria-label={name}>
@@ -140,15 +141,17 @@ function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow, 
         </p>
       ) : (
         <ul className="min-h-0 pt-1">
-          {shown.map(chore => <li key={chore.id} style={{ height: tile }} className="flex items-center"><ChoreTile chore={chore} small={small} narrow={narrow} /></li>)}
+          {shown.map(chore => <li key={chore.id} style={{ height: tile }} className="flex items-center"><ChoreTile chore={chore} today={today} small={small} narrow={narrow} /></li>)}
         </ul>
       )}
     </section>
   );
 }
 
-function ChoreTile({ chore, small, narrow }: { chore: KioskChore; small: boolean; narrow: boolean }) {
+function ChoreTile({ chore, today, small, narrow }: { chore: KioskChore; today: string; small: boolean; narrow: boolean }) {
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
+  // Due later (a weekly chore due Friday, listed all week): a quiet "Due Fri" on the picture, no extra line.
+  const later = dueLaterLabel(chore.dueDate, today);
   return (
     <div className={`flex w-full min-w-0 items-center ${narrow ? "gap-2" : "gap-3"}`}>
       {/* Overdue is a small clock on the picture's corner, not a line under the name or a badge beside it, so the
@@ -156,6 +159,11 @@ function ChoreTile({ chore, small, narrow }: { chore: KioskChore; small: boolean
       <span className="relative shrink-0">
         <KidPicture icon={chore.icon} size={small || narrow ? "md" : "lg"} done={justDone} />
         {chore.isOverdue && !chore.awaitingApproval && <span className="absolute -right-1.5 -top-1.5"><OverdueMark small /></span>}
+        {later && !chore.awaitingApproval && (
+          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-card px-1.5 text-xs font-semibold leading-4 text-muted-foreground ring-1 ring-border">
+            {later}
+          </span>
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-2 break-words leading-snug ${small || narrow ? "text-base" : "text-lg"} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>

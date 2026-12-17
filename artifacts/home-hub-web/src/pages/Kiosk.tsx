@@ -674,7 +674,7 @@ export default function Kiosk() {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
-  const summary = { ...state.summary, reminders, chores: todayChoresFirst(withRecentlyDone(state.summary.chores, recentDone)) };
+  const summary = { ...state.summary, reminders, chores: todayChoresFirst(withRecentlyDone(state.summary.chores, recentDone), state.summary.today) };
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Settings → Wall screen → Light & dark; automatic is dark from sunset to sunrise.
   const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
