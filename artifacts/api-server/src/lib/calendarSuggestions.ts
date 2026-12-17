@@ -469,7 +469,24 @@ export function choreKids<M extends { id: number }>(idea: { forWho: string; memb
   return kids;
 }
 
-/** Who sees and acts on the ideas: parents (linked to a parent record) and household admins; never cleaners or kids. */
-export function canSeeCalendarIdeas(scope: { role: string; isAdmin: boolean; linkedFamilyMemberId: number | null }): boolean {
-  return scope.role === "family" && (scope.linkedFamilyMemberId !== null || scope.isAdmin);
+/**
+ * Who sees and acts on the ideas: parents only, the same rule as
+ * requireApprovedLinkedAdult (an approved family account linked to a parent
+ * record; the scope only carries a linked id for parents). An admin flag
+ * alone isn't enough; never cleaners or kids.
+ */
+export function canSeeCalendarIdeas(scope: { role: string; linkedFamilyMemberId: number | null }): boolean {
+  return scope.role === "family" && scope.linkedFamilyMemberId !== null;
+}
+
+/**
+ * After Undo deleted what nobody had touched: if anything Add made is still
+ * there (ticked off meanwhile), the idea stays "added" holding only those, so
+ * a second Add can't make duplicates; otherwise it's open again.
+ */
+export function undoOutcome(remainingChoreIds: number[], todoRemains: boolean, todoId: number | null):
+  { reopen: true } | { reopen: false; choreIds: number[]; todoId: number | null } {
+  const keptTodo = todoRemains ? todoId : null;
+  if (remainingChoreIds.length === 0 && keptTodo === null) return { reopen: true };
+  return { reopen: false, choreIds: [...remainingChoreIds].sort((a, b) => a - b), todoId: keptTodo };
 }

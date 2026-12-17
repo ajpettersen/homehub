@@ -3,8 +3,8 @@
  * day's family events (lib/calendarSuggestionsService.ts). A parent taps to
  * add one as a chore for the kids or a to-do, or "Not needed"; nothing is
  * created otherwise. Parents only: an approved family account linked to a
- * parent, or a household admin. Kids and cleaners get an empty list and 403
- * on the actions. Mounted after requireApprovedHousehold, never under
+ * parent (requireApprovedLinkedAdult's rule; an admin flag alone isn't
+ * enough). Everyone else gets an empty list and 403 on the actions. Mounted after requireApprovedHousehold, never under
  * /api/kiosk. No route here calls a paid model (the half-hourly job does),
  * so Harper's key may use them like the owner's session.
  *

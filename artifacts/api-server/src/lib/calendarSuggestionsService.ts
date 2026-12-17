@@ -18,7 +18,7 @@ import {
   todoItemsTable,
 } from "@workspace/db";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { choreKids, createSuggester, eventKey, storedIdeas, type IdeaEvent, type IdeaFor, type IdeaPerson, type SuggestionStore } from "./calendarSuggestions";
+import { choreKids, createSuggester, eventKey, undoOutcome, storedIdeas, type IdeaEvent, type IdeaFor, type IdeaPerson, type SuggestionStore } from "./calendarSuggestions";
 import type { SortingClient } from "./calendarSorting";
 import { getWallScreenCalendar, type ScreenCalendarEvent } from "./calendarSortingService";
 import { householdPeople } from "./calendarPeopleService";
@@ -405,8 +405,10 @@ export async function dismissIdea(householdId: number, id: number): Promise<Acti
 }
 
 /**
- * Undo, within a couple of minutes: back to open, and what Add made is
- * deleted, but only chores and to-dos nobody has ticked off meanwhile.
+ * Undo, within a couple of minutes: what Add made is deleted, but only
+ * chores and to-dos nobody has ticked off meanwhile. If any of them survive,
+ * the idea stays added (holding just those) and Undo answers 409, so adding
+ * it again can't duplicate them.
  */
 export async function undoIdea(householdId: number, id: number, now = new Date()): Promise<ActionResult> {
   return db.transaction(async tx => {
@@ -416,15 +418,26 @@ export async function undoIdea(householdId: number, id: number, now = new Date()
     if (!row) return { ok: false, status: 404, error: "Not found" } as const;
     if (row.state === "open") return { ok: true } as const;
     if (!row.actedAt || now.getTime() - row.actedAt.getTime() > UNDO_WINDOW_MS) return { ok: false, status: 409, error: "Too late to undo here" } as const;
+    let remainingChores: number[] = [];
     if (row.createdChoreIds.length > 0) {
       await tx.delete(choresTable).where(and(
         inArray(choresTable.id, row.createdChoreIds),
         eq(choresTable.status, "open"),
         sql`${choresTable.completedAt} IS NULL`,
       ));
+      remainingChores = (await tx.select({ id: choresTable.id }).from(choresTable).where(inArray(choresTable.id, row.createdChoreIds))).map(chore => chore.id);
     }
+    let todoRemains = false;
     if (row.createdTodoId !== null) {
       await tx.delete(todoItemsTable).where(and(eq(todoItemsTable.id, row.createdTodoId), eq(todoItemsTable.completed, false)));
+      todoRemains = (await tx.select({ id: todoItemsTable.id }).from(todoItemsTable).where(eq(todoItemsTable.id, row.createdTodoId))).length > 0;
+    }
+    const outcome = undoOutcome(remainingChores, todoRemains, row.createdTodoId);
+    if (!outcome.reopen) {
+      await tx.update(calendarSuggestionsTable)
+        .set({ createdChoreIds: outcome.choreIds, createdTodoId: outcome.todoId })
+        .where(eq(calendarSuggestionsTable.id, id));
+      return { ok: false, status: 409, error: "Already started, can't undo" } as const;
     }
     await tx.update(calendarSuggestionsTable)
       .set({ state: "open", addedAs: null, createdChoreIds: [], createdTodoId: null, actedAt: null })

@@ -18,6 +18,7 @@ import {
   eventKey,
   parseAnswer,
   storedIdeas,
+  undoOutcome,
   type Idea,
   type IdeaEvent,
   type IdeaPerson,
@@ -126,10 +127,16 @@ assert.deepEqual(choreKids({ forWho: "parents", memberIds: [3] }, kids, ["family
 
 // ── who may see and act ──────────────────────────────────────────────────────
 assert.equal(canSeeCalendarIdeas({ role: "family", isAdmin: false, linkedFamilyMemberId: 1 }), true, "a parent");
-assert.equal(canSeeCalendarIdeas({ role: "family", isAdmin: true, linkedFamilyMemberId: null }), true, "an admin");
+assert.equal(canSeeCalendarIdeas({ role: "family", isAdmin: true, linkedFamilyMemberId: null }), false, "an admin not linked to a parent: parents only");
 assert.equal(canSeeCalendarIdeas({ role: "family", isAdmin: false, linkedFamilyMemberId: null }), false, "a kid or unlinked account");
 assert.equal(canSeeCalendarIdeas({ role: "cleaner", isAdmin: false, linkedFamilyMemberId: null }), false, "a cleaner");
 assert.equal(canSeeCalendarIdeas({ role: "cleaner", isAdmin: true, linkedFamilyMemberId: 1 }), false, "never a cleaner, whatever the flags");
+
+// ── undo ─────────────────────────────────────────────────────────────────────
+assert.deepEqual(undoOutcome([], false, 12), { reopen: true }, "everything taken back: open again");
+assert.deepEqual(undoOutcome([], false, null), { reopen: true });
+assert.deepEqual(undoOutcome([308], false, null), { reopen: false, choreIds: [308], todoId: null }, "a chore ticked off meanwhile: stays added, holding only it");
+assert.deepEqual(undoOutcome([], true, 12), { reopen: false, choreIds: [], todoId: 12 }, "a to-do ticked off: stays added");
 
 // ── a run: fake model, in-memory store ───────────────────────────────────────
 function memoryStore() {
