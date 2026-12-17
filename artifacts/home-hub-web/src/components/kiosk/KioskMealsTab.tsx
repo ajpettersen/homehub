@@ -1,9 +1,9 @@
 // The Meals tab: the week's meals, guided cooking on tap. Each day shows only the meals it has
-// (lib/kioskMealsWeek.ts): planned ones, and on school days the school breakfast and lunch menus
-// where nothing is planned. An empty day is one calm line; days already gone stay, dimmed.
+// (lib/kioskMealsWeek.ts): planned ones, and on school days the school breakfast menu where no
+// breakfast is planned. An empty day is one calm line; days already gone stay, dimmed.
 
 import { ChefHat, School, UtensilsCrossed } from "lucide-react";
-import { isSchoolDay } from "@/components/kiosk/KioskLunch";
+import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import { mealsWeek, type MealDay, type MealRow } from "@/lib/kioskMealsWeek";
 import type { KioskMeal, KioskSummary } from "./kioskTypes";
 import { Card, Empty, GLASS, useHeight } from "./kioskLayout";
@@ -41,7 +41,7 @@ function MealText({ row, className, onCook }: { row: MealRow<KioskMeal>; classNa
   );
 }
 
-/** "Lunch", or for a school menu "School lunch" ("School lunch · Holden" when the kids' menus differ). */
+/** "Lunch", or for a school menu "School breakfast" ("School breakfast · Holden" when the kids' menus differ). */
 function RowLabel({ row }: { row: MealRow<KioskMeal> }) {
   return (
     <p className="flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold uppercase leading-4 tracking-[0.12em] text-muted-foreground">

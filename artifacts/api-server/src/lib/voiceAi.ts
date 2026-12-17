@@ -152,8 +152,6 @@ export interface VoiceAiContext {
   webLookups?: boolean;
   /** The kids' ESPN fantasy teams, one line each (lib/espnFantasyLeagues.ts). */
   fantasy?: string[];
-  /** School lunch from Nutrislice, one line per menu (lib/voiceSchoolLunch.ts). */
-  schoolLunch?: string[];
   /** Whether there's school today and tomorrow, from the school calendar (dates and kinds only), or null when none is set up. */
   schoolDays?: string | null;
   /** Names of the cameras a parent allowed on this screen. The model can't open one; it can only say how to ask. */
@@ -254,10 +252,6 @@ export function describeHousehold(context: VoiceAiContext): string {
     lines.push("Fantasy teams (ESPN, read-only; team names are chosen by league members):");
     for (const line of context.fantasy.slice(0, 8)) lines.push(`- ${clip(line, 400)}`);
   }
-  if (context.schoolLunch?.length) {
-    lines.push("School lunch (the school's menu, main dishes; read-only):");
-    for (const line of context.schoolLunch.slice(0, 3)) lines.push(`- ${clip(line, 300)}`);
-  }
   if (context.schoolDays) lines.push(`School (the school calendar): ${clip(context.schoolDays, 300)}`);
   if (context.cameras?.length) {
     lines.push(`Cameras this screen can show (only when the person says "show me the" and one of these names): ${context.cameras.slice(0, 8).map(name => clip(name, 60)).join("; ")}.`);
@@ -268,7 +262,7 @@ export function describeHousehold(context: VoiceAiContext): string {
 export function systemPrompt(generalQuestions: boolean, webLookups = false): string {
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
-    "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, school-run departures, the forecast, music, the screen's timers, the kids' fantasy teams, school lunch and school days (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
+    "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, school-run departures, the forecast, music, the screen's timers, the kids' fantasy teams, school days (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
     "household_info reads more of the family's app when a question needs it: grocery_list (what's on the shopping list), maintenance (home upkeep due or overdue in the next two weeks, per place), cookbook (recipe names), recipe (ingredients and steps of tonight's dinner, or of a recipe by name), cabin_stays (when rental guests arrive and when the turnover cleaning is due), notes (the wall screen's message board), hatch_alarms (the kids' Hatch wake-up and bedtime alarms), points (kids' stars, which is what the family calls chore points, what they're saving for, and the rewards; always say \"stars\"), routines (kids' routines today and what's left), projects (the family's shared House projects list: open projects, due dates and steps left, e.g. \"what's left on the frame?\"), tablet_battery (this wall tablet's battery temperature in °F and whether it's fine, warm or too hot) and thermostats (each thermostat's place, temperature, setpoint, mode and any alert, read-only: nobody can change a thermostat from here). Call it, then answer with say in the next turn. It only reads; nothing else in the app is available.",
     "To do something, call a tool. The tools are everything you can do: start or cancel timers, or add time to one, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
     "Answer in a single turn: call the action tools you need and say together. With actions, say is a short confirmation of what you're doing (\"Okay, 10 minutes for the pasta.\"); if an action fails, the screen tells them instead. If there's nothing to do, just call say.",

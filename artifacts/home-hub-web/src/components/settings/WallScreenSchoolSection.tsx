@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Coffee, Loader2, Plus, Sandwich, Timer, Trash2 } from "lucide-react";
+import { Coffee, Loader2, Plus, Timer, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
@@ -9,13 +9,11 @@ interface KidRecess { memberId: number; name: string; color: string | null; time
 interface School {
   kidRecesses?: KidRecess[];
   maxRecesses?: number;
-  /** `index`: the menu's place in the stored list (both kinds), for removing it; missing from older servers. */
-  lunchMenus: Array<{ index?: number; label: string; url: string; school: string | null }>;
-  maxLunchMenus: number;
-  breakfastMenus?: Array<{ index: number; label: string; url: string; school: string | null }>;
-  maxBreakfastMenus?: number;
+  /** Each school's breakfast menu; `index` is its place in the stored list, for removing it. */
+  menus: Array<{ index: number; label: string; url: string; school: string | null }>;
+  maxMenus: number;
 }
-interface LunchSample { date: string; entrees: string[] }
+interface MenuSample { date: string; items: string[] }
 
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
@@ -29,10 +27,11 @@ function timeLabel(time: string): string {
 
 /**
  * Settings → Calendar & weather: school things for the wall screen. Each kid's
- * recess times and the kids' Nutrislice lunch menus, shown together on Home's
- * school morning card (school days, from an hour before the bus until it leaves).
+ * recess times (Home's School today card, from an hour before the bus until it
+ * leaves) and the schools' Nutrislice breakfast menus (the Meals tab and the
+ * School morning view).
  */
-export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) {
+export function WallScreenSchoolSection({ part }: { part: "recess" | "breakfast" }) {
   const [school, setSchool] = useState<School | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -41,8 +40,6 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   const [kidRows, setKidRows] = useState<KidRecess[]>([]);
   const [menuLabel, setMenuLabel] = useState("");
   const [menuUrl, setMenuUrl] = useState("");
-  /** The same school's lunch menu, offered when a breakfast link was pasted. */
-  const [suggestedUrl, setSuggestedUrl] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -81,41 +78,22 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   const setTimes = (memberId: number, change: (times: string[]) => string[]) =>
     setKidRows(rows => rows.map(row => row.memberId === memberId ? { ...row, times: change(row.times) } : row));
 
-  const addMenu = (url = menuUrl) => {
-    setSuggestedUrl(null);
-    return run("add", async () => {
-      const response = await fetch("/api/household/kiosk-school/lunch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: menuLabel, url, timezone: getResolvedTimeZone() }),
-      });
-      if (!response.ok) {
-        // A breakfast link: offer the same school's lunch menu with one tap.
-        const body = await response.clone().json().catch(() => null) as { code?: string; suggestedUrl?: string | null } | null;
-        if (body?.code === "not_lunch" && body.suggestedUrl) setSuggestedUrl(body.suggestedUrl);
-      }
-      return response;
-    }, "Couldn't add that menu.", async response => {
-      const body = await response.json().catch(() => null) as { kind?: "lunch" | "breakfast"; sample?: LunchSample | null; found?: "mains" | "no_mains" | "empty" } | null;
-      setMenuLabel("");
-      setMenuUrl("");
-      if (body?.kind === "breakfast") {
-        setSaved(body.sample?.entrees.length
-          ? `Added as a breakfast menu. This week has ${body.sample.entrees.slice(0, 2).join(" and ")}, for one.`
-          : "Added as a breakfast menu. Nutrislice has nothing on it this week yet; it'll show once it does.");
-        return;
-      }
-      setSaved(body?.sample?.entrees.length
-        ? `Added. This week has ${body.sample.entrees.join(" or ")}, for one.`
-        : body?.found === "no_mains"
-          ? "Added, but HomeHub found food on this menu and no main dishes, so the wall screen will have nothing to show. Check it's the school's lunch menu."
-          : "Added. Nutrislice has no lunches this week yet; they'll show once it does.");
-    });
-  };
+  const addMenu = () => run("add", () => fetch("/api/household/kiosk-school/breakfast", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label: menuLabel, url: menuUrl, timezone: getResolvedTimeZone() }),
+  }), "Couldn't add that menu.", async response => {
+    const body = await response.json().catch(() => null) as { sample?: MenuSample | null } | null;
+    setMenuLabel("");
+    setMenuUrl("");
+    setSaved(body?.sample?.items.length
+      ? `Added. This week has ${body.sample.items.slice(0, 2).join(" and ")}, for one.`
+      : "Added. Nutrislice has nothing on this school's breakfast menu this week yet; it'll show once it does.");
+  });
 
   const removeMenu = (index: number, name: string) => {
-    if (!window.confirm(`Take ${name}'s menu off the wall screen?`)) return;
-    void run(`remove-${index}`, () => fetch(`/api/household/kiosk-school/lunch/${index}`, { method: "DELETE" }), "Couldn't remove that menu.");
+    if (!window.confirm(`Take ${name}'s breakfast menu off the wall screen?`)) return;
+    void run(`remove-${index}`, () => fetch(`/api/household/kiosk-school/breakfast/${index}`, { method: "DELETE" }), "Couldn't remove that menu.");
   };
 
   if (!school) {
@@ -139,8 +117,8 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
     return (
       <div className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          On school days, from an hour before the bus until it leaves, Home shows each kid&apos;s recess weather with
-          their lunch, like &ldquo;Brody · Recess 11:30 · 34°, feels like 28°&rdquo;. Kids with no time get no line. It needs a weather place above.
+          On school days, from an hour before the bus until it leaves, Home shows each kid&apos;s recess weather,
+          like &ldquo;Brody · Recess 11:30 · 34°, feels like 28°&rdquo;. Kids with no time get no line. It needs a weather place above.
         </p>
         {kidRows.length === 0 ? (
           <p className="text-sm text-muted-foreground">Add kids in People → Your family first.</p>
@@ -180,60 +158,46 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
     );
   }
 
-  const useSuggested = () => {
-    if (!suggestedUrl) return;
-    setMenuUrl(suggestedUrl);
-    void addMenu(suggestedUrl);
-  };
-
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        On school days the wall screen shows the school's lunch (and breakfast, if you add it) on the Meals tab and on
-        school mornings. Open the school's menu on Nutrislice (for Minnetonka: <strong>minnetonka.nutrislice.com</strong> →
-        the school → Lunch or Breakfast) and copy the link from the address bar, like
-        https://minnetonka.nutrislice.com/menu/clear-springs/lunch. Without a breakfast link, HomeHub tries the same
-        school's breakfast menu by itself.
+        On school days the wall screen shows the school&apos;s breakfast on the Meals tab and on the School morning view.
+        Open the school&apos;s menu on Nutrislice (for Minnetonka: <strong>minnetonka.nutrislice.com</strong> → the school →
+        Breakfast) and copy the link from the address bar, like
+        https://minnetonka.nutrislice.com/menu/clear-springs/breakfast. A link to another of the school&apos;s menus works
+        too: HomeHub reads that school&apos;s breakfast.
       </p>
-      {school.lunchMenus.length + (school.breakfastMenus?.length ?? 0) > 0 ? (
+      {school.menus.length > 0 ? (
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {[
-            ...school.lunchMenus.map((menu, index) => ({ ...menu, index: menu.index ?? index, breakfast: false })),
-            ...(school.breakfastMenus ?? []).map(menu => ({ ...menu, breakfast: true })),
-          ].map(menu => (
+          {school.menus.map(menu => (
             <li key={`${menu.label}-${menu.index}`} className="flex items-center gap-3 px-4 py-3">
-              {menu.breakfast ? <Coffee className="h-5 w-5 shrink-0 text-primary" /> : <Sandwich className="h-5 w-5 shrink-0 text-primary" />}
+              <Coffee className="h-5 w-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{menu.label} <span className="font-normal text-muted-foreground">· {menu.breakfast ? "Breakfast" : "Lunch"}</span></p>
+                <p className="truncate font-semibold">{menu.label} <span className="font-normal text-muted-foreground">· Breakfast</span></p>
                 <a href={menu.url} target="_blank" rel="noreferrer noopener" className="block truncate text-xs text-muted-foreground underline-offset-2 hover:underline">{menu.url.replace(/^https:\/\//, "")}</a>
               </div>
-              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${menu.label}'s ${menu.breakfast ? "breakfast" : "lunch"} menu`} onClick={() => removeMenu(menu.index, menu.label)} disabled={busy !== null}>
+              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${menu.label}'s breakfast menu`} onClick={() => removeMenu(menu.index, menu.label)} disabled={busy !== null}>
                 {busy === `remove-${menu.index}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               </Button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">No school menus on the wall screen yet.</p>
+        <p className="text-sm text-muted-foreground">No school breakfast on the wall screen yet.</p>
       )}
-      {school.lunchMenus.length < school.maxLunchMenus || (school.breakfastMenus?.length ?? 0) < (school.maxBreakfastMenus ?? 0) ? (
+      {school.menus.length < school.maxMenus ? (
         <form className="grid gap-2 rounded-xl border border-dashed border-border p-4" onSubmit={event => { event.preventDefault(); void addMenu(); }}>
-          <Input value={menuLabel} onChange={event => setMenuLabel(event.target.value)} placeholder="Whose menu, like Brody" aria-label="Whose menu" maxLength={40} className="h-11" />
+          <Input value={menuLabel} onChange={event => setMenuLabel(event.target.value)} placeholder="Whose school, like Brody" aria-label="Whose school" maxLength={40} className="h-11" />
           <Input value={menuUrl} onChange={event => setMenuUrl(event.target.value)} placeholder="https://….nutrislice.com/menu/…" aria-label="Nutrislice menu link" className="h-11" autoComplete="off" spellCheck={false} />
           <Button type="submit" className="h-11 justify-self-start" disabled={busy !== null || !menuLabel.trim() || !menuUrl.trim()}>
             {busy === "add" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
-            {busy === "add" ? "Checking the menu…" : "Add menu"}
+            {busy === "add" ? "Checking the menu…" : "Add breakfast menu"}
           </Button>
         </form>
       ) : (
-        <p className="text-sm text-muted-foreground">That's the most the wall screen shows ({school.maxLunchMenus} lunch{school.maxBreakfastMenus ? `, ${school.maxBreakfastMenus} breakfast` : ""}).</p>
+        <p className="text-sm text-muted-foreground">That&apos;s the most the wall screen shows ({school.maxMenus} schools).</p>
       )}
       {messages}
-      {suggestedUrl && (
-        <Button type="button" variant="secondary" className="h-11" onClick={useSuggested} disabled={busy !== null || !menuLabel.trim()}>
-          <Sandwich className="mr-2 h-4 w-4" /> Use the lunch menu instead
-        </Button>
-      )}
     </div>
   );
 }

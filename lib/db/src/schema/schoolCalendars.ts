@@ -15,7 +15,7 @@ export interface SchoolCalendarCopy {
 /**
  * The kids' school calendars (Settings → Calendar & weather → School calendar,
  * migration 0098). Its own table, like kiosk_school_settings, so a deploy
- * before the migration can't break the lunch menus. They decide school days
+ * before the migration can't break the breakfast menus. They decide school days
  * only: nothing from them is shown on the wall screen's calendar.
  */
 export const schoolCalendarsTable = pgTable("school_calendars", {

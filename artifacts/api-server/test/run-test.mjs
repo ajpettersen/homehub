@@ -50,7 +50,7 @@ const allowedTests = new Set([
     "kiosk-ticker.test.ts",
     "kiosk-night-dim.test.ts",
     "coloring-pages.test.ts",
-    "school-lunch.test.ts",
+    "school-menus.test.ts",
     "school-calendar.test.ts",
     "school-rotation.test.ts",
     "hatch-client.test.ts",

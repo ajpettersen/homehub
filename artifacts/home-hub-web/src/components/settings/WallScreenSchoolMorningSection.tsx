@@ -21,7 +21,7 @@ const clock = (time: string) => { const [hour, minute] = time.split(":").map(Num
 
 /**
  * Settings → Wall screen → School morning: on school days the wall screen
- * swaps Home for one School morning screen (routines, breakfast and lunch,
+ * swaps Home for one School morning screen (routines, school breakfast,
  * weather now and at recess, a countdown to the bus). Starts a set number of
  * minutes before the first morning departure (default 60; owner's ask,
  * 2026-12-15), or at the kids' first Hatch wake-up if that's earlier. An older
@@ -82,7 +82,7 @@ export function WallScreenSchoolMorningSection() {
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
         On school days the wall screen swaps Home for one School morning screen: each kid's morning routine to tick off, breakfast
-        and lunch at school, the weather now and at recess, and a big countdown to the bus. It goes back to Home when the last
+        at school, the weather now and at recess, and a big countdown to the bus. It goes back to Home when the last
         morning bus leaves. Tapping Home leaves it for the day; a School morning tile on Home brings it back.
       </p>
 

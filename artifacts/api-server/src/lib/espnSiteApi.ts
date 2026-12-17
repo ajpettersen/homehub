@@ -1,14 +1,16 @@
-// ESPN's public site API (site.api.espn.com/apis/site/v2/sports/...), for the
-// morning screen's Sports news (lib/kioskSportsNews.ts) and Settings' team
-// picker. Each followed team's `nextEvent` (the game in progress, the next one,
+// ESPN's public site API (site.api.espn.com/apis/site/v2/sports/...), for
+// Settings' team picker and which leagues are in season for the morning
+// screen's Sports news (whose headlines come from ESPN's RSS feeds since
+// 2026-12-17, lib/kioskSportsNews.ts: this API answers the production server
+// with a 403 page). Each followed team's `nextEvent` (the game in progress, the next one,
 // or the last final) only tells Sports news which leagues are in season; the
 // ticker's game lines were removed on 2026-12-15 (the ticker is the verse now).
 //
 // Public data, no login, fetched by the server only and cached per team for
 // every household: about a minute while a game is on, otherwise 15 minutes
 // (sooner if a game starts before then). If ESPN blocks, limits or fails,
-// every team backs off together (1 minute doubling to an hour) and the
-// Sports news simply has nothing. Never try to get around a block. Only team
+// every team backs off together (1 minute doubling to an hour) and Sports
+// news orders leagues by the usual season months. Never try to get around a block. Only team
 // names, scores, start times and ESPN's short status leave this file.
 
 import { DEFAULT_TEAMS, TICKER_LEAGUES, cleanLine, type TickerLeague, type TickerTeam } from "./kioskTicker";
@@ -55,23 +57,6 @@ function noteSuccess(): void {
   backoffMs = 0;
   backoffUntil = 0;
 }
-/**
- * A GET to ESPN's site API under the same backoff as the teams (the morning
- * screen's headlines, lib/kioskSportsNews.ts). Null while ESPN is saying no,
- * or on any failure; never retried around a block.
- */
-export async function espnJsonOrNull(path: string, maxBytes: number): Promise<unknown | null> {
-  if (Date.now() < backoffUntil) return null;
-  try {
-    const raw = await getJson(`${tickerEspnBase()}/${path}`, maxBytes);
-    noteSuccess();
-    return raw;
-  } catch (err) {
-    if (!(err instanceof TickerEspnError && err.kind === "not_found")) noteFailure();
-    return null;
-  }
-}
-
 /** For tests. */
 export function resetTickerSports(): void {
   backoffMs = 0;

@@ -55,7 +55,7 @@ import { celebrateStars, noteTap } from "@/lib/kioskCelebrate";
 import { cheer } from "@/lib/kioskCheers";
 import { useKioskCheers } from "@/components/kiosk/useKioskCheers";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
-import { isSchoolDay } from "@/components/kiosk/KioskLunch";
+import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import type { KioskChore, KioskSummary, Tab } from "@/components/kiosk/kioskTypes";
 import { useNow, GLASS, useScreenShape, PagedList } from "@/components/kiosk/kioskLayout";
 import { type ChoreActions, ChoreActionsContext, UNDO_SHOW_MS } from "@/components/kiosk/KioskChoreRow";

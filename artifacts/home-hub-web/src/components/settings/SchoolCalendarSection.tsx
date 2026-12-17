@@ -53,7 +53,7 @@ function DaysPreview({ days }: { days: DayRange[] }) {
 
 /**
  * Settings → Calendar & weather → School calendar. The school's own calendar
- * decides which days have no school (lunch, recess weather, what to wear and
+ * decides which days have no school (breakfast, recess weather, what to wear and
  * the bus countdown then skip them); it's never shown on the wall screen.
  * Links are never sent back here: only a name, the site and what was found.
  */
@@ -124,8 +124,8 @@ export function SchoolCalendarSection() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Add the school's calendar so HomeHub knows the days with no school, late starts and early releases. The school
-        lunch, recess weather, what to wear and the bus countdown then skip days off. Only a rotation day ("Day 3") from it is shown on the wall screen.
+        Add the school's calendar so HomeHub knows the days with no school, late starts and early releases. School
+        breakfast, recess weather, what to wear and the bus countdown then skip days off. Only a rotation day ("Day 3") from it is shown on the wall screen.
       </p>
       <details className="rounded-xl bg-muted/40 px-4 py-3 text-sm">
         <summary className="cursor-pointer font-semibold">Where to find the link</summary>

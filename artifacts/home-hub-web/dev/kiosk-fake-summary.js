@@ -11,10 +11,10 @@
 //   window.__kioskFake = "long"    busy, with very long titles
 //   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
 //   window.__kioskFake = "partial" AJ loaded, Emily still downloading
-//   window.__kioskFakeTime = "08:15"  run the screen's clock at that time today (school-morning lunch, recess)
+//   window.__kioskFakeTime = "08:15"  run the screen's clock at that time today (school-morning recess)
 //   window.__kioskFakeDay = "2026-12-12"  the screen's "today" (try a Saturday or Sunday); with __kioskFakeTime the clock runs on that day too
-// Busy and long include hourly weather (snow at midday), each kid's recess time and one school lunch menu shared by the kids
-// (the school morning card: __kioskFakeLeave = "school" puts the bus 40 minutes out; see __kioskFakeLunch and __kioskFakeKids below).
+// Busy and long include hourly weather (snow at midday) and each kid's recess time
+// (the school morning card: __kioskFakeLeave = "school" puts the bus 40 minutes out; see __kioskFakeKids below).
 //   window.__kioskFakeGrabs = "none"  nothing up for grabs (the Chores tab's More menu then says "Nothing up for grabs right now")
 //   window.__kioskFakeSky = "clear" (a calm day: the forecast folds away after recess) or "rain" (rain from the next hour)
 // It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
@@ -40,8 +40,8 @@
 // (localStorage homehub.kiosk.schoolMorning.away; .popped remembers it popped up); clear both to see it pop up again.
 // Home's time tile and Meals tab (this round): summary.tomorrow (bus 7:55, garbage & recycling night), one occasion
 // (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), the Notes board (window.__kioskFakeNotes = "off"
-// switches it off, "empty" has no notes), and school.menuWeek (a shared lunch menu and a breakfast menu, Monday to
-// Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast and lunch fill in).
+// switches it off, "empty" has no notes), and school.menuWeek (a school breakfast menu, Monday to
+// Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast fills in).
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
 // (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
 // window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
@@ -358,32 +358,18 @@
       for (const hour of weather.hourly) { const h = Number(hour.time.slice(11, 13)); const d = hour.time.slice(0, 10); hour.code = d === day(0) && h >= next.getHours() && h <= next.getHours() + 3 ? 61 : 2; hour.tempF = 44; hour.feelsLikeF = 40; }
       weather.code = 2; weather.radar = true; weather.temperatureF = 44;
     }
-    const lunchDay = (n, entrees, sides) => ({ date: day(n), entrees, sides, note: null });
     // window.__kioskFakeKids = 4: a fourth kid (Ava), to check the school morning card with four rows of kids.
     if (Number(window.__kioskFakeKids) === 4) kids.push({ id: "k3", name: "Ava", color: "#d97706", initials: "A" });
     // Each kid's recess (Settings → Calendar & weather → Recess times): Noah 11:30, Emma 11:30 and 1:30, Liam 12:15, Ava 12:15.
     // window.__kioskFakeRecess = "off" drops them.
     const recessTimes = { Noah: ["11:30"], Emma: ["11:30", "13:30"], Liam: ["12:15"], Ava: ["12:15"] };
     const kidRecesses = window.__kioskFakeRecess === "off" ? [] : kids.filter(k => recessTimes[k.name]).map(k => ({ name: k.name, color: k.color, times: recessTimes[k.name] }));
-    // School lunch, window.__kioskFakeLunch:
-    //   "shared" (default): one menu for every kid, labelled "Noah/Emma/Liam" (the owner's real setup: one school, one menu);
-    //   "each": a menu per kid (labelled with their name; __kioskFakeLunches = 1–3 picks how many);
-    //   "school": one menu named for the school ("Clear Springs"), matching no kid.
-    const lunchMode = window.__kioskFakeLunch || "shared";
-    const lunchCount = Number(window.__kioskFakeLunches) || (window.__kioskFakeTwoLunches ? 2 : lunchMode === "each" ? 3 : 1);
-    const menus = [
-      ["Beef Sambusa", "Cheez Dippin' Bitez"], ["Orange Chicken", "Teriyaki Tofu Bowl"], ["Bean and Cheese Burrito", "Turkey Sub"],
-    ];
     // window.__kioskFakeRotation: the school's rotation day, 1–6 (default 3), or "off" for none.
     const rotation = window.__kioskFakeRotation === "off" ? null : Number(window.__kioskFakeRotation) || 3;
     const school = {
       rotationDay: rotation,
       recess: null,
       kidRecesses,
-      lunches: lunchMode === "each"
-        ? kids.slice(0, lunchCount).map((k, i) => ({ label: k.name, status: "ok", today: lunchDay(0, menus[i % 3], ["Fruit Choice"]), tomorrow: lunchDay(1, ["Cheese Tortellini"], ["Garlic Toast"]) }))
-        : [{ label: lunchMode === "school" ? "Clear Springs" : kids.map(k => k.name).join("/"), status: "ok", today: lunchDay(0, menus[0], ["French Fries", "Steamed Green Beans", "Fruit Choice"]),
-          tomorrow: lunchDay(1, ["Cheese Tortellini"], ["Garlic Toast", "Steamed Broccoli"]) }],
     };
     // "Bus in 12 min", "Leave by 3:40 for Hockey" and countdowns (components/kiosk/KioskDepartures.tsx).
     const leave = window.__kioskFakeLeave || "bus";
@@ -426,7 +412,7 @@
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") for (const r of reminders) if (r.id === "r3") r.title = "Library book and the signed field trip form in your backpack";
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; for (const [i, l] of school.lunches.entries()) { l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const l of school.lunches) l.label = l.label.replace("Noah", kids[0].name); for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
     const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
@@ -439,8 +425,7 @@
     if (window.__kioskFakeMeals === "few") { meals.length = 0; for (const dow of [1, 2, 3, 4]) meals.push({ id: `few${dow}`, dayOfWeek: dow, mealType: "dinner", meal: mode === "long" ? "Grandma's slow-cooker beef stew with crusty bread and a side salad" : ["Tacos", "Spaghetti", "Chicken stir-fry", "Pizza night"][dow - 1] }); }
     const weekdays = [0, 1, 2, 3, 4].map(n => day(monday + n));
     school.menuWeek = [
-      { label: kids.map(k => k.name).join("/"), kind: "lunch", days: weekdays.map((date, i) => ({ date, items: mode === "long" ? ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets"] : [menus[i % 3][0], menus[(i + 1) % 3][1]] })) },
-      { label: "Breakfast", kind: "breakfast", days: weekdays.map(date => ({ date, items: ["Mini Pancakes", "Yogurt Cup"] })) },
+      { label: "Breakfast", kind: "breakfast", days: weekdays.map(date => ({ date, items: mode === "long" ? ["Whole Grain Mini Maple Pancakes with Syrup", "Strawberry Yogurt Cup"] : ["Mini Pancakes", "Yogurt Cup"] })) },
     ];
     const occasionMode = window.__kioskFakeOccasion || "tomorrow";
     const occasions = occasionMode === "off" ? [] : occasionMode === "today"

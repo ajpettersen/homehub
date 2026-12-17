@@ -15,7 +15,6 @@ const READ_TABS: Record<string, VoiceTab> = {
   chores: "kids/chores",
   points: "kids/chores",
   meals: "meals",
-  school_lunch: "meals",
   fantasy: "kids/teams",
 };
 
