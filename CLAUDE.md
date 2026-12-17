@@ -2817,6 +2817,12 @@ needs a parent:
 - The app's Calendar has a month view (`?view=month`,
   `/api/app/calendar?range=months`): a separate cache entry (`url#months`) and
   no AI sorting or people calls; never let it feed the wall screen's cache.
+  Its week view starts at today (owner, 2026-12-17: days already over fall
+  off): "Coming up" is today + 6 days, "The week after" the 7 days after
+  (`rollingWeekStart` in `components/calendar/week.ts`, test
+  `test:calendar-week`), inside the server's 14 days ahead. It rolls over at
+  local midnight on the page's minute clock. Home's Today and the wall
+  screen keep their Monday weeks.
 - Maintenance opens on the main house (`defaultProperty` "house"); a saved
   bare "cabin" was the old built-in default and is read as "house". A home
   picked in Settings is saved as its id and kept.

@@ -1,14 +1,21 @@
-import { getLocalDateOnly } from "@/lib/dateOnly";
 import type { KioskEvent } from "@/components/kiosk/KioskCalendar";
 
-// Week layout for the app's Calendar page, the same rules as the wall screen's
-// Calendar tab (components/kiosk/KioskCalendar.tsx): Monday-based weeks in the
+// Week layout for the app's Calendar page and Home, the same rules as the wall
+// screen's Calendar tab (components/kiosk/KioskCalendar.tsx): seven days in the
 // browser's local time, all-day and day-long events as bars, all-day ends
-// exclusive. Kept separate so the wall screen's file stays its own agent's.
+// exclusive. Home lays out the Monday-based week; the Calendar page's week
+// view starts at today, so days already over fall off (`rollingWeekStart`).
+// Kept separate so the wall screen's file stays its own agent's, and
+// self-contained so test/calendar-week.test.mjs can load it in plain Node.
 
 export type CalendarEvent = KioskEvent;
 
 const HOUR = 60 * 60_000;
+
+/** The local calendar day, never UTC (same as lib/dateOnly's getLocalDateOnly). */
+function getLocalDateOnly(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
 
 export function addDays(dateOnly: string, days: number): string {
   const date = new Date(`${dateOnly}T12:00:00`);
@@ -19,6 +26,18 @@ export function addDays(dateOnly: string, days: number): string {
 export function mondayOf(dateOnly: string): string {
   const dow = new Date(`${dateOnly}T12:00:00`).getDay();
   return addDays(dateOnly, -((dow + 6) % 7));
+}
+
+/**
+ * How many 7-day pages the Calendar page's week view has: today's and the one
+ * after. The server reads calendars 14 days ahead of now (lib/kioskFeeds.ts),
+ * so the last page (today + 7 to today + 13) is always inside what it returns.
+ */
+export const ROLLING_WEEKS = 2;
+
+/** First day of the Calendar page's week view: today, then 7 days on per page. Days already over never show. */
+export function rollingWeekStart(today: string, page: number): string {
+  return addDays(today, Math.min(Math.max(page, 0), ROLLING_WEEKS - 1) * 7);
 }
 
 /** First and last local day an event touches (all-day ends are exclusive). */
@@ -78,8 +97,9 @@ export function statusOf(event: CalendarEvent, now: Date): Status {
 export interface Bar { event: CalendarEvent; from: number; to: number; lane: number; openStart: boolean; openEnd: boolean }
 export interface Week { days: string[]; bars: Bar[]; timed: CalendarEvent[][]; lanes: number }
 
-export function layoutWeek(events: CalendarEvent[], monday: string): Week {
-  const days = Array.from({ length: 7 }, (_, index) => addDays(monday, index));
+/** Seven days from `firstDay` (a Monday on Home, today on the Calendar page). */
+export function layoutWeek(events: CalendarEvent[], firstDay: string): Week {
+  const days = Array.from({ length: 7 }, (_, index) => addDays(firstDay, index));
   const timed: CalendarEvent[][] = days.map(() => []);
   const bars: Bar[] = [];
   for (const event of events) {
