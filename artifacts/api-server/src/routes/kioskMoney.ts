@@ -5,14 +5,16 @@ import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { rememberScreenSplit, takeScreenSplit } from "../lib/kioskMoneyUndo";
 import { settleMatchSoon } from "../lib/walletBucketJob";
-import { SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, splitMoney, undoScreenSplit } from "../lib/walletBuckets";
+import { SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, moveFromSpend, moveReady, splitMoney, undoScreenSplit } from "../lib/walletBuckets";
 import { parseCents, splitTarget } from "../lib/walletBucketMath";
 
 // The wall screen's Kids → Money (lib/walletBuckets.ts). It may only:
 // - show each kid's To split, Spend, Invest and Give,
 // - split a kid's own To split money among their buckets (and undo that
 //   split from the same screen within 15 s; its Give match is paid only
-//   after that), and
+//   after that),
+// - move a kid's own Spend money into Invest and/or Give (the same 15 s
+//   Undo and deferred match; migration 0132), and
 // - ask (never move) to move unlocked Invest money to Spend; a parent
 //   approves in the app.
 // Never spend, donate, change settings or touch Give beyond putting money
@@ -30,10 +32,11 @@ function kidId(value: unknown) {
 router.get("/kiosk/money", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
-    const [kids, settings] = await Promise.all([kidsBuckets(db, scope.householdId), bucketSettings(db, scope.householdId)]);
+    const [kids, settings, canMove] = await Promise.all([kidsBuckets(db, scope.householdId), bucketSettings(db, scope.householdId), moveReady(db)]);
     res.setHeader("Cache-Control", "no-store");
     res.json({
       available: true,
+      canMove,
       matchPct: settings.giveMatchPct,
       ratePct: settings.investRatePct,
       lockDays: settings.investLockDays,
@@ -112,6 +115,59 @@ router.post("/kiosk/money/:memberId/split", requireKioskPairing, async (req, res
   }
 });
 
+router.post("/kiosk/money/:memberId/move", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const memberId = kidId(req.params.memberId);
+    if (!memberId) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    if (!takeVoiceSlot(SCREEN_REQUEST_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "That's a lot of taps. Try again in a minute." });
+      return;
+    }
+    if (!(await moveReady(db))) {
+      res.status(503).json({ error: "Moving money isn't switched on yet." });
+      return;
+    }
+    const body = req.body ?? {};
+    const result = await moveFromSpend(db, {
+      householdId: scope.householdId,
+      memberId,
+      move: { invest: body.invest, give: body.give },
+      createdBy: "wall-screen",
+      source: "screen",
+    });
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "Who's this? Pick your name again." });
+      return;
+    }
+    if (result.kind === "invalid") {
+      res.status(409).json({ error: result.error });
+      return;
+    }
+    await recordActivity({
+      householdId: scope.householdId, kind: "money.spend_moved", actor: { memberId, label: null },
+      count: result.total, target: splitTarget(result.move),
+    });
+    if (result.splitId !== null) rememberScreenSplit(scope.householdId, scope.screen?.id ?? null, result.splitId);
+    if (result.matchPending) settleMatchSoon(scope.householdId);
+    res.status(201).json({
+      ok: true, ...result.move, match: result.match,
+      splitId: result.splitId === null ? null : String(result.splitId),
+      undoMs: result.splitId === null ? 0 : SPLIT_UNDO_MS,
+    });
+  } catch (err) {
+    if (bucketsMissing(err)) {
+      res.status(503).json({ error: "Money isn't switched on yet." });
+      return;
+    }
+    req.log.warn({ err: { name: (err as Error)?.name } }, "Kiosk money move failed");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 router.post("/kiosk/money/splits/:id/undo", requireKioskPairing, async (req, res) => {
   const tooLate = "Too late to undo. A parent can move it in the app.";
   try {
@@ -132,7 +188,7 @@ router.post("/kiosk/money/splits/:id/undo", requireKioskPairing, async (req, res
     }
     await recordActivity({
       householdId: scope.householdId, kind: "money.undone", actor: { memberId: result.memberId, label: null },
-      count: result.total, detail: "at the wall screen",
+      count: result.total, target: result.fromSpend ? "move" : null, detail: "at the wall screen",
     });
     res.json({ ok: true, total: result.total });
   } catch (err) {

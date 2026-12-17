@@ -163,11 +163,11 @@ export function checkSettings(body: Record<string, unknown>, current: BucketSett
 }
 
 /** "Spend $5 · Invest $5" for an activity row. */
-export function splitTarget(split: SplitInput): string {
+export function splitTarget(split: Partial<SplitInput>): string {
   const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
   return [
-    split.spend > 0 ? `Spend ${money(split.spend)}` : null,
-    split.invest > 0 ? `Invest ${money(split.invest)}` : null,
-    split.give > 0 ? `Give ${money(split.give)}` : null,
+    (split.spend ?? 0) > 0 ? `Spend ${money(split.spend ?? 0)}` : null,
+    (split.invest ?? 0) > 0 ? `Invest ${money(split.invest ?? 0)}` : null,
+    (split.give ?? 0) > 0 ? `Give ${money(split.give ?? 0)}` : null,
   ].filter(Boolean).join(" · ");
 }

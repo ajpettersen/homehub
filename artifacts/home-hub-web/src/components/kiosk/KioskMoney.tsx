@@ -26,7 +26,7 @@ export interface KioskMoneyKid {
   invest: { invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null };
   askedCents: number;
 }
-export interface KioskMoneyData { available: boolean; matchPct?: number; ratePct?: number; lockDays?: number; kids: KioskMoneyKid[] }
+export interface KioskMoneyData { available: boolean; canMove?: boolean; matchPct?: number; ratePct?: number; lockDays?: number; kids: KioskMoneyKid[] }
 
 const PER_PAGE = 4;
 /** A kid's column at its narrowest, and at its widest (one kid on a wide screen stays readable). */
@@ -134,7 +134,7 @@ function useKioskMoney() {
 export function MoneySection({ glass }: { glass: string }) {
   const { data, failed, load } = useKioskMoney();
   const [page, setPage] = useState(0);
-  const [splitting, setSplitting] = useState<KioskMoneyKid | null>(null);
+  const [splitting, setSplitting] = useState<{ kid: KioskMoneyKid; from: "split" | "spend" } | null>(null);
   const [asking, setAsking] = useState<KioskMoneyKid | null>(null);
   // The space the tab gives (measured); the card itself is only as big as its columns.
   const [ref, size] = useSize<HTMLDivElement>();
@@ -147,7 +147,8 @@ export function MoneySection({ glass }: { glass: string }) {
   const grid = (
     <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
       {onPage.map(kid => (
-        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data?.ratePct ?? 10} onSplit={() => setSplitting(kid)} onAsk={() => setAsking(kid)} />
+        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data?.ratePct ?? 10} onSplit={() => setSplitting({ kid, from: "split" })}
+          onMove={data?.canMove ? () => setSplitting({ kid, from: "spend" }) : null} onAsk={() => setAsking(kid)} />
       ))}
     </div>
   );
@@ -180,7 +181,7 @@ export function MoneySection({ glass }: { glass: string }) {
         </div>
       )}
       {splitting && (
-        <SplitSheet kid={splitting} matchPct={data.matchPct ?? 100} lockDays={data.lockDays ?? 30}
+        <SplitSheet key={`${splitting.kid.memberId}:${splitting.from}`} kid={splitting.kid} from={splitting.from} matchPct={data.matchPct ?? 100} lockDays={data.lockDays ?? 30}
           onClose={() => setSplitting(null)} onDone={() => { setSplitting(null); void load(); }} />
       )}
       {asking && (
@@ -197,7 +198,11 @@ export function MoneySection({ glass }: { glass: string }) {
  * Ask when Invest money is unlocked. `inline` (a short screen): Ask sits in
  * the header and "Asked for…" under Invest, so the rows keep a finger's height.
  */
-function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: KioskMoneyKid; rowHeight: number; inline: boolean; ratePct: number; onSplit: () => void; onAsk: () => void }) {
+function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onMove, onAsk }: {
+  kid: KioskMoneyKid; rowHeight: number; inline: boolean; ratePct: number; onSplit: () => void;
+  /** Move Spend money into Invest or Give (null until the server has migration 0132). */
+  onMove: (() => void) | null; onAsk: () => void;
+}) {
   const row = { height: rowHeight };
   // Under 60 px a row has room for one line: the notes under Invest and Give go.
   const tight = rowHeight < ROW_NOTES;
@@ -242,8 +247,12 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
         const cents = bucket === "invest" ? kid.invest.invested : kid[bucket];
         // On a short screen the only note kept is a waiting ask (it has nowhere else to go).
         const askedNote = bucket === "invest" && inline && asked;
+        // Spend with money in it is a button: tap to move some into Invest or Give.
+        const movable = bucket === "spend" && onMove !== null && kid.spend > 0;
+        const Row = movable ? "button" : "div";
         return (
-          <div key={bucket} style={row} className="flex shrink-0 items-center gap-3 rounded-2xl px-3">
+          <Row key={bucket} style={row} {...(movable ? { type: "button" as const, onClick: onMove!, "aria-label": `Move ${kid.name}'s Spend money to Invest or Give` } : {})}
+            className={`flex shrink-0 items-center gap-3 rounded-2xl px-3 text-left ${movable ? "bg-emerald-500/10 active:scale-[0.98]" : ""}`}>
             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tile}`}><Icon className="h-6 w-6" aria-hidden="true" /></span>
             <span className="min-w-0 flex-1">
               <span className={`block truncate text-lg font-semibold ${askedNote ? "leading-6" : ""}`}>{label}</span>
@@ -258,7 +267,8 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
               {bucket === "give" && !tight && <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>For giving away</span>}
             </span>
             <span className="shrink-0 text-xl font-semibold tabular-nums">{dollarsExact(cents)}</span>
-          </div>
+            {movable && <ArrowRight className="-ml-1 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />}
+          </Row>
         );
       })}
 
@@ -331,14 +341,21 @@ function Stepper({ onStep, canDown, canUp, label }: { onStep: (delta: number) =>
   );
 }
 
-function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMoneyKid; matchPct: number; lockDays: number; onClose: () => void; onDone: () => void }) {
+/**
+ * Putting money in buckets: To split into Spend, Invest and Give, or (from
+ * "spend") money already in Spend into Invest and Give. Same −/+ steps, the
+ * same 10 s Undo after, and Give's match comes once that has passed.
+ */
+function SplitSheet({ kid, from, matchPct, lockDays, onClose, onDone }: { kid: KioskMoneyKid; from: "split" | "spend"; matchPct: number; lockDays: number; onClose: () => void; onDone: () => void }) {
+  const fromSpend = from === "spend";
+  const buckets = fromSpend ? BUCKETS.filter(bucket => bucket !== "spend") : BUCKETS;
   const [split, setSplit] = useState<Split>(NO_SPLIT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ match: number; splitId: string | null } | null>(null);
   const [undo, setUndo] = useState<"can" | "working" | "done" | "gone">("gone");
   const [undoError, setUndoError] = useState<string | null>(null);
-  const available = kid.toSplit;
+  const available = fromSpend ? kid.spend : kid.toSplit;
   const left = leftToSplit(split, available);
   const match = matchOf(split.give, matchPct);
 
@@ -346,7 +363,8 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
     if (saving || splitTotal(split) <= 0) return;
     setSaving(true);
     setError(null);
-    const result = await post(`/api/kiosk/money/${encodeURIComponent(kid.memberId)}/split`, split);
+    const result = await post(`/api/kiosk/money/${encodeURIComponent(kid.memberId)}/${fromSpend ? "move" : "split"}`,
+      fromSpend ? { invest: split.invest, give: split.give } : split);
     setSaving(false);
     if (!result.ok) {
       setError(result.error);
@@ -387,7 +405,7 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
 
   if (done) {
     const message = undo === "done"
-      ? "Undone. The money is back in To split."
+      ? `Undone. The money is back in ${fromSpend ? "Spend" : "To split"}.`
       : undoError ?? (done.match > 0 ? `Mom & Dad will match your Give with ${dollars(done.match)}.` : "");
     return (
       <Sheet label="Money split" onClose={onDone}>
@@ -412,19 +430,19 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
   }
 
   return (
-    <Sheet label={`Split ${kid.name}'s money`} onClose={onClose}>
-      <SheetHeader kid={kid} title={`Split ${dollarsExact(available)}`} onClose={onClose} />
+    <Sheet label={fromSpend ? `Move ${kid.name}'s Spend money` : `Split ${kid.name}'s money`} onClose={onClose}>
+      <SheetHeader kid={kid} title={fromSpend ? `Move from Spend (${dollarsExact(available)})` : `Split ${dollarsExact(available)}`} onClose={onClose} />
       <p className={`shrink-0 ${KIOSK_TEXT.body}`}>
-        Left to split: <span className="font-semibold tabular-nums">{dollarsExact(left)}</span>
+        {fromSpend ? "Stays in Spend" : "Left to split"}: <span className="font-semibold tabular-nums">{dollarsExact(left)}</span>
       </p>
-      <div className="grid min-h-0 grid-cols-3 gap-3">
-        {BUCKETS.map(bucket => {
+      <div className={`grid min-h-0 gap-3 ${fromSpend ? "grid-cols-2" : "grid-cols-3"}`}>
+        {buckets.map(bucket => {
           const { label, Icon, tile, text } = LOOK[bucket];
           const step = (delta: number) => setSplit(current => stepSplit(current, bucket, delta, available));
           const note = bucket === "invest"
             ? `Locked ${lockDays} days, then grows`
             : bucket === "give"
-              ? (match > 0 ? `+${dollars(match)} from Mom & Dad` : matchPct > 0 ? `Mom & Dad match ${matchPct}%` : "For giving away")
+              ? (match > 0 ? `+${dollars(match)} from Mom & Dad` : matchPct > 0 ? `Mom & Dad match ${matchPct}%` : fromSpend ? "Only for giving away" : "For giving away")
               : "Yours to use";
           return (
             <div key={bucket} className="flex min-w-0 flex-col items-center gap-2 rounded-3xl border-2 border-border bg-background p-3">
@@ -450,7 +468,7 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
         <button type="button" onClick={() => void save()} disabled={saving || splitTotal(split) === 0}
           className="flex h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
           {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
-          <span className="truncate">{left > 0 && splitTotal(split) > 0 ? `Put it in (${dollars(left)} waits)` : "Put it in"}</span>
+          <span className="truncate">{fromSpend ? "Move it" : left > 0 && splitTotal(split) > 0 ? `Put it in (${dollars(left)} waits)` : "Put it in"}</span>
         </button>
       </div>
     </Sheet>

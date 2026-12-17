@@ -15,7 +15,9 @@ import {
   donateFromGive,
   kidHistory,
   kidsBuckets,
+  moveFromSpend,
   moveInvestToSpend,
+  moveReady,
   pendingAsks,
   saveBucketSettings,
   splitMoney,
@@ -75,11 +77,12 @@ router.get("/wallet-buckets", async (req, res) => {
   }
   try {
     const role = await linkedRole(scope);
-    const [kids, settings, cents, asks] = await Promise.all([
+    const [kids, settings, cents, asks, canMove] = await Promise.all([
       kidsBuckets(db, scope.householdId),
       bucketSettings(db, scope.householdId),
       centsPerPoint(db, scope.householdId),
       pendingAsks(db, scope.householdId),
+      moveReady(db),
     ]);
     // A kid's own sign-in sees their own wallet only, as Kids → Wallet always has.
     const visible = role === "child" ? kids.filter(kid => kid.memberId === scope.linkedFamilyMemberId) : kids;
@@ -88,6 +91,8 @@ router.get("/wallet-buckets", async (req, res) => {
     res.json({
       available: true,
       canManage: role === "parent",
+      // "Move from Spend" (migration 0132): hidden until it's applied.
+      canMoveFromSpend: canMove,
       settings,
       centsPerPoint: cents,
       kids: visible.map((kid, index) => ({ ...kid, memberId: String(kid.memberId), history: histories[index] })),
@@ -102,6 +107,39 @@ router.get("/wallet-buckets", async (req, res) => {
       return;
     }
     failed(res, req, err, "Failed to load wallet buckets");
+  }
+});
+
+// Moving Spend money into Invest and/or Give: a parent, for a kid.
+router.post("/wallet-buckets/:memberId/move-from-spend", async (req, res) => {
+  const scope = await requireParent(res);
+  if (!scope) return;
+  const memberId = parseId(req.params.memberId);
+  if (!memberId) {
+    res.status(400).json({ error: "Invalid memberId" });
+    return;
+  }
+  try {
+    if (!(await moveReady(db))) {
+      res.status(503).json({ error: "Moving money out of Spend isn't switched on yet." });
+      return;
+    }
+    const result = await moveFromSpend(db, {
+      householdId: scope.householdId, memberId,
+      move: { invest: req.body?.invest, give: req.body?.give }, createdBy: scope.clerkId, source: "app",
+    });
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "Child not found" });
+      return;
+    }
+    if (result.kind === "invalid") {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    await recordForAccount(scope, { kind: "money.spend_moved", subjectMemberId: memberId, count: result.total, target: splitTarget(result.move) });
+    res.status(201).json({ ok: true, ...result.move, match: result.match });
+  } catch (err) {
+    failed(res, req, err, "Failed to move money out of Spend");
   }
 });
 

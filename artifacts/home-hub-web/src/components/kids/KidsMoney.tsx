@@ -23,7 +23,7 @@ interface Kid {
 }
 interface Settings { investRatePct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null }
 interface Ask { id: string; memberId: string; memberName: string; amountCents: number; source: string; createdAt: string }
-interface Data { available: boolean; canManage?: boolean; settings?: Settings; centsPerPoint?: number | null; kids: Kid[]; asks: Ask[] }
+interface Data { available: boolean; canManage?: boolean; canMoveFromSpend?: boolean; settings?: Settings; centsPerPoint?: number | null; kids: Kid[]; asks: Ask[] }
 
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
@@ -84,7 +84,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
   const queryClient = useQueryClient();
   const [data, setData] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
-  const [modal, setModal] = useState<{ kind: "split" | "move" | "donate" | "manual"; kid: Kid } | { kind: "settings" } | null>(null);
+  const [modal, setModal] = useState<{ kind: "split" | "move" | "fromSpend" | "donate" | "manual"; kid: Kid } | { kind: "settings" } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -148,6 +148,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 lg:gap-4 items-start">
           {kids.map(kid => (
             <KidCard key={kid.memberId} kid={kid} manage={manage} canSplit={manage || kid.memberId === activeMemberId} isParent={isParent}
+              canMoveFromSpend={manage && !!data.canMoveFromSpend}
               onOpen={kind => setModal({ kind, kid })} />
           ))}
         </div>
@@ -168,6 +169,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
       )}
 
       {modal?.kind === "split" && <SplitModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "fromSpend" && <FromSpendModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "move" && <MoveModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "donate" && <DonateModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "manual" && <ManualModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
@@ -176,9 +178,9 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
   );
 }
 
-function KidCard({ kid, manage, canSplit, isParent, onOpen }: {
-  kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean;
-  onOpen: (kind: "split" | "move" | "donate" | "manual") => void;
+function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: {
+  kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean; canMoveFromSpend: boolean;
+  onOpen: (kind: "split" | "move" | "fromSpend" | "donate" | "manual") => void;
 }) {
   const investLine = kid.invest.nextUnlock
     ? `${kid.invest.unlocked > 0 ? `${dollarsExact(kid.invest.unlocked)} unlocked · ` : ""}${dollarsExact(kid.invest.nextUnlock.cents)} unlocks ${shortDate(kid.invest.nextUnlock.at)}`
@@ -210,6 +212,9 @@ function KidCard({ kid, manage, canSplit, isParent, onOpen }: {
               {bucket === "invest" && kid.askedCents > 0 && <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">Asked to move {dollarsExact(kid.askedCents)}</p>}
               {bucket === "split" && kid.toSplit > 0 && canSplit && (
                 <button className={`${primaryButton} mt-1.5 w-full`} onClick={() => onOpen("split")}>Split</button>
+              )}
+              {bucket === "spend" && canMoveFromSpend && kid.spend > 0 && (
+                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("fromSpend")}>Move from Spend</button>
               )}
               {bucket === "invest" && manage && kid.invest.unlocked > 0 && (
                 <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("move")}>Move to Spend</button>
@@ -281,6 +286,51 @@ function SplitModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid; ma
         </p>
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         <button type="submit" disabled={!valid || total <= 0 || left < 0 || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Split it"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+/** A parent moves some of a kid's Spend into Invest (a new locked deposit) and/or Give (matched). */
+function FromSpendModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid; matchPct: number; lockDays: number; onClose: () => void; onDone: () => void }) {
+  const [values, setValues] = useState<{ invest: string; give: string }>({ invest: "", give: "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const read = (text: string) => text.trim() === "" ? 0 : toCents(text);
+  const invest = read(values.invest);
+  const give = read(values.give);
+  const valid = invest !== null && give !== null;
+  const total = valid ? invest + give : 0;
+  const left = kid.spend - total;
+  const match = matchOf(give ?? 0, matchPct);
+  return (
+    <Modal title={`Move from ${kid.name}'s Spend (${dollarsExact(kid.spend)})`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (!valid || total <= 0 || left < 0) return;
+        setSaving(true);
+        const failed = await send("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/move-from-spend`, { invest, give });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        <div>
+          <label className={label} htmlFor="from-spend-invest">Into Invest</label>
+          <MoneyInput id="from-spend-invest" autoFocus value={values.invest} onChange={value => setValues(current => ({ ...current, invest: value }))} />
+          <p className="mt-1 text-xs text-muted-foreground">A new deposit, locked {lockDays} days.</p>
+        </div>
+        <div>
+          <label className={label} htmlFor="from-spend-give">Into Give</label>
+          <MoneyInput id="from-spend-give" value={values.give} onChange={value => setValues(current => ({ ...current, give: value }))} />
+          <p className="mt-1 text-xs text-muted-foreground">
+            {match > 0 ? <span className="font-semibold text-rose-700 dark:text-rose-300">+{dollarsExact(match)} matched by Mom &amp; Dad. </span> : null}
+            Give money only leaves as a donation.
+          </p>
+        </div>
+        <p className={`text-sm font-semibold ${left < 0 ? "text-destructive" : "text-muted-foreground"}`}>
+          {left < 0 ? `That's ${dollarsExact(-left)} more than is in Spend.` : `${dollarsExact(left)} stays in Spend.`}
+        </p>
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || total <= 0 || left < 0 || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Move it"}</button>
       </form>
     </Modal>
   );

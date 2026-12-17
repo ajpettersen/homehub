@@ -77,6 +77,22 @@ export async function bucketsReady(ex: Executor = db): Promise<boolean> {
   return (result.rows[0] as { ready?: boolean } | undefined)?.ready === true;
 }
 
+/**
+ * Whether "Move from Spend" is switched on (migration 0132: the entry kinds
+ * and wallet_screen_splits.source). Before it, the button is hidden and the
+ * routes answer 503.
+ */
+export async function moveReady(ex: Executor = db): Promise<boolean> {
+  try {
+    const result = await ex.execute(sql`
+      SELECT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'wallet_screen_splits' AND column_name = 'source') AS ready`);
+    return (result.rows[0] as { ready?: boolean } | undefined)?.ready === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function bucketSettings(ex: Executor, householdId: number): Promise<BucketSettings> {
   const [row] = await ex.select().from(walletBucketSettingsTable)
     .where(eq(walletBucketSettingsTable.householdId, householdId)).limit(1);
@@ -309,15 +325,89 @@ async function payMatch(tx: Executor, base: { householdId: number; memberId: num
   });
 }
 
+export interface SpendMove { invest: number; give: number }
+
+export type MoveFromSpendResult =
+  | { kind: "ok"; move: SpendMove; match: number; total: number; splitId: number | null; matchPending: boolean }
+  | { kind: "missing" }
+  | { kind: "invalid"; error: string };
+
+/** Whole cents, not negative, at least one, together no more than `spend`. */
+export function checkSpendMove(input: Partial<Record<keyof SpendMove, unknown>>, spend: number):
+  { ok: true; move: SpendMove; total: number } | { ok: false; error: string } {
+  const read = (value: unknown) => value === undefined || value === null || value === "" ? 0 : Number(value);
+  const move = { invest: read(input.invest), give: read(input.give) };
+  if (!Number.isSafeInteger(move.invest) || !Number.isSafeInteger(move.give) || move.invest < 0 || move.give < 0) {
+    return { ok: false, error: "Amounts must be whole cents." };
+  }
+  const total = move.invest + move.give;
+  if (total <= 0) return { ok: false, error: "Pick how much to move." };
+  if (total > spend) return { ok: false, error: `Only $${(Math.max(0, spend) / 100).toFixed(2)} is in Spend.` };
+  return { ok: true, move, total };
+}
+
+/**
+ * Moves money already in Spend into Invest (a new lot, locked like any
+ * deposit) and/or Give (matched like a split: at once in the app, after the
+ * Undo window at the wall screen). Never more than Spend holds; money in
+ * Give then leaves only as a donation. Needs migration 0132 (moveReady).
+ */
+export async function moveFromSpend(
+  ex: Executor,
+  args: {
+    householdId: number; memberId: number; move: Partial<Record<keyof SpendMove, unknown>>; createdBy: string;
+    source?: "app" | "screen"; now?: Date;
+  },
+): Promise<MoveFromSpendResult> {
+  const now = args.now ?? new Date();
+  return ex.transaction(async tx => {
+    const child = await findChild(tx, args.householdId, args.memberId, true);
+    if (!child) return { kind: "missing" } as const;
+    const balance = (await balancesFor(tx, args.householdId, [child.id])).get(child.id)!;
+    const checked = checkSpendMove(args.move, balance.spend);
+    if (!checked.ok) return { kind: "invalid", error: checked.error } as const;
+    const { move } = checked;
+    const settings = await bucketSettings(tx, args.householdId);
+    const matchCents = move.give > 0 ? matchFor(move.give, settings.giveMatchPct) : 0;
+    let splitId: number | null = null;
+    if (args.source === "screen") {
+      // Plain SQL: "source" exists only with migration 0132 (see the schema).
+      const result = await tx.execute(sql`
+        INSERT INTO wallet_screen_splits (household_id, member_id, match_cents, match_due_at, last_wallet_id, source)
+        VALUES (${args.householdId}, ${child.id}, ${matchCents}, ${new Date(now.getTime() + SCREEN_MATCH_DELAY_MS).toISOString()}::timestamptz,
+          (SELECT max(id) FROM wallet_transactions WHERE household_id = ${args.householdId} AND member_id = ${child.id}), 'spend')
+        RETURNING id`);
+      splitId = Number((result.rows[0] as { id: number }).id);
+    }
+    const base = { householdId: args.householdId, memberId: child.id, createdBy: args.createdBy };
+    const parts = { ...base, splitId };
+    await tx.insert(walletBucketEntriesTable).values({ ...parts, bucket: "spend", amountCents: -checked.total, kind: "from_spend" });
+    if (move.invest > 0) {
+      const [lot] = await tx.insert(walletInvestLotsTable).values({
+        householdId: args.householdId,
+        memberId: child.id,
+        principalCents: move.invest,
+        unlocksAt: sql`now() + make_interval(days => ${settings.investLockDays})`,
+      }).returning({ id: walletInvestLotsTable.id });
+      await tx.insert(walletBucketEntriesTable).values({ ...parts, bucket: "invest", amountCents: move.invest, kind: "spend_in", lotId: lot.id });
+    }
+    if (move.give > 0) {
+      await tx.insert(walletBucketEntriesTable).values({ ...parts, bucket: "give", amountCents: move.give, kind: "spend_in" });
+      if (matchCents > 0 && splitId === null) await payMatch(tx, base, matchCents, null);
+    }
+    return { kind: "ok", move, match: matchCents, total: checked.total, splitId, matchPending: splitId !== null && matchCents > 0 } as const;
+  });
+}
+
 export type UndoSplitResult =
-  | { kind: "ok"; memberId: number; total: number }
+  | { kind: "ok"; memberId: number; total: number; fromSpend: boolean }
   | { kind: "missing" }
   | { kind: "changed" };
 
 /**
- * Takes back a split this screen made moments ago (the route checks the
- * screen and the 15 s, lib/kioskMoneyUndo.ts): the money goes back to To
- * split. Only once, only before its match is paid, and only while it is
+ * Takes back a split (or a move from Spend) this screen made moments ago
+ * (the route checks the screen and the 15 s, lib/kioskMoneyUndo.ts): the
+ * money goes back to To split (or Spend). Only once, only before its match is paid, and only while it is
  * still the last thing that happened to the kid's buckets and nothing has
  * been taken from the wallet since (no spending, donating or moving the
  * money it put in). The database checks the same (0131's trigger).
@@ -340,8 +430,9 @@ export async function undoScreenSplit(
       id: walletBucketEntriesTable.id, bucket: walletBucketEntriesTable.bucket,
       amountCents: walletBucketEntriesTable.amountCents, lotId: walletBucketEntriesTable.lotId,
     }).from(walletBucketEntriesTable)
-      .where(and(eq(walletBucketEntriesTable.splitId, row.id), eq(walletBucketEntriesTable.kind, "split")));
+      .where(and(eq(walletBucketEntriesTable.splitId, row.id), inArray(walletBucketEntriesTable.kind, ["split", "from_spend", "spend_in"])));
     if (!parts.length) return { kind: "changed" } as const;
+    const fromSpend = parts.some(part => part.bucket === "spend" && part.amountCents < 0);
     const lastPart = Math.max(...parts.map(part => part.id));
     const [later] = await tx.execute(sql`
       SELECT (EXISTS (SELECT 1 FROM wallet_bucket_entries
@@ -357,7 +448,10 @@ export async function undoScreenSplit(
       });
     }
     await tx.update(walletScreenSplitsTable).set({ undoneAt: sql`now()` }).where(eq(walletScreenSplitsTable.id, row.id));
-    return { kind: "ok", memberId: child.id, total: parts.reduce((sum, part) => sum + part.amountCents, 0) } as const;
+    // What was moved: everything that went into a bucket (a move from Spend
+    // also took it out of Spend, which the undo puts back).
+    const total = parts.reduce((sum, part) => sum + Math.max(0, part.amountCents), 0);
+    return { kind: "ok", memberId: child.id, total, fromSpend } as const;
   });
 }
 
@@ -628,7 +722,9 @@ const ENTRY_TEXT: Record<string, string> = {
   interest: "Interest",
   from_invest: "Moved from Invest",
   to_spend: "Moved to Spend",
-  undo: "Split undone at the wall screen",
+  undo: "Undone at the wall screen",
+  from_spend: "Moved out of Spend",
+  spend_in: "Moved from Spend",
 };
 
 /** One kid's recent money, newest first: what came in (To split) and what moved between buckets. */

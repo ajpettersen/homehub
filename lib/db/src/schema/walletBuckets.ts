@@ -89,6 +89,10 @@ export const walletScreenSplitsTable = pgTable(
     matchCents: integer("match_cents").notNull().default(0),
     matchDueAt: timestamp("match_due_at", { withTimezone: true }).notNull(),
     lastWalletId: integer("last_wallet_id"),
+    // Migration 0132 adds "source" (split | spend). It's left out of this
+    // table on purpose: Drizzle names every column in inserts and selects,
+    // so wall-screen splits keep working on a database without 0132. Only
+    // the move from Spend (which needs 0132) writes it, in plain SQL.
     matchedAt: timestamp("matched_at", { withTimezone: true }),
     undoneAt: timestamp("undone_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -111,7 +115,7 @@ export const walletBucketEntriesTable = pgTable(
     memberId: integer("member_id").notNull(),
     bucket: text("bucket").notNull(), // spend | invest | give
     amountCents: integer("amount_cents").notNull(),
-    // opening | split | match | interest | to_spend | from_invest | donation | manual | undo
+    // opening | split | match | interest | to_spend | from_invest | donation | manual | undo | from_spend | spend_in
     kind: text("kind").notNull(),
     lotId: integer("lot_id").references(() => walletInvestLotsTable.id, { onDelete: "cascade" }),
     mark: integer("mark"),
