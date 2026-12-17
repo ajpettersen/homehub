@@ -57,36 +57,46 @@ export interface MoneyLayout {
   rowHeight: number;
   /** Too short for the Ask button under the rows: it goes in the header, and "Asked for…" under Invest. */
   inline: boolean;
+  /** Too short for Back/Next under the columns as well: they go at the sides. */
+  sidePager: boolean;
   /** The card's width: columns no wider than COLUMN_MAX, so a lone kid doesn't stretch across a monitor. */
   width: number;
 }
+
+/** Back/Next at the sides: a 48 px arrow and a gap on each side. */
+const SIDE_PAGER = 2 * (KIOSK_TAP + GAP);
 
 /**
  * How the kids' columns fit `width` × `height`: as many columns as fit at
  * COLUMN_MIN (at most four), a second row of them when both rows still keep
  * their notes (portrait), more kids page. On a short screen the Ask button
- * moves into the header before rows go under a finger's height.
+ * moves into the header before rows go under a finger's height, and if Back
+ * and Next would still squeeze the rows they move to the sides.
  */
 export function moneyLayout(width: number, height: number, kids: KioskMoneyKid[]): MoneyLayout {
-  const fit = Math.max(1, Math.min(PER_PAGE, Math.floor((width - PAD + GAP) / (COLUMN_MIN + GAP)) || PER_PAGE));
   const askButton = kids.some(kid => kid.invest.askable > 0 || kid.askedCents > 0);
   const askedLine = kids.some(kid => kid.askedCents > 0 && kid.invest.askable > 0);
-  const plan = (gridRows: number) => {
+  const plan = (gridRows: number, sidePager: boolean) => {
+    const across = width - PAD - (sidePager ? SIDE_PAGER : 0);
+    const fit = Math.max(1, Math.min(PER_PAGE, Math.floor((across + GAP) / (COLUMN_MIN + GAP)) || PER_PAGE));
     const cols = Math.min(fit, Math.max(1, kids.length));
     const perPage = cols * gridRows;
     const pages = Math.max(1, Math.ceil(kids.length / perPage));
-    const column = (height - PAD - (pages > 1 ? PAGER : 0) - (gridRows - 1) * GAP) / gridRows;
+    const column = (height - PAD - (pages > 1 && !sidePager ? PAGER : 0) - (gridRows - 1) * GAP) / gridRows;
     const full = Math.floor((column - columnFixed(askButton, askedLine)) / 4);
     const inline = full < KIOSK_TAP;
     const room = inline ? Math.floor((column - columnFixed(false, false)) / 4) : full;
     const rowHeight = height <= 0 ? ROW_MAX : Math.max(KIOSK_TAP, Math.min(ROW_MAX, room));
     const shownCols = Math.min(cols, kids.length);
-    return { cols, gridRows, perPage, pages, rowHeight, inline, full,
-      width: Math.min(width, shownCols * COLUMN_MAX + (shownCols - 1) * GAP + PAD) };
+    return { cols, gridRows, perPage, pages, rowHeight, inline, sidePager: sidePager && pages > 1, full, room, fit,
+      width: Math.min(width, shownCols * COLUMN_MAX + (shownCols - 1) * GAP + PAD + (sidePager && pages > 1 ? SIDE_PAGER : 0)) };
   };
-  const two = plan(2);
-  const { full: _full, ...chosen } = kids.length > fit && !two.inline && two.full >= ROW_NOTES ? two : plan(1);
-  return chosen;
+  const one = plan(1, false);
+  const two = plan(2, false);
+  const chosen = kids.length > one.fit && !two.inline && two.full >= ROW_NOTES ? two
+    : one.pages > 1 && one.room < KIOSK_TAP ? plan(1, true) : one;
+  const { full: _full, room: _room, fit: _fit, ...layout } = chosen;
+  return layout;
 }
 
 const SHEET_CLOSE_MS = 120_000;
@@ -134,6 +144,13 @@ export function MoneySection({ glass }: { glass: string }) {
   const shown = Math.min(page, pages - 1);
   const onPage = kids.slice(shown * perPage, shown * perPage + perPage);
   const ready = !!data && data.available && kids.length > 0;
+  const grid = (
+    <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
+      {onPage.map(kid => (
+        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data?.ratePct ?? 10} onSplit={() => setSplitting(kid)} onAsk={() => setAsking(kid)} />
+      ))}
+    </div>
+  );
   const line = !data ? (failed ? "Money didn't load. It'll try again in a minute." : "Loading…") : "No wallets yet.";
 
   return (
@@ -142,12 +159,18 @@ export function MoneySection({ glass }: { glass: string }) {
       {!ready || !data ? (
         <p className={`px-3 py-4 text-muted-foreground ${KIOSK_TEXT.body}`}>{line}</p>
       ) : (<>
-      <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
-        {onPage.map(kid => (
-          <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data.ratePct ?? 10} onSplit={() => setSplitting(kid)} onAsk={() => setAsking(kid)} />
-        ))}
-      </div>
-      {pages > 1 && (
+      {layout.sidePager ? (
+        <div className="flex min-h-0 items-center gap-3">
+          <button type="button" onClick={() => setPage(Math.max(0, shown - 1))} disabled={shown === 0} aria-label="Back"
+            className="flex h-24 w-12 shrink-0 items-center justify-center rounded-full bg-muted disabled:opacity-40"><ChevronLeft className="h-6 w-6" /></button>
+          <div className="min-w-0 flex-1">
+            {grid}
+          </div>
+          <button type="button" onClick={() => setPage(Math.min(pages - 1, shown + 1))} disabled={shown >= pages - 1} aria-label={`Next (${shown + 1} of ${pages})`}
+            className="flex h-24 w-12 shrink-0 items-center justify-center rounded-full bg-muted disabled:opacity-40"><ChevronRight className="h-6 w-6" /></button>
+        </div>
+      ) : grid}
+      {pages > 1 && !layout.sidePager && (
         <div className="mt-2 flex h-14 shrink-0 items-center justify-center gap-4">
           <button type="button" onClick={() => setPage(Math.max(0, shown - 1))} disabled={shown === 0} aria-label="Back"
             className="flex h-12 items-center gap-1 rounded-full bg-muted px-5 text-base font-semibold disabled:opacity-40"><ChevronLeft className="h-5 w-5" /> Back</button>
@@ -225,7 +248,7 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
             <span className="min-w-0 flex-1">
               <span className={`block truncate text-lg font-semibold ${askedNote ? "leading-6" : ""}`}>{label}</span>
               {askedNote ? (
-                <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>{asked}</span>
+                <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>Asked for {dollars(kid.askedCents)}</span>
               ) : bucket === "invest" && !tight && (
                 <span className={`flex items-center gap-1 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
                   {kid.invest.nextUnlock && <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
@@ -372,9 +395,9 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
             {undo === "done" ? <Undo2 className="h-9 w-9" /> : <Check className="h-9 w-9" />}
           </span>
-          <p className="text-3xl font-semibold">{undo === "done" ? "Okay!" : `Nice, ${kid.name}!`}</p>
+          <p className="max-w-full truncate text-3xl font-semibold">{undo === "done" ? "Okay!" : `Nice, ${kid.name}!`}</p>
           {/* Fixed heights: the line and the Undo button keep their space, so nothing moves when they change. */}
-          <p className={`h-8 truncate text-muted-foreground ${KIOSK_TEXT.body}`}>{message}</p>
+          <p className={`h-8 max-w-full truncate text-muted-foreground ${KIOSK_TEXT.body}`}>{message}</p>
           <div className="flex h-14 items-center justify-center">
             {(undo === "can" || undo === "working") && (
               <button type="button" onClick={() => void takeBack()} disabled={undo === "working"} style={{ minHeight: KIOSK_TAP }}
@@ -410,7 +433,7 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
                 <span className={`truncate text-xl font-semibold ${text}`}>{label}</span>
               </span>
               <span className="h-11 max-w-full truncate text-[clamp(1.5rem,3.6vw,2.25rem)] font-semibold leading-[2.75rem] tabular-nums">{dollarsExact(split[bucket])}</span>
-              <span className={`h-6 max-w-full truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>{note}</span>
+              <span className={`h-6 max-w-full truncate text-center text-muted-foreground max-[700px]:h-12 max-[700px]:whitespace-normal max-[700px]:line-clamp-2 ${KIOSK_TEXT.meta}`}>{note}</span>
               <Stepper label={label} onStep={step} canDown={split[bucket] > 0} canUp={left > 0} />
               <button type="button" disabled={left <= 0} onClick={() => setSplit(current => fillRest(current, bucket, available))}
                 className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-border text-base font-semibold active:bg-muted disabled:opacity-35">

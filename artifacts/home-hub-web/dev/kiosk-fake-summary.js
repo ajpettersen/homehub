@@ -25,7 +25,7 @@
 // from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
 // Kids → Money (/api/kiosk/money, components/kiosk/KioskMoney.tsx): three kids' Spend, Invest and Give, one with money to
-// split and one with unlocked Invest money; splitting and asking work in this tab only. window.__kioskFakeMoney = "off"
+// split and one with unlocked Invest money; splitting (with its 15 s Undo) and asking work in this tab only. window.__kioskFakeMoney = "off"
 // hides the Money tab; = "many" gives 6 kids (paging).
 // Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
 // Leaving & countdowns (busy and long): four countdowns, and window.__kioskFakeLeave picks the banner above Home:
@@ -110,6 +110,16 @@
         window.__fakeMoney = { available: true, matchPct: 100, ratePct: 10, lockDays: 30, kids: [...base, ...extra] };
       }
       const money = window.__fakeMoney;
+      // Undo of a split made here in the last 15 s (the real route checks this screen and the window).
+      const undoMatch = path.match(/^\/api\/kiosk\/money\/splits\/([^/]+)\/undo$/);
+      if (undoMatch && init?.method === "POST") {
+        const last = window.__fakeMoneySplits?.[undoMatch[1]];
+        if (!last || Date.now() - last.at > 15_000) return new Response(JSON.stringify({ error: "Too late to undo that one." }), { status: 409, headers: { "Content-Type": "application/json" } });
+        const kid = money.kids.find(k => k.memberId === last.memberId);
+        kid.toSplit += last.spend + last.invest + last.give; kid.spend -= last.spend; kid.give -= last.give; kid.invest.invested -= last.invest;
+        delete window.__fakeMoneySplits[undoMatch[1]];
+        return fakeJson({ ok: true });
+      }
       const match = path.match(/^\/api\/kiosk\/money\/([^/]+)\/(split|ask)$/);
       if (match && init?.method === "POST") {
         const kid = money.kids.find(k => k.memberId === match[1]);
@@ -119,7 +129,9 @@
           kid.toSplit -= (body.spend || 0) + (body.invest || 0) + give; kid.spend += body.spend || 0; kid.give += give + matched;
           kid.invest.invested += body.invest || 0;
           if (body.invest) kid.invest.nextUnlock = kid.invest.nextUnlock ?? { at: new Date(Date.now() + 30 * 86400000).toISOString(), cents: body.invest };
-          return fakeJson({ ok: true, match: matched });
+          const splitId = `s${Date.now()}`;
+          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: body.spend || 0, invest: body.invest || 0, give: give + matched } };
+          return fakeJson({ ok: true, match: matched, splitId, undoMs: 15_000 });
         }
         kid.askedCents += body.amountCents; kid.invest.askable -= body.amountCents;
         return fakeJson({ ok: true, amountCents: body.amountCents });
