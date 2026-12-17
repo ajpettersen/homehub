@@ -26,6 +26,7 @@ import {
   undoScreenSplit,
 } from "../src/lib/walletBuckets";
 import { BUCKET_DEFAULTS } from "../src/lib/walletBucketMath";
+import { matchSoonAt, settleMatchSoon } from "../src/lib/walletBucketJob";
 
 class Rollback extends Error {}
 
@@ -243,6 +244,19 @@ try {
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: keptId, createdBy: "wall-screen" }), { kind: "changed" }, "too late once matched");
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'give', -300, 'undo', ${keptId}, 'x')`, "the database agrees");
 
+    // A split row only ever gets one outcome, once.
+    await rejects(tx, `UPDATE wallet_screen_splits SET match_cents = 1 WHERE id = ${keptId}`, "a split's amounts never change");
+    await rejects(tx, `UPDATE wallet_screen_splits SET matched_at = now() + interval '1 day' WHERE id = ${keptId}`, "matched once");
+    await rejects(tx, `UPDATE wallet_screen_splits SET undone_at = now() WHERE id = ${keptId}`, "a matched split is never undone");
+    await rejects(tx, `UPDATE wallet_screen_splits SET undone_at = now() + interval '1 day' WHERE id = ${wallId}`, "undone once");
+    await rejects(tx, `DELETE FROM wallet_screen_splits WHERE id = ${wallId}`, "kept");
+    // The database won't undo a split whose match entry exists, even if the row wasn't marked.
+    const hand = await splitMoney(tx, { householdId: H, memberId: AVA, split: { give: 100 }, createdBy: "wall-screen", source: "screen", now: t0 });
+    const handId = hand.kind === "ok" ? hand.splitId! : 0;
+    await tx.execute(sql.raw(`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 4, 100, 'match', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, wallet_transaction_id, split_id, created_by) SELECT 1, 4, 'give', 100, 'match', id, ${handId}, 'x' FROM w`));
+    await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'give', -100, 'undo', ${handId}, 'x')`, "a split with a match entry");
+
     const second = await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 100 }, createdBy: "wall-screen", source: "screen", now: t0 });
     await splitMoney(tx, { householdId: H, memberId: AVA, split: { spend: 1 }, createdBy: by });
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: second.kind === "ok" ? second.splitId! : 0, createdBy: "wall-screen" }), { kind: "changed" }, "not once something else happened to the buckets");
@@ -255,6 +269,13 @@ try {
     const after = await ava();
     assert.equal(after.total, after.spend + after.invest + after.give + after.toSplit);
     assert.ok(after.toSplit >= 0);
+
+    // The soon-timer: a second split while the first waits gets its own turn, not the 10-minute job.
+    const base = Date.now();
+    settleMatchSoon(987654, base);
+    settleMatchSoon(987654, base + 8_000);
+    settleMatchSoon(987654, base + 4_000);
+    assert.deepEqual(matchSoonAt(987654), { at: base + 22_000, later: base + 30_000 }, "the first split's turn, then the latest's");
 
     // ── No interest on a lot over the ceiling ($1,000,000) ────────────────
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: INTEREST_CEILING_CENTS + 1, type: "manual_credit", description: "Lottery", bucket: "split", createdBy: by });

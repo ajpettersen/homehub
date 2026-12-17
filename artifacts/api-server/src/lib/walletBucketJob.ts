@@ -75,22 +75,42 @@ export function convertStarsSoon(householdId: number): void {
   soon.set(householdId, timer);
 }
 
-const matchSoon = new Map<number, ReturnType<typeof setTimeout>>();
+const matchSoon = new Map<number, { timer: ReturnType<typeof setTimeout>; at: number; later: number | null }>();
 
-/**
- * Right after a wall-screen split with a Give match: pays it once its Undo
- * window has passed. If the server restarts first, the 10-minute job pays
- * it. Never throws.
- */
-export function settleMatchSoon(householdId: number): void {
-  if (matchSoon.has(householdId)) return;
+function armMatch(householdId: number, at: number): void {
   const timer = setTimeout(() => {
+    const later = matchSoon.get(householdId)?.later ?? null;
     matchSoon.delete(householdId);
+    // A split made after this timer was set: its own turn next.
+    if (later !== null) armMatch(householdId, later);
     settleScreenMatches(db, new Date(), householdId)
       .catch(err => { if (!bucketsMissing(err)) console.warn("Couldn't pay a Give match", (err as Error)?.name); });
-  }, SCREEN_MATCH_DELAY_MS + 2_000);
+  }, Math.max(0, at - Date.now()));
   timer.unref?.();
-  matchSoon.set(householdId, timer);
+  matchSoon.set(householdId, { timer, at, later: null });
+}
+
+/**
+ * Right after a wall-screen split with a Give match: pays it about 20 s
+ * later, once its Undo window has passed. One timer per household at a
+ * time; a split made while one is waiting gets its own turn when that one
+ * fires, so each is paid on time, not left for the 10-minute job (which
+ * still pays anything a restart dropped). Never throws.
+ */
+export function settleMatchSoon(householdId: number, now = Date.now()): void {
+  const at = now + SCREEN_MATCH_DELAY_MS + 2_000;
+  const existing = matchSoon.get(householdId);
+  if (!existing) {
+    armMatch(householdId, at);
+  } else if (at > existing.at) {
+    existing.later = Math.max(existing.later ?? 0, at);
+  }
+}
+
+/** For tests: when this household's match timer fires next, and the turn after it. */
+export function matchSoonAt(householdId: number): { at: number; later: number | null } | null {
+  const entry = matchSoon.get(householdId);
+  return entry ? { at: entry.at, later: entry.later } : null;
 }
 
 export function startWalletJob(log: Log): void {

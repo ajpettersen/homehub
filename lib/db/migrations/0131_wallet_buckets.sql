@@ -105,6 +105,43 @@ CREATE TABLE IF NOT EXISTS "wallet_screen_splits" (
 );
 CREATE INDEX IF NOT EXISTS "wallet_screen_splits_match_due_idx"
   ON "wallet_screen_splits" ("match_due_at") WHERE "matched_at" IS NULL AND "undone_at" IS NULL AND "match_cents" > 0;
+-- A split row only ever gets its one outcome: undone_at or matched_at goes
+-- from empty to a time, once, and nothing else changes (a member merge may
+-- move member_id alone). Removed only with the kid or household.
+CREATE OR REPLACE FUNCTION prevent_wallet_screen_split_change()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (SELECT 1 FROM "households" WHERE "id" = OLD."household_id")
+      OR NOT EXISTS (SELECT 1 FROM "family_members" WHERE "id" = OLD."member_id" AND "household_id" = OLD."household_id")
+    THEN
+      RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'wallet screen splits are kept';
+  END IF;
+  IF OLD."undone_at" IS NULL AND NEW."undone_at" IS NOT NULL
+    AND (to_jsonb(NEW) - 'undone_at') = (to_jsonb(OLD) - 'undone_at')
+  THEN
+    RETURN NEW;
+  END IF;
+  IF OLD."matched_at" IS NULL AND NEW."matched_at" IS NOT NULL
+    AND (to_jsonb(NEW) - 'matched_at') = (to_jsonb(OLD) - 'matched_at')
+  THEN
+    RETURN NEW;
+  END IF;
+  IF coalesce(current_setting('homehub.member_merge', true), '') = OLD."member_id"::text || '>' || NEW."member_id"::text
+    AND (to_jsonb(NEW) - 'member_id') = (to_jsonb(OLD) - 'member_id')
+    AND EXISTS (SELECT 1 FROM "family_members" WHERE "id" = NEW."member_id" AND "household_id" = NEW."household_id")
+  THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'a wallet screen split can only be undone or matched, once';
+END;
+$$;
+DROP TRIGGER IF EXISTS wallet_screen_splits_guard ON "wallet_screen_splits";
+CREATE TRIGGER wallet_screen_splits_guard
+BEFORE UPDATE OR DELETE ON "wallet_screen_splits"
+FOR EACH ROW EXECUTE FUNCTION prevent_wallet_screen_split_change();
 
 -- 5. How much of the wallet sits in each bucket. Rows are never changed.
 --    kind:
@@ -252,6 +289,7 @@ BEGIN
     IF NEW."kind" = 'undo' THEN
       IF screen_split."matched_at" IS NOT NULL
         OR screen_split."created_at" < now() - interval '30 seconds'
+        OR EXISTS (SELECT 1 FROM "wallet_bucket_entries" WHERE "split_id" = NEW."split_id" AND "kind" = 'match')
       THEN
         RAISE EXCEPTION 'wallet split can no longer be undone';
       END IF;
