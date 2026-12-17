@@ -2,7 +2,7 @@
 // ChoreActionsContext is provided by pages/Kiosk.tsx (it calls the server).
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { Check, Loader2, Undo2 } from "lucide-react";
+import { AlarmClock, Check, Loader2, Undo2 } from "lucide-react";
 import { KIOSK_ROW, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { KidPicture } from "@/components/kiosk/KidPicture";
 import type { KioskChore } from "./kioskTypes";
@@ -101,6 +101,20 @@ export function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: 
   );
 }
 
+/**
+ * Overdue, as one small red clock on the row (owner, 2026-12-17: overdue took
+ * too much space): no word, no second line, the same fixed height. Today's
+ * chores come first (`todayChoresFirst`), so these are what "+N more" holds.
+ */
+export function OverdueMark({ small = false }: { small?: boolean }) {
+  return (
+    <span role="img" aria-label="Overdue" title="Overdue"
+      className={`flex shrink-0 items-center justify-center rounded-full ${small ? "h-6 w-6 bg-red-600 text-white ring-2 ring-card" : "h-8 w-8 bg-destructive/10 text-destructive dark:bg-destructive/25 dark:text-red-200"}`}>
+      <AlarmClock className={small ? "h-3.5 w-3.5" : "h-[1.1rem] w-[1.1rem]"} aria-hidden />
+    </span>
+  );
+}
+
 export const CHORE_ROW = KIOSK_ROW.normal;
 export function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?: boolean }) {
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
@@ -110,7 +124,7 @@ export function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; show
       <KidPicture icon={chore.icon} size="sm" done={justDone} />
       <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</span>
       {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
-      {chore.isOverdue && <span className="shrink-0 rounded-full bg-destructive/10 px-3 py-1 text-sm font-medium text-destructive">Overdue</span>}
+      {chore.isOverdue && <OverdueMark />}
       <StarBadge stars={chore.points} />
       <DoneButton chore={chore} />
     </div>

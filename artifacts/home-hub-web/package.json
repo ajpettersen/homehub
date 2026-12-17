@@ -48,6 +48,7 @@
     "test:kiosk-forecast": "node ./test/kiosk-forecast.test.mjs",
     "test:kiosk-school-morning": "node ./test/kiosk-school-morning.test.mjs",
     "test:kiosk-school-morning-view": "node ./test/kiosk-school-morning-view.test.mjs",
+    "test:kiosk-reminder-speech": "node ./test/kiosk-reminder-speech.test.mjs",
     "test:kiosk-calendar-fit": "node ./test/kiosk-calendar-fit.test.mjs",
     "test:kiosk-tab-reset": "node ./test/kiosk-tab-reset.test.mjs",
     "test:kiosk-thermostat-control": "node ./test/kiosk-thermostat-control.test.mjs",

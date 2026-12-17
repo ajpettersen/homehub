@@ -81,3 +81,37 @@ export function choresToReopen<T extends { status: string; frequency: string; co
 ): T[] {
   return chores.filter(chore => chore.status === "approved" && choreDueAgain(chore, timeZone, now));
 }
+
+/**
+ * The due date a repeating chore gets when it comes back: the day it's due
+ * again (`choreDueAgainOn`, in the caller's zone), or the date it already had
+ * if a parent set that later. No date stays no date.
+ *
+ * Before 2026-12-17 a reopened chore kept its first due date, so a daily chore
+ * made on the 1st and done every day read "Overdue" on every row from the 2nd
+ * on (owner: "overdue takes up too much space").
+ */
+export function reopenedDueDate(
+  chore: { frequency: string; completedAt: Date | null; dueDate: string | null },
+  timeZone: string,
+): string | null {
+  if (!chore.dueDate || !chore.completedAt) return chore.dueDate;
+  const zone = namedTimeZoneOrUtc(timeZone);
+  const dueOn = choreDueAgainOn(chore.frequency, dateInMaintenanceTimeZone(zone, chore.completedAt));
+  return dueOn && dueOn > chore.dueDate ? dueOn : chore.dueDate;
+}
+
+/**
+ * Whether an open chore is overdue on `today`: due before today and not done.
+ * A daily chore never is: its job is always today's (missing yesterday's
+ * doesn't make two), so it shows as an ordinary row, not a red one. One-offs,
+ * weekly, biweekly and monthly chores past their date are.
+ */
+export function choreIsOverdue(
+  chore: { frequency: string; dueDate: string | null; completedAt?: Date | null; startDate?: string | null },
+  today: string,
+): boolean {
+  if (chore.completedAt || !chore.dueDate || chore.dueDate >= today) return false;
+  if (chore.startDate && chore.startDate > today) return false;
+  return chore.frequency !== "daily";
+}

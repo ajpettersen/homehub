@@ -51,6 +51,7 @@ import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
+import { choreIsOverdue } from "../lib/choreRecurrence";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
@@ -316,6 +317,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         title: choresTable.title,
         assigneeId: choresTable.assigneeId,
         dueDate: choresTable.dueDate,
+        frequency: choresTable.frequency,
         points: choresTable.points,
         status: choresTable.status,
       }).from(choresTable).where(and(
@@ -477,7 +479,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
           assigneeColor: assignee?.color ?? null,
           assigneeInitials: assignee?.initials ?? null,
           dueDate: chore.dueDate,
-          isOverdue: !!chore.dueDate && chore.dueDate < today,
+          isOverdue: choreIsOverdue(chore, today),
           points: chore.points,
           awaitingApproval: chore.status === "pending",
         };

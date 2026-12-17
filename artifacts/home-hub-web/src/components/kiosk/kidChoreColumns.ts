@@ -67,3 +67,14 @@ export function withRecentlyDone<C extends { id: string }>(chores: C[], recent: 
   for (const item of [...recent].sort((a, b) => a.index - b.index)) list.splice(Math.min(item.index, list.length), 0, item.chore);
   return list;
 }
+
+/**
+ * Today's chores before overdue ones (owner, 2026-12-17: "overdue takes up
+ * too much space"), otherwise in the server's order. Home's Today card and
+ * the Kids columns show whole rows only, so whatever is left over goes behind
+ * "+N more" or the column's pager: that's the overdue ones, not today's.
+ * (Daily chores are never overdue: api-server lib/choreRecurrence.ts.)
+ */
+export function todayChoresFirst<C extends { isOverdue: boolean }>(chores: C[]): C[] {
+  return [...chores.filter(chore => !chore.isOverdue), ...chores.filter(chore => chore.isOverdue)];
+}

@@ -13,8 +13,8 @@ import type { KioskReminder } from "./KioskReminders";
 import { KioskTicker, type TickerItem } from "./KioskTicker";
 import { kidsOnMenu, recessText, rotationDayText, weatherAt, type KidRecessTimes, type RecessWeather } from "./schoolMorning";
 import {
-  allMorningRoutinesDone, kidColumnState, schoolDayLine, kidDeparture, morningCountdownText, morningKids, nextMorningDeparture, routineDone,
-  type KidColumnState, type MorningWindow, type SchoolMorningConfig,
+  allMorningRoutinesDone, columnDropLimit, columnRowsShown, kidColumnState, schoolDayLine, kidDeparture, morningCountdownText, morningKids,
+  nextMorningDeparture, openReminders, routineDone, type KidColumnState, type MorningWindow, type SchoolMorningConfig,
 } from "./schoolMorningView";
 
 // The School morning view (schoolMorningView.ts decides when): it takes
@@ -57,6 +57,8 @@ export interface SchoolMorningViewProps {
   routines: KioskRoutines;
   /** Today's reminders (the summary's): each kid's own show in their column. */
   reminders: KioskReminder[];
+  /** Reminders up in the banner above (due now, with their own Done): not listed again in a column. */
+  inBanner?: ReadonlySet<string>;
   /** Done on one of them (the wall screen's reminder Done; returns a message if it didn't work). */
   onReminderDone: (id: string) => Promise<string | null>;
   /** The school calendar's days (late start, early release), from the summary. */
@@ -92,9 +94,10 @@ const NARROW_BELOW = 720;
 // Text shows in full (owner's ask, 2026-12-15: "none of the text really gets cut off"), and so does every routine
 // step (2026-12-16). Every row wraps to two lines when it needs to. A line that would need a third takes the type
 // down a step (TYPE). A column taller than the screen steps down, measuring after each step: smaller type, then
-// the least important info rows give way (DROP_FIRST: breakfast, recess, the school line), then, only then,
-// routine rows go behind "+N more" down to MIN_STEPS, then the reminders. Every column wears the smallest type
-// any of them needed, so they match.
+// the info rows give way (breakfast, recess, the school line, then the reminders, leaving "+N more reminders",
+// then that line: `columnRowsShown` in schoolMorningView.ts), and only then do routine rows go behind "+N more",
+// down to MIN_STEPS (owner, 2026-12-17: the whole routine comes first). Every column wears the smallest type any
+// of them needed, so they match.
 // At the smallest type, a column with room to spare lets its lines take more lines, one at a time up to
 // five (portrait columns are narrow and tall). Cutting
 // off with "…" is the last resort, for absurd lengths.
@@ -110,16 +113,10 @@ const TYPE = [
 const SMALLEST_TYPE = 2;
 /** At most two lines a row, then (smallest type, room to spare) up to five. Whole class names, for Tailwind. */
 const LINE_CLAMP = ["line-clamp-2", "line-clamp-3", "line-clamp-4", "line-clamp-5"] as const;
-/** Steps always shown while a routine is going, before the reminders give way (plus "+N more"). */
+/** Steps always shown while a routine is going, once every info row has given way (plus "+N more"). */
 const MIN_STEPS = 2;
-/** Which info rows give way when a column is still too tall at the smallest type: these before any step hides… */
-const DROP_FIRST: InfoRow["icon"][] = ["breakfast", "recess", "school"];
-/** …and these only after the steps are down to MIN_STEPS. */
-const DROP_ORDER: InfoRow["icon"][] = [...DROP_FIRST, "reminder"];
 
 const tapRow = (row: InfoRow, gone: boolean) => !!row.reminderId && !row.done && !gone;
-/** A column shows at most this many reminder rows (the rest are on Home's banner and Calendar). */
-const MAX_REMINDER_ROWS = 2;
 
 const clockText = (time: string) => {
   const [hour, minute] = time.split(":").map(Number);
@@ -151,6 +148,9 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
       const reminders = props.reminders
         .filter(reminder => reminder.personName && firstName(reminder.personName) === firstName(kid.name))
         .sort((a, b) => a.time.localeCompare(b.time));
+      // Done ones fall off (owner, 2026-12-17), leaving the room to the routine.
+      // One that's due is in the banner above with its Done, so it isn't a row here too.
+      const open = openReminders(reminders).filter(reminder => !props.inBanner?.has(reminder.id));
       const recess: RecessWeather[] = (recesses.find(entry => firstName(entry.name) === firstName(kid.name))?.times ?? []).flatMap(time => {
         const at = weatherAt(weather?.hourly, today, time);
         return at ? [{ time, tempF: at.tempF, feelsLikeF: Math.abs(at.feelsLikeF - at.tempF) >= 3 ? at.feelsLikeF : null }] : [];
@@ -158,7 +158,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
       const breakfast = menuFor(breakfasts, kid.name);
       const info: InfoRow[] = [
         ...(schoolLine ? [{ key: "school", icon: "school" as const, text: schoolLine }] : []),
-        ...reminders.slice(0, MAX_REMINDER_ROWS).map(reminder => ({ key: `r${reminder.id}`, icon: "reminder" as const, text: `${reminderTime(reminder.time)} ${reminder.title}`, done: reminder.doneToday, reminderId: reminder.id })),
+        ...open.map(reminder => ({ key: `r${reminder.id}`, icon: "reminder" as const, text: `${reminderTime(reminder.time)} ${reminder.title}`, reminderId: reminder.id })),
         ...(recess.length ? [{ key: "recess", icon: "recess" as const, text: recessText(recess) }] : []),
         ...(breakfast ? [{ key: "breakfast", icon: "breakfast" as const, text: breakfast.items.join(", ") }] : []),
       ];
@@ -167,7 +167,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
       const done = !!kid.routine && routineDone(kid.routine) && dueBefore.every(reminder => reminder.doneToday);
       return { ...kid, departure, info, done };
     });
-  }, [props.kids, routineList, props.kidRecesses, props.config.breakfasts, props.reminders, props.schoolDays, props.morning.departures, today, weather?.hourly]);
+  }, [props.kids, routineList, props.kidRecesses, props.config.breakfasts, props.reminders, props.inBanner, props.schoolDays, props.morning.departures, today, weather?.hourly]);
   // Show each kid's departure time only when the kids don't all leave together.
   const departureTimes = new Set(columns.map(column => column.departure?.time ?? ""));
   const showDepartures = departureTimes.size > 1;
@@ -380,10 +380,9 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
   const from = showing < steps.length ? Math.max(0, Math.min(next - 1, steps.length - showing)) : 0;
   const shown = steps.slice(from, from + showing);
   const more = steps.length - shown.length;
-  const dropped = new Set(DROP_ORDER.flatMap(icon => info.filter(row => row.icon === icon)).slice(0, fit.drop).map(row => row.key));
-  // How many info rows may give way before a single step hides.
-  const dropFirst = info.filter(row => DROP_FIRST.includes(row.icon)).length;
-  const infoShown = info.filter(row => !dropped.has(row.key));
+  // Info rows give way before any step hides (schoolMorningView.ts).
+  const { rows: infoShown, moreReminders } = columnRowsShown(info, fit.drop);
+  const dropLimit = columnDropLimit(info);
   const icons = boxWidth >= 220;
 
   useLayoutEffect(() => {
@@ -405,9 +404,8 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
       return;
     }
     if (smaller) setSqueeze({ ...fit, tier: tier + 1 });
-    else if (fit.drop < dropFirst) setSqueeze({ ...fit, drop: fit.drop + 1 });
+    else if (fit.drop < dropLimit) setSqueeze({ ...fit, drop: fit.drop + 1 });
     else if (listing && showing > MIN_STEPS) setSqueeze({ ...fit, steps: showing - 1 });
-    else if (fit.drop < info.length) setSqueeze({ ...fit, drop: fit.drop + 1 });
   });
 
   const status = (icon: ReactNode, words: string, tone: string) => (
@@ -468,7 +466,7 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
                 )}
               </ul>
             )}
-          {infoShown.length > 0 && (
+          {(infoShown.length > 0 || moreReminders > 0) && (
             <ul className="mt-1 border-t border-border/60 pt-1">
               {infoShown.map(row => {
                 const Icon = INFO_ICON[row.icon];
@@ -493,6 +491,13 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
                   </li>
                 );
               })}
+              {/* Reminders that didn't fit: still on Home's banner when due, and on Calendar. */}
+              {moreReminders > 0 && (
+                <li className={`flex min-w-0 items-center gap-2.5 py-0.5 text-muted-foreground ${type.info}`} style={{ minHeight: type.infoRow }}>
+                  <Bell className={`h-[1.1rem] w-[1.1rem] shrink-0 ${INFO_TONE.reminder}`} aria-hidden />
+                  <span className="truncate">+{moreReminders} more {moreReminders === 1 ? "reminder" : "reminders"}</span>
+                </li>
+              )}
             </ul>
           )}
         </div>

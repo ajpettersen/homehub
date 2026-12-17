@@ -17,7 +17,7 @@ import {
 } from "../middlewares/requireApprovedHousehold";
 import { KIDS_BY_AGE, awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
-import { choresToReopen } from "../lib/choreRecurrence";
+import { choreIsOverdue, choresToReopen, reopenedDueDate } from "../lib/choreRecurrence";
 import { choreNotStartedYet } from "../lib/kioskChores";
 
 const router = Router();
@@ -41,11 +41,7 @@ function formatChore(
   /** For an "up for grabs" posting: how many kids have taken it. */
   grabsTaken = 0,
 ) {
-  const isOverdue =
-    !chore.completedAt &&
-    !choreNotStartedYet(chore, today) &&
-    chore.dueDate != null &&
-    chore.dueDate < today;
+  const isOverdue = choreIsOverdue(chore, today);
 
   return {
     id: String(chore.id),
@@ -152,6 +148,8 @@ export async function reopenDueChores(chores: Array<typeof choresTable.$inferSel
     .map(async chore => {
       const [updated] = await db.update(choresTable).set({
         status: "open",
+        // The occurrence that's come back, so a done-every-day chore never reads "Overdue".
+        dueDate: reopenedDueDate(chore, timeZone),
         completedAt: null,
         completedBy: null,
         completionNote: null,

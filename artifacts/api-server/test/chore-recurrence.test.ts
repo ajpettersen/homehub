@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { choreDueAgain, choreDueAgainOn, choresToReopen, namedTimeZoneOrUtc } from "../src/lib/choreRecurrence";
+import { choreDueAgain, choreDueAgainOn, choreIsOverdue, choresToReopen, namedTimeZoneOrUtc, reopenedDueDate } from "../src/lib/choreRecurrence";
 
 // Repeating chores come back in the household's own calendar days, never after a fixed number of hours.
 const CHI = "America/Chicago"; // December: UTC-6
@@ -107,6 +107,36 @@ assert.equal(choreDueAgain({ frequency: "daily", completedAt: null }, CHI), fals
   assert.match(kiosk, /reopenDueChoresIn\(scope\.propertyIds, timeZone\)/);
   const reopen = chores.slice(chores.indexOf("export async function reopenDueChores("), chores.indexOf("export async function reopenDueChoresIn("));
   assert.match(reopen, /eq\(choresTable\.status, "approved"\),\s*eq\(choresTable\.completedAt, chore\.completedAt!\)/, "only the exact approved completion that was read is reopened");
+}
+
+// ── a chore that comes back is due on the day it came back (2026-12-17) ─────
+// Before, it kept its first due date, so a daily chore done every day read "Overdue" from day two.
+{
+  const daily = { frequency: "daily", completedAt: at("2026-12-15T03:00:00Z"), dueDate: "2026-12-01" }; // done Mon Dec 14, 9 pm Chicago
+  assert.equal(reopenedDueDate(daily, CHI), "2026-12-15", "daily: tomorrow (the Chicago day), not Dec 1");
+  assert.equal(reopenedDueDate({ ...daily, dueDate: "2026-12-20" }, CHI), "2026-12-20", "a later date a parent set stays");
+  assert.equal(reopenedDueDate({ ...daily, dueDate: null }, CHI), null, "no date stays no date");
+  const weekly = { frequency: "weekly", completedAt: at("2026-12-15T15:00:00Z"), dueDate: "2026-12-12" };
+  assert.equal(reopenedDueDate(weekly, CHI), "2026-12-22");
+  assert.equal(reopenedDueDate({ frequency: "monthly", completedAt: at("2027-01-31T18:00:00Z"), dueDate: "2027-01-31" }, CHI), "2027-02-28");
+  // The reopen writes it, next to status "open".
+  const chores = readFileSync(path.resolve("src/routes/chores.ts"), "utf8");
+  assert.match(chores, /status: "open",[\s\S]{0,200}dueDate: reopenedDueDate\(chore, timeZone\)/);
+}
+
+// ── overdue: never a daily chore, never a done one, one-offs and longer repeats past their date ──
+{
+  const today = "2026-12-17";
+  assert.equal(choreIsOverdue({ frequency: "daily", dueDate: "2026-12-01" }, today), false, "a daily chore is today's job, not overdue");
+  assert.equal(choreIsOverdue({ frequency: "weekly", dueDate: "2026-12-16" }, today), true);
+  assert.equal(choreIsOverdue({ frequency: "once", dueDate: "2026-12-10" }, today), true);
+  assert.equal(choreIsOverdue({ frequency: "monthly", dueDate: today }, today), false, "due today isn't overdue");
+  assert.equal(choreIsOverdue({ frequency: "once", dueDate: null }, today), false);
+  assert.equal(choreIsOverdue({ frequency: "weekly", dueDate: "2026-12-10", completedAt: at("2026-12-16T12:00:00Z") }, today), false);
+  assert.equal(choreIsOverdue({ frequency: "weekly", dueDate: "2026-12-10", startDate: "2026-12-20" }, today), false, "not started yet");
+  const kiosk = readFileSync(path.resolve("src/routes/kiosk.ts"), "utf8");
+  assert.match(kiosk, /isOverdue: choreIsOverdue\(chore, today\)/, "the wall screen uses the same rule");
+  assert.match(kiosk, /frequency: choresTable\.frequency,/, "and reads the frequency for it");
 }
 
 console.log("chore-recurrence tests passed");
