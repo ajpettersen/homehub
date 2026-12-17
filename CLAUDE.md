@@ -116,7 +116,8 @@ its points once a day, no approval: the owner chose that), tapping
 Done on today's reminder, making a coloring page to print (Kids → Coloring,
 owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
 pages" below), controlling music playback, and, by voice only,
-adding a one-off reminder for today or any of the next six days
+adding a one-off reminder for a family member or everyone, for today or any
+of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
 "My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`),
 and "Give stars" on the Kids tab (`components/kiosk/GiveStars.tsx`,
@@ -127,6 +128,8 @@ and is checked in that request, sharing Exit's misses and lock; nothing
 reusable is handed out. Give only, at most 50 a day per household (stars ×
 kids), recorded
 as a "wall-screen" adjustment a parent can take back once in the app.
+The exit PIN also changes a thermostat's setpoint on the thermostats view
+(owner's yes and security review, 2026-12-15; see "Thermostats").
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the
@@ -220,8 +223,10 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
   minutes, counted before the check so parallel tries can't race it, plus a
   rate limit) before going to `/`. A parent also types it to give stars at the
-  screen (see above), so it gates up to 50 stars a day; leaving still needs
-  the app's own sign-in. Without one, holding the clock exits only on browsers
+  screen (see above), so it gates up to 50 stars a day, and to change a
+  thermostat (see Thermostats); leaving still needs the app's own sign-in.
+  Misses are in memory, so a deploy resets them. Without one, holding the
+  clock exits only on browsers
   signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
@@ -281,8 +286,11 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
     "Good afternoon, Pettersen family" (`familyName` in the summary from
     `lib/familyGreeting.ts`: the household name's surname or the parents'
     shared last name; sent to the unsigned-in screen, the owner's call), the
-    clock, the date and nearest countdown, the weather now and the day's
-    parts. In portrait the date goes under the clock, and the forecast card
+    clock, the date and nearest countdown, the weather now and up to five
+    forecast parts (`HEADER_PARTS`, `dayParts` in `KioskWeather.tsx`: today's,
+    then tomorrow's, then the day after's by weekday), as many whole ones as
+    the width holds (the rest wrap onto a hidden line). In portrait the date
+    goes under the clock, and the forecast card
     comes back only when rain, snow or a big swing is coming;
   - left: up to `HOME_PILLS_MAX` small pills (thermostat, bus, leaving,
     routine: "Morning · Holden & Daphne" names who's still going), then the
@@ -298,7 +306,8 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   - **Today and Coming up are always the same height**, ending on one line
     above the tile row; an empty day keeps both columns;
   - bottom: tiles sharing one row evenly; a lone tile is centred under both
-    columns. Music only while something is playing; the thermostat; the
+    columns. Music only while something is playing; the thermostat (the main
+    one only, see Thermostats); Cameras (below); the
     **Notes** tile (message board, back since #237); no grocery tile (grocery
     asks live in Kids); and the **time-aware tile** (`lib/kioskTimeTile.ts`,
     `KioskTimeTile.tsx`, still, no tap): Today (school or not, high/low,
@@ -307,10 +316,38 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
     (from noon without a school morning), Tomorrow 3–10 PM (school and bus
     time from `summary.tomorrow`, first event, high/low, garbage night from
     the ticker's pickup settings), nothing at night; `summary.occasions` is
-    its last line. The row drops to its compact height before Today loses
-    its second chore, and only disappears when even that won't fit.
+    its last line. It never cuts a line: rows wrap to two lines, the type
+    steps down (18 to 14 px), then the least useful line drops by `rank`
+    (Tomorrow's high/low first, since the header shows tomorrow). The row
+    drops to its compact height before Today loses its second chore, and
+    only disappears when even that won't fit.
+  - the **Cameras** tile (`camerasTileFit.ts`, `test:kiosk-cameras-tile`)
+    never cuts a name: it measures with the page's font and shows whole
+    names on up to two lines then "+N more" (else "4 cameras · tap to
+    pick"); one camera's name wraps, then shrinks, "…" last.
   Other tabs keep the slim `TopBar`. Nothing time-bound gets a permanent
   line any more: see pop-ups.
+- **Clock font** (Settings → Wall screen → How it looks → Clock font, owner
+  2026-12-16; `kiosk_clock_fonts`, migration 0128, `lib/kioskClockFont.ts`,
+  `lib/kioskClockFonts.ts` on the web): every clock and countdown (Home,
+  `TopBar`, night clock, bus takeover, school morning, timers) wears
+  `.kiosk-clock`. Four bundled OFL faces with equal-width figures in
+  `src/assets/kiosk-fonts/` (Block = Archivo Black, the default; Tall block =
+  Bebas Neue; Clear = Atkinson Hyperlegible; Rounded = Nunito), each with a
+  `width` factor width-sized clocks scale by. Imported with Vite `?url` for
+  hashed, long-cached names; never a CDN. The summary carries only the id
+  (`clockFont`); saving answers 503 before 0128. Test: `test:kiosk-clock-font`.
+- **Resting clock** (owner 2026-12-16; `components/kiosk/KioskIdleClock.tsx`,
+  `lib/kioskIdleClock.ts`, `kiosk_idle_clock_settings`, migration 0129):
+  outside the School morning window and the night clock, the screen rests on
+  a big clock, the date and the weather now with today's high/low. A tap
+  wakes it to Home; it rests again (back on Home's top view) N minutes after
+  the last touch (Settings → Wall screen → Resting clock, 5–120, default 15;
+  `idleClock.awakeMinutes` in the summary). A reminder due, a timer, Talk or
+  the wake name, cooking, a PIN pad, any pop-up, a weather warning, an
+  `aria-modal` overlay (the bus) or a camera keeps it awake, and their end
+  counts as a touch. 10 PM–6 AM the night clock is the resting screen, and a
+  picture frame with idle timing wins over it. Test: `test:kiosk-idle-clock`.
 - **Star values** (`components/kiosk/StarBadge.tsx`): every chore row shows a
   fixed-width "★ 10" before Done, and each routine its worth once in its
   header (nothing for 0). Titles truncate; the badge never wraps. Use it for
@@ -371,8 +408,11 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   per event content plus the people list, so it re-runs only when one
   changes; work events aren't sent. A parent's choice (Settings → Calendar &
   weather list) is keyed by calendar + event UID, so it sticks through edits,
-  and wins. Fallback without AI: names in the title. The same title and start
-  on several calendars shows once (`mergeDuplicates`), with everyone's people.
+  and wins. Fallback without AI: names in the title. The same event on several
+  calendars shows once (`mergeDuplicates`), with everyone's people: same
+  start and all-day, and titles equal ignoring case, accents, punctuation
+  and emoji, or one the other plus more when the shorter is 8+ letters or
+  two words (`sameEventTitle`, `test:calendar-people`).
   `getWallScreenCalendar` returns a whitelist of fields: never let
   `details` (description, attendees) or the hashes reach the kiosk.
   Member id `0` (`FAMILY_ID`) means "the whole family": the AI's `everyone`
@@ -432,13 +472,11 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   `KioskSchoolMorning.tsx`): on school days only, from **1 hour before a
   kid's morning departure until it leaves** (their own departure, else the
   household's morning one; no morning departure means no card). It shows
-  today's lunch once per menu (a menu labelled with several kids, like
-  "Holden/Brody/Daphne", once; a menu named for one kid on that kid's row),
-  and each kid's recess weather ("Recess 11:30 · 30°, feels like 24°"). Recess times are per kid, up to two each
+  the rotation day ("Day 3", below) and each kid's recess weather ("Recess
+  11:30 · 30°, feels like 24°"). Recess times are per kid, up to two each
   (Settings → Calendar & weather → School, `kiosk_school_settings.kid_recesses`,
   migration 0099, `PUT /api/household/kiosk-school/kid-recesses`); a kid
-  with none uses the household's older single recess time. Outside the
-  window lunch is off Home (the Meals tab and voice still have it).
+  with none uses the household's older single recess time.
 - **School morning view** (`components/kiosk/KioskSchoolMorningView.tsx`,
   `schoolMorningView.ts`, test `test/kiosk-school-morning-view.test.mjs`):
   on school mornings it takes Home's place from the earlier of the kids'
@@ -450,46 +488,72 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   already says "Now!", and a late kid's routine is still on Kids →
   Routines). A split screen, one column per kid (`morningKids`: kids with a
   morning routine or recess time, at most 4), under the countdown and the
-  weather now. Each column: the kid's morning routine steps (tick here;
-  "+N more" opens the steps), then that kid's reminders today (tap = the
-  existing reminder Done), late start / early release from the school
-  calendar, recess times with weather, breakfast and lunch (a menu named for
-  the kid, else a shared one). A column finishes on its own: "All done!"
+  weather now; the header's clock (in the clock font) and date are big, with
+  the rotation day beside the date. Each column: the kid's morning routine
+  steps (tick here; "+N more" opens the steps), then that kid's reminders
+  still to do (tap = the existing reminder Done; a Done one falls off, and a
+  due one is only in the banner above), late start / early release from the
+  school calendar, recess times with weather, and school breakfast (a menu
+  named for the kid, else a shared one). A column finishes on its own: "All
+  done!"
   once the routine and any reminder due before the bus are done, "On the
   bus" once that kid's departure (`kidDeparture`) leaves. Tapping Home leaves
   it; the School morning tile on Home brings it back.
-- **No cut-off text** there (owner, 2026-12-15): rows wrap to two lines; each
-  column measures itself and steps down (fewer steps behind "+N more" down
-  to 3, smaller type, then fewer rows), all columns wearing the smallest
-  type any needed. "…" is the last resort.
+- **No cut-off text, and the whole routine first** there (owner,
+  2026-12-15/16/17): rows wrap to two lines; each column measures itself and
+  steps down: smaller type, then 40 px rows, then breakfast, recess and the
+  school line give way, then reminders (latest first, leaving "+N more
+  reminders", then that line), and only then routine steps go behind "+N
+  more", down to 2 (`columnRowsShown` / `columnDropLimit` in
+  `schoolMorningView.ts`). All columns wear the smallest type any needed.
+  "…" is the last resort.
+- **Rotation day** (`rotationDayInTitle` in `lib/schoolCalendar.ts`,
+  `lib/schoolRotation.ts`, `kiosk_school_rotation`, migration 0129): from the
+  school calendar's all-day "Day N" events (N 1–6, at most 6 words, every
+  other word from a fixed list; only the number is kept, 21 days back to 35
+  ahead; such calendars don't vote on days off), else counted over school
+  days from a parent's "Today is Day N" (Settings → Calendars & weather →
+  School → Rotation day; an anchor older than 60 days moves itself forward).
+  The summary carries `school.rotationDay` only. Test: `test:school-rotation`.
+- **Snowy-or-cold-day steps** (`kid_routine_steps.only_when = 'snow_or_cold'`,
+  migration 0129; `snowOrColdDay` in `lib/weatherWear.ts`,
+  `lib/routineWeather.ts`): a routine step marked "Only on snowy or cold
+  days" shows when today's low is under 32°F, a daily snow code has a 40%+
+  chance, or kids' hours (7am–4pm) have snow, 1 in on the ground or under
+  32°F. Fixed rules, never AI; no forecast = shown. Hidden steps aren't sent,
+  can't be ticked and don't count toward finishing. Every routine read names
+  the column, so 0129 must be applied before deploying.
 - **Chores wait for the bus** (`choresWaitUntil`): on a school day Home's
   Today card shows each kid's morning routine and "Chores after the bus · N
   waiting" until the last morning departure.
 - **School days** are decided in one place, `isSchoolDay`
-  (`components/kiosk/KioskLunch.tsx`): a weekday, no all-day "no school" or
-  break event on the family calendar, the school calendar's dates (below),
-  and, when a lunch menu is read, lunch on the menu. Use it for anything
+  (`components/kiosk/kioskSchool.ts`): a weekday, no all-day "no school" or
+  break event on the family calendar, and the school calendar's days off
+  (below). It no longer reads a menu: schools often skip breakfast on a late
+  start, so an empty breakfast must not mean no school. Use it for anything
   school-day-only.
-- School lunch comes from Nutrislice
-  (`lib/schoolLunch.ts`, `kiosk_school_settings`, migration 0066): a parent
-  pastes a `<district>.nutrislice.com/menu/<school>/lunch` link, and only
-  `*.api.nutrislice.com` week JSON is ever fetched, through the same
-  `fetchPublicText` as calendars. Nutrislice weeks run Sunday to Saturday, and
-  a no-school day comes back with no items. Only `entree` items count as
-  main dishes, so a **breakfast** link reads as "no lunches": adding a
-  non-lunch menu says it's the breakfast menu and offers that school's lunch
-  link. Breakfast links can be added next to lunch (at most 3 of each, same
-  fetch rules); without one, each lunch link's school breakfast menu is
-  tried (`breakfastMenusToRead`). On Home, lunch is on the School today card
-  only. The summary's `school.menuWeek` (Monday to Friday, food names only)
-  feeds the **Meals tab** (`lib/kioskMealsWeek.ts`, `KioskMealsTab.tsx`): a
-  day shows only the meals it has, planned ones first and on school days
-  (`isSchoolDay`) the school breakfast and lunch where nothing is planned
-  (dinner is planned only); an empty day or week is one calm line, past days
-  are dimmed. The old lunch strip above the week is gone. Talk answers "what's for lunch at school" for free
-  (`lib/voiceSchoolLunch.ts`, topic `school_lunch`, before "hot" means
-  weather) and the voice AI sees each menu's main dishes. Tests read a stored
-  copy of a real week (`test/fixtures/nutrislice-*.json`), never Nutrislice.
+- **School lunch is gone** (owner, 2026-12-17: "remove all mentions of
+  school lunch"): no lunch on Home, the morning view, the Meals tab, the
+  summary, Settings or voice ("what's for lunch at school" is now an ordinary
+  meals question). Only **school breakfast** remains, from Nutrislice
+  (`lib/schoolMenus.ts`, `kiosk_school_settings`, migration 0066). A parent
+  pastes one of the school's Nutrislice links in Settings → Calendars &
+  weather → School → School breakfast (`POST/DELETE
+  /api/household/kiosk-school/breakfast`, at most 3 schools); any of the
+  school's menus is accepted, turned into its breakfast menu and read once
+  before saving. Stored links still live in the column named `lunch_menus`
+  (renaming it would need a migration before every deploy) and are read only
+  to find each school's breakfast (`breakfastMenusToRead`: one per school, an
+  explicit breakfast link first). Only `*.api.nutrislice.com` week JSON is
+  fetched, through `fetchPublicText`; weeks run Sunday to Saturday, and a
+  no-school day comes back with no items. The summary's `school.menuWeek`
+  (breakfast only, Monday to Friday, food names) feeds the **Meals tab**
+  (`lib/kioskMealsWeek.ts`, `KioskMealsTab.tsx`): a day shows only the meals
+  it has, planned ones first, and on school days (`isSchoolDay`) the school
+  breakfast where none is planned; lunch and dinner are planned meals only.
+  An empty day or week is one calm line, past days are dimmed. Voice has no
+  school-menu answer. Tests read a stored real breakfast week
+  (`test/fixtures/nutrislice-*.json`, `test:school-menus`), never Nutrislice.
 
 Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):
@@ -500,6 +564,15 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
   reminders are on today; the screen decides when each is due, chimes and
   speaks it (the browser's own speech), and remembers what it already said in
   localStorage so a reload doesn't repeat it.
+- **A shared reminder is said once** (owner, 2026-12-17;
+  `lib/kioskReminderSpeech.ts`, test `test:kiosk-reminder-speech`): the same
+  words (case, spacing, end punctuation ignored) at the same time, one row
+  per kid, are said together ("Holden, Brody and Daphne, pack your swim
+  bag"; with a family-wide one, "Reminder: …"), the 10-minute nag likewise
+  naming only those not done, and shown as one banner card with a Done per
+  name. The said-memory stays per reminder. Done reminders fall off the
+  morning view's columns and Home's Coming up (the Calendar tab's
+  no-calendar list still shows them struck through).
 - Timers never touch the server; they live in the screen's localStorage.
   They're started by voice only (there's no Timer button), show as big
   countdowns with a cancel button on Home (a slim strip on other tabs), and
@@ -675,17 +748,24 @@ feeds Home's Tomorrow tile. Never log a line.
 - **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
   `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
   top five headlines (headline and description, words only) for up to three
-  of the Settings teams' leagues, in-season first. ESPN's public site API,
-  server-fetched; 403/429/HTML/redirect backs off (1 min doubling to an
-  hour); never work around a block. Cached 20 minutes for every household, a
-  word list then moderation per headline (fails closed), ESPN+ skipped.
-  ESPN calls go through `lib/espnSiteApi.ts` (shared backoff; each team's
-  next game only says which leagues are in season). A button in the header
+  of the Settings teams' leagues, in-season first. Since 2026-12-17 from
+  ESPN's public RSS feeds (`www.espn.com/espn/rss/<feed>/news`,
+  `NEWS_FEEDS`), because ESPN's site API answers Railway with an HTML 403
+  (the card was always empty). Server-fetched, redirects never followed,
+  1 MB / 8 s, XML starting `<rss` only; a small linear parser refuses any
+  DOCTYPE or ENTITY (no XXE), reads at most 25 items and decodes only the
+  basic entities. 403/429/redirect/HTML backs off every feed (1 min doubling
+  to an hour); never work around a block. Cached 20 minutes for every
+  household, a word list then moderation per headline (fails closed),
+  Insider and ESPN+ skipped. In-season order uses the team games from
+  `lib/espnSiteApi.ts` when it has any, else each league's usual months
+  (`leaguesInSeasonByMonth`), which is what production gets. A failed fetch
+  logs `{ league, status, reason }` only. A button in the header
   the whole time (owner, 2026-12-15: no longer a reward, no pop-up), gated
   only by the Sports switch (`kinds.sports`), not the verse's on/off.
   Teams stay in that Settings section (default: the Minnesota teams).
-  `TICKER_ESPN_URL` points at a fake outside production. Never log a
-  headline.
+  `ESPN_RSS_URL` (and `TICKER_ESPN_URL` for the site API) point at fakes
+  outside production. Never log a headline. Test: `test:kiosk-ticker`.
 
 ## Leaving & countdowns (wall screen → Home)
 
@@ -760,6 +840,23 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   typed one (`lib/voiceReminderCheck.ts`, `cleanScreenText`): flagged words get
   "try different words" and use the day's allowance; moderation down saves
   nothing, says "try again in a little while" and leaves the allowance.
+- **Who a voice reminder is for** (AJ, 2026-12-15; `lib/voiceReminderWho.ts`,
+  test `test:voice-reminder-who`): every one has a person
+  (`kiosk_reminders.family_member_id`). Names said ("remind Holden and
+  Daphne…", "the kids") are family members by exact first name (`pickAsker`,
+  parents too, never pets), one reminder each, spoken to them ("Holden, take
+  your library book"). "Everyone"/"the family" is one for everyone. "Me",
+  "us" or no name **saves it for everyone first**, then asks "Who's the
+  reminder for?": silence closes the follow-up listen without telling the
+  server, so saving only on an answer would lose it. The next follow-up
+  ("Holden", "me, AJ", "the kids"; pattern only, server memory for 2
+  minutes, only right after that turn) moves that row; an unknown name
+  leaves it for everyone and says so. No time asks "What time?" first and
+  saves nothing until there is one (at most two follow-ups); a time already
+  past with no day said is tomorrow. Each row is one of voice's 10 a day and
+  counts toward the 100 cap. The AI's `add_reminder` takes `for`, resolved
+  the same way. Confirmations carry names and words, so they're moderated,
+  never `isOwnLine`.
 - **Which model** (`VOICE_BRAIN`, `lib/voiceBrain.ts`): `openai` (default,
   the above) or `claude`: Anthropic's Messages API through the official SDK,
   `claude-haiku-5-5` unless `VOICE_CLAUDE_MODEL=claude-sonnet-5-5`, needs
@@ -1096,9 +1193,15 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   silence makes the model worse (the script adds room hum), and turning the
   sound up in the worker hurt clean speech, so the worker leaves the level
   to the browser's own gain control.
-- Audio isn't handed to the spotter while Talk, the PIN pad or the screen's
+- Audio isn't handed to the spotter while Talk, any PIN pad or the screen's
   own sound is going (`kioskMakingSound`, which includes 0.7 s of echo after
-  speech). It keeps listening during music, since "stop the music" is the
+  speech). Every keypad (exit, Give stars' PIN step, a thermostat change)
+  calls `useKioskPinPad()` (`lib/kioskPinPads.ts`: registered before paint,
+  released however it closes), and `KioskWake`'s wake, "stop" and worker
+  gates read the registry as audio arrives (`pausedForPage`), so a PIN said
+  or tapped can't wake Homie or stop a ringing timer. `test:kiosk-pin-pads`
+  fails if a kiosk keypad doesn't call it. It keeps listening during music,
+  since "stop the music" is the
   point; a false wake costs one short Talk clip.
 - **"Stop" while a timer rings** (no name needed; `stopKeywordLines` in
   `lib/wakeWord.ts`, label `STOP_1`, which no wake name's label can be). The
@@ -1257,7 +1360,8 @@ as project manager; the helpers live in `.claude/agents/`:
 - `voice-builder`: voice commands, after Spotify lands.
 - `home-devices-builder`: thermostats and security (ecobee at Home,
   Honeywell and SimpliSafe at the Cabin). Read-first; the wall screen gets a
-  read-only glance at most, and the security system is never controllable
+  glance (plus PIN-gated thermostat setpoints), and the security system is
+  never controllable
   from it or by voice.
 - `kiosk-security-reviewer`: reviews every pull request that touches
   `/api/kiosk/*`, sign-in or stored logins, before merging.
@@ -1855,7 +1959,7 @@ Settings → Thermostats connects each provider (household
 admin) and lists every thermostat; Home shows the same tiles once one is
 connected (ecobee first, then the cabin). Family accounts only: a cleaner gets nothing, since a vacation
 hold or heat turned down says a house is empty. The wall screen shows a
-read-only glance (below). `GET /api/thermostats`
+glance and, with the exit PIN, changes setpoints (below). `GET /api/thermostats`
 (`lib/thermostats.ts`) merges providers, each failing on its own. Things to
 know:
 
@@ -1915,9 +2019,8 @@ know:
 - **Changing the temperature** (`POST /api/thermostats/change`,
   `changeThermostat` in `lib/thermostats.ts`, limits in
   `lib/thermostatLimits.ts`): parents only (admins and linked adults), in the
-  signed-in app. Never the wall screen or voice: that needs the owner's yes
-  and a security review first, and `test:thermostat-control` fails if a
-  kiosk or voice file reaches it. Only setpoints, **never the mode** (nobody
+  signed-in app, or at the wall screen with the exit PIN (below). Never by
+  voice. Only setpoints, **never the mode** (nobody
   can turn the cabin's heat off from HomeHub), within heat 50–80°F and cool
   62–88°F (10–27 / 17–31°C) narrowed by the device's own range, heat only in
   heat/auto, cool only in cool/auto, and auto keeps its gap. A change is a
@@ -1926,22 +2029,47 @@ know:
   `nextTransition`, both setpoints in tenths of °F); "Back to the schedule"
   is Honeywell `NoHold` / ecobee `resumeProgram`. The browser names a
   thermostat by an HMAC key (SESSION_SECRET), never a device id. Limited to
-  20 changes per household and 200 per server every 10 minutes. Each change
+  20 changes per household and 200 per server every 10 minutes
+  (`THERMOSTAT_CHANGE_LIMITS`, shared by the app and the wall screen). Each
+  change
   re-reads that provider first (Honeywell's write sends the mode back, and
   ecobee's sends both setpoints), and is refused with `mode_changed` if the
   mode moved since the app's reading, so a stale cache can never undo a change
   made at the thermostat. **Apply migration 0084 before deploying**: the
   ecobee store selects `allow_changes`, so without it every ecobee read fails.
-- **Wall screen, read-only** (`GET /api/kiosk/thermostats`,
+- **Wall screen glance** (`GET /api/kiosk/thermostats`,
   `routes/kioskThermostats.ts`, `kioskThermostats` in
   `lib/thermostatAlerts.ts`, `components/kiosk/KioskThermostats.tsx`): served
   from the server's cache only (`cachedThermostatEntries`), so a paired screen
   polling never causes a call to ecobee or Resideo; the alert check keeps the
   cache warm. Names, places, temperatures, setpoints, mode, what's running,
-  humidity and alerts only: no keys, ids, tokens or limits, at most 8, and no
-  write route. The "main" one (the Home tile) is picked in Settings →
-  Thermostats (`thermostat_settings.show_on_wall`), else the first at Home.
-  Voice reads the same cached glance (`lib/voiceThermostats.ts`, AJ's yes
+  humidity and alerts only: no ids, tokens or limits, at most 8. The Home
+  tile (`KioskThermostatTile.tsx`, a dark thermostat-display look, no ecobee
+  assets) shows only the "main" one, picked in Settings → Thermostats
+  (`thermostat_settings.show_on_wall`), else the first at Home: big
+  temperature, humidity under it, one status line; a tap opens the view
+  (`KioskThermostatPanel.tsx`) with every thermostat named.
+- **Changing it at the wall screen** (owner's yes and security review,
+  2026-12-15; `lib/kioskThermostatChange.ts`,
+  `routes/kioskThermostatChange.ts`, `KioskThermostatPin.tsx`): − / + then
+  Set, then the exit PIN, sent with the change as `POST
+  /api/kiosk/thermostats/change` `{key, heat|cool|resume, pin}` and checked
+  in that request (`checkExitPin`: Exit's misses and lock). Order: a rate of
+  8 a minute per household, the PIN, the wall's own 30 a day per household
+  (`WALL_CHANGES_PER_DAY`, memory), the shared 20/200 per 10 minutes, then the
+  app's own `changeThermostat` (ranges, never the mode, a hold, "Back to
+  schedule" while one is on, the `mode_changed` re-read). No server-wide cap
+  before the PIN, so one screen can't use it up for every household. Only
+  while an exit PIN is set does `/api/kiosk/thermostats` add each one's opaque
+  `key` and `control` (ranges, step, held), and only for a fresh reading;
+  without a PIN the view says to use the app. Each change is an adults-only
+  `thermostat.changed` Activity item. Voice files never import this module,
+  so voice and the AI get no key and keep their fixed refusal.
+  `test:thermostat-control` allows exactly this one kiosk route to reach
+  `changeThermostat` and checks the PIN is never logged; web
+  `test:kiosk-thermostat-control` covers stepping and the auto gap.
+- **Voice reads the glance**: the same cached one (`lib/voiceThermostats.ts`,
+  AJ's yes
   2026-12-15): "is the cabin cold?", "how warm is the house?" are a free
   pattern (topic `thermostats`), and the AI has a `household_info` topic
   `thermostats`. Asking to change one gets a fixed refusal.
@@ -2133,7 +2261,10 @@ record) on every route; connecting and disconnecting need a household admin
     root is outside the wall screen's element, so it reads `#root .dark`);
     with a picture it is black around the video. The X never moves. Keep
     it that way rather than a flat backdrop (the owner found black with a
-    spinner "ancient", 2026-12-12).
+    spinner "ancient", 2026-12-12). The "Which camera?" picker never cuts a
+    name (owner, 2026-12-16): names wrap to two lines in fixed-height rows
+    (96 px, 80 below 700 px wide), three columns from 1100 px for 3 or 5–8
+    cameras; "…" only past two lines.
   - Limits (in memory): 6 opens a minute, and a daily number a parent sets
     in Settings → Ring (default 40, 5 to 200) for the wall screen; the app
     has its own 200 a day. Every wall-screen look is an adults-only Activity
@@ -2321,6 +2452,9 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 - Test: `test:chore-points` runs the ledger against Postgres in a throwaway
   schema inside a rolled-back transaction (needs the dev `DATABASE_URL`).
   `test:kids-batch` covers the wallet move and grocery requests the same way.
+- A kid's stars history folds testing rows (a chore titled test, a reset
+  note that cancels them) behind one dimmed line (`lib/pointHistoryView.ts`,
+  `test:point-history-view`). Display only: the ledger is never changed.
 
 ## Chores (Kids → Chores)
 
@@ -2335,7 +2469,11 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   once. Points go back through `chore_undo`; Activity says "undid". The
   screen shows Undo for 10 s. Test: `test:kiosk-chore-undo`.
 - The wall screen's Chores tab is one column per kid, oldest first, each with
-  its own pager (`kidChoreColumns.ts`).
+  its own pager (`kidChoreColumns.ts`): today's chores, then overdue, then
+  later ones (`todayChoresFirst`), so "+N more" and the pager hold the rest.
+  Overdue is a small red clock on the row (Home) or the picture's corner
+  (Kids), never a word or a second line; a later one gets a quiet "Due Fri"
+  pill (a date past 6 days) on the picture. A column's count is today's only.
 - **Start dates** (`chores.start_date`, migration 0126): a chore isn't
   anyone's job before it. Only a parent sets it ("Starts", optional; the app
   shows "Coming up · Starts Fri" with nothing to tick). The screen, voice,
@@ -2346,18 +2484,44 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   `start_date`, so 0126 must be applied before deploying.**
 
 - **Which chores the wall screen shows** is one rule, `choreOnScreenBy` in
-  `lib/kioskChores.ts`, used by the summary and by voice: not done, and either
-  no due date, due today or earlier, or a one-off (`frequency = 'once'`) with a
-  deadline still to come. The app's New Chore form used to send no due date,
-  and the screen asked only for `due_date <= today`, which a missing date never
-  matches, so chores made in the app never showed. Keep missing dates in.
-  Test: `test:kiosk-chores`.
+  `lib/kioskChores.ts`, used by the summary and by voice: not done, started,
+  at most a day overdue (`notLongOverdue`), and either no due date, due today
+  or earlier, a one-off (`frequency = 'once'`) with a deadline still to come,
+  or a weekly, biweekly or monthly chore inside its show-ahead window
+  (`CHORE_SHOW_AHEAD_DAYS` in `lib/choreRecurrence.ts`: 6, 13 and 7 days;
+  owner 2026-12-17: "they should see them all week"). Order is
+  `screenChoreOrder(today)` (today's and overdue, then undated, then later;
+  `SCREEN_CHORE_LIMIT` 60 cuts later ones first). Home, its count and the
+  morning view's "N waiting" stay today's only (`choreLeftToday`, the
+  screen's `choresLeftToday`). Voice reads later ones after today's
+  ("Coming up: Daphne: Vacuum, due Friday") and can mark them done early.
+  The app's New Chore form used to send no due date, and the screen asked
+  only for `due_date <= today`, which a missing date never matches, so
+  chores made in the app never showed. Keep missing dates in. Test:
+  `test:kiosk-chores`.
 - **Recurring chores come back** as the next occurrence once their completion
   window passes (`reopenDueChores` in `routes/chores.ts`: about a day for
-  daily). Both the app's chore list and the wall screen's summary run it, so a
-  daily chore ("read 20 minutes") checked off yesterday is back today wherever
-  someone looks first. One-offs (`once`) never come back, and "snooze overdue"
-  leaves their deadline alone.
+  daily). Both the app's chore list and the wall screen's summary (and the
+  app's Home) run it, so a daily chore checked off yesterday is back today
+  wherever someone looks first. A reopened chore's due date moves too
+  (`reopenedDueDate`; it used to keep its first date, so every daily chore
+  read "Overdue" from day two). Dated weekly, biweekly and monthly chores
+  keep their own schedule (`nextScheduledDue`): due Fri, done Mon or Sat, the
+  next is due the following Fri, and it comes back when that one's window
+  opens (`choreReopensOn`), never the day it was done, and at least
+  `SCHEDULED_MIN_DONE_HOURS` after the check-off (weekly 18 h), so it earns
+  once a period. Monthly keeps the start date's day through short months
+  (Jan 31 → Feb 28 → Mar 31). One-offs (`once`) never come back, and "snooze
+  overdue" leaves their deadline alone.
+- **Overdue** (`choreIsOverdue`, one rule for the app and the wall screen):
+  due before today and not done, never a daily chore (its job is always
+  today's). **Overdue chores fall off after a day** (owner, 2026-12-17): a
+  missed weekly, biweekly or monthly chore (open, due before yesterday)
+  moves to its next due date (`missedChoreNextDue` / `rollMissedChores`, run
+  with the reopen): only the due date changes, no completion, no stars,
+  never paid work awaiting approval, postings or chores not started. A
+  one-off more than a day late leaves the wall screen and voice but stays in
+  the app, marked overdue, for a parent. Test: `test:chore-recurrence`.
 - **"Everyone has to do it"** (`assignToAllKids` on create or edit) is one
   chore per kid, not a shared chore, so each kid checks off and earns their
   own. On edit, the chore keeps its kid (or goes to the oldest) and kids who
@@ -2378,10 +2542,18 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   never checked off (`markChoreComplete` refuses it) and never shows as an
   ordinary chore on the screen or to voice. The database keeps postings
   unassigned and one copy per kid. Only a parent posts or changes one.
+  Always visible (2026-12-16): Kids → Chores in the app has an "Up for
+  grabs" section under the kids' columns whatever the filter (spots left,
+  who took it from the kids' copies, "+ Post a bonus chore" for parents, one
+  calm line when empty); the wall screen's Chores → More menu always lists
+  it, a quiet untappable "Nothing up for grabs right now" when none.
 - **Only a parent edits what a chore is worth** (`lib/choreEditRules.ts`,
   used by `PUT /chores/:id`): frequency, points, reward (and a paid chore's
-  checklist), who it's for, and up-for-grabs settings. Everyone else can still
-  rename it, move its due date and check it off. The edit form sends every
+  checklist), who it's for, up-for-grabs settings, and the due date of a
+  weekly, biweekly or monthly chore worth stars or money (since it now sets
+  the schedule, a kid could otherwise move it back after each check-off).
+  Everyone else can still rename it, move other due dates and check it off.
+  The edit form sends every
   field, so only values that differ from what's stored count. (Before this, a
   kid could turn a finished one-off points chore into a daily one and earn it
   every day.) Test: `test:chore-edit-rules`.
@@ -2448,6 +2620,12 @@ One shopping list covers every store: each item has a store
   store (the app, the assistant's `add_grocery_item`, a kid's approved
   grocery ask) goes to the remembered store, else the list's own. Until 0082
   is applied the memory is skipped and everything goes to the list's store.
+- **Several lists**: groceries can land on any of the household's lists (the
+  assistant, supplies, another home's list), so Kitchen → Shopping shows a
+  chip per list with its count when there's more than one
+  (`lib/shoppingLists.ts`, `test:shopping-lists`), and Activity's grocery
+  items link to their own list (`/meals?view=shopping&list=N`,
+  `activityLink`).
 - **The list shows store tabs** (`components/grocery/StoreTabs.tsx`, used by
   `components/meals/GroceryList.tsx`): All, one per store, and "Any store"
   for items with no store. It is still one list; a tab only narrows it, and a
@@ -2665,7 +2843,11 @@ start card. Settings → Notifications links to it.
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
 each workout shows whose it is by family colour, "Together" with both
 colours, and a circle to check it off (`/workout-sessions/:id/complete`) or
-uncheck it (`/reopen`, planned workouts only). The coach is a side panel,
+uncheck it (`/reopen`, planned workouts only). Until the week has loaded
+each day shows a loading shape, never "Rest" (empty reads as rest). A
+parent with nothing planned while others have plans gets one row with Plan
+with AI and Paste a plan; nothing is planned for anyone. The coach is a side
+panel,
 logged (completed) workouts have their own section. The old automatic
 follow-ups (a next-morning push, Home and Workouts check-ins) stay removed at
 the family's request; the `workout_follow_up_time` column and
@@ -2797,7 +2979,8 @@ needs a parent:
   "Sitter's here · Turn off" while on, `HomeSitterSwitch.tsx`; turning it on
   opens the sitter check-in first; no banner); **For you**
   (`components/home/HomeForYou.tsx`): Needs a look (overdue maintenance, then
-  `needsAction` activity), New (unread activity) and Not set up yet
+  `needsAction` activity), Get ready (calendar ideas, parents only; see
+  "Get-ready ideas"), New (unread activity) and Not set up yet
   (Settings' suggestions through the shared `useSetupSuggestions`, so hiding
   one hides it in both places), each row crossed off or ignored with one
   sticky Undo line under the list; **Today** (compact; with no calendar, one
@@ -2817,15 +3000,27 @@ needs a parent:
 - The app's Calendar has a month view (`?view=month`,
   `/api/app/calendar?range=months`): a separate cache entry (`url#months`) and
   no AI sorting or people calls; never let it feed the wall screen's cache.
+  Tapping an event opens a details sheet (`EventDetails.tsx`,
+  `lib/calendarEventDetails.ts`): title, when, leave by, which calendars,
+  who. Never description or location: `/api/app/calendar` doesn't send them,
+  and adding them is the owner's privacy call.
   Its week view starts at today (owner, 2026-12-17: days already over fall
   off): "Coming up" is today + 6 days, "The week after" the 7 days after
   (`rollingWeekStart` in `components/calendar/week.ts`, test
   `test:calendar-week`), inside the server's 14 days ahead. It rolls over at
   local midnight on the page's minute clock. Home's Today and the wall
   screen keep their Monday weeks.
-- Maintenance opens on the main house (`defaultProperty` "house"); a saved
-  bare "cabin" was the old built-in default and is read as "house". A home
-  picked in Settings is saved as its id and kept.
+- **The main home** is one rule, `mainHome()` (`lib/mainHome.ts` on the
+  web, `test:main-home`): a home typed house, else one not named like a
+  getaway (cabin, lake, rental, up north…), else the oldest. Maintenance,
+  Kitchen, Kitchen setup, Settings' home list and Home's quick grocery add
+  use it; never `find(type === "house") ?? properties[0]` (Settings' "Add
+  property" used to start on Cabin, so a main house could be typed cabin).
+  A home picked in Settings is saved as its id and wins (`openingHome`); a
+  saved bare "cabin" (`defaultProperty`, the old built-in default) is read
+  as "house". Maintenance has a **Vehicles** tab (category `vehicle`; car
+  tasks show there, never under a home) and a "Due soon / Overdue · all
+  homes" card at the top.
 - No summary tiles, "On the Menu" or "Tasks & Maintenance" any more.
   Overdue maintenance is one row under Activity's "Needs a look"
   (`needsLook` on `HomeActivity`), from the dashboard's own count.
@@ -2877,10 +3072,11 @@ One server pass a minute (`lib/parentAlerts.ts`, rules
 existing web push, to parents' devices only (approved family accounts linked
 to a parent, still signed in somewhere): a broken connection, the wall tablet
 hot and cooled down, thermostat alerts and back to normal, doorbell rings,
-and kids' grocery/reward asks (grouped, one per kind per device per 30
-minutes). Per-parent switches and quiet hours (`parent_alert_settings`,
-migration 0121; no row = connections, tablet and thermostats on, doorbell and
-kids off, quiet 22:00–06:30). Thermostat alerts ignore quiet hours; everything
+kids' grocery/reward asks (grouped, one per kind per device per 30
+minutes) and get-ready ideas from the calendar (see below). Per-parent
+switches and quiet hours (`parent_alert_settings`, migration 0121; no row =
+connections, tablet, thermostats and calendar ideas on, doorbell and kids
+off, quiet 22:00–06:30). Thermostat alerts ignore quiet hours; everything
 else waits, except a ring, which is dropped after 3 minutes. It reads
 HomeHub's own tables at send time (no hooks where things happen) and dedupes
 in `notification_delivery` (`parent.*`); "back to normal" only goes to
@@ -2892,10 +3088,49 @@ name only, never what they typed. Log kinds and counts only.
   and isn't in quiet hours, each doorbell's history at most once a minute (2
   doorbells), the device list every 15 minutes, 300 Ring reads an hour
   server-wide, through ringClient's session and its two GETs. Ring has no
-  push for us, so a ring arrives up to about a minute late. A wall-screen
-  "someone's at the door" pop-up from the same detection is approved and
-  queued (no new Ring calls; tap opens the doorbell's live view only if it's
-  allowed on the wall screen).
+  push for us, so a ring arrives up to about a minute late. The wall
+  screen's "someone at the door" pop-up reads the same memory (see Pop-ups).
+
+## Get-ready ideas from the calendar (Home → For you)
+
+The day before a family event HomeHub suggests prep ("Cabin trip tomorrow →
+Pack for the cabin"); a parent taps **Add as chore**, **Add to-do** or **Not
+needed**. **Suggest only: nothing is ever created by itself** (owner,
+2026-12-17). `lib/calendarSuggestions.ts` (rules, the model call),
+`lib/calendarSuggestionsService.ts` (the job, Home rows, actions),
+`routes/calendarSuggestions.ts` (`/api/home/calendar-ideas*`),
+`lib/calendarIdeas.ts` and `HomeForYou.tsx` on the web, migration 0130.
+
+- A job every 30 minutes takes family events (the family/work sort) starting
+  tomorrow or the day after on the household's clock (multi-day from their
+  first day; one already under way is skipped) and asks `gpt-5.6-luna`
+  (Chat Completions, strict JSON, like the sort and people passes) for at
+  most 3 ideas an event, 6 a run; most get none. Plain words ≤ 60, member ids
+  from the household only, each idea moderated (fails closed). The model
+  sees title, start, days, all-day, calendar name and first names only,
+  never description, location, attendees or links, as quoted user content.
+  Answers are cached by event content for 30 days
+  (`calendar_suggestion_answers`); 4 calls a day per household, 100
+  server-wide, no retries. Never log titles or idea text.
+- Add as chore: one once-chore per kid it names (else the event's kids, else
+  every kid), due the day before, **0 stars** until a parent sets them. Add
+  to-do: the House projects list. Undo (2 minutes) deletes only what nobody
+  has ticked; if anything survived it answers 409 and the idea stays added.
+- Event titles aren't stored (Home reads them live by event key, so a
+  cancelled event's ideas vanish); idea text is (it may describe the event),
+  until 14 days after the event. Parents only (`requireApprovedLinkedAdult`'s
+  rule; an admin flag alone isn't enough). Never `/api/kiosk`, the wall
+  screen or voice. Harper's key may use the routes (none calls a model).
+- The push ("Get-ready ideas from the calendar", on by default,
+  `parent_alert_settings.calendar_ideas`): one grouped push per device from
+  4 PM the evening before until quiet hours, else the next morning before
+  10 while the event is still ahead; counts only, never titles (a lock
+  screen showing "Cabin trip" says the house will be empty).
+- Before 0130 Home shows nothing new, actions answer 503 and the other
+  notification switches still save (the column is left out). Apply it on its
+  own. `CALENDAR_IDEAS_FAKE_EVENTS` (local only) is a JSON file standing in
+  for a household's calendar. Tests: `test:calendar-suggestions`,
+  `test:parent-alerts`, web `test:calendar-ideas`.
 
 ## Tasks: projects, to-dos, maintenance (`/tasks`)
 
@@ -2944,8 +3179,8 @@ section as one entry there, never in `pages/Settings.tsx`.
 
 - **Groups**: Family & people, Kids, Wall screen (with small headings: Start
   here, What it shows, How it looks; a section's `subgroup`), Voice,
-  Calendars & weather (its School section holds the school calendar, recess
-  times and the lunch and breakfast menus), Music, Home & devices (id still
+  Calendars & weather (its School section holds the school calendar, rotation
+  day, recess times and the breakfast menu), Music, Home & devices (id still
   `connections`), You & this device (id `account`), Advanced (its Setup
   section holds Start here and the starter lists). Never rename a
   group or section id; moving a section to another group is safe, since
@@ -3100,8 +3335,10 @@ maintenance and to-dos with the same access as his own sign-in (`lib/agentAuth.t
   `getDeviceTimeZone()` (mobile). Never use `new Date().toISOString()` for a
   calendar date.
   Repeating chores follow the same rule: a checked-off one reopens at the
-  household's local midnight (next day, 7/14 days, same date next month),
-  not after a fixed number of hours (`lib/choreRecurrence.ts`). The zone is
+  household's local midnight (the next day for daily; a dated weekly,
+  biweekly or monthly one when its next occurrence's window opens; see
+  Chores), not after a fixed number of hours (`lib/choreRecurrence.ts`). The
+  zone is
   the caller's, so it also stays done at least 6 hours (a week less a day,
   etc.) and only named zones count: otherwise a screen could pick a zone
   whose midnight just passed and re-earn a chore's points every minute.
