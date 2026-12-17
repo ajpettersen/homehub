@@ -29,19 +29,66 @@ export interface KioskMoneyKid {
 export interface KioskMoneyData { available: boolean; matchPct?: number; ratePct?: number; lockDays?: number; kids: KioskMoneyKid[] }
 
 const PER_PAGE = 4;
-/** A kid's column at its narrowest. */
+/** A kid's column at its narrowest, and at its widest (one kid on a wide screen stays readable). */
 const COLUMN_MIN = 300;
-/** A column with every row at full height: two of them stack on a portrait tablet. */
-const COLUMN_TALL = 24 + 48 + 4 * 76 + 24 + 56 + 56;
+const COLUMN_MAX = 480;
+/** Gaps between columns and rows, and the card's padding (p-3 on each side). */
+const GAP = 12;
+const PAD = 24;
+/** A money row: 76 px at most, 60 keeps the notes under Invest and Give, 48 is a finger's tap. */
+const ROW_MAX = 76;
+const ROW_NOTES = 60;
+const PAGER = 8 + 56;
+
 /**
- * The height of each of a column's four money rows: the tallest (76 px) that
- * fits the column's header (48), an "Asked for…" line (24), the Ask button
- * (56) and the gaps (7 × 8, plus 24 of padding), never under 48, a finger's tap.
+ * A column's height besides its four money rows: padding (24), the header
+ * (48), the four gaps under it (4 × 8), then, below the rows, the Ask
+ * button (8 + 56) and the "Asked for…" line (8 + 24) when any kid has them.
  */
-function moneyRowHeight(columnHeight: number): number {
-  if (columnHeight <= 0) return 76;
-  return Math.max(KIOSK_TAP, Math.min(76, Math.floor((columnHeight - 24 - 48 - 24 - 56 - 56) / 4)));
+function columnFixed(askButton: boolean, askedLine: boolean): number {
+  return 24 + 48 + 4 * 8 + (askButton ? 64 : 0) + (askedLine ? 32 : 0);
 }
+
+export interface MoneyLayout {
+  cols: number;
+  gridRows: number;
+  perPage: number;
+  pages: number;
+  rowHeight: number;
+  /** Too short for the Ask button under the rows: it goes in the header, and "Asked for…" under Invest. */
+  inline: boolean;
+  /** The card's width: columns no wider than COLUMN_MAX, so a lone kid doesn't stretch across a monitor. */
+  width: number;
+}
+
+/**
+ * How the kids' columns fit `width` × `height`: as many columns as fit at
+ * COLUMN_MIN (at most four), a second row of them when both rows still keep
+ * their notes (portrait), more kids page. On a short screen the Ask button
+ * moves into the header before rows go under a finger's height.
+ */
+export function moneyLayout(width: number, height: number, kids: KioskMoneyKid[]): MoneyLayout {
+  const fit = Math.max(1, Math.min(PER_PAGE, Math.floor((width - PAD + GAP) / (COLUMN_MIN + GAP)) || PER_PAGE));
+  const askButton = kids.some(kid => kid.invest.askable > 0 || kid.askedCents > 0);
+  const askedLine = kids.some(kid => kid.askedCents > 0 && kid.invest.askable > 0);
+  const plan = (gridRows: number) => {
+    const cols = Math.min(fit, Math.max(1, kids.length));
+    const perPage = cols * gridRows;
+    const pages = Math.max(1, Math.ceil(kids.length / perPage));
+    const column = (height - PAD - (pages > 1 ? PAGER : 0) - (gridRows - 1) * GAP) / gridRows;
+    const full = Math.floor((column - columnFixed(askButton, askedLine)) / 4);
+    const inline = full < KIOSK_TAP;
+    const room = inline ? Math.floor((column - columnFixed(false, false)) / 4) : full;
+    const rowHeight = height <= 0 ? ROW_MAX : Math.max(KIOSK_TAP, Math.min(ROW_MAX, room));
+    const shownCols = Math.min(cols, kids.length);
+    return { cols, gridRows, perPage, pages, rowHeight, inline, full,
+      width: Math.min(width, shownCols * COLUMN_MAX + (shownCols - 1) * GAP + PAD) };
+  };
+  const two = plan(2);
+  const { full: _full, ...chosen } = kids.length > fit && !two.inline && two.full >= ROW_NOTES ? two : plan(1);
+  return chosen;
+}
+
 const SHEET_CLOSE_MS = 120_000;
 /** How long Undo shows after a split (the server allows a little longer, for a slow network). */
 const UNDO_SHOW_MS = 10_000;
@@ -79,28 +126,25 @@ export function MoneySection({ glass }: { glass: string }) {
   const [page, setPage] = useState(0);
   const [splitting, setSplitting] = useState<KioskMoneyKid | null>(null);
   const [asking, setAsking] = useState<KioskMoneyKid | null>(null);
-  const [ref, size] = useSize<HTMLElement>();
+  // The space the tab gives (measured); the card itself is only as big as its columns.
+  const [ref, size] = useSize<HTMLDivElement>();
   const kids = data?.kids ?? [];
-  // As many columns as fit at COLUMN_MIN wide (at most four), and a second
-  // row of them when the screen is tall enough (portrait); more kids page.
-  const cols = Math.max(1, Math.min(PER_PAGE, Math.floor((size.width - 24 + 12) / (COLUMN_MIN + 12)) || PER_PAGE));
-  const gridRows = size.height - 24 >= 2 * COLUMN_TALL + 12 && kids.length > cols ? 2 : 1;
-  const perPage = cols * gridRows;
-  const pages = Math.max(1, Math.ceil(kids.length / perPage));
+  const layout = moneyLayout(size.width, size.height, kids);
+  const { cols, gridRows, perPage, pages, rowHeight, inline } = layout;
   const shown = Math.min(page, pages - 1);
   const onPage = kids.slice(shown * perPage, shown * perPage + perPage);
-  const rowHeight = moneyRowHeight((size.height - 24 - (pages > 1 ? 64 : 0) - (gridRows - 1) * 12) / gridRows);
   const ready = !!data && data.available && kids.length > 0;
   const line = !data ? (failed ? "Money didn't load. It'll try again in a minute." : "Loading…") : "No wallets yet.";
 
   return (
-    <section ref={ref} className={`flex h-full min-h-0 flex-col rounded-[1.75rem] p-3 ${glass}`} aria-label="Money">
+    <div ref={ref} className="flex h-full min-h-0 w-full items-start justify-center">
+      <section className={`flex max-h-full min-h-0 flex-col rounded-[1.75rem] p-3 ${glass}`} style={{ width: ready ? layout.width : "100%" }} aria-label="Money">
       {!ready || !data ? (
         <p className={`px-3 py-4 text-muted-foreground ${KIOSK_TEXT.body}`}>{line}</p>
       ) : (<>
-      <div className="grid min-h-0 flex-1 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, minmax(0, 1fr))` }}>
+      <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
         {onPage.map(kid => (
-          <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} ratePct={data.ratePct ?? 10} onSplit={() => setSplitting(kid)} onAsk={() => setAsking(kid)} />
+          <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data.ratePct ?? 10} onSplit={() => setSplitting(kid)} onAsk={() => setAsking(kid)} />
         ))}
       </div>
       {pages > 1 && (
@@ -120,23 +164,36 @@ export function MoneySection({ glass }: { glass: string }) {
         <AskSheet kid={asking} onClose={() => setAsking(null)} onDone={() => { void load(); }} />
       )}
       </>)}
-    </section>
+      </section>
+    </div>
   );
 }
 
-/** One kid's column: To split (with Split), then Spend, Invest and Give, then Ask when Invest money is unlocked. */
-function KidMoney({ kid, rowHeight, ratePct, onSplit, onAsk }: { kid: KioskMoneyKid; rowHeight: number; ratePct: number; onSplit: () => void; onAsk: () => void }) {
+/**
+ * One kid's column: To split (with Split), then Spend, Invest and Give, then
+ * Ask when Invest money is unlocked. `inline` (a short screen): Ask sits in
+ * the header and "Asked for…" under Invest, so the rows keep a finger's height.
+ */
+function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: KioskMoneyKid; rowHeight: number; inline: boolean; ratePct: number; onSplit: () => void; onAsk: () => void }) {
   const row = { height: rowHeight };
   // Under 60 px a row has room for one line: the notes under Invest and Give go.
-  const tight = rowHeight < 60;
+  const tight = rowHeight < ROW_NOTES;
+  const canAsk = kid.invest.askable > 0;
+  const asked = kid.askedCents > 0 ? `Asked for ${dollars(kid.askedCents)} · waiting for a parent` : null;
   const lockedLine = kid.invest.nextUnlock
     ? `${dollars(kid.invest.nextUnlock.cents)} unlocks ${shortDate(kid.invest.nextUnlock.at)}`
     : kid.invest.invested > 0 ? "All unlocked" : ratePct > 0 ? `Grows ${ratePct}% a month` : "Locked a while";
   return (
     <article className="flex min-h-0 min-w-0 flex-col gap-2 rounded-3xl bg-background/50 p-3 dark:bg-white/5" aria-label={`${kid.name}'s money`}>
       <header className="flex h-12 shrink-0 items-center gap-3">
-        <KioskAvatar memberId={kid.memberId} name={kid.name} initials={null} color={kid.color} className="h-11 w-11 text-base font-semibold" />
+        <KioskAvatar memberId={kid.memberId} name={kid.name} initials={null} color={kid.color} className="h-11 w-11 shrink-0 text-base font-semibold" />
         <h3 className="min-w-0 flex-1 truncate text-xl font-semibold">{kid.name}</h3>
+        {inline && canAsk && (
+          <button type="button" onClick={onAsk} aria-label="Ask to move Invest money to Spend"
+            className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-sky-600 px-4 text-base font-semibold text-white active:scale-[0.98] dark:bg-sky-500 dark:text-sky-950">
+            <Sprout className="h-5 w-5" aria-hidden="true" /> Ask
+          </button>
+        )}
       </header>
 
       {/* To split: the money a kid still gets to decide about. */}
@@ -160,12 +217,16 @@ function KidMoney({ kid, rowHeight, ratePct, onSplit, onAsk }: { kid: KioskMoney
       {BUCKETS.map(bucket => {
         const { label, Icon, tile } = LOOK[bucket];
         const cents = bucket === "invest" ? kid.invest.invested : kid[bucket];
+        // On a short screen the only note kept is a waiting ask (it has nowhere else to go).
+        const askedNote = bucket === "invest" && inline && asked;
         return (
           <div key={bucket} style={row} className="flex shrink-0 items-center gap-3 rounded-2xl px-3">
             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tile}`}><Icon className="h-6 w-6" aria-hidden="true" /></span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-lg font-semibold">{label}</span>
-              {bucket === "invest" && !tight && (
+              <span className={`block truncate text-lg font-semibold ${askedNote ? "leading-6" : ""}`}>{label}</span>
+              {askedNote ? (
+                <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>{asked}</span>
+              ) : bucket === "invest" && !tight && (
                 <span className={`flex items-center gap-1 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
                   {kid.invest.nextUnlock && <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                   <span className="truncate">{kid.invest.unlocked > 0 && kid.invest.nextUnlock ? `${dollars(kid.invest.unlocked)} ready · ` : ""}{lockedLine}</span>
@@ -178,19 +239,21 @@ function KidMoney({ kid, rowHeight, ratePct, onSplit, onAsk }: { kid: KioskMoney
         );
       })}
 
-      {kid.askedCents > 0 && kid.invest.askable > 0 && (
-        <p className={`mt-auto h-6 shrink-0 truncate text-center text-muted-foreground ${KIOSK_TEXT.meta}`}>Asked for {dollars(kid.askedCents)} · waiting for a parent</p>
+      {!inline && asked && canAsk && (
+        <p className={`mt-auto h-6 shrink-0 truncate text-center text-muted-foreground ${KIOSK_TEXT.meta}`}>{asked}</p>
       )}
-      <div className={`${kid.askedCents > 0 && kid.invest.askable > 0 ? "" : "mt-auto "}flex h-14 shrink-0 items-center`}>
-        {kid.invest.askable > 0 ? (
-          <button type="button" onClick={onAsk}
-            className="flex h-12 w-full min-w-0 items-center justify-center gap-2 rounded-full bg-sky-600 px-4 text-base font-semibold text-white active:scale-[0.98] dark:bg-sky-500 dark:text-sky-950">
-            <Sprout className="h-5 w-5 shrink-0" aria-hidden="true" /> <span className="truncate">Ask to move to Spend</span>
-          </button>
-        ) : kid.askedCents > 0 ? (
-          <p className={`w-full truncate text-center text-muted-foreground ${KIOSK_TEXT.meta}`}>Asked for {dollars(kid.askedCents)} · waiting for a parent</p>
-        ) : null}
-      </div>
+      {!inline && (canAsk || asked) && (
+        <div className={`${asked && canAsk ? "" : "mt-auto "}flex h-14 shrink-0 items-center`}>
+          {canAsk ? (
+            <button type="button" onClick={onAsk}
+              className="flex h-12 w-full min-w-0 items-center justify-center gap-2 rounded-full bg-sky-600 px-4 text-base font-semibold text-white active:scale-[0.98] dark:bg-sky-500 dark:text-sky-950">
+              <Sprout className="h-5 w-5 shrink-0" aria-hidden="true" /> <span className="truncate">Ask to move to Spend</span>
+            </button>
+          ) : (
+            <p className={`w-full truncate text-center text-muted-foreground ${KIOSK_TEXT.meta}`}>{asked}</p>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -209,7 +272,7 @@ async function post(url: string, body: object): Promise<{ ok: true; match?: numb
 function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
   useCloseAfter(onClose, SHEET_CLOSE_MS);
   return createPortal(
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={label} onClick={onClose}>
+    <div data-kiosk-overlay className="fixed inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={label} onClick={onClose}>
       <div onClick={event => event.stopPropagation()} className="flex max-h-full w-[min(64rem,100%)] flex-col gap-4 overflow-hidden rounded-[2rem] border border-border/60 bg-background/95 p-6 text-foreground shadow-2xl">
         {children}
       </div>
@@ -342,9 +405,11 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
               : "Yours to use";
           return (
             <div key={bucket} className="flex min-w-0 flex-col items-center gap-2 rounded-3xl border-2 border-border bg-background p-3">
-              <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${tile}`}><Icon className="h-8 w-8" aria-hidden="true" /></span>
-              <span className={`text-xl font-semibold ${text}`}>{label}</span>
-              <span className="text-4xl font-semibold tabular-nums">{dollarsExact(split[bucket])}</span>
+              <span className="flex h-12 max-w-full items-center gap-2">
+                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${tile}`}><Icon className="h-7 w-7" aria-hidden="true" /></span>
+                <span className={`truncate text-xl font-semibold ${text}`}>{label}</span>
+              </span>
+              <span className="h-11 max-w-full truncate text-[clamp(1.5rem,3.6vw,2.25rem)] font-semibold leading-[2.75rem] tabular-nums">{dollarsExact(split[bucket])}</span>
               <span className={`h-6 max-w-full truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>{note}</span>
               <Stepper label={label} onStep={step} canDown={split[bucket] > 0} canUp={left > 0} />
               <button type="button" disabled={left <= 0} onClick={() => setSplit(current => fillRest(current, bucket, available))}
@@ -410,7 +475,7 @@ function AskSheet({ kid, onClose, onDone }: { kid: KioskMoneyKid; onClose: () =>
         {dollarsExact(max)} is unlocked. Money you leave in Invest keeps growing.
       </p>
       <div className="mx-auto flex w-[min(26rem,100%)] flex-col items-center gap-3">
-        <span className="text-5xl font-semibold tabular-nums">{dollarsExact(amount)}</span>
+        <span className="max-w-full truncate text-5xl font-semibold tabular-nums">{dollarsExact(amount)}</span>
         <Stepper label="Amount" onStep={delta => setAmount(current => stepAmount(current, delta, max))} canDown={amount > 0} canUp={amount < max} />
       </div>
       {error && <p role="alert" className="shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}

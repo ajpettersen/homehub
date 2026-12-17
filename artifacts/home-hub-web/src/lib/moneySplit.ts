@@ -38,17 +38,18 @@ export function matchOf(give: number, matchPct: number): number {
   return give > 0 && matchPct > 0 ? Math.floor((give * matchPct) / 100) : 0;
 }
 
-/** "$5", "$5.25", "-$1.50". */
+/** "$5", "$5.25", "-$1.50", "$1,234". */
 export function dollars(cents: number): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
-  return `${sign}$${(abs / 100).toFixed(abs % 100 === 0 ? 0 : 2)}`;
+  const digits = abs % 100 === 0 ? 0 : 2;
+  return `${sign}$${(abs / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
 /** "$5.00" style, for amounts that line up in a column. */
 export function dollarsExact(cents: number): string {
   const sign = cents < 0 ? "-" : "";
-  return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
+  return `${sign}$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** Steps an amount to ask for between 0 and `max`. */
