@@ -2,11 +2,13 @@
 // is a recipient (parents only), what each one is planned, and that nothing
 // is planned twice once sent. Nothing is pushed: the test plans, then records
 // deliveries itself. Needs migrations 0087, 0103 and 0121 and the dev
-// DATABASE_URL; everything it makes is removed at the end.
+// DATABASE_URL; everything it makes is removed at the end. The get-ready
+// ideas part needs 0130 and is skipped (with a note) before it.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { db } from "@workspace/db";
 import {
+  calendarSuggestionsTable,
   familyMembersTable,
   groceryRequestsTable,
   householdNotificationPreferencesTable,
@@ -125,6 +127,35 @@ try {
   assert.deepEqual(plans.map(p => p.alert.deliveryKind), ["parent.thermostat"], "quiet hours: only the thermostat");
   assert.equal(plans[0].alert.entityId, second.id);
   void askRow;
+
+  // Get-ready ideas (migration 0130): one grouped push at 5 PM (8 PM if that's
+  // near Adam's quiet window above), counts only, never twice.
+  const ready = await db.select({ id: calendarSuggestionsTable.id }).from(calendarSuggestionsTable).limit(1).then(() => true, () => false);
+  if (!ready) {
+    console.log("(get-ready ideas skipped: migration 0130 not applied)");
+  } else {
+    const evening = new Date(now);
+    evening.setUTCHours(Math.abs(now.getUTCHours() - 17) < 2 ? 20 : 17, 0, 0, 0);
+    const day = evening.toISOString().slice(0, 10);
+    const next = new Date(evening.getTime() + 86_400_000).toISOString().slice(0, 10);
+    const hex = (n: number) => crypto.createHash("sha256").update(`${suffix}${n}`).digest("hex").slice(0, 32);
+    await db.insert(calendarSuggestionsTable).values([0, 1].map(slot => ({
+      householdId: household.id, eventKey: hex(1), slot, title: slot ? "Buy groceries for the cabin" : "Pack for the cabin",
+      forWho: slot ? "parents" : "kids", dueDate: day, eventDate: next,
+    })));
+    const ideaPlans = async () => (await planParentAlertRun(evening, report, [household.id])).plans.filter(p => p.alert.deliveryKind === "parent.calendar-ideas");
+    plans = await ideaPlans();
+    assert.deepEqual(plans.map(p => p.device.subscriptionId), [sub("adam")], "Adam (on by default); Sara is signed out");
+    assert.equal(plans[0].alert.body, "2 ideas from your calendar. Tap to add them or skip them on Home.");
+    assert.ok(!/cabin|pack/i.test(JSON.stringify(plans[0].alert)), "never what the event or ideas say");
+    const id = await claimDelivery({ dedupeKey: plans[0].dedupeKey, householdId: household.id, recipient: `web:${sub("adam")}`, channel: "web", kind: plans[0].alert.deliveryKind, entityId: plans[0].alert.entityId, localDate: day });
+    await markSent(id!);
+    assert.equal((await ideaPlans()).length, 0, "the same ideas never push twice");
+    // Switched off: nothing even for a new idea.
+    await db.update(parentAlertSettingsTable).set({ calendarIdeas: false }).where(eq(parentAlertSettingsTable.memberId, adam.id));
+    await db.insert(calendarSuggestionsTable).values({ householdId: household.id, eventKey: hex(2), slot: 0, title: "Wrap the gift", forWho: "parents", dueDate: day, eventDate: next });
+    assert.equal((await planParentAlertRun(new Date(evening.getTime() + 40 * 60_000), report, [household.id])).plans.filter(p => p.alert.deliveryKind === "parent.calendar-ideas").length, 0, "the switch is off");
+  }
 } finally {
   if (householdIds.length) {
     await db.delete(userProfilesTable).where(inArray(userProfilesTable.clerkId, clerkIds));

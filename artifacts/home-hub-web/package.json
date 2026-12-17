@@ -64,6 +64,7 @@
     "test:calendar-week": "node ./test/calendar-week.test.mjs",
     "test:start-here": "node ./test/start-here.test.mjs",
     "test:today-line": "node ./test/today-line.test.mjs",
+    "test:calendar-ideas": "node ./test/calendar-ideas.test.mjs",
     "test:family-dates": "node ./test/family-dates.test.mjs",
     "test:shopping-lists": "node ./test/shopping-lists.test.mjs",
     "test:point-history-view": "node ./test/point-history-view.test.mjs",

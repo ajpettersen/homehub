@@ -16,8 +16,14 @@
 //   the problem. Kids' asks are grouped: at most one push per kind per device
 //   every 30 minutes, covering what came in since the last one.
 // - Words: plain, no secrets, no third-party account names, no kid-typed text.
+// - Get-ready ideas from the calendar (lib/calendarSuggestions.ts): one
+//   grouped push per device when there are new open ideas for tomorrow, from
+//   4 PM on the parent's clock until their quiet hours start; one missed that
+//   evening goes the next morning (after quiet hours, before 10 AM) while the
+//   event is still ahead. Counts only, never an event title: the lock screen
+//   shows it, and "Cabin trip" there says the house will be empty.
 
-export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks"] as const;
+export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas"] as const;
 export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
 
 export interface ParentAlertPrefs {
@@ -26,6 +32,8 @@ export interface ParentAlertPrefs {
   thermostats: boolean;
   doorbell: boolean;
   kidsAsks: boolean;
+  /** Get-ready ideas from the calendar (migration 0130's column; on by default). */
+  calendarIdeas: boolean;
   quietHours: boolean;
   /** "HH:MM", the parent's local clock. */
   quietStart: string;
@@ -40,6 +48,7 @@ export const DEFAULT_PARENT_ALERT_PREFS: Readonly<ParentAlertPrefs> = Object.fre
   thermostats: true,
   doorbell: false,
   kidsAsks: false,
+  calendarIdeas: true,
   quietHours: true,
   quietStart: "22:00",
   quietEnd: "06:30",
@@ -110,7 +119,8 @@ export type DeliveryKind =
   | "parent.tablet-hot" | "parent.tablet-ok"
   | "parent.thermostat" | "parent.thermostat-ok"
   | "parent.doorbell"
-  | "parent.kids-grocery" | "parent.kids-reward";
+  | "parent.kids-grocery" | "parent.kids-reward"
+  | "parent.calendar-ideas";
 
 export interface ParentAlert {
   kind: ParentAlertKind;
@@ -135,6 +145,62 @@ export interface ParentAlert {
 
 /** One waiting kid's ask (grocery or reward). */
 export interface KidAsk { id: number; householdId: number; name: string | null; createdAt: number }
+
+/** An open get-ready idea (calendar_suggestions), as the push needs it: no words. */
+export interface CalendarIdeaRow {
+  id: number;
+  householdId: number;
+  /** The day before the event (YYYY-MM-DD). */
+  dueDate: string;
+  eventDate: string;
+  /** A timed event's start (ms); null for all-day. */
+  eventAt: number | null;
+}
+
+/** From this time on the parent's clock, the evening before. */
+export const IDEAS_EVENING_FROM = "16:00";
+/** A push missed in the evening still goes the next morning before this. */
+export const IDEAS_MORNING_UNTIL = "10:00";
+/** A timed event must still be this far off for a morning push. */
+export const IDEAS_MORNING_LEAD_MS = 60 * 60_000;
+export const IDEAS_COOLDOWN_MS = 30 * 60_000;
+
+/** "YYYY-MM-DD" on a zone's wall clock; UTC when the zone is unusable. */
+export function localDay(now: Date, timezone: string): string {
+  const read = (zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  try {
+    return read(timezone);
+  } catch {
+    return read("UTC");
+  }
+}
+
+/**
+ * Whether an idea may be pushed now, on the parent's clock: the evening
+ * before (from 4 PM), or the morning of (before 10 AM, the event still ahead).
+ * Quiet hours are the planner's job.
+ */
+export function ideaPushableNow(idea: CalendarIdeaRow, now: number, zone: string): boolean {
+  const at = new Date(now);
+  const today = localDay(at, zone);
+  const time = localTime(at, zone);
+  if (idea.dueDate === today) return time >= IDEAS_EVENING_FROM && idea.eventDate > today;
+  if (idea.eventDate === today && idea.dueDate < today) {
+    if (time >= IDEAS_MORNING_UNTIL) return false;
+    return idea.eventAt === null || idea.eventAt - now >= IDEAS_MORNING_LEAD_MS;
+  }
+  return false;
+}
+
+/** The words: a count, never what the event or the idea is. */
+export function calendarIdeasMessage(count: number, evening: boolean): { title: string; body: string } {
+  return {
+    title: evening ? "Get ready for tomorrow" : "Get ready for today",
+    body: count === 1
+      ? "1 idea from your calendar. Tap to add it or skip it on Home."
+      : `${count} ideas from your calendar. Tap to add them or skip them on Home.`,
+  };
+}
 
 export interface Device {
   subscriptionId: number;
@@ -168,6 +234,10 @@ export interface PlanInput {
   alerts: ParentAlert[];
   /** Kids' asks still waiting, per kind. */
   kidAsks: { grocery: KidAsk[]; reward: KidAsk[] };
+  /** Open get-ready ideas for events still ahead. */
+  calendarIdeas?: CalendarIdeaRow[];
+  /** Each household's clock, for parents who never saved their own zone. */
+  zones?: ReadonlyMap<number, string>;
   devices: Device[];
   /** Dedupe keys already sent (for "back to normal" and to skip repeats early). */
   sent: ReadonlySet<string>;
@@ -259,6 +329,37 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
             ttlSeconds: 6 * 60 * 60,
           },
         });
+      }
+    }
+    if (device.prefs.calendarIdeas && !device.quiet && input.calendarIdeas?.length) {
+      const zone = device.prefs.timezone ?? input.zones?.get(device.householdId) ?? "UTC";
+      const last = input.lastKidsPush.get(lastKidsPushKey(device.subscriptionId, "parent.calendar-ideas"));
+      const ideas = (last && input.now - last.at < IDEAS_COOLDOWN_MS) ? [] : input.calendarIdeas.filter(idea =>
+        idea.householdId === device.householdId
+        && (!last || idea.id > last.entityId)
+        && ideaPushableNow(idea, input.now, zone));
+      if (ideas.length > 0) {
+        const newest = Math.max(...ideas.map(idea => idea.id));
+        const alertKey = `ideas:${device.householdId}:${newest}`;
+        const key = dedupeKey(alertKey, device.subscriptionId);
+        if (!input.sent.has(key)) {
+          const evening = ideas.some(idea => idea.dueDate === localDay(new Date(input.now), zone));
+          mine.push({
+            device,
+            dedupeKey: key,
+            alert: {
+              kind: "calendarIdeas",
+              householdId: device.householdId,
+              deliveryKind: "parent.calendar-ideas",
+              key: alertKey,
+              entityId: newest,
+              ...calendarIdeasMessage(ideas.length, evening),
+              url: "/",
+              tag: "calendar-ideas",
+              ttlSeconds: 4 * 60 * 60,
+            },
+          });
+        }
       }
     }
     // Most important first, then cap so a first run can't flood a phone.

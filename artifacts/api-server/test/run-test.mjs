@@ -22,6 +22,7 @@ const allowedTests = new Set([
   "activity-feed.test.ts",
   "settings-suggestions.test.ts",
   "home-snoozes.test.ts",
+  "calendar-suggestions.test.ts",
   "workout-health.test.ts",
   "workout-reminder.integration.ts",
   "parent-alerts.test.ts",

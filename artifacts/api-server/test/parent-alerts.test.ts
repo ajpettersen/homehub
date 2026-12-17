@@ -22,6 +22,9 @@ import {
   tabletOkAlert,
   thermostatClearedAlert,
   thermostatRaisedAlert,
+  calendarIdeasMessage,
+  ideaPushableNow,
+  type CalendarIdeaRow,
   type Device,
   type KidAsk,
   type ParentAlertPrefs,
@@ -39,6 +42,9 @@ assert.deepEqual(
   { connections: true, tabletHeat: true, thermostats: true, doorbell: false, kidsAsks: false },
   "on: connections, tablet heat, thermostats; off: doorbell, kids' asks",
 );
+assert.equal(defaults.calendarIdeas, true, "get-ready ideas: on by default (owner's ask)");
+assert.equal(prefsOrDefaults({ calendarIdeas: false }).calendarIdeas, false);
+assert.equal(prefsOrDefaults({ kidsAsks: true }).calendarIdeas, true, "a row from before 0130 (no column): on");
 assert.equal(defaults.quietHours, true);
 assert.equal(defaults.quietStart, "22:00");
 assert.equal(defaults.quietEnd, "06:30");
@@ -228,5 +234,46 @@ for (const alert of [cold, coldOk, hot, tabletOk, spotify, ring, grocery.alert])
   for (let household = 1; household <= 400; household += 1) await recentRings(household, counting, NOW);
   assert.ok(calls <= READS_PER_HOUR, `server-wide cap: ${calls}`);
 }
+
+// ── get-ready ideas from the calendar ────────────────────────────────────────
+// Chicago, 2026-12-17. Ideas for Friday the 18th are due Thursday the 17th.
+const chi = (local: string) => Date.parse(`${local}-06:00`);
+const idea = (id: number, over: Partial<CalendarIdeaRow> = {}): CalendarIdeaRow => ({
+  id, householdId: 1, dueDate: "2026-12-17", eventDate: "2026-12-18", eventAt: null, ...over,
+});
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-17T15:59"), "America/Chicago"), false, "not before 4 PM the evening before");
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-17T16:00"), "America/Chicago"), true);
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-17T21:30"), "America/Chicago"), true, "until quiet hours (the planner's job)");
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-16T18:00"), "America/Chicago"), false, "not two evenings before");
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-18T07:00"), "America/Chicago"), true, "missed: the morning of, for an all-day event");
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-18T10:00"), "America/Chicago"), false, "not after 10 AM on the day");
+assert.equal(ideaPushableNow(idea(1, { eventAt: chi("2026-12-18T08:30") }), chi("2026-12-18T07:00"), "America/Chicago"), true, "a timed event 90 minutes off");
+assert.equal(ideaPushableNow(idea(1, { eventAt: chi("2026-12-18T07:30") }), chi("2026-12-18T07:00"), "America/Chicago"), false, "too close to start");
+assert.equal(ideaPushableNow(idea(1), chi("2026-12-19T07:00"), "America/Chicago"), false, "the event has passed");
+assert.equal(ideaPushableNow(idea(1, { dueDate: "2026-12-16", eventDate: "2026-12-17" }), chi("2026-12-17T17:00"), "America/Chicago"), false, "the event's own evening: too late");
+
+const evening = chi("2026-12-17T17:00");
+const chiDevice = (id: number, prefs: Partial<ParentAlertPrefs> = {}, extra: Partial<Device> = {}) => device(id, { timezone: "America/Chicago", ...prefs }, extra);
+plans = planParentAlerts(base({ now: evening, calendarIdeas: [idea(10), idea(11), idea(12, { householdId: 2 })], devices: [chiDevice(1), chiDevice(2, { calendarIdeas: false }), chiDevice(3, {}, { quiet: true })] }));
+assert.equal(plans.length, 1, "one push, only to the device with the switch on and not in quiet hours");
+assert.equal(plans[0].device.subscriptionId, 1);
+assert.equal(plans[0].alert.title, "Get ready for tomorrow");
+assert.equal(plans[0].alert.body, "2 ideas from your calendar. Tap to add them or skip them on Home.", "grouped, another household's idea left out");
+assert.equal(plans[0].alert.url, "/", "opens Home, where the For you rows are");
+assert.equal(plans[0].alert.entityId, 11, "covers up to the newest idea");
+assert.ok(!/cabin|pack/i.test(plans[0].alert.title + plans[0].alert.body), "never the event or idea words");
+
+// The same ideas never push twice; new ones after the cool-down do, alone.
+plans = planParentAlerts(base({ now: evening, calendarIdeas: [idea(10), idea(11)], devices: [chiDevice(1)], sent: new Set([dedupeKey("ideas:1:11", 1)]) }));
+assert.equal(plans.length, 0, "already sent");
+const lastIdeas = new Map([[lastKidsPushKey(1, "parent.calendar-ideas"), { at: evening - 10 * 60_000, entityId: 11 }]]);
+plans = planParentAlerts(base({ now: evening, calendarIdeas: [idea(10), idea(11), idea(14)], devices: [chiDevice(1)], lastKidsPush: lastIdeas }));
+assert.equal(plans.length, 0, "a new idea waits out the 30-minute cool-down");
+plans = planParentAlerts(base({ now: evening + 25 * 60_000, calendarIdeas: [idea(10), idea(11), idea(14)], devices: [chiDevice(1)], lastKidsPush: lastIdeas }));
+assert.equal(plans.length, 1);
+assert.equal(plans[0].alert.body, "1 idea from your calendar. Tap to add it or skip it on Home.", "only the new one");
+plans = planParentAlerts(base({ now: chi("2026-12-18T07:00"), calendarIdeas: [idea(10)], devices: [chiDevice(1)] }));
+assert.equal(plans[0]?.alert.title, "Get ready for today", "the morning catch-up");
+assert.deepEqual(calendarIdeasMessage(3, true), { title: "Get ready for tomorrow", body: "3 ideas from your calendar. Tap to add them or skip them on Home." });
 
 console.log("parent-alerts tests passed");
