@@ -46,6 +46,21 @@ export const MIN_DONE_HOURS: Record<string, number> = { daily: 6, weekly: 6 * 24
 const MIN_DONE_HOURS_OTHER = 6;
 
 /**
+ * Least time a dated weekly, biweekly or monthly chore stays done, counted
+ * from its check-off, so its (editable) due date alone can never bring it back
+ * sooner: its shortest period less its show-ahead window, less 6 hours of
+ * slack for the household's midnight. Weekly and biweekly 18 hours (done
+ * Friday, next week's is still up Saturday), monthly 20 days 18 hours.
+ * Moving a points chore's due date is parent-only too (lib/choreEditRules.ts):
+ * this floor is the second line, not the first.
+ */
+export const SCHEDULED_MIN_DONE_HOURS: Readonly<Record<string, number>> = Object.freeze({
+  weekly: (7 - 6) * 24 - 6,
+  biweekly: (14 - 13) * 24 - 6,
+  monthly: (28 - 7) * 24 - 6,
+});
+
+/**
  * A real zone name ("America/Chicago", or an alias such as "Asia/Kolkata"
  * that this Node's list leaves out), else "UTC". Names only: letters, "_"
  * and "/", so offsets ("+13:59") and "Etc/GMT-14" count as UTC.
@@ -77,12 +92,16 @@ export function choreDueAgainOn(frequency: string, doneDay: string): string | nu
  * schedule: `dueDate` moved on by whole periods until it's after `doneDay`.
  * Done early (Monday, due Friday) or on the day, that's next Friday; done
  * days late, the first Friday after. Monthly keeps the day of the month
- * (the 31st is the 30th in April and the 31st again in May).
+ * (the 31st is the 30th in April and the 31st again in May): stepping counts
+ * from the stored date's own day, and when that date is a shortened month-end
+ * (Feb 28 standing for the 31st) the chore's start date says which day it
+ * means (`monthlyDay`).
  */
-export function nextScheduledDue(frequency: string, dueDate: string, doneDay: string): string {
+export function nextScheduledDue(frequency: string, dueDate: string, doneDay: string, startDate?: string | null): string {
   if (frequency === "monthly") {
+    const day = monthlyDay(dueDate, startDate);
     for (let months = 1; ; months++) {
-      const next = addMonthsKeepingDay(dueDate, months);
+      const next = addMonthsKeepingDay(dueDate, months, day);
       if (next > doneDay || months > 1200) return next;
     }
   }
@@ -98,12 +117,12 @@ export function nextScheduledDue(frequency: string, dueDate: string, doneDay: st
  * any other chore, which follows `choreDueAgainOn`.
  */
 export function choreReopensOn(
-  chore: { frequency: string; dueDate?: string | null },
+  chore: { frequency: string; dueDate?: string | null; startDate?: string | null },
   doneDay: string,
 ): { dueOn: string; opensOn: string } | null {
   const ahead = showAheadDays(chore.frequency);
   if (ahead === null || !chore.dueDate) return null;
-  const dueOn = nextScheduledDue(chore.frequency, chore.dueDate, doneDay);
+  const dueOn = nextScheduledDue(chore.frequency, chore.dueDate, doneDay, chore.startDate);
   const windowOpens = addMaintenanceDays(dueOn, -ahead);
   const dayAfter = addMaintenanceDays(doneDay, 1);
   return { dueOn, opensOn: windowOpens > dayAfter ? windowOpens : dayAfter };
@@ -111,7 +130,7 @@ export function choreReopensOn(
 
 /** Whether a chore completed at `completedAt` should be open again at `now`, in `timeZone`. */
 export function choreDueAgain(
-  chore: { frequency: string; completedAt: Date | null; dueDate?: string | null },
+  chore: { frequency: string; completedAt: Date | null; dueDate?: string | null; startDate?: string | null },
   timeZone: string,
   now: Date = new Date(),
 ): boolean {
@@ -120,8 +139,9 @@ export function choreDueAgain(
   const doneDay = dateInMaintenanceTimeZone(zone, chore.completedAt);
   const scheduled = choreReopensOn(chore, doneDay);
   // A dated weekly/biweekly/monthly chore comes back on its own schedule
-  // (above); the 6-hour floor still stops a zone trick reopening it at once.
-  const minHours = scheduled ? MIN_DONE_HOURS_OTHER
+  // (above), but never sooner after its check-off than SCHEDULED_MIN_DONE_HOURS,
+  // whatever its due date or the zone say.
+  const minHours = scheduled ? SCHEDULED_MIN_DONE_HOURS[chore.frequency]
     : Object.hasOwn(MIN_DONE_HOURS, chore.frequency) ? MIN_DONE_HOURS[chore.frequency] : MIN_DONE_HOURS_OTHER;
   if (now.getTime() - chore.completedAt.getTime() < minHours * 3_600_000) return false;
   const opensOn = scheduled ? scheduled.opensOn : choreDueAgainOn(chore.frequency, doneDay);
@@ -132,8 +152,24 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
-function addMonthsKeepingDay(day: string, months: number): string {
-  const [year, month, date] = day.split("-").map(Number);
+/**
+ * The day of the month a monthly chore is due. Its stored date's day, except
+ * when that date is a month's last day shorter than the start date's day
+ * (Feb 28 for a chore that started on the 31st): then the start date's, so a
+ * chore due the 31st doesn't slide to the 28th for good. Without a start
+ * date that can't be told from a chore really due the 28th, so it stays.
+ */
+function monthlyDay(dueDate: string, startDate?: string | null): number {
+  const day = Number(dueDate.slice(8, 10));
+  const startDay = startDate ? Number(startDate.slice(8, 10)) : 0;
+  if (startDay <= day) return day;
+  const [year, month] = dueDate.split("-").map(Number);
+  return day === new Date(Date.UTC(year, month, 0)).getUTCDate() ? startDay : day;
+}
+
+function addMonthsKeepingDay(day: string, months: number, dayOfMonth?: number): string {
+  const [year, month, ownDate] = day.split("-").map(Number);
+  const date = dayOfMonth ?? ownDate;
   const index = year * 12 + (month - 1) + months;
   const nextYear = Math.floor(index / 12);
   const nextMonth = (index % 12) + 1;
@@ -173,7 +209,7 @@ export function choresToReopen<T extends { status: string; frequency: string; co
  * on (owner: "overdue takes up too much space").
  */
 export function reopenedDueDate(
-  chore: { frequency: string; completedAt: Date | null; dueDate: string | null },
+  chore: { frequency: string; completedAt: Date | null; dueDate: string | null; startDate?: string | null },
   timeZone: string,
 ): string | null {
   if (!chore.dueDate || !chore.completedAt) return chore.dueDate;
@@ -205,7 +241,7 @@ export function missedChoreNextDue(
   if (chore.startDate && chore.startDate > today) return null;
   const yesterday = addMaintenanceDays(today, -1);
   if (chore.dueDate >= yesterday) return null;
-  return nextScheduledDue(chore.frequency, chore.dueDate, yesterday);
+  return nextScheduledDue(chore.frequency, chore.dueDate, yesterday, chore.startDate);
 }
 
 /**

@@ -39,3 +39,32 @@ assert.equal(parentOnlyChange({ ...chore, startDate: "2026-12-20" }, { startDate
 assert.equal(parentOnlyChange(chore, { startDate: null }), null, "no start date, still none");
 assert.equal(parentOnlyChange(chore, { startDate: "" }), null);
 console.log("chore start date edit rules passed");
+
+// A weekly/biweekly/monthly chore worth stars or money comes back on its due date's schedule
+// (2026-12-17), so moving that date is a parent's call: otherwise a kid could set it back to
+// today after each check-off and earn it every day.
+{
+  const weekly: ChoreForEditCheck = { ...chore, frequency: "weekly", dueDate: "2026-12-18" };
+  assert.equal(parentOnlyChange(weekly, { dueDate: "2026-12-14" }), "dueDate");
+  assert.equal(parentOnlyChange(weekly, { dueDate: "2026-12-25" }), "dueDate", "later too: one rule");
+  assert.equal(parentOnlyChange(weekly, { dueDate: null }), "dueDate", "clearing it");
+  assert.equal(parentOnlyChange(weekly, { dueDate: "" }), "dueDate");
+  assert.equal(parentOnlyChange({ ...weekly, frequency: "biweekly" }, { dueDate: "2026-12-14" }), "dueDate");
+  assert.equal(parentOnlyChange({ ...weekly, frequency: "monthly" }, { dueDate: "2026-12-14" }), "dueDate");
+  assert.equal(parentOnlyChange({ ...weekly, points: 0, rewardCents: 300 }, { dueDate: "2026-12-14" }), "dueDate", "paid, no stars");
+  // The edit form resends every field: unchanged passes, however it's written.
+  assert.equal(parentOnlyChange(weekly, { title: "Vacuum", dueDate: "2026-12-18", frequency: "weekly", points: 20 }), null);
+  assert.equal(parentOnlyChange(weekly, { dueDate: "2026-12-18T00:00:00.000Z" }), null);
+  assert.equal(parentOnlyChange({ ...weekly, dueDate: null }, { dueDate: null }), null);
+  assert.equal(parentOnlyChange({ ...weekly, dueDate: null }, { dueDate: "" }), null);
+  // Still anyone's: a chore that earns nothing, a daily one, a one-off (as before).
+  assert.equal(parentOnlyChange({ ...weekly, points: 0 }, { dueDate: "2026-12-14" }), null);
+  assert.equal(parentOnlyChange({ ...weekly, frequency: "daily" }, { dueDate: "2026-12-14" }), null);
+  assert.equal(parentOnlyChange({ ...chore, dueDate: "2026-12-18" }, { dueDate: "2026-12-20" }), null);
+  // The route passes the stored row (with its due date) to the check.
+  const { readFileSync } = await import("node:fs");
+  const route = readFileSync(new URL("../src/routes/chores.ts", import.meta.url), "utf8");
+  assert.match(route, /const \[existing\] = await db\s*\.select\(\)\s*\.from\(choresTable\)/, "the full row, due date included");
+  assert.match(route, /parentOnlyChange\(existing, req\.body \?\? \{\}\)/);
+  console.log("chore due date edit rules passed");
+}
