@@ -498,8 +498,8 @@ function SettingsModal({ settings, centsPerPoint, onClose, onDone }: { settings:
 }
 
 function wallMovesText(moves: WallMoves): string {
-  if (moves.rule === "cap" && moves.limitCents !== null) return `up to ${dollarsExact(moves.limitCents)} a kid a day`;
-  if (moves.rule === "pin" && moves.limitCents !== null) return `exit PIN for more than ${dollarsExact(moves.limitCents)}`;
+  if (moves.rule === "cap" && moves.limitCents !== null) return `up to ${dollarsExact(moves.limitCents)} a kid in any 24 hours`;
+  if (moves.rule === "pin" && moves.limitCents !== null) return `exit PIN for more than ${dollarsExact(moves.limitCents)} in a day`;
   return "no limit";
 }
 
@@ -513,10 +513,10 @@ function WallMovesModal({ current, onClose, onDone }: { current: WallMoves; onCl
   const amountOk = cents !== null && cents >= 100 && cents <= 100_000;
   const choices: Array<{ id: WallMoves["rule"]; title: string; hint: string; disabled?: boolean }> = [
     { id: "none", title: "No limit", hint: "Kids move their own Spend money whenever they like." },
-    { id: "cap", title: "A daily limit per kid", hint: "Over it, the wall screen says to ask a parent." },
+    { id: "cap", title: "A daily limit per kid", hint: "Counted over the last 24 hours. Over it, the wall screen says to ask a parent." },
     {
       id: "pin", title: "Exit PIN for bigger moves", disabled: !current.hasExitPin && current.rule !== "pin",
-      hint: current.hasExitPin ? "A move over the amount needs the wall screen's exit PIN." : "Set the wall screen's exit PIN first (Settings → Wall screen).",
+      hint: current.hasExitPin ? "Once a kid moves more than the amount in a day (24 hours), the wall screen asks for its exit PIN." : "Set the wall screen's exit PIN first (Settings → Wall screen).",
     },
   ];
   return (
@@ -544,7 +544,7 @@ function WallMovesModal({ current, onClose, onDone }: { current: WallMoves; onCl
         </fieldset>
         {rule !== "none" && (
           <div>
-            <label className={label} htmlFor="wall-move-amount">{rule === "cap" ? "Most a kid can move a day" : "PIN for moves over"}</label>
+            <label className={label} htmlFor="wall-move-amount">{rule === "cap" ? "Most a kid can move in 24 hours" : "PIN once a kid moves more than this in 24 hours"}</label>
             <MoneyInput id="wall-move-amount" value={amount} onChange={setAmount} />
             <p className={`mt-1 text-xs ${amountOk ? "text-muted-foreground" : "text-destructive"}`}>$1 to $1,000. The app is never limited, and splitting To split money isn't either.</p>
           </div>

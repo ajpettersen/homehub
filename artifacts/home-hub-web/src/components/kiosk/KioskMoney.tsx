@@ -370,7 +370,11 @@ function Stepper({ onStep, canDown, canUp, label }: { onStep: (delta: number) =>
  */
 function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }: {
   kid: KioskMoneyKid; from: "split" | "spend"; matchPct: number; lockDays: number;
-  /** Moves out of Spend above this many cents need the exit PIN (a parent's choice in the app). */
+  /**
+   * The exit PIN once a kid's moves out of Spend in 24 hours pass this many
+   * cents (a parent's choice in the app). A move that alone is over it asks
+   * at once; for the running total the server answers needsPin.
+   */
   pinAbove: number | null;
   onClose: () => void; onDone: () => void;
 }) {
@@ -395,7 +399,7 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
   };
 
   const send = (pin?: string) => post(`/api/kiosk/money/${encodeURIComponent(kid.memberId)}/${fromSpend ? "move" : "split"}`,
-    fromSpend ? { invest: split.invest, give: split.give, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(pin ? { pin } : {}) } : split);
+    fromSpend ? { invest: split.invest, give: split.give, ...(pin ? { pin } : {}) } : split);
 
   const save = async () => {
     if (saving || splitTotal(split) <= 0) return;
@@ -545,7 +549,7 @@ function MoneyPinPad({ message, onCheck, onBack }: { message: string | null; onC
   const compact = typeof window !== "undefined" && window.innerHeight < 760;
   return (
     <div className="flex shrink-0 flex-col items-center gap-3">
-      <p className={`h-7 max-w-full shrink-0 truncate text-center text-muted-foreground ${KIOSK_TEXT.body}`}>That's more than kids move on their own.</p>
+      <p className={`h-7 max-w-full shrink-0 truncate text-center text-muted-foreground ${KIOSK_TEXT.body}`}>That's more than kids move here in a day.</p>
       <div className={`flex items-center justify-center ${compact ? "h-[16rem]" : "h-[25rem]"}`}>
         <PinStep compact={compact} message={message} check={onCheck} onUnlocked={() => {}} />
       </div>

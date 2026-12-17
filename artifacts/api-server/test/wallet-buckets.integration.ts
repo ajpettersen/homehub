@@ -27,7 +27,7 @@ import {
   splitMoney,
   undoScreenSplit,
   checkWallMoveRule,
-  movedAtWallToday,
+  movedAtWallRecently,
   saveWallMoveRule,
   wallMoveRule,
 } from "../src/lib/walletBuckets";
@@ -348,8 +348,9 @@ try {
     // ── The wall screen's limit on moves out of Spend (0132) ──────────────
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: 5000, type: "manual_credit", description: "Gift", bucket: "spend", createdBy: by });
     const noPin = async () => { throw new Error("no PIN should be asked for"); };
-    const atWall = (m: Record<string, unknown>, extra: { pin?: unknown; checkPin?: Parameters<typeof moveAtWall>[2]["checkPin"] } = {}) =>
-      moveAtWall(tx, { householdId: H, memberId: AVA, move: m, timeZone: "UTC", pin: extra.pin, now: t0 }, { checkPin: extra.checkPin ?? noPin });
+    const hours = (n: number) => new Date(t0.getTime() + n * 60 * 60 * 1000);
+    const atWall = (m: Record<string, unknown>, extra: { pin?: unknown; checkPin?: Parameters<typeof moveAtWall>[2]["checkPin"]; at?: Date } = {}) =>
+      moveAtWall(tx, { householdId: H, memberId: AVA, move: m, pin: extra.pin, now: extra.at ?? t0 }, { checkPin: extra.checkPin ?? noPin });
     const undoWall = async (result: Awaited<ReturnType<typeof atWall>>) =>
       undoScreenSplit(tx, { householdId: H, splitId: result.kind === "ok" ? result.splitId! : 0, createdBy: "wall-screen" });
     assert.deepEqual(await wallMoveRule(tx, H), { rule: "none" }, "no limit by default (the owner's choice)");
@@ -360,39 +361,52 @@ try {
     assert.deepEqual(checkWallMoveRule({ rule: "sometimes", limitCents: 500 }).ok, false);
     assert.deepEqual(checkWallMoveRule({ rule: "none", limitCents: 500 }), { ok: true, value: { rule: "none" } });
 
-    // Daily cap: today's moves at the wall (not undone, not splits, not the app) count.
-    const today = await movedAtWallToday(tx, H, AVA, "UTC");
-    assert.equal(today, 2100, "the kept $1 move and the $20 move; not the undone one or the split");
-    await saveWallMoveRule(tx, H, { rule: "cap", limitCents: today + 300 }, by);
-    assert.deepEqual(await wallMoveRule(tx, H), { rule: "cap", limitCents: today + 300 });
+    // Cap: the kid's wall moves in the last 24 hours (not undone, not splits, not the app) count.
+    const recent = await movedAtWallRecently(tx, H, AVA, t0);
+    assert.equal(recent, 2100, "the kept $1 move and the $20 move; not the undone one or the split");
+    await saveWallMoveRule(tx, H, { rule: "cap", limitCents: recent + 300 }, by);
+    assert.deepEqual(await wallMoveRule(tx, H), { rule: "cap", limitCents: recent + 300 });
     await rejects(tx, `UPDATE wallet_bucket_settings SET wall_move_rule = 'pin', wall_move_limit_cents = NULL WHERE household_id = ${H}`, "a cap needs an amount");
     const first = await atWall({ give: 150 });
     assert.equal(first.kind, "ok", "under the cap");
-    assert.equal((await atWall({ invest: 151 })).kind, "over_cap", "over today's cap");
+    assert.equal((await atWall({ invest: 151 })).kind, "over_cap", "over the cap");
     assert.equal((await undoWall(first)).kind, "ok");
     assert.equal((await atWall({ invest: 300 })).kind, "ok", "an undone move doesn't count");
     assert.equal((await atWall({ give: 1 })).kind, "over_cap", "the cap is reached");
     assert.equal((await move({ give: 1000 })).kind, "ok", "the app is never limited");
     assert.equal((await splitMoney(tx, { householdId: H, memberId: AVA, split: { give: 50 }, createdBy: "wall-screen", source: "screen", now: t0 })).kind, "ok", "splits of To split aren't limited");
-    assert.equal(await movedAtWallToday(tx, H, AVA, "UTC"), today + 300, "nor counted");
+    assert.equal(await movedAtWallRecently(tx, H, AVA, t0), recent + 300, "nor counted");
     assert.equal((await atWall({ give: "x" })).kind, "invalid", "bad amounts still say so");
+    // A rolling 24 hours, not the calendar day.
+    assert.equal(await movedAtWallRecently(tx, H, AVA, hours(23)), recent + 300, "23 hours later it still counts");
+    assert.equal((await atWall({ give: 1 }, { at: hours(23) })).kind, "over_cap", "still over 23 hours later");
+    assert.equal(await movedAtWallRecently(tx, H, AVA, hours(24.5)), 0, "past 24 hours it doesn't");
+    assert.equal((await atWall({ give: 100 }, { at: hours(24.5) })).kind, "ok", "room again a day later");
+    assert.equal(await movedAtWallRecently(tx, H, AVA, hours(24.5)), 100);
 
-    // Exit PIN above the amount: checked in the same request, with Exit's misses and lock.
+    // Exit PIN once the kid's 24 hours pass the amount (this move included): checked in the
+    // same request, with Exit's misses and lock. A fresh window, 3 days on.
     await saveWallMoveRule(tx, H, { rule: "pin", limitCents: 200 }, by);
-    assert.equal((await atWall({ give: 200 })).kind, "ok", "at the amount: no PIN");
-    assert.equal((await atWall({ give: 201 })).kind, "needs_pin", "above it: asks for the PIN");
-    assert.equal((await atWall({ give: 201 }, { pin: "1111", checkPin: async () => "wrong" })).kind, "pin_wrong");
-    assert.equal((await atWall({ give: 201 }, { pin: "1111", checkPin: async () => "locked" })).kind, "pin_locked");
-    assert.equal((await atWall({ give: 201 }, { pin: "1111", checkPin: async () => "not_set" })).kind, "pin_not_set", "no PIN set: refused");
+    const P = hours(72);
+    assert.equal(await movedAtWallRecently(tx, H, AVA, P), 0);
+    assert.equal((await atWall({ give: 120 }, { at: P })).kind, "ok", "under the amount: no PIN");
+    assert.equal((await atWall({ give: 80 }, { at: P })).kind, "ok", "up to the amount in a day: no PIN");
+    assert.equal((await atWall({ give: 1 }, { at: P })).kind, "needs_pin", "small moves add up: past it, the PIN");
+    assert.equal((await atWall({ give: 1 }, { at: P, pin: "1111", checkPin: async () => "wrong" })).kind, "pin_wrong");
+    assert.equal((await atWall({ give: 1 }, { at: P, pin: "1111", checkPin: async () => "locked" })).kind, "pin_locked");
+    assert.equal((await atWall({ give: 1 }, { at: P, pin: "1111", checkPin: async () => "not_set" })).kind, "pin_not_set", "no PIN set: refused");
+    assert.equal(await movedAtWallRecently(tx, H, AVA, P), 200, "refused moves move nothing");
     const pinHash = await hashPassword("2468");
     const realPin = (h: number, pin: unknown) => checkExitPin(h, pin, async () => pinHash);
     clearExitPinMisses(H);
-    assert.equal((await atWall({ give: 201 }, { pin: "2468", checkPin: realPin })).kind, "ok", "the right PIN");
-    for (let i = 0; i < 4; i++) assert.equal((await atWall({ give: 201 }, { pin: "0000", checkPin: realPin })).kind, "pin_wrong");
-    assert.equal((await atWall({ give: 201 }, { pin: "0000", checkPin: realPin })).kind, "pin_locked", "5 misses lock it, as for Exit");
-    assert.equal((await atWall({ give: 201 }, { pin: "2468", checkPin: realPin })).kind, "pin_locked", "even the right PIN, for 15 minutes");
+    assert.equal((await atWall({ give: 1 }, { at: P, pin: "2468", checkPin: realPin })).kind, "ok", "the right PIN");
+    for (let i = 0; i < 4; i++) assert.equal((await atWall({ give: 1 }, { at: P, pin: "0000", checkPin: realPin })).kind, "pin_wrong");
+    assert.equal((await atWall({ give: 1 }, { at: P, pin: "0000", checkPin: realPin })).kind, "pin_locked", "5 misses lock it, as for Exit");
+    assert.equal((await atWall({ give: 1 }, { at: P, pin: "2468", checkPin: realPin })).kind, "pin_locked", "even the right PIN, for 15 minutes");
     assert.ok(exitPinLocked(H), "the same lock as leaving the wall screen");
     clearExitPinMisses(H);
+    assert.equal((await atWall({ give: 201 }, { at: hours(120) })).kind, "needs_pin", "one move over the amount asks by itself");
+    assert.equal((await atWall({ give: 1 }, { at: hours(120) })).kind, "ok", "a day later the small moves start over");
     assert.equal((await move({ give: 1000 })).kind, "ok", "the app never asks");
     await saveWallMoveRule(tx, H, { rule: "none" }, by);
     assert.deepEqual(await wallMoveRule(tx, H), { rule: "none" });

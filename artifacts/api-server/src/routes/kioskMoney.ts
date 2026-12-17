@@ -7,7 +7,6 @@ import { rememberScreenSplit, takeScreenSplit } from "../lib/kioskMoneyUndo";
 import { settleMatchSoon } from "../lib/walletBucketJob";
 import { SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, moveReady, splitMoney, undoScreenSplit, wallMoveRule } from "../lib/walletBuckets";
 import { moveAtWall } from "../lib/kioskMoneyMove";
-import { resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { parseCents, splitTarget } from "../lib/walletBucketMath";
 
 // The wall screen's Kids → Money (lib/walletBuckets.ts). It may only:
@@ -144,8 +143,6 @@ router.post("/kiosk/money/:memberId/move", requireKioskPairing, async (req, res)
       householdId: scope.householdId,
       memberId,
       move: { invest: body.invest, give: body.give },
-      // The screen's own day, like coloring pages; only named zones count.
-      timeZone: resolveMaintenanceTimeZone(body.timezone) ?? "UTC",
       pin: body.pin,
     });
     if (result.kind === "missing") {

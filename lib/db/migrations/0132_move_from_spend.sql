@@ -144,9 +144,10 @@ FOR EACH ROW EXECUTE FUNCTION check_wallet_bucket_entry();
 -- lib/walletBuckets.ts wallMoveRule; the app is never limited, and splits
 -- of To split aren't either):
 --   none: no limit (the default, the owner's choice);
---   cap:  at most wall_move_limit_cents moved out of Spend per kid per
---         local day at the wall;
---   pin:  a move above wall_move_limit_cents needs the wall screen's exit PIN.
+--   cap:  at most wall_move_limit_cents moved out of Spend per kid in any
+--         24 hours at the wall;
+--   pin:  once a kid's wall moves in 24 hours (that one included) pass
+--         wall_move_limit_cents, the wall screen's exit PIN is needed.
 -- Raw SQL only, like wallet_screen_splits.source (not in the Drizzle schema).
 ALTER TABLE "wallet_bucket_settings" ADD COLUMN IF NOT EXISTS "wall_move_rule" text NOT NULL DEFAULT 'none';
 ALTER TABLE "wallet_bucket_settings" ADD COLUMN IF NOT EXISTS "wall_move_limit_cents" integer;

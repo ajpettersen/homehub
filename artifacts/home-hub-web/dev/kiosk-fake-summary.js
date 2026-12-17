@@ -140,12 +140,14 @@
         if (match[2] === "move") {
           const invest = body.invest || 0; const give = body.give || 0; const matched = Math.floor(give * money.matchPct / 100);
           const refuse = (status, error, extra = {}) => new Response(JSON.stringify({ error, ...extra }), { status, headers: { "Content-Type": "application/json" } });
-          if (money.moveRule === "pin" && invest + give > money.moveLimit) {
+          // Like the server: the kid's moves in the last 24 hours plus this one (this tab only).
+          const over = (money.movedToday[kid.memberId] || 0) + invest + give > money.moveLimit;
+          if (invest + give > kid.spend) return refuse(409, `Only $${(kid.spend / 100).toFixed(2)} is in Spend.`);
+          if (money.moveRule === "cap" && over) return refuse(409, "That's more than today's limit, ask a parent.");
+          if (money.moveRule === "pin" && over) {
             if (!body.pin) return refuse(403, "A parent's PIN is needed for that much.", { needsPin: true });
             if (body.pin !== "1234") return refuse(401, "That PIN isn't right.", { needsPin: true });
           }
-          if (invest + give > kid.spend) return refuse(409, `Only $${(kid.spend / 100).toFixed(2)} is in Spend.`);
-          if (money.moveRule === "cap" && (money.movedToday[kid.memberId] || 0) + invest + give > money.moveLimit) return refuse(409, "That's more than today's limit, ask a parent.");
           money.movedToday[kid.memberId] = (money.movedToday[kid.memberId] || 0) + invest + give;
           kid.spend -= invest + give; kid.give += give + matched; kid.invest.invested += invest;
           if (invest) kid.invest.nextUnlock = kid.invest.nextUnlock ?? { at: new Date(Date.now() + 30 * 86400000).toISOString(), cents: invest };

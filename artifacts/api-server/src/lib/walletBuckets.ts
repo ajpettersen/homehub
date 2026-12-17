@@ -96,8 +96,9 @@ export async function moveReady(ex: Executor = db): Promise<boolean> {
 // --- The wall screen's limit on moves out of Spend (migration 0132) -------
 // A parent's choice in Kids → Wallet. "none" (the default, the owner's
 // choice) lets any move through; "cap" allows at most limitCents moved out
-// of Spend at the wall per kid per local day; "pin" asks for the wall
-// screen's exit PIN for a move above limitCents. The app is never limited,
+// of Spend at the wall per kid in any 24 hours; "pin" asks for the wall
+// screen's exit PIN once a kid's moves in 24 hours (this one included) pass
+// limitCents. The app is never limited,
 // and splits of To split never are. Columns are raw SQL only (see the schema).
 
 export type WallMoveRule = { rule: "none" } | { rule: "cap" | "pin"; limitCents: number };
@@ -147,15 +148,25 @@ export async function saveWallMoveRule(ex: Executor, householdId: number, value:
       wall_move_limit_cents = EXCLUDED.wall_move_limit_cents, updated_by = EXCLUDED.updated_by, updated_at = now()`);
 }
 
-/** Cents moved out of a kid's Spend at the wall since local midnight in `timeZone`, leaving out undone moves. */
-export async function movedAtWallToday(ex: Executor, householdId: number, memberId: number, timeZone: string): Promise<number> {
+export const WALL_MOVE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The database's clock unless a time is given (tests). Wall rows' created_at
+ * stays the database's own, which 0131's 30 s undo check also reads.
+ */
+function dbTime(at: Date | undefined) {
+  return at ? sql`${at.toISOString()}::timestamptz` : sql`now()`;
+}
+
+/** Cents moved out of a kid's Spend at the wall in the 24 hours before `now` (like Give stars), leaving out undone moves. */
+export async function movedAtWallRecently(ex: Executor, householdId: number, memberId: number, now?: Date): Promise<number> {
   const result = await ex.execute(sql`
     SELECT coalesce(-sum(e.amount_cents), 0)::bigint AS cents
     FROM wallet_screen_splits s
     JOIN wallet_bucket_entries e ON e.split_id = s.id AND e.kind = 'from_spend'
     WHERE s.household_id = ${householdId} AND s.member_id = ${memberId}
       AND s.source = 'spend' AND s.undone_at IS NULL
-      AND s.created_at >= (date_trunc('day', now() AT TIME ZONE ${timeZone}) AT TIME ZONE ${timeZone})`);
+      AND s.created_at > ${dbTime(now)} - make_interval(secs => ${WALL_MOVE_WINDOW_MS / 1000})`);
   return Number((result.rows[0] as { cents?: string | number } | undefined)?.cents ?? 0);
 }
 
@@ -397,7 +408,15 @@ export type MoveFromSpendResult =
   | { kind: "ok"; move: SpendMove; match: number; total: number; splitId: number | null; matchPending: boolean }
   | { kind: "missing" }
   | { kind: "invalid"; error: string }
-  | { kind: "over_cap" };
+  | WallRefusal;
+
+/** Why a wall-screen move over the parent's limit didn't go through (lib/kioskMoneyMove.ts). */
+export type WallRefusal =
+  | { kind: "over_cap" }
+  | { kind: "needs_pin" }
+  | { kind: "pin_not_set" }
+  | { kind: "pin_locked" }
+  | { kind: "pin_wrong" };
 
 /** Whole cents, not negative, at least one, together no more than `spend`. */
 export function checkSpendMove(input: Partial<Record<keyof SpendMove, unknown>>, spend: number):
@@ -424,8 +443,12 @@ export async function moveFromSpend(
   args: {
     householdId: number; memberId: number; move: Partial<Record<keyof SpendMove, unknown>>; createdBy: string;
     source?: "app" | "screen"; now?: Date;
-    /** The wall screen's daily cap per kid (cents), counted in `timeZone`'s day. Never set for the app. */
-    dailyCap?: { cents: number; timeZone: string };
+    /**
+     * The wall screen's limit (cents a kid, over the last 24 hours, this
+     * move included). Over it, `whenOver` decides: a refusal, or null to go
+     * on (the right PIN). Never set for the app.
+     */
+    wallLimit?: { cents: number; whenOver: () => Promise<WallRefusal | null> };
   },
 ): Promise<MoveFromSpendResult> {
   const now = args.now ?? new Date();
@@ -436,10 +459,13 @@ export async function moveFromSpend(
     const checked = checkSpendMove(args.move, balance.spend);
     if (!checked.ok) return { kind: "invalid", error: checked.error } as const;
     const { move } = checked;
-    if (args.dailyCap) {
-      // The kid's row is locked (findChild), so two moves at once can't both fit.
-      const moved = await movedAtWallToday(tx, args.householdId, child.id, args.dailyCap.timeZone);
-      if (moved + checked.total > args.dailyCap.cents) return { kind: "over_cap" } as const;
+    if (args.wallLimit) {
+      // The kid's row is locked (findChild), so two moves at once can't both slip under it.
+      const moved = await movedAtWallRecently(tx, args.householdId, child.id, args.now);
+      if (moved + checked.total > args.wallLimit.cents) {
+        const refused = await args.wallLimit.whenOver();
+        if (refused) return refused;
+      }
     }
     const settings = await bucketSettings(tx, args.householdId);
     const matchCents = move.give > 0 ? matchFor(move.give, settings.giveMatchPct) : 0;
@@ -447,9 +473,10 @@ export async function moveFromSpend(
     if (args.source === "screen") {
       // Plain SQL: "source" exists only with migration 0132 (see the schema).
       const result = await tx.execute(sql`
-        INSERT INTO wallet_screen_splits (household_id, member_id, match_cents, match_due_at, last_wallet_id, source)
+        INSERT INTO wallet_screen_splits (household_id, member_id, match_cents, match_due_at, last_wallet_id, source, created_at)
         VALUES (${args.householdId}, ${child.id}, ${matchCents}, ${new Date(now.getTime() + SCREEN_MATCH_DELAY_MS).toISOString()}::timestamptz,
-          (SELECT max(id) FROM wallet_transactions WHERE household_id = ${args.householdId} AND member_id = ${child.id}), 'spend')
+          (SELECT max(id) FROM wallet_transactions WHERE household_id = ${args.householdId} AND member_id = ${child.id}), 'spend',
+          ${dbTime(args.now)})
         RETURNING id`);
       splitId = Number((result.rows[0] as { id: number }).id);
     }
