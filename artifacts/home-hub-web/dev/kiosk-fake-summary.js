@@ -45,6 +45,9 @@
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
 // (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
 // window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
+// window.__kioskFakeMix = "on" (the owner's morning, 2026-12-17): "Pack your swim bag" for all three kids due now (one
+// spoken line), two more reminders each (one for Emma already Done), every kid on a 6-step morning routine with
+// steps left, and four overdue chores listed first, as the server orders them (today's should come first on screen).
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -117,8 +120,8 @@
         });
         const list = [
           make(long ? "Weekday morning routine before school" : "Morning", kids[0], open, morning, 3, 4, 10),
-          make("Morning", kids[1], open, morning, 6, 12, 10),
-          make("Morning", kids[2], open, window.__kioskFakeMorningSteps === "full" ? morning : morning.slice(0, 5), 0, 0, 0),
+          make("Morning", kids[1], open, morning, window.__kioskFakeMix === "on" ? 1 : 6, 12, 10),
+          make("Morning", kids[2], open, window.__kioskFakeMorningSteps === "full" || window.__kioskFakeMix === "on" ? morning : morning.slice(0, 5), 0, 0, 0),
           make("Bedtime", kids[0], ["19:30", "20:30"], bedtime, 0, 2, 5),
           make("Bedtime", kids[1], ["19:30", "20:30"], bedtime, 0, 0, 5),
         ];
@@ -297,8 +300,25 @@
       forecast: [0,1,2,3,4].map(n => ({ date: day(n), highF: 38 - n, lowF: 22 + n, code: [3, 71, 0, 61, 2][n], rainChancePct: [20, 60, 0, 45, 10][n] })) };
     const reminders = [{ id: "r1", title: "Take vitamins", time: "07:30", personName: null, personColor: null, personInitials: null, doneToday: true, days: 127, onDate: null },
                        { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null },
-                       { id: "r3", title: "Library book in backpack", time: "07:05", personName: "Liam", personColor: "#1D4ED8", personInitials: "L", doneToday: false, days: 127, onDate: null }]
-      .map(reminder => window.__fakeRemindersDone?.has(reminder.id) ? { ...reminder, doneToday: true } : reminder);
+                       { id: "r3", title: "Library book in backpack", time: "07:05", personName: "Liam", personColor: "#1D4ED8", personInitials: "L", doneToday: false, days: 127, onDate: null }];
+    if (window.__kioskFakeMix === "on") {
+      // The same reminder for every kid at the same time (said once), and two more each; Emma's library book is Done.
+      const clock = (minutes) => { const d = new Date(Date.now() + minutes * 60_000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+      const kid = (name) => { const p = people.find(entry => entry[0] === name); return { personName: p[0], personColor: p[1], personInitials: p[2] }; };
+      const one = (id, title, time, name, doneToday = false) => ({ id, title, time, ...kid(name), doneToday, days: 0, onDate: s.today });
+      window.__fakeMixSwim ??= clock(0);
+      reminders.length = 0;
+      reminders.push(
+        one("swim-n", "Pack your swim bag", window.__fakeMixSwim, "Noah"), one("swim-e", "Pack your swim bag", window.__fakeMixSwim, "Emma"), one("swim-l", "Pack your swim bag", window.__fakeMixSwim, "Liam"),
+        one("mx1", "Return library book", clock(-40), "Emma", true), one("mx2", "Practice spelling words", clock(20), "Emma"),
+        one("mx3", "Bring a rock for show and tell", clock(15), "Noah"), one("mx4", "Gym shoes in your backpack", clock(10), "Liam"),
+      );
+      // Four overdue chores (weekly/one-off; daily ones aren't overdue any more), first, as the server's due-date order has them.
+      const overdue = [["Clean your room", "tidy", "Noah"], ["Wipe the bathroom sink", "tidy", "Emma"], ["Fold your laundry", "tidy", "Emma"], ["Water the plants", "outside", "Liam"]];
+      chores.unshift(...overdue.map(([title, icon, name], i) => { const p = people.find(entry => entry[0] === name); return { id: `od${i}`, title, icon, assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: day(-3 - i), isOverdue: true, points: 5, awaitingApproval: false }; }));
+      for (const c of chores) if (!c.id.startsWith("od")) c.isOverdue = false;
+    }
+    for (const [i, reminder] of reminders.entries()) if (window.__fakeRemindersDone?.has(reminder.id)) reminders[i] = { ...reminder, doneToday: true };
     // Points: three kids, a dozen rewards (so the rewards sheet pages), one waiting.
     const rewardTitles = ["15 min screen time", "Pick the movie", "Stay up 15 min late", "Pick dinner", "Ice cream trip", "Skip a chore", "Friend sleepover", "New book", "Trip to the trampoline park", "$5 at the toy store", "Breakfast in bed", "Choose the weekend outing"];
     const points = { kids: people.map(([name, color, initials], i) => ({ memberId: `k${i}`, name, color, initials, balance: [240, 35, 1280][i], available: [190, 35, 1280][i], waiting: i === 0 })),

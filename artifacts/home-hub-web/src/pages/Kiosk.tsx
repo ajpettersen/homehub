@@ -27,7 +27,7 @@ import { kioskCameraOpen, loadKioskCameras, useKioskCameras } from "@/components
 import { useKioskThermostats } from "@/components/kiosk/KioskThermostats";
 import { useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
-import { withRecentlyDone } from "@/components/kiosk/kidChoreColumns";
+import { todayChoresFirst, withRecentlyDone } from "@/components/kiosk/kidChoreColumns";
 import { CalendarTab } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
@@ -674,7 +674,7 @@ export default function Kiosk() {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
-  const summary = { ...state.summary, reminders, chores: withRecentlyDone(state.summary.chores, recentDone) };
+  const summary = { ...state.summary, reminders, chores: todayChoresFirst(withRecentlyDone(state.summary.chores, recentDone)) };
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Settings → Wall screen → Light & dark; automatic is dark from sunset to sunrise.
   const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
@@ -740,7 +740,7 @@ export default function Kiosk() {
         {tab === "home" && morningShowing && morningWindow && (
           <SchoolMorningView morning={morningWindow} config={summary.schoolMorning!} now={now} today={summary.today} weather={summary.weather}
             rotationDay={summary.school?.rotationDay ?? null} kids={summary.kids ?? []} kidRecesses={summary.school?.kidRecesses} routines={routines}
-            reminders={reminders} onReminderDone={completeReminder} schoolDays={summary.school?.days}
+            reminders={reminders} inBanner={dueReminderIds} onReminderDone={completeReminder} schoolDays={summary.school?.days}
             popupsBlocked={ringing || pinUp || kioskCameraOpen()}
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />

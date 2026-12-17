@@ -244,3 +244,49 @@ export function schoolDayLine(days: Array<{ date: string; kind: string; time: st
   }
   return day.time ? `Early release at ${clock(day.time)}` : "Early release today";
 }
+
+// ── What a kid's column gives up first when it doesn't fit ────────────────────
+//
+// The whole morning routine comes first (owner, 2026-12-17: "even with one-off
+// tasks the whole morning routine showing should be prioritized"). Once the
+// smallest type is reached, the column's info rows give way one at a time:
+// breakfast, recess, the school line, then the reminders (the latest first,
+// leaving "+N more reminders"), then that line too. Only after all of them do
+// routine steps go behind "+N more". A reminder ticked Done is gone from the
+// column (`openReminders`), so it makes room rather than staying as a done row.
+
+export type ColumnRowKind = "reminder" | "school" | "recess" | "breakfast";
+/** Which info rows give way first, before any reminder. */
+export const COLUMN_DROP_FIRST: ColumnRowKind[] = ["breakfast", "recess", "school"];
+/** A column shows at most this many reminder rows; any more are "+N more reminders". */
+export const MAX_REMINDER_ROWS = 2;
+
+/** A kid's reminders still to do, by time: Done ones fall off the column. */
+export function openReminders<R extends { time: string; doneToday: boolean }>(reminders: R[]): R[] {
+  return reminders.filter(reminder => !reminder.doneToday).sort((a, b) => a.time.localeCompare(b.time));
+}
+
+/** How many steps of giving way a column has before a routine step may hide. */
+export function columnDropLimit(info: Array<{ icon: ColumnRowKind }>): number {
+  const first = info.filter(row => COLUMN_DROP_FIRST.includes(row.icon)).length;
+  const reminders = info.filter(row => row.icon === "reminder").length;
+  return first + Math.min(reminders, MAX_REMINDER_ROWS) + (reminders > 0 ? 1 : 0);
+}
+
+/**
+ * The info rows a column shows after giving way `drop` times (see above), in
+ * their own order, and how many reminders are left to "+N more reminders"
+ * (0: no such line, also once that line has given way too).
+ */
+export function columnRowsShown<R extends { key: string; icon: ColumnRowKind }>(info: R[], drop: number): { rows: R[]; moreReminders: number } {
+  const reminders = info.filter(row => row.icon === "reminder");
+  const listed = reminders.slice(0, MAX_REMINDER_ROWS);
+  const order = [
+    ...COLUMN_DROP_FIRST.flatMap(kind => info.filter(row => row.icon === kind)),
+    ...[...listed].reverse(),
+  ];
+  const gone = new Set(order.slice(0, Math.max(0, drop)).map(row => row.key));
+  const rows = info.filter(row => (row.icon !== "reminder" || listed.includes(row)) && !gone.has(row.key));
+  const hidden = reminders.length - rows.filter(row => row.icon === "reminder").length;
+  return { rows, moreReminders: hidden > 0 && drop < columnDropLimit(info) ? hidden : 0 };
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BellRing, Check, Loader2 } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
+import { joinNames, reminderAnnouncements, sameReminderKey } from "@/lib/kioskReminderSpeech";
 import { personColor, personStyle } from "@/lib/personColors";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
@@ -16,12 +17,8 @@ export interface KioskReminder {
 
 /** A reminder stays up for this long after its time if nobody taps Done. */
 const ACTIVE_FOR_MIN = 180;
-/** Say it again this long after the first time if it's still up. */
-const NAG_AFTER_MIN = 10;
 /** Full cards at most; any more due at once get a compact row each. */
 const MAX_FULL_CARDS = 2;
-/** Only speak a reminder this fresh, so reloading the page at 9 PM doesn't replay 7:30. */
-const SPEAK_WITHIN_MIN = 3;
 const ANNOUNCED_KEY = "kiosk-announced-reminders";
 
 export function reminderTimeLabel(time: string): string {
@@ -43,11 +40,6 @@ export function activeReminders(reminders: KioskReminder[], now: Date): KioskRem
   });
 }
 
-function spokenText(reminder: KioskReminder, again: boolean): string {
-  const lead = reminder.personName ? `${reminder.personName}, ` : again ? "" : "Reminder: ";
-  return again ? `${lead}don't forget: ${reminder.title}` : `${lead}${reminder.title}`;
-}
-
 function readAnnounced(today: string): Set<string> {
   try {
     const stored = JSON.parse(localStorage.getItem(ANNOUNCED_KEY) ?? "{}") as { day?: string; keys?: string[] };
@@ -60,29 +52,20 @@ function readAnnounced(today: string): Set<string> {
 /**
  * Chimes and speaks each reminder when its time comes, and once more if it's
  * still waiting ten minutes later (only if it was said the first time, so
- * opening the screen late never nags about something it never announced). What has been said is kept per day in
- * localStorage so a reload doesn't say it twice.
+ * opening the screen late never nags about something it never announced).
+ * Reminders with the same words at the same time (one per kid) are said once,
+ * together (lib/kioskReminderSpeech.ts). What has been said is kept per
+ * reminder and day in localStorage so a reload doesn't say it twice.
  */
 export function useReminderAnnouncements(active: KioskReminder[], now: Date, today: string): void {
   useEffect(() => {
     const announced = readAnnounced(today);
-    const queue: string[] = [];
-    for (const reminder of active) {
-      const since = minutesSince(reminder.time, now);
-      const firstKey = `${reminder.id}:first`;
-      const nagKey = `${reminder.id}:nag`;
-      if (!announced.has(firstKey) && since <= SPEAK_WITHIN_MIN) {
-        announced.add(firstKey);
-        queue.push(spokenText(reminder, false));
-      } else if (announced.has(firstKey) && !announced.has(nagKey) && since >= NAG_AFTER_MIN && since <= NAG_AFTER_MIN + SPEAK_WITHIN_MIN) {
-        announced.add(nagKey);
-        queue.push(spokenText(reminder, true));
-      }
-    }
-    if (queue.length === 0) return;
+    const { lines, said } = reminderAnnouncements(active, now, announced);
+    if (lines.length === 0) return;
+    for (const key of said) announced.add(key);
     localStorage.setItem(ANNOUNCED_KEY, JSON.stringify({ day: today, keys: [...announced] }));
-    // One chime, then each reminder in turn (speech queues itself).
-    void announce(queue.join(". "));
+    // One chime, then each line in turn (speech queues itself).
+    void announce(lines.join(". "));
   }, [active, now, today]);
 }
 
@@ -164,6 +147,79 @@ function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
   );
 }
 
+/**
+ * Reminders with the same words and time are one card (owner, 2026-12-17:
+ * three kids' "Pack your swim bag" were three cards, and were said three
+ * times). Each person still ticks their own: one Done per name.
+ */
+export function groupSameReminders<R extends { title: string; time: string }>(reminders: R[]): R[][] {
+  const byKey = new Map<string, R[]>();
+  for (const reminder of reminders) {
+    const key = sameReminderKey(reminder);
+    byKey.set(key, [...(byKey.get(key) ?? []), reminder]);
+  }
+  return [...byKey.values()];
+}
+
+/** One person's Done on a shared reminder's card: their first name with a check. */
+function PersonDone({ reminder, onDone, slim }: { reminder: KioskReminder; onDone: (id: string) => Promise<string | null>; slim: boolean }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = (reminder.personName ?? "Everyone").trim().split(/\s+/)[0];
+  const markDone = async () => {
+    setSaving(true);
+    setError(null);
+    const problem = await onDone(reminder.id);
+    if (problem) { setError(problem); setSaving(false); }
+  };
+  return (
+    <span className="flex shrink-0 items-center gap-2">
+      {error && <span role="alert" className="max-w-[10rem] text-sm font-medium leading-tight text-destructive dark:text-red-200">{error}</span>}
+      <button type="button" disabled={saving} onClick={() => void markDone()} aria-label={`${reminder.title} is done for ${name}`}
+        className={`flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 pl-3 pr-4 text-base font-semibold text-white active:bg-emerald-700 ${slim ? "min-h-12" : "min-h-14"}`}>
+        {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" />}
+        {name}
+      </button>
+    </span>
+  );
+}
+
+/** Several people's reminder with the same words and time: one card, one Done per person. */
+function ReminderGroupCard({ group, onDone, compact = false, slim = false }: {
+  group: KioskReminder[]; onDone: (id: string) => Promise<string | null>; compact?: boolean; slim?: boolean;
+}) {
+  const first = group[0];
+  const names = joinNames(group.map(reminder => (reminder.personName ?? "Everyone").trim().split(/\s+/)[0]));
+  const dones = <span className="flex shrink-0 items-center gap-2">{group.map(reminder => <PersonDone key={reminder.id} reminder={reminder} onDone={onDone} slim={slim || compact} />)}</span>;
+  if (compact) {
+    return (
+      <li className={`flex min-w-0 items-center gap-4 rounded-2xl border-l-8 border-l-primary bg-card pl-4 pr-2 ${slim ? "py-1.5" : "py-2"} shadow-md shadow-black/5 dark:ring-1 dark:ring-white/15`}>
+        <span className="w-24 shrink-0 text-base font-medium tabular-nums text-muted-foreground">{reminderTimeLabel(first.time)}</span>
+        <span className="min-w-0 flex-1 truncate text-xl">{first.title}</span>
+        {dones}
+      </li>
+    );
+  }
+  return (
+    <li className={`col-span-full flex items-center gap-5 rounded-[1.75rem] border-2 border-primary/60 bg-card shadow-xl ${slim ? "px-5 py-3" : "p-5"} shadow-black/10 ring-1 ring-transparent dark:ring-white/20 motion-safe:animate-in motion-safe:slide-in-from-top-4`}>
+      <span className="flex shrink-0 -space-x-3" aria-hidden>
+        {group.slice(0, 4).map(reminder => reminder.personName ? (
+          <PersonAvatar key={reminder.id} name={reminder.personName} color={reminder.personColor ?? "#6366f1"}
+            label={reminder.personInitials ?? reminder.personName.charAt(0).toUpperCase()}
+            className="h-12 w-12 shrink-0 text-lg font-semibold ring-2 ring-card" decorative />
+        ) : (
+          <span key={reminder.id} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-card"><BellRing className="h-6 w-6" /></span>
+        ))}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">{reminderTimeLabel(first.time)} · {names}</p>
+        <p className={`font-semibold leading-tight ${slim ? "line-clamp-1 text-xl" : "line-clamp-2 text-2xl"}`}>{first.title}</p>
+      </div>
+      {dones}
+    </li>
+  );
+}
+
 /** Reminders whose time has come, pinned above whatever tab is showing. */
 export function ReminderAlerts({ reminders, onDone, short = false, wide = false }: {
   reminders: KioskReminder[]; onDone: (id: string) => Promise<string | null>;
@@ -176,11 +232,12 @@ export function ReminderAlerts({ reminders, onDone, short = false, wide = false 
 }) {
   if (reminders.length === 0) return null;
   const maxFull = short ? 1 : MAX_FULL_CARDS;
+  const groups = groupSameReminders(reminders);
   return (
     <ul className={`mx-6 mb-3 grid ${short ? "gap-2" : "gap-3"} ${short && wide ? "grid-cols-2" : "grid-cols-1"}`} aria-live="polite" aria-label="Reminders">
-      {reminders.map((reminder, index) => (
-        <ReminderCard key={reminder.id} reminder={reminder} onDone={onDone} compact={index >= maxFull} slim={short} />
-      ))}
+      {groups.map((group, index) => group.length > 1
+        ? <ReminderGroupCard key={group[0].id} group={group} onDone={onDone} compact={index >= maxFull} slim={short} />
+        : <ReminderCard key={group[0].id} reminder={group[0]} onDone={onDone} compact={index >= maxFull} slim={short} />)}
     </ul>
   );
 }

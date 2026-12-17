@@ -10,7 +10,7 @@ import { KidPicture } from "@/components/kiosk/KidPicture";
 import { choreColumns, columnGrid, columnPage } from "@/components/kiosk/kidChoreColumns";
 import type { KioskChore, KioskSummary } from "./kioskTypes";
 import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLayout";
-import { ChoreActionsContext, DoneButton } from "./KioskChoreRow";
+import { ChoreActionsContext, DoneButton, OverdueMark } from "./KioskChoreRow";
 import { StarBadge } from "./StarBadge";
 
 export function ChoresTab({ summary, shape, onRefresh, focusKid = null }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void; focusKid?: string | null }) {
@@ -151,12 +151,15 @@ function ChoreTile({ chore, small, narrow }: { chore: KioskChore; small: boolean
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
   return (
     <div className={`flex w-full min-w-0 items-center ${narrow ? "gap-2" : "gap-3"}`}>
-      <KidPicture icon={chore.icon} size={small || narrow ? "md" : "lg"} done={justDone} />
+      {/* Overdue is a small clock on the picture's corner, not a line under the name or a badge beside it, so the
+          name keeps its width and two lines (narrow portrait columns). */}
+      <span className="relative shrink-0">
+        <KidPicture icon={chore.icon} size={small || narrow ? "md" : "lg"} done={justDone} />
+        {chore.isOverdue && !chore.awaitingApproval && <span className="absolute -right-1.5 -top-1.5"><OverdueMark small /></span>}
+      </span>
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-2 break-words leading-snug ${small || narrow ? "text-base" : "text-lg"} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>
-        {(chore.isOverdue || chore.awaitingApproval) && (
-          <p className={`truncate text-sm font-medium ${chore.awaitingApproval ? "text-amber-700 dark:text-amber-300" : "text-destructive"}`}>{chore.awaitingApproval ? "Check pending" : "Overdue"}</p>
-        )}
+        {chore.awaitingApproval && <p className="truncate text-sm font-medium text-amber-700 dark:text-amber-300">Check pending</p>}
       </div>
       <StarBadge stars={chore.points} size={narrow || small ? "sm" : "md"} />
       <DoneButton chore={chore} tile={narrow ? "narrow" : true} />

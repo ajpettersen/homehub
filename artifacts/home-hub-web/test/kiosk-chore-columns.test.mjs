@@ -1,6 +1,6 @@
 // The Kids tab's chore columns and the Undo placeholder (src/components/kiosk/kidChoreColumns.ts).
 import assert from "node:assert/strict";
-import { choreColumns, columnGrid, columnPage, withRecentlyDone } from "../src/components/kiosk/kidChoreColumns.ts";
+import { choreColumns, columnGrid, columnPage, todayChoresFirst, withRecentlyDone } from "../src/components/kiosk/kidChoreColumns.ts";
 
 const kids = [{ name: "Ben" }, { name: "Leo" }, { name: "Nora" }];
 const chore = (id, assigneeName) => ({ id, assigneeName });
@@ -36,5 +36,12 @@ const list = [chore("a", "Ben"), chore("c", "Ben")];
 assert.deepEqual(withRecentlyDone(list, [{ chore: chore("b", "Ben"), index: 1 }]).map(c => c.id), ["a", "b", "c"]);
 assert.deepEqual(withRecentlyDone([...list, chore("b", "Ben")], [{ chore: chore("b", "Ben"), index: 1 }]).map(c => c.id), ["a", "b", "c"], "not twice");
 assert.deepEqual(withRecentlyDone([], [{ chore: chore("b", "Ben"), index: 5 }]).map(c => c.id), ["b"]);
+
+// Today's chores before overdue ones (2026-12-17), otherwise the server's order.
+{
+  const c = (id, isOverdue) => ({ id, isOverdue });
+  assert.deepEqual(todayChoresFirst([c("a", true), c("b", false), c("c", true), c("d", false)]).map(x => x.id), ["b", "d", "a", "c"]);
+  assert.deepEqual(todayChoresFirst([]), []);
+}
 
 console.log("kiosk chore columns: ok");

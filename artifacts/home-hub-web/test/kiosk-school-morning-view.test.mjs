@@ -3,9 +3,10 @@
 // an hour before the bus) until the last morning departure leaves (no grace since 2026-12-15).
 // Plus the per-kid columns, the verse's hours and chores waiting for the bus.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   allMorningRoutinesDone, choresWaitUntil, inMorningWindow, kidColumnState, kidDeparture, lastMorningDeparture, morningCountdownText,
-  morningKids, morningRoutines, nextMorningDeparture, routineDone, schoolDayLine, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing,
+  morningKids, morningRoutines, nextMorningDeparture, routineDone, columnDropLimit, columnRowsShown, openReminders, MAX_REMINDER_ROWS, schoolDayLine, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing,
 } from "../src/components/kiosk/schoolMorningView.ts";
 import { NIGHT_CLOCK, inNightClockHours } from "../src/lib/kioskFrame.ts";
 
@@ -167,5 +168,35 @@ assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "late", time: null, dela
 assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "early", time: "13:00", delayMinutes: null }], "2026-12-14"), "Early release at 1:00");
 assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "off", time: null, delayMinutes: null }], "2026-12-14"), null);
 assert.equal(schoolDayLine(undefined, "2026-12-14"), null);
+
+// A kid's column: the whole routine first (2026-12-17). Done reminders fall off; info rows, then reminders, give way
+// before any step hides.
+{
+  const rem = (id, time, doneToday = false) => ({ id, time, doneToday });
+  assert.deepEqual(openReminders([rem("b", "15:00"), rem("a", "07:10"), rem("c", "07:05", true)]).map(x => x.id), ["a", "b"]);
+  const row = (key, icon) => ({ key, icon });
+  const info = [row("school", "school"), row("r1", "reminder"), row("r2", "reminder"), row("r3", "reminder"), row("recess", "recess"), row("breakfast", "breakfast")];
+  assert.equal(MAX_REMINDER_ROWS, 2);
+  // breakfast, recess, school (3) + two listed reminders + the "+N more" line.
+  assert.equal(columnDropLimit(info), 6);
+  const keys = (drop) => columnRowsShown(info, drop).rows.map(x => x.key);
+  const more = (drop) => columnRowsShown(info, drop).moreReminders;
+  assert.deepEqual(keys(0), ["school", "r1", "r2", "recess", "breakfast"]);
+  assert.equal(more(0), 1); // the third reminder
+  assert.deepEqual(keys(1), ["school", "r1", "r2", "recess"]); // breakfast first
+  assert.deepEqual(keys(3), ["r1", "r2"]); // then recess, then the school line
+  assert.deepEqual(keys(4), ["r1"]); // the latest reminder next
+  assert.equal(more(4), 2);
+  assert.deepEqual(keys(5), []);
+  assert.equal(more(5), 3);
+  assert.equal(more(6), 0); // and last that line: only now may a step hide
+  // No reminders: no "+N more" step.
+  assert.equal(columnDropLimit([row("recess", "recess")]), 1);
+  assert.equal(columnRowsShown([row("recess", "recess")], 0).moreReminders, 0);
+  // The component steps reminders down before steps (the order in its fit loop).
+  const view = readFileSync(new URL("../src/components/kiosk/KioskSchoolMorningView.tsx", import.meta.url), "utf8");
+  assert.match(view, /else if \(fit\.drop < dropLimit\) setSqueeze\(\{ \.\.\.fit, drop: fit\.drop \+ 1 \}\);\s*else if \(listing && showing > MIN_STEPS\)/);
+  assert.match(view, /openReminders\(reminders\)/);
+}
 
 console.log("kiosk school morning view tests passed");
