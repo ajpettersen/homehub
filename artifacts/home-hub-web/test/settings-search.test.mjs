@@ -32,7 +32,8 @@ assert.equal(top("pin"), "exit-pin");
 assert.ok(!finds("pin", "playlists"), "\"pin\" doesn't match \"shopping\" or other words that merely contain it");
 assert.equal(top("Spotify"), "spotify");
 assert.ok(finds("school", "school") && finds("school", "school-morning"));
-assert.ok(search("lunch").some(m => m.section.id === "school" && m.item?.label === "School lunch"));
+assert.ok(search("breakfast").some(m => m.section.id === "school" && m.item?.label === "School breakfast"));
+assert.ok(!search("lunch").some(m => m.section.id === "school"), "school lunch is gone (2026-12-17)");
 assert.ok(search("recess").some(m => m.section.id === "school"));
 assert.ok(finds("alarm", "hatch"));
 // Settings search covers only what's in Settings: things that live on a tab (the bus, routines,

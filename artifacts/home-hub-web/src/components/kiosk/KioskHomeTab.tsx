@@ -24,8 +24,7 @@ import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
 import { activeWeatherAlerts } from "@/components/kiosk/weatherAlerts";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
-import { isSchoolDay } from "@/components/kiosk/KioskLunch";
-import { schoolMenusOn } from "@/components/kiosk/KioskMealsLunch";
+import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import type { KioskSummary, Tab } from "./kioskTypes";
 import { addDays, dayHeading, eventsOnDay, GLASS, TONES, type ScreenShape, useSize, DayHeading } from "./kioskLayout";
 import { CHORE_ROW } from "./KioskChoreRow";
@@ -157,14 +156,14 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     return result;
   }, [summary.calendar.events, summary.reminders, dueReminderIds, today, tomorrow, now, rowHeight, colors, compact]);
 
-  // School days, from an hour before the bus until it leaves: one card with lunch and each kid's recess weather.
+  // School days, from an hour before the bus until it leaves: one card with each kid's recess weather.
   const schoolDay = isSchoolDay(today, summary.calendar.events, summary.school);
   const morning = schoolMorningTile ? null : schoolMorning({
     schoolDay, today, now, kids: summary.kids ?? [], kidRecesses: summary.school?.kidRecesses,
-    lunches: summary.school?.lunches ?? [], departures: summary.departures ?? [],
+    departures: summary.departures ?? [],
     hourly: summary.weather?.hourly,
   });
-  const lunchHeight = schoolMorningHeight(morning, compact);
+  const schoolHeight = schoolMorningHeight(morning, compact);
   // Today's forecast lives in the top bar now. The separate card comes back only in portrait (no room in the
   // bar beside the clock there), and only when rain, snow or a big swing is coming.
   const parts = summary.weather ? dayParts(summary.weather, today, tomorrow, now) : [];
@@ -285,7 +284,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const rowSlots = width >= HOME_FIVE_TILES_MIN_WIDTH && tileItems.length >= 5 ? 5 : 4;
   const rowTiles = shape.wide ? tileItems.slice(0, rowSlots) : [];
   // On a school morning the School today card comes before the tiles: a short window drops the row rather than the card.
-  const schoolNeeds = wide && morning ? lunchHeight + HOME_GAP + comingUpMin : 0;
+  const schoolNeeds = wide && morning ? schoolHeight + HOME_GAP + comingUpMin : 0;
   const rowCrowdsSchool = schoolNeeds > 0 && columnsWithoutRow >= schoolNeeds && columnsWithoutRow - rowTileHeight - HOME_GAP < schoolNeeds;
   const showRow = rowTiles.length > 0 && columnsWithoutRow >= rowTileHeight + HOME_GAP + Math.max(comingUpMin, todayFor(1)) && !rowCrowdsSchool;
   // Landscape: the tiles always sit in the row under both columns, so the Today card and "Coming up" end on one
@@ -298,7 +297,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   let comingUp: ReturnType<typeof fitHomeRows> | null = null;
   let showTiles = false;
   let showForecast = false;
-  let showLunch = false;
+  let showSchool = false;
   let showToday = false;
   let todayHeight = 0;
   /** Whole extra chore rows for the Today card out of `space`, never more than there are chores; returns the height used. */
@@ -320,14 +319,14 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     // today card and what's coming up on the right.
     showToday = contentHeight >= todayFor(1);
     if (showToday) todayHeight = contentHeight;
-    showLunch = !!morning && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
-    comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0));
+    showSchool = !!morning && contentHeight >= schoolHeight + HOME_GAP + comingUpMin;
+    comingUp = fitComingUp(contentHeight - (showSchool ? schoolHeight + HOME_GAP : 0));
   } else if (!compact && rows.length > 0) {
     // Portrait: the top bar and (while it matters) the forecast at the top, the cards at the bottom, photo between.
     let left = contentHeight;
-    // Lunch first on school mornings: it's what the kids look for (a small portrait screen drops the Today card before it).
-    showLunch = !!morning && left >= lunchHeight + HOME_GAP + comingUpMin;
-    if (showLunch) left -= lunchHeight + HOME_GAP;
+    // The school card first on school mornings: it's what the kids look for (a small portrait screen drops the Today card before it).
+    showSchool = !!morning && left >= schoolHeight + HOME_GAP + comingUpMin;
+    if (showSchool) left -= schoolHeight + HOME_GAP;
     showToday = left >= todayMin + HOME_GAP + comingUpMin;
     if (showToday) { todayHeight = todayMin; left -= todayHeight + HOME_GAP; }
     showTiles = portraitTiles.length > 0 && left >= portraitTilesHeight + HOME_GAP + comingUpMin;
@@ -344,8 +343,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     left -= growToday(left);
   } else {
     let left = contentHeight;
-    showLunch = !!morning && left >= lunchHeight + HOME_GAP;
-    if (showLunch) left -= lunchHeight + HOME_GAP;
+    showSchool = !!morning && left >= schoolHeight + HOME_GAP;
+    if (showSchool) left -= schoolHeight + HOME_GAP;
     showToday = left >= todayFor(1) + HOME_GAP;
     if (showToday) { todayHeight = Math.min(todayMin, left - HOME_GAP); left -= todayHeight + HOME_GAP; }
     // Landscape: the row across the bottom (already out of contentHeight). Portrait: the slim tiles.
@@ -416,7 +415,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     </div>
   );
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
-  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} rotationDay={summary.school?.rotationDay} />;
+  const schoolCard = showSchool && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={schoolHeight} rotationDay={summary.school?.rotationDay} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
   const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} onOpenKid={onOpenKid} choresAfter={choresWait} waiting={waitingChores} />;
 
@@ -439,7 +438,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
             {/* Both columns start on the same line, right under the top bar. */}
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
               <div className="flex min-h-0 min-w-0 flex-col gap-3">{todayCard}</div>
-              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{lunchCard}{comingUpCard}</div>}
+              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{schoolCard}{comingUpCard}</div>}
             </div>
             {tileRow}
             {timerGrid}
@@ -449,9 +448,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
             {timerGrid}
             {forecast}
             {/* Portrait: the cards sit at the bottom, the photo between them and the top bar. Landscape (a quiet day): right under the bar, like the two columns. */}
-            {(lunchCard || comingUpCard || todayCard || tiles) && (
+            {(schoolCard || comingUpCard || todayCard || tiles) && (
               <div className={`${shape.wide ? "" : "mt-auto "}flex shrink-0 flex-col gap-3`}>
-                {lunchCard}
+                {schoolCard}
                 {comingUpCard}
                 {todayCard}
                 {tiles}

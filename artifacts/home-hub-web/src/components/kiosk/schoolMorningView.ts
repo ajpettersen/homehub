@@ -3,7 +3,7 @@
 // On school days the wall screen swaps Home for one School morning screen
 // (KioskSchoolMorningView.tsx): a big countdown to the bus, then one column per
 // kid (owner, 2026-12-15): their morning routine, today's reminders for them,
-// their recess weather, breakfast and lunch.
+// their recess weather and school breakfast.
 //
 //   starts: the earlier of the kids' first Hatch wake-up today (Rest night
 //           lights only, read from Hatch's schedule, never device state, and

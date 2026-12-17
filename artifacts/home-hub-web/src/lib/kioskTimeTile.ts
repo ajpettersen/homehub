@@ -41,7 +41,7 @@ export interface TimeTileInput {
   now: Date;
   today: string;
   tomorrow: string;
-  /** isSchoolDay (components/kiosk/KioskLunch.tsx) for a date. */
+  /** isSchoolDay (components/kiosk/kioskSchool.ts) for a date. */
   isSchoolDay: (date: string) => boolean;
   /** The school calendar's late starts and early releases (summary.school.days). */
   schoolDays?: TimeTileSchoolDay[];

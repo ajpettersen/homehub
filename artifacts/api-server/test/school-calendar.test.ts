@@ -141,15 +141,15 @@ assert.match(schoolDayReply(null, "2027-01-19", "today"), /A parent can add it i
   assert.equal(followsSchool({ id: 1, name: "School bus" }, { 1: false }), false);
 }
 
-// Voice: "is there school tomorrow?" is the school calendar, school lunch stays school lunch.
+// Voice: "is there school tomorrow?" is the school calendar; a question about a meal at school isn't.
 for (const said of ["is there school tomorrow", "is there school today", "do we have school tomorrow", "does Brody have school today", "is tomorrow a school day", "is it a late start tomorrow", "is there a snow day today"]) {
   const action = parseVoiceCommand(said);
   assert.equal(action.type === "read" && action.topic, "school_day", said);
   assert.equal(voiceNeedsAi(action, said), said.includes("Brody"), `free answer: ${said}`);
 }
 assert.equal((parseVoiceCommand("is there school tomorrow") as { day?: string }).day, "tomorrow");
-assert.equal((parseVoiceCommand("is there school lunch tomorrow") as { topic?: string }).topic, "school_lunch");
-assert.equal((parseVoiceCommand("what's for lunch at school") as { topic?: string }).topic, "school_lunch");
+assert.notEqual((parseVoiceCommand("is there school lunch tomorrow") as { topic?: string }).topic, "school_day");
+assert.notEqual((parseVoiceCommand("what's for lunch at school") as { topic?: string }).topic, "school_day");
 assert.notEqual((parseVoiceCommand("do we have hockey after school") as { topic?: string }).topic, "school_day");
 assert.notEqual((parseVoiceCommand("when's the bus") as { topic?: string }).topic, "school_day");
 

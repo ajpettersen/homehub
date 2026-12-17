@@ -16,7 +16,7 @@ import { schoolMorning } from "@/components/kiosk/schoolMorning";
 import type { SchoolMorningConfig } from "@/components/kiosk/schoolMorningView";
 import type { KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import type { KioskWeatherAlert } from "@/components/kiosk/weatherAlerts";
-import type { KioskSchool } from "@/components/kiosk/KioskLunch";
+import type { KioskSchool } from "@/components/kiosk/kioskSchool";
 
 export interface KioskChore {
   /** `icon`: its picture (a routine icon key: a parent's pick, else guessed from the title); missing from older servers. */
@@ -36,7 +36,7 @@ export interface KioskSummary {
   weather: KioskWeather | null;
   /** Tomorrow's meals by date (next week's plan on a Sunday). Missing from older servers. */
   tomorrowMeals?: Array<{ mealType: string; meal: string }>;
-  /** Recess time and school lunch (Settings → Calendar & weather). Missing from older servers. */
+  /** Recess times and school breakfast (Settings → Calendar & weather). Missing from older servers. */
   school?: KioskSchool | null;
   /** The School morning view: on/off, fallback start, today's kids' Hatch wake-up, breakfast. Missing from older servers. */
   schoolMorning?: SchoolMorningConfig | null;

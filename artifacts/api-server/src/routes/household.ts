@@ -49,8 +49,8 @@ import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { KIDS_BY_AGE } from "../lib/chorePoints";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
-  MAX_BREAKFAST_MENUS, MAX_LUNCH_MENUS, RECESS_TIME, isBreakfastMenu, fetchLunchWeek, getSchoolSettings, lunchMenuOf, lunchWeekKind, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveKidRecesses, recessTimesFor, cleanRecessTimes, KidRecessesNotReady, MAX_KID_RECESSES, type SchoolSettings,
-} from "../lib/schoolLunch";
+  MAX_SCHOOL_MENUS, RECESS_TIME, breakfastItems, breakfastMenuOf, breakfastMenusToRead, fetchMenuWeek, getSchoolSettings, nutrisliceWebUrl, parseNutrisliceUrl, saveSchoolMenus, saveKidRecesses, recessTimesFor, cleanRecessTimes, KidRecessesNotReady, MAX_KID_RECESSES, type SchoolSettings,
+} from "../lib/schoolMenus";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { saveSeriesSettings } from "../lib/calendarSeriesSettings";
 import { parseTravelMinutes } from "../lib/departures";
@@ -915,13 +915,13 @@ router.post("/household/kiosk-calendars", async (req, res) => {
   }
 });
 
-const LUNCH_PROBLEM_MESSAGES: Record<CalendarProblem, string> = {
-  not_found: "Nutrislice doesn't have that menu. Open the school's lunch menu on Nutrislice and copy the link from the address bar.",
+const MENU_PROBLEM_MESSAGES: Record<CalendarProblem, string> = {
+  not_found: "Nutrislice doesn't have a breakfast menu for that school. Open the school's breakfast menu on Nutrislice and copy the link from the address bar.",
   denied: "Nutrislice refused to share that menu.",
   too_large: "That menu is too big to read.",
   timeout: "Nutrislice took too long to answer. Try again in a minute.",
   not_ical: "That link isn't a Nutrislice menu.",
-  blocked: "Only Nutrislice menu links work here (like https://minnetonka.nutrislice.com/menu/clear-springs/lunch).",
+  blocked: "Only Nutrislice menu links work here (like https://minnetonka.nutrislice.com/menu/clear-springs/breakfast).",
   unreachable: "Couldn't reach Nutrislice. Try again in a minute.",
   failed: "Couldn't read that menu. Try again in a minute.",
 };
@@ -939,24 +939,18 @@ function describeSchool(settings: SchoolSettings, kids: Array<{ id: number; name
     // Each kid's recess times; `inherited` means it's the household's older single time until someone saves.
     kidRecesses: kids.map(kid => ({ memberId: kid.id, name: kid.name, color: kid.color, ...recessTimesFor(settings, kid.id) })),
     maxRecesses: MAX_KID_RECESSES,
-    // `index` is the menu's place in the stored list (lunch and breakfast together), for removing it.
-    ...(() => {
-      const described = settings.storedMenus.map((menu, index) => {
-        const parsed = parseNutrisliceUrl(menu.url);
-        return { index, label: menu.label, url: parsed ? nutrisliceWebUrl(parsed) : menu.url, school: parsed?.school ?? null, breakfast: !!parsed && isBreakfastMenu(parsed) };
-      });
-      const strip = ({ breakfast: _breakfast, ...menu }: typeof described[number]) => menu;
-      return {
-        lunchMenus: described.filter(menu => !menu.breakfast).map(strip),
-        breakfastMenus: described.filter(menu => menu.breakfast).map(strip),
-      };
-    })(),
-    maxLunchMenus: MAX_LUNCH_MENUS,
-    maxBreakfastMenus: MAX_BREAKFAST_MENUS,
+    // Each school's breakfast menu. `index` is its place in the stored list, for removing it. A stored
+    // link to another of the school's menus (older households kept the lunch link) shows as the
+    // school's breakfast menu, the one the wall screen reads.
+    menus: settings.menus.map((menu, index) => {
+      const parsed = parseNutrisliceUrl(menu.url);
+      return { index, label: menu.label, url: parsed ? nutrisliceWebUrl(breakfastMenuOf(parsed)) : menu.url, school: parsed?.school ?? null };
+    }),
+    maxMenus: MAX_SCHOOL_MENUS,
   };
 }
 
-/** GET /api/household/kiosk-school — each kid's recess times and the lunch menus the wall screen shows. */
+/** GET /api/household/kiosk-school — each kid's recess times and the school breakfast menus the wall screen shows. */
 router.get("/household/kiosk-school", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
@@ -1009,89 +1003,71 @@ router.put("/household/kiosk-school/kid-recesses", async (req, res) => {
   }
 });
 
-/** POST /api/household/kiosk-school/lunch {label, url} — add a Nutrislice menu after checking it reads. */
-router.post("/household/kiosk-school/lunch", async (req, res) => {
+/**
+ * POST /api/household/kiosk-school/breakfast {label, url} — add a school's breakfast menu after
+ * checking it reads. Any of the school's Nutrislice links works: another menu (lunch, snacks…)
+ * becomes that school's breakfast menu.
+ */
+router.post("/household/kiosk-school/breakfast", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const label = typeof req.body?.label === "string" ? req.body.label.replace(/\s+/g, " ").trim().slice(0, 40) : "";
-    const menu = parseNutrisliceUrl(req.body?.url);
+    const pasted = parseNutrisliceUrl(req.body?.url);
     if (!label) {
       res.status(400).json({ error: "Give the menu a name, like Brody." });
       return;
     }
-    if (!menu) {
-      res.status(400).json({ code: "blocked", error: LUNCH_PROBLEM_MESSAGES.blocked });
+    if (!pasted) {
+      res.status(400).json({ code: "blocked", error: MENU_PROBLEM_MESSAGES.blocked });
       return;
     }
     const timeZone = resolveMaintenanceTimeZone(req.body?.timezone) ?? "UTC";
-    // A breakfast menu goes on as breakfast (the Meals tab and the School
-    // morning view). Any other menu (snacks, à la carte…) has no main dishes
-    // the screen can show: say so, and offer the same school's lunch menu.
-    const breakfast = isBreakfastMenu(menu);
-    if (menu.menuType !== "lunch" && !breakfast) {
-      const lunch = lunchMenuOf(menu);
-      const lunchUrl = nutrisliceWebUrl(lunch);
-      const lunchReads = await fetchLunchWeek(lunch, dateInMaintenanceTimeZone(timeZone), { fresh: true }).then(() => true, () => false);
-      const kind = menu.menuType.replace(/-/g, " ");
-      res.status(400).json({
-        code: "not_lunch",
-        error: `That's the ${kind} menu. For lunch, use ${lunchUrl}`,
-        suggestedUrl: lunchReads ? lunchUrl : null,
-      });
-      return;
-    }
+    const menu = breakfastMenuOf(pasted);
     const url = nutrisliceWebUrl(menu);
     const settings = await getSchoolSettings(scope.householdId);
-    if (breakfast ? settings.breakfastMenus.length >= MAX_BREAKFAST_MENUS : settings.lunchMenus.length >= MAX_LUNCH_MENUS) {
-      res.status(400).json({ error: breakfast ? `The wall screen shows at most ${MAX_BREAKFAST_MENUS} breakfast menus.` : `The wall screen shows at most ${MAX_LUNCH_MENUS} lunch menus.` });
+    if (breakfastMenusToRead(settings.menus).some(entry => entry.url === url)) {
+      res.status(400).json({ error: "That school's breakfast is already on the wall screen." });
       return;
     }
-    if (settings.storedMenus.some(entry => entry.url === url)) {
-      res.status(400).json({ error: "That menu is already on the wall screen." });
+    if (settings.menus.length >= MAX_SCHOOL_MENUS) {
+      res.status(400).json({ error: `The wall screen shows at most ${MAX_SCHOOL_MENUS} breakfast menus.` });
       return;
     }
     let days;
     try {
-      days = await fetchLunchWeek(menu, dateInMaintenanceTimeZone(timeZone), { fresh: true });
+      days = await fetchMenuWeek(menu, dateInMaintenanceTimeZone(timeZone), { fresh: true });
     } catch (err) {
       const problem = err instanceof CalendarFetchError ? err.problem : "failed";
-      req.log.warn({ problem }, "School lunch menu couldn't be read");
-      res.status(400).json({ code: problem, error: LUNCH_PROBLEM_MESSAGES[problem] });
+      req.log.warn({ problem }, "School breakfast menu couldn't be read");
+      res.status(400).json({ code: problem, error: MENU_PROBLEM_MESSAGES[problem] });
       return;
     }
-    await saveLunchMenus(scope.householdId, [...settings.storedMenus, { label, url }]);
-    if (breakfast) {
-      // Breakfast menus are mostly sides: any food counts.
-      const sample = days.find(day => day.entrees.length > 0 || day.sides.length > 0);
-      res.status(201).json({ ok: true, kind: "breakfast", sample: sample ? { date: sample.date, entrees: (sample.entrees.length ? sample.entrees : sample.sides).slice(0, 4) } : null, found: sample ? "mains" : "empty" });
-      return;
-    }
-    // What this week looks like, so Settings can show the parent it worked.
-    const sample = days.find(day => day.entrees.length > 0) ?? null;
-    // "mains", "no_mains" (read, but no main dishes found) or "empty" (nothing this week).
-    res.status(201).json({ ok: true, kind: "lunch", sample, found: lunchWeekKind(days) });
+    await saveSchoolMenus(scope.householdId, [...settings.menus, { label, url }]);
+    // What this week looks like, so Settings can show the parent it worked (breakfast menus are mostly sides: any food counts).
+    const sample = days.find(day => breakfastItems(day, 1).length > 0);
+    res.status(201).json({ ok: true, url, sample: sample ? { date: sample.date, items: breakfastItems(sample, 4) } : null });
   } catch (err) {
-    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to add a school lunch menu");
+    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to add a school breakfast menu");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-/** DELETE /api/household/kiosk-school/lunch/:index */
-router.delete("/household/kiosk-school/lunch/:index", async (req, res) => {
+/** DELETE /api/household/kiosk-school/breakfast/:index */
+router.delete("/household/kiosk-school/breakfast/:index", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const index = Number(req.params.index);
     const settings = await getSchoolSettings(scope.householdId);
-    if (!Number.isInteger(index) || index < 0 || index >= settings.storedMenus.length) {
+    if (!Number.isInteger(index) || index < 0 || index >= settings.menus.length) {
       res.status(404).json({ error: "That menu isn't there anymore." });
       return;
     }
-    await saveLunchMenus(scope.householdId, settings.storedMenus.filter((_, i) => i !== index));
+    await saveSchoolMenus(scope.householdId, settings.menus.filter((_, i) => i !== index));
     res.json({ ok: true });
   } catch (err) {
-    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to remove a school lunch menu");
+    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to remove a school breakfast menu");
     res.status(500).json({ error: "Internal server error" });
   }
 });

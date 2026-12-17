@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Newspaper, X } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
-import { kioskSheetRoot, useCloseAfter } from "./KioskMenuSheet";
+import { kioskSheetRoot, useCloseAfter } from "./kioskSheet";
 
 // The School morning screen's "Sports news" button (owner's ask, 2026-12-14):
 // ESPN's top five headlines for the household's ticker teams' leagues, from

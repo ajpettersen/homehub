@@ -14,7 +14,10 @@ import {
   parseTickerSettings,
 } from "../src/lib/kioskTicker";
 import { parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/espnSiteApi";
-import { NEWS_ITEMS, leaguesInSeason, mixNews, newsLeagues, parseNews, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
+import { NEWS_FEEDS, NEWS_ITEMS, decodeEntities, fetchNewsFeed, leaguesInSeason, leaguesInSeasonByMonth, mixNews, newsLeagues, newsRssBase, parseNewsRss, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import path from "node:path";
 
 // ── settings ────────────────────────────────────────────────────────────────
 {
@@ -133,29 +136,44 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(parseTickerSettings({ enabled: true })!.kinds.joke, true);
 }
 
-// ── the morning screen's sports news ────────────────────────────────────────
+// ── the morning screen's sports news (ESPN's RSS feeds) ─────────────────────
 {
-  const article = (id: number, headline: string, description = "A short line.", extra: Record<string, unknown> = {}) =>
-    ({ id, headline, description, premium: false, links: { web: { href: "https://espn.com/x" } }, images: [{ url: "https://a.espncdn.com/x.jpg" }], ...extra });
-  const nfl = { articles: [
-    article(1, "Vikings clinch a playoff spot <b>with</b> a late field goal &amp; more"),
-    article(2, "Star receiver arrested after traffic stop"), // word list
-    article(3, "Betting odds for Sunday's games"), // gambling
-    article(4, "Plus story", "x", { premium: true }), // ESPN+
-    article(5, "Rookie of the year race heats up", "Rookie of the year race heats up"), // same as headline: no description
-    article(6, "Flagged by moderation"),
-    article(7, "Week 16 power rankings"),
-  ] };
-  const parsed = parseNews(nfl, "nfl");
-  assert.deepEqual(parsed.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Flagged by moderation", "Week 16 power rankings"]);
-  assert.equal(parsed[1].description, null);
+  // A stored feed: ESPN's real envelope (www.espn.com/espn/rss/nfl/news, 2026-12-17) with made-up items.
+  const nfl = readFileSync(path.resolve(process.cwd(), "test/fixtures/espn-rss-nfl.xml"), "utf8");
+  const parsed = parseNewsRss(nfl, "nfl");
+  assert.deepEqual(parsed.map(i => i.headline), [
+    "Vikings clinch a playoff spot with a late field goal & more", // CDATA, a tag and an entity inside it
+    // "arrested" and "odds" are on the word list; the Insider story is skipped
+    "Rookie of the year race heats up",
+    "Flagged by moderation",
+    "Week 16 power rankings: Lions & Bills on top", // plain text with XML entities
+  ]);
+  assert.equal(parsed[0].description, "Minnesota's kicker made it from 52 yards as time ran out.");
+  assert.equal(parsed[1].description, null, "same as the headline: no description");
+  assert.equal(parsed[3].description, "Who\u2019s rising \u2014 and who isn't.", "numeric and named entities");
   assert.equal(parsed[0].league, "NFL");
+  assert.equal(parsed[0].id, "nfl:50800001");
   // Words only: no links or pictures leave the parser.
   assert.ok(!JSON.stringify(parsed).includes("http"));
-  assert.deepEqual(parseNews("<html>", "nfl"), []);
-  assert.deepEqual(parseNews({ articles: "x" }, "nfl"), []);
-  // Long descriptions are cut on a word.
-  assert.ok(parseNews({ articles: [article(9, "Long", "word ".repeat(80))] }, "nfl")[0].description!.length <= 160);
+  assert.ok(!JSON.stringify(parsed).includes("espncdn"));
+  // Not a feed, or a feed that declares anything (entity expansion, external entities): nothing.
+  assert.deepEqual(parseNewsRss("<html><body>Access denied</body></html>", "nfl"), []);
+  assert.deepEqual(parseNewsRss({ articles: [] }, "nfl"), []);
+  assert.deepEqual(parseNewsRss(`<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x "boom">]><rss><channel><item><title>&x;</title></item></channel></rss>`, "nfl"), []);
+  assert.deepEqual(parseNewsRss(`<rss><channel><item><title>Unknown &custom; entity</title></item></channel></rss>`, "nfl").map(i => i.headline), ["Unknown &custom; entity"], "an unknown entity is left as text, never looked up");
+  // At most 25 items read; an unclosed item ends the feed; long descriptions are cut on a word.
+  const many = `<rss><channel>${Array.from({ length: 40 }, (_, n) => `<item><title>Story ${n}</title></item>`).join("")}<item><title>never closed</title></channel></rss>`;
+  assert.equal(parseNewsRss(many, "nhl").length, 25);
+  assert.ok(parseNewsRss(`<rss><channel><item><title>Long</title><description>${"word ".repeat(80)}</description></item></channel></rss>`, "nfl")[0].description!.length <= 160);
+  // A huge run of "<item" with no end stays fast (index scans, not backtracking).
+  const started = Date.now();
+  parseNewsRss(`<rss><channel>${"<item><title>".repeat(60_000)}`, "nfl");
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(decodeEntities("&#0; &#xD800; &#65;"), "    A", "control and surrogate code points don't come through");
+
+  assert.equal(NEWS_FEEDS["college-football"], "ncf");
+  assert.equal(NEWS_FEEDS["womens-college-basketball"], "ncw");
+  assert.equal(newsRssBase({ NODE_ENV: "production", ESPN_RSS_URL: "http://127.0.0.1:1" }), "https://www.espn.com/espn/rss", "the fake is ignored in production");
 
   assert.deepEqual(newsLeagues([{ league: "nhl", id: "30", name: "Wild" }, { league: "nhl", id: "1", name: "x" }, { league: "nfl", id: "16", name: "Vikings" }]), ["nhl", "nfl"]);
   assert.deepEqual(newsLeagues([]), ["nfl"]);
@@ -170,6 +188,10 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.deepEqual([...inSeason].sort(), ["nba", "nfl"]);
   assert.deepEqual(newsLeagues(four, inSeason), ["nfl", "nba", "nhl"]);
   assert.equal(newsLeagues(DEFAULT_TEAMS).length <= 3, true);
+  // Without game data (ESPN's site API refuses production): the usual season months.
+  assert.deepEqual(newsLeagues(four, leaguesInSeasonByMonth(new Date("2026-12-17T12:00Z"))), ["nfl", "nhl", "nba"], "December: no baseball");
+  assert.deepEqual(newsLeagues(four, leaguesInSeasonByMonth(new Date("2026-07-10T12:00Z"))), ["mlb", "nfl", "nhl"], "July: baseball first");
+  assert.ok(leaguesInSeasonByMonth(new Date("2026-07-10T12:00Z")).has("wnba"));
 
   const a = (h: string) => ({ id: h, league: "NFL", icon: "football" as const, headline: h, description: null });
   assert.deepEqual(mixNews([[a("a1"), a("a2"), a("a3")], [a("b1"), a("A1")]]).map(i => i.headline), ["a1", "b1", "a2", "a3"]);
@@ -179,12 +201,12 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   const asked: string[] = [];
   const news = await sportsNews([{ league: "nfl", id: "16", name: "Vikings" }], {
     moderate: async texts => texts[0].startsWith("Flagged"),
-    fetchNews: async path => { asked.push(path); return nfl; },
+    fetchNews: async league => { asked.push(league); return nfl; },
   });
-  assert.deepEqual(news.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Week 16 power rankings"]);
-  assert.deepEqual(asked, ["football/nfl/news?limit=20"]);
+  assert.deepEqual(news.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Week 16 power rankings: Lions & Bills on top"]);
+  assert.deepEqual(asked, ["nfl"]);
   // Cached for every household: no second fetch.
-  await sportsNews([{ league: "nfl", id: "1", name: "x" }], { moderate: async () => false, fetchNews: async path => { asked.push(path); return nfl; } });
+  await sportsNews([{ league: "nfl", id: "1", name: "x" }], { moderate: async () => false, fetchNews: async league => { asked.push(league); return nfl; } });
   assert.equal(asked.length, 1);
   // Moderation down: nothing (fails closed). ESPN saying no: nothing.
   resetSportsNews();
@@ -192,6 +214,53 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   resetSportsNews();
   assert.deepEqual(await sportsNews([], { moderate: async () => false, fetchNews: async () => null }), []);
   resetSportsNews();
+
+  // The real fetch, against a local server standing in for www.espn.com/espn/rss.
+  let answer: (res: http.ServerResponse) => void = () => {};
+  const hits: string[] = [];
+  const server = http.createServer((req, res) => { hits.push(req.url ?? ""); answer(res); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const previous = process.env.ESPN_RSS_URL;
+  process.env.ESPN_RSS_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}/espn/rss`;
+  const logged: unknown[] = [];
+  const log = (fields: unknown) => { logged.push(fields); };
+  try {
+    answer = res => { res.writeHead(200, { "Content-Type": "text/xml;charset=UTF-8" }); res.end(nfl); };
+    assert.equal(await fetchNewsFeed("college-football", log), nfl);
+    assert.deepEqual(hits, ["/espn/rss/ncf/news"]);
+    assert.deepEqual(logged, []);
+    // A 403 page: nothing, logged with league, status and reason only, then every feed waits (no request at all).
+    answer = res => { res.writeHead(403, { "Content-Type": "text/html" }); res.end("<html>denied</html>"); };
+    assert.equal(await fetchNewsFeed("nfl", log), null);
+    assert.deepEqual(logged, [{ league: "nfl", status: 403, reason: "blocked" }]);
+    assert.equal(await fetchNewsFeed("nhl", log), null);
+    assert.equal(hits.length, 2, "backing off: no second request");
+    resetSportsNews();
+    // A web page with a 200 is a block too; so is a redirect, which is never followed.
+    answer = res => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>are you a robot</html>"); };
+    assert.equal(await fetchNewsFeed("nfl", log), null);
+    assert.deepEqual(logged.at(-1), { league: "nfl", status: 200, reason: "blocked" });
+    resetSportsNews();
+    answer = res => { res.writeHead(302, { Location: "https://example.com/elsewhere" }); res.end(); };
+    assert.equal(await fetchNewsFeed("nfl", log), null);
+    assert.deepEqual(logged.at(-1), { league: "nfl", status: 302, reason: "blocked" });
+    assert.ok(hits.every(hit => hit.startsWith("/espn/rss/")), "the redirect wasn't followed");
+    resetSportsNews();
+    answer = res => { res.writeHead(429, { "Content-Type": "text/plain" }); res.end("slow down"); };
+    assert.equal(await fetchNewsFeed("nfl", log), null);
+    assert.deepEqual(logged.at(-1), { league: "nfl", status: 429, reason: "blocked" });
+    resetSportsNews();
+    // Too big: cut off at 1 MB.
+    answer = res => { res.writeHead(200, { "Content-Type": "text/xml" }); res.end(`<rss><channel>${"x".repeat(1024 * 1024 + 10)}</channel></rss>`); };
+    assert.equal(await fetchNewsFeed("nfl", log), null);
+    assert.deepEqual(logged.at(-1), { league: "nfl", status: 200, reason: "too_large" });
+    // Nothing logged ever holds a headline.
+    assert.ok(!JSON.stringify(logged).includes("Vikings"));
+  } finally {
+    if (previous === undefined) delete process.env.ESPN_RSS_URL; else process.env.ESPN_RSS_URL = previous;
+    resetSportsNews();
+    await new Promise(resolve => server.close(resolve));
+  }
 }
 
 // ── whole lines in the crawl (2026-12-14: "This is getting cut off") ─────────

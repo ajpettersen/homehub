@@ -124,8 +124,6 @@ import { lastCameraShown } from "../lib/voiceCameraMemory";
 import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
 import { errorCode, personalSpeakerReply, placeForVoice, playsInHouse, playsInRooms, runMusicInRooms, voiceMusicProblem, type Outcome, type VoiceMusicAction } from "../lib/voicePlaces";
 import type { PlaceRoom } from "../lib/musicPlaces";
-import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
-import { schoolLunchReply, schoolLunchVoiceLines } from "../lib/voiceSchoolLunch";
 import { tabletHeatReply } from "../lib/tabletHeat";
 import { kioskThermostats } from "../lib/thermostatAlerts";
 import { thermostatSpokenReply } from "../lib/voiceThermostats";
@@ -419,13 +417,6 @@ async function loadAlertsReply(scope: KioskScope, timeZone: string): Promise<str
   return weatherAlertsReply(await loadAlertsAt(location).catch(() => null), true, timeZone);
 }
 
-/** The household's Nutrislice lunches for today and tomorrow (cached in lib/schoolLunch.ts), or null when none is set. */
-async function loadLunches(scope: KioskScope, today: string) {
-  const settings = await getSchoolSettings(scope.householdId);
-  if (settings.lunchMenus.length === 0) return null;
-  return getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1));
-}
-
 async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: KioskScope, today: string, timeZone: string, nowTime: string, said = ""): Promise<string> {
   const toSpokenChores = (chores: Awaited<ReturnType<typeof loadOpenChores>>) => chores.map(chore => ({
     title: chore.title,
@@ -450,11 +441,6 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       const date = day === "tomorrow" ? addMaintenanceDays(today, 1) : today;
       const school = await loadSchool(scope, today, timeZone);
       return schoolDayReply(school.days, date, day);
-    }
-    case "school_lunch": {
-      const day = action.day ?? "today";
-      const lunches = await loadLunches(scope, today).catch(() => undefined);
-      return lunches === undefined ? "Sorry, I couldn't get the school lunch menu just now." : schoolLunchReply(lunches, day, said);
     }
     case "time":
       return timeReply(nowTime);
@@ -1087,7 +1073,7 @@ function forgetAiData(householdId: number) {
 async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
-  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, voiceSettings, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays] = await Promise.all([
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, voiceSettings, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays] = await Promise.all([
     loadFamily(scope).catch(() => []),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
@@ -1102,8 +1088,6 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     loadSonos(scope),
     loadDepartures(scope, today, timeZone).then(found => found.today).catch(() => []),
     loadDepartures(scope, tomorrow, timeZone).then(found => found.today).catch(() => []),
-    // Read-only school lunch menus; a Nutrislice problem just leaves them out.
-    loadLunches(scope, today).then(schoolLunchVoiceLines).catch(() => []),
     // Whether there's school today and tomorrow (the school calendar): dates and kinds only.
     // Two weeks of it, so "is there school next Friday?" has an answer.
     loadSchool(scope, today, timeZone, 14).then(school => school.days
@@ -1111,7 +1095,7 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
       : null),
   ]);
   const { generalQuestions, webLookups } = voiceSettings;
-  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays };
+  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays };
 }
 
 function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
@@ -1125,7 +1109,7 @@ function musicStatus(config: unknown, music: { error: SpotifyError | null } | nu
 }
 
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
-  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays } = await aiDataFor(scope, today, timeZone);
+  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays } = await aiDataFor(scope, today, timeZone);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
     localTime: nowTime,
@@ -1202,7 +1186,6 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     generalQuestions,
     webLookups,
     fantasy,
-    schoolLunch,
     schoolDays,
   };
 }

@@ -8,7 +8,7 @@ import { SportsNewsButton } from "./KioskSportsNews";
 import { RoutineSteps, type KioskRoutine, type KioskRoutines } from "./KioskRoutines";
 import { routineIcon } from "./routineIcons";
 import { WeatherPicture, weatherWord, type KioskWeather } from "./KioskWeather";
-import type { KioskSchoolDay } from "./KioskLunch";
+import type { KioskSchoolDay } from "./kioskSchool";
 import type { KioskReminder } from "./KioskReminders";
 import { KioskTicker, type TickerItem } from "./KioskTicker";
 import { kidsOnMenu, recessText, rotationDayText, weatherAt, type KidRecessTimes, type RecessWeather } from "./schoolMorning";
@@ -30,7 +30,7 @@ import {
 //   [ reminders      ] [ ...            ] [                ]
 //   [ recess · bkfst ] [ recess · bkfst ] [ recess · bkfst ]
 //
-// Since 2026-12-16 (owner): no school lunch here (Home's School today card and the Meals tab have it), the date and
+// Since 2026-12-16 (owner): breakfast is the only school meal here, the date and
 // clock are big, the school rotation day ("Day 3") sits beside the date, and every routine step shows: "+N more"
 // only when even the smallest type and fewer info rows can't fit them.
 //

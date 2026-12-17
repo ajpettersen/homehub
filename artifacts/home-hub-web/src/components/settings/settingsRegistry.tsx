@@ -94,7 +94,7 @@ export interface SettingsSection {
   title: string;
   /** One plain line, shown in search results and the menu. */
   description: string;
-  /** Extra words people might search for ("bus", "PIN", "lunch"). */
+  /** Extra words people might search for ("bus", "PIN", "breakfast"). */
   keywords?: string[];
   /**
    * Single settings inside the section, so search can jump straight to one and
@@ -156,7 +156,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["ticker", "verse", "bible", "scripture", "berean", "bsb", "hours", "news", "sports", "scores", "espn", "vikings", "wild", "twins", "headlines"], icon: Newspaper, show: familyAdmin,
     render: () => <AccordionSection icon={<Newspaper className="w-4 h-4" />} title="Verse of the day"><WallScreenTickerSection /></AccordionSection> },
   { id: "school-morning", group: "wall-screen", subgroup: "What it shows", title: "School morning", description: "Routines, menus, weather and the bus countdown on school mornings",
-    keywords: ["school", "morning", "bus", "hatch", "wake", "routine", "breakfast", "lunch", "recess", "countdown"], icon: Backpack, show: familyAdmin,
+    keywords: ["school", "morning", "bus", "hatch", "wake", "routine", "breakfast", "recess", "countdown"], icon: Backpack, show: familyAdmin,
     render: () => <AccordionSection icon={<Backpack className="w-4 h-4" />} title="School morning"><WallScreenSchoolMorningSection /></AccordionSection> },
   { id: "notes", group: "wall-screen", subgroup: "What it shows", title: "Message board", description: "Notes left at the wall screen",
     keywords: ["notes", "messages", "board"], icon: StickyNote, show: familyAdmin,
@@ -202,13 +202,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "weather", group: "calendar", title: "Weather", description: "Your town, for the forecast and what to wear",
     keywords: ["forecast", "town", "place", "temperature", "radar", "wear", "rain"], icon: CloudSun, show: familyAdmin,
     render: () => <AccordionSection icon={<CloudSun className="w-4 h-4" />} title="Weather"><WallScreenFeedsSection part="weather" /></AccordionSection> },
-  { id: "school", group: "calendar", title: "School", description: "No-school days and late starts, each kid's recess, and the lunch menu",
-    keywords: ["school", "no school", "snow day", "late start", "early release", "ical", "district", "break", "recess", "outside", "lunch", "menu", "cafeteria", "nutrislice"], icon: GraduationCap, show: familyAdmin,
+  { id: "school", group: "calendar", title: "School", description: "No-school days and late starts, each kid's recess, and the breakfast menu",
+    keywords: ["school", "no school", "snow day", "late start", "early release", "ical", "district", "break", "recess", "outside", "breakfast", "menu", "nutrislice"], icon: GraduationCap, show: familyAdmin,
+    // "lunch" was the School lunch section's id: old links to it still land here.
     legacy: ["school-calendar", "recess", "lunch"],
     items: [
       { label: "School calendar", keywords: ["no school", "late start", "early release", "district", "ical"], find: "School calendar" },
       { label: "Recess times", keywords: ["recess", "outside"], find: "Recess times" },
-      { label: "School lunch", keywords: ["lunch", "menu", "nutrislice"], find: "School lunch" },
+      { label: "School breakfast", keywords: ["breakfast", "menu", "nutrislice"], find: "School breakfast" },
     ],
     render: () => <AccordionSection icon={<GraduationCap className="w-4 h-4" />} title="School"><SchoolSettings /></AccordionSection> },
   // ── Music

@@ -1,35 +1,38 @@
-import { db, kioskSchoolSettingsTable, type KioskLunchMenu } from "@workspace/db";
+import { db, kioskSchoolSettingsTable, type KioskSchoolMenu } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { CalendarFetchError, fetchPublicText } from "./kioskFeeds";
 
 /**
- * School lunch from Nutrislice, the menu site many districts use (Minnetonka:
- * minnetonka.nutrislice.com). A parent pastes the menu's web link in
- * Settings; behind it Nutrislice serves the same menu as JSON, a week
- * (Sunday to Saturday) at a time:
+ * School breakfast from Nutrislice, the menu site many districts use
+ * (Minnetonka: minnetonka.nutrislice.com). A parent pastes one of the school's
+ * menu links in Settings; behind it Nutrislice serves the same menu as JSON, a
+ * week (Sunday to Saturday) at a time:
  *   web: https://<district>.nutrislice.com/menu/<school>/<menu-type>
  *   API: https://<district>.api.nutrislice.com/menu/api/weeks/school/<school>/menu-type/<menu-type>/<yyyy>/<mm>/<dd>/
- * Days with no school come back with no items. Only Nutrislice's own hosts
- * are fetched, with the calendar feeds' rules (public https, size cap,
- * deadline, checked redirects), and a menu that fails keeps its last copy.
+ * Only the school's breakfast is read (the owner removed school lunch on
+ * 2026-12-17): a stored link to any other of the school's menus stands for
+ * the school, and its "breakfast" menu is what's read. Days with no school
+ * come back with no items. Only Nutrislice's own hosts are fetched, with the
+ * calendar feeds' rules (public https, size cap, deadline, checked
+ * redirects), and a menu that fails keeps its last copy.
  */
 
-export const MAX_LUNCH_MENUS = 3;
-/** Breakfast menus a parent can add next to the lunch ones (stored in the same list, told apart by the link). */
-export const MAX_BREAKFAST_MENUS = 3;
+/** Schools a parent can add. */
+export const MAX_SCHOOL_MENUS = 3;
+/** Stored links read (older households may have kept up to six: three of each kind). */
+const MAX_STORED_MENUS = 6;
 const MAX_MENU_BYTES = 2 * 1024 * 1024;
 const MENU_TIMEOUT_MS = 10_000;
 const CACHE_MS = 6 * 60 * 60_000;
 const FAILURE_COOLDOWN_MS = 15 * 60_000;
 const STALE_OK_MS = 3 * 24 * 60 * 60_000;
 /** The wall screen never waits longer than this; a slow menu fills in on its next refresh. */
-export const LUNCH_WAIT_MS = 2_500;
+export const MENU_WAIT_MS = 2_500;
 const MAX_ITEMS = 8;
 const MAX_NAME = 80;
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const HOST = /^([a-z0-9][a-z0-9-]{0,62})(\.api)?\.nutrislice\.com$/;
-
 export interface NutrisliceMenu { district: string; school: string; menuType: string }
 
 /** The district, school and menu from a Nutrislice link (web or API form), or null. */
@@ -62,7 +65,7 @@ export function parseNutrisliceUrl(value: unknown): NutrisliceMenu | null {
     // /menu/<school>/<type>[/<date>]
     [, school, menuType] = parts;
   }
-  menuType ??= "lunch";
+  menuType ??= "breakfast";
   if (!school || !SLUG.test(school) || !SLUG.test(menuType)) return null;
   return { district: host[1], school, menuType };
 }
@@ -85,8 +88,8 @@ export function nutrisliceWeekUrl(menu: NutrisliceMenu, dateOnly: string): strin
 
 const allowNutrislice = (url: URL) => url.protocol === "https:" && HOST.test(url.hostname.toLowerCase());
 
-/** One day's lunch: the main choices, the sides, and a note like "No School" if the menu has one. */
-export interface LunchDay { date: string; entrees: string[]; sides: string[]; note: string | null }
+/** One day of a menu: its "entree" items, the other foods, and a note like "No School" if the menu has one. */
+export interface MenuDay { date: string; entrees: string[]; sides: string[]; note: string | null }
 
 interface NutrisliceItem {
   is_section_title?: boolean;
@@ -100,17 +103,17 @@ const clean = (value: unknown) => typeof value === "string" ? value.replace(/\s+
 const SIDE_CATEGORIES = new Set(["vegetable", "fruit", "grain", "other", "protein"]);
 
 /** Each day of a Nutrislice week, read defensively (unknown shapes give empty days). */
-export function parseNutrisliceWeek(body: unknown): LunchDay[] {
+export function parseNutrisliceWeek(body: unknown): MenuDay[] {
   const days = (body as { days?: unknown })?.days;
   if (!Array.isArray(days)) throw new CalendarFetchError("not_ical", "Not a Nutrislice menu");
-  return days.flatMap((day): LunchDay[] => {
+  return days.flatMap((day): MenuDay[] => {
     const date = typeof day?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date) ? day.date as string : null;
     if (!date) return [];
     const items: NutrisliceItem[] = Array.isArray(day.menu_items) ? day.menu_items : [];
     const entrees: string[] = [];
     const sides: string[] = [];
     let note: string | null = null;
-    // "Beef Hot Dog" "on" "Hot Dog Bun": the bun belongs to the entree, not the sides.
+    // "Beef Hot Dog" "on" "Hot Dog Bun": the bun belongs to the item before it.
     let skipNext = false;
     for (const item of items) {
       if (!item || item.is_section_title) continue;
@@ -131,34 +134,28 @@ export function parseNutrisliceWeek(body: unknown): LunchDay[] {
   });
 }
 
-/**
- * What a week read says, for Settings: main dishes on some day ("mains"),
- * food but no main dishes ("no_mains": a breakfast menu, or a menu HomeHub
- * reads wrong), or nothing at all ("empty": no school, or not published yet).
- */
-export function lunchWeekKind(days: LunchDay[]): "mains" | "no_mains" | "empty" {
-  if (days.some(day => day.entrees.length > 0)) return "mains";
-  if (days.some(day => day.sides.length > 0)) return "no_mains";
-  return "empty";
-}
-
 /** A Nutrislice breakfast menu ("breakfast", "breakfast-2", "grab-n-go-breakfast"…). */
 export function isBreakfastMenu(menu: NutrisliceMenu): boolean {
   return menu.menuType.includes("breakfast");
 }
 
-/** The same school's lunch menu, for a link to another of its menus (breakfast). */
-export function lunchMenuOf(menu: NutrisliceMenu): NutrisliceMenu {
-  return { ...menu, menuType: "lunch" };
+/** The school's breakfast menu: the link itself if it is one, else the same school's "breakfast". */
+export function breakfastMenuOf(menu: NutrisliceMenu): NutrisliceMenu {
+  return isBreakfastMenu(menu) ? menu : { ...menu, menuType: "breakfast" };
 }
 
-const weekCache = new Map<string, { at: number; days: LunchDay[] }>();
-const weekFetches = new Map<string, Promise<LunchDay[]>>();
+/** A breakfast day's foods: breakfast menus have few or no "entree" items, so the first few foods count. */
+export function breakfastItems(day: MenuDay | null | undefined, max: number): string[] {
+  return day ? (day.entrees.length ? day.entrees : day.sides).slice(0, max) : [];
+}
+
+const weekCache = new Map<string, { at: number; days: MenuDay[] }>();
+const weekFetches = new Map<string, Promise<MenuDay[]>>();
 const weekFailures = new Map<string, { at: number; error: unknown }>();
 
-async function readWeek(url: string): Promise<LunchDay[]> {
+async function readWeek(url: string): Promise<MenuDay[]> {
   const text = await fetchPublicText(url, {
-    maxBytes: MAX_MENU_BYTES, timeoutMs: MENU_TIMEOUT_MS, accept: "application/json", userAgent: "HomeHub lunch menu", allowUrl: allowNutrislice,
+    maxBytes: MAX_MENU_BYTES, timeoutMs: MENU_TIMEOUT_MS, accept: "application/json", userAgent: "HomeHub school menu", allowUrl: allowNutrislice,
   });
   let body: unknown;
   try {
@@ -170,7 +167,7 @@ async function readWeek(url: string): Promise<LunchDay[]> {
 }
 
 /** A week of one menu: cached 6 hours, failures held 15 minutes, a last good copy kept 3 days. */
-export async function fetchLunchWeek(menu: NutrisliceMenu, dateOnly: string, options: { fresh?: boolean } = {}): Promise<LunchDay[]> {
+export async function fetchMenuWeek(menu: NutrisliceMenu, dateOnly: string, options: { fresh?: boolean } = {}): Promise<MenuDay[]> {
   const url = nutrisliceWeekUrl(menu, dateOnly);
   const cached = weekCache.get(url);
   if (!options.fresh && cached && Date.now() - cached.at < CACHE_MS) return cached.days;
@@ -203,114 +200,76 @@ export async function fetchLunchWeek(menu: NutrisliceMenu, dateOnly: string, opt
   return running;
 }
 
-export interface ScreenLunch {
-  label: string;
-  status: "ok" | "pending" | "failed";
-  today: LunchDay | null;
-  tomorrow: LunchDay | null;
+/** One menu's week, or null when it's slow (past `waitMs`) or failed. */
+async function weekWithin(menu: NutrisliceMenu, dateOnly: string, waitMs: number): Promise<MenuDay[] | null> {
+  const loading = fetchMenuWeek(menu, dateOnly).then(days => days, () => null);
+  let timer: NodeJS.Timeout | undefined;
+  const days = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
+  clearTimeout(timer);
+  return days;
 }
-
-/** Today's and tomorrow's lunch for each menu, waiting at most `waitMs` before saying "pending". */
-export async function getScreenLunches(menus: KioskLunchMenu[], today: string, tomorrow: string, waitMs = LUNCH_WAIT_MS): Promise<ScreenLunch[]> {
-  const results = await Promise.all(menus.map(async (entry): Promise<ScreenLunch> => {
-    const menu = parseNutrisliceUrl(entry.url);
-    if (!menu) return { label: entry.label, status: "failed", today: null, tomorrow: null };
-    // Tomorrow is in the next Nutrislice week only on a Saturday.
-    const dates = sundayOf(today) === sundayOf(tomorrow) ? [today] : [today, tomorrow];
-    const loading = Promise.all(dates.map(date => fetchLunchWeek(menu, date)))
-      .then(lists => ({ ok: true as const, days: lists.flat() }), () => ({ ok: false as const, days: [] as LunchDay[] }));
-    let timer: NodeJS.Timeout | undefined;
-    const outcome = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
-    clearTimeout(timer);
-    if (!outcome) {
-      loading.catch(() => undefined);
-      return { label: entry.label, status: "pending", today: null, tomorrow: null };
-    }
-    const find = (date: string) => outcome.days.find(day => day.date === date) ?? null;
-    return { label: entry.label, status: outcome.ok ? "ok" : "failed", today: find(today), tomorrow: find(tomorrow) };
-  }));
-  return results;
-}
-
-export interface ScreenBreakfast { label: string; items: string[] }
 
 /**
- * The breakfast menus to read: each one a parent added, then the same school's
- * Nutrislice "breakfast" menu worked out from each lunch link (nothing more for
- * a parent to paste) for schools that have no breakfast link of their own.
+ * The breakfast menus to read, one per school: links a parent added that are
+ * breakfast menus first, then for every other stored link (older households
+ * stored the school's lunch link) that school's "breakfast" menu.
  */
-export function breakfastMenusToRead(lunchMenus: KioskLunchMenu[], breakfastMenus: KioskLunchMenu[] = []): KioskLunchMenu[] {
-  const seen = new Set<string>();
+export function breakfastMenusToRead(stored: KioskSchoolMenu[]): KioskSchoolMenu[] {
   const schools = new Set<string>();
-  const out: KioskLunchMenu[] = [];
-  for (const entry of breakfastMenus) {
+  const out: KioskSchoolMenu[] = [];
+  const parsed = stored.flatMap(entry => {
     const menu = parseNutrisliceUrl(entry.url);
-    if (!menu || !isBreakfastMenu(menu)) continue;
-    const url = nutrisliceWebUrl(menu);
-    if (seen.has(url)) continue;
-    seen.add(url);
-    schools.add(`${menu.district}/${menu.school}`);
-    out.push({ label: entry.label, url });
-  }
-  for (const entry of lunchMenus) {
-    const menu = parseNutrisliceUrl(entry.url);
-    if (!menu || menu.menuType !== "lunch" || schools.has(`${menu.district}/${menu.school}`)) continue;
-    const url = nutrisliceWebUrl({ ...menu, menuType: "breakfast" });
-    if (seen.has(url)) continue;
-    seen.add(url);
-    out.push({ label: entry.label, url });
+    return menu ? [{ label: entry.label, menu }] : [];
+  });
+  for (const pass of [true, false]) {
+    for (const { label, menu } of parsed) {
+      if (isBreakfastMenu(menu) !== pass) continue;
+      const school = `${menu.district}/${menu.school}`;
+      if (schools.has(school)) continue;
+      schools.add(school);
+      out.push({ label, url: nutrisliceWebUrl(breakfastMenuOf(menu)) });
+    }
   }
   return out;
 }
 
-/** A breakfast day's foods: breakfast menus have few or no "entree" items, so the first few foods count. */
-function breakfastItems(day: LunchDay | null, max: number): string[] {
-  return day ? (day.entrees.length ? day.entrees : day.sides).slice(0, max) : [];
-}
+export interface ScreenBreakfast { label: string; items: string[] }
 
 /** Today's school breakfast for the School morning view. A school with no breakfast menu just has none. */
-export async function getScreenBreakfasts(lunchMenus: KioskLunchMenu[], today: string, waitMs = LUNCH_WAIT_MS, breakfastMenus: KioskLunchMenu[] = []): Promise<ScreenBreakfast[]> {
-  const menus = breakfastMenusToRead(lunchMenus, breakfastMenus);
-  if (!menus.length) return [];
-  const read = await getScreenLunches(menus, today, today, waitMs);
-  return read.flatMap(found => {
-    const items = breakfastItems(found.today, 4);
-    return items.length ? [{ label: found.label, items }] : [];
-  });
+export async function getScreenBreakfasts(stored: KioskSchoolMenu[], today: string, waitMs = MENU_WAIT_MS): Promise<ScreenBreakfast[]> {
+  const menus = breakfastMenusToRead(stored);
+  const read = await Promise.all(menus.map(async (entry): Promise<ScreenBreakfast | null> => {
+    const menu = parseNutrisliceUrl(entry.url);
+    const days = menu ? await weekWithin(menu, today, waitMs) : null;
+    const items = breakfastItems(days?.find(day => day.date === today), 4);
+    return items.length ? { label: entry.label, items } : null;
+  }));
+  return read.filter((found): found is ScreenBreakfast => !!found);
 }
 
-/** One menu's school days this week, for the Meals tab: main dishes (lunch) or the first foods (breakfast). */
-export interface ScreenMenuWeek { label: string; kind: "lunch" | "breakfast"; days: Array<{ date: string; items: string[] }> }
+/** One school's breakfast on its school days this week, for the Meals tab (`kind` is for older screens). */
+export interface ScreenMenuWeek { label: string; kind: "breakfast"; days: Array<{ date: string; items: string[] }> }
 
 /**
- * This week's school lunch and breakfast (Monday to Friday of `weekStart`'s
- * week) for the wall screen's Meals tab. One Nutrislice week read per menu
- * (cached like the rest); a menu that's slow or fails is just left out.
+ * This week's school breakfast (Monday to Friday of `weekStart`'s week) for
+ * the wall screen's Meals tab. One Nutrislice week read per school (cached
+ * like the rest); a menu that's slow or fails is just left out.
  */
-export async function getScreenMenuWeek(lunchMenus: KioskLunchMenu[], breakfastMenus: KioskLunchMenu[], weekStart: string, waitMs = LUNCH_WAIT_MS): Promise<ScreenMenuWeek[]> {
+export async function getScreenMenuWeek(stored: KioskSchoolMenu[], weekStart: string, waitMs = MENU_WAIT_MS): Promise<ScreenMenuWeek[]> {
   const weekdays = [0, 1, 2, 3, 4].map(offset => {
     const date = new Date(`${weekStart}T12:00:00Z`);
     date.setUTCDate(date.getUTCDate() + offset);
     return date.toISOString().slice(0, 10);
   });
-  const wanted = [
-    ...lunchMenus.map(entry => ({ entry, kind: "lunch" as const })),
-    ...breakfastMenusToRead(lunchMenus, breakfastMenus).map(entry => ({ entry, kind: "breakfast" as const })),
-  ];
-  const results = await Promise.all(wanted.map(async ({ entry, kind }): Promise<ScreenMenuWeek | null> => {
+  const results = await Promise.all(breakfastMenusToRead(stored).map(async (entry): Promise<ScreenMenuWeek | null> => {
     const menu = parseNutrisliceUrl(entry.url);
-    if (!menu) return null;
-    const loading = fetchLunchWeek(menu, weekdays[0]).then(days => days, () => null);
-    let timer: NodeJS.Timeout | undefined;
-    const days = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
-    clearTimeout(timer);
+    const days = menu ? await weekWithin(menu, weekdays[0], waitMs) : null;
     if (!days) return null;
     const found = weekdays.flatMap(date => {
-      const day = days.find(item => item.date === date) ?? null;
-      const items = kind === "lunch" ? (day?.entrees ?? []).slice(0, 3) : breakfastItems(day, 3);
+      const items = breakfastItems(days.find(day => day.date === date), 3);
       return items.length ? [{ date, items }] : [];
     });
-    return found.length ? { label: entry.label, kind, days: found } : null;
+    return found.length ? { label: entry.label, kind: "breakfast", days: found } : null;
   }));
   return results.filter((found): found is ScreenMenuWeek => !!found);
 }
@@ -325,12 +284,12 @@ export interface SchoolSettings {
   recess: Recess | null;
   /** Each kid's own recess times by family member id; a missing kid falls back to `recess`, [] means none. */
   kidRecesses: Record<string, string[]>;
-  /** Lunch menus only (what every lunch reader uses). */
-  lunchMenus: KioskLunchMenu[];
-  /** Breakfast menus a parent added (Meals tab and the School morning view). */
-  breakfastMenus: KioskLunchMenu[];
-  /** Both, as stored: Settings removes a menu by its place in this list. */
-  storedMenus: KioskLunchMenu[];
+  /**
+   * The schools' Nutrislice links, as stored: each stands for its school, whose
+   * breakfast is what's read (breakfastMenusToRead). Settings removes one by
+   * its place in this list.
+   */
+  menus: KioskSchoolMenu[];
 }
 
 export const RECESS_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -344,7 +303,7 @@ function pgCode(err: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-type SchoolRow = { recessLabel: string | null; recessTime: string | null; kidRecesses?: unknown; lunchMenus: KioskLunchMenu[] | null };
+type SchoolRow = { recessLabel: string | null; recessTime: string | null; kidRecesses?: unknown; lunchMenus: KioskSchoolMenu[] | null };
 
 function readRow(householdId: number): Promise<SchoolRow | null> {
   const where = eq(kioskSchoolSettingsTable.householdId, householdId);
@@ -384,14 +343,14 @@ export async function getSchoolSettings(householdId: number): Promise<SchoolSett
       if (code !== "42P01") console.error("Failed to read wall screen school settings", code ?? (err as Error)?.name);
       return null;
     });
-  const storedMenus = Array.isArray(row?.lunchMenus)
-    ? row!.lunchMenus.filter(menu => typeof menu?.label === "string" && typeof menu?.url === "string").slice(0, MAX_LUNCH_MENUS + MAX_BREAKFAST_MENUS)
+  // The column is still called lunch_menus (migration 0066): renaming it would
+  // rewrite production's stored link for nothing. What it holds is the
+  // schools' links, read only for their breakfast.
+  const menus = Array.isArray(row?.lunchMenus)
+    ? row!.lunchMenus.filter(menu => typeof menu?.label === "string" && typeof menu?.url === "string").slice(0, MAX_STORED_MENUS)
     : [];
-  const breakfast = (menu: KioskLunchMenu) => { const parsed = parseNutrisliceUrl(menu.url); return !!parsed && isBreakfastMenu(parsed); };
-  const lunchMenus = storedMenus.filter(menu => !breakfast(menu)).slice(0, MAX_LUNCH_MENUS);
-  const breakfastMenus = storedMenus.filter(breakfast).slice(0, MAX_BREAKFAST_MENUS);
   const recess = row?.recessTime && RECESS_TIME.test(row.recessTime) ? { label: row.recessLabel?.trim() || "Recess", time: row.recessTime } : null;
-  return { recess, kidRecesses: cleanKidRecesses(row?.kidRecesses), lunchMenus, breakfastMenus, storedMenus };
+  return { recess, kidRecesses: cleanKidRecesses(row?.kidRecesses), menus };
 }
 
 /** Each kid's recess times: their own, else the household's older single time, else none. */
@@ -419,15 +378,16 @@ export async function saveKidRecesses(householdId: number, kidRecesses: Record<s
 /** Migration 0099 isn't applied yet: per-kid recess times can't be saved. */
 export class KidRecessesNotReady extends Error { name = "KidRecessesNotReady"; }
 
-export async function saveLunchMenus(householdId: number, lunchMenus: KioskLunchMenu[]): Promise<void> {
+/** Saves the schools' links (into the older lunch_menus column; see getSchoolSettings). */
+export async function saveSchoolMenus(householdId: number, menus: KioskSchoolMenu[]): Promise<void> {
   try {
-    await db.insert(kioskSchoolSettingsTable).values({ householdId, lunchMenus })
-      .onConflictDoUpdate({ target: kioskSchoolSettingsTable.householdId, set: { lunchMenus, updatedAt: sql`now()` } });
+    await db.insert(kioskSchoolSettingsTable).values({ householdId, lunchMenus: menus })
+      .onConflictDoUpdate({ target: kioskSchoolSettingsTable.householdId, set: { lunchMenus: menus, updatedAt: sql`now()` } });
   } catch (err) {
     // Before migration 0099 (Drizzle names its new columns in every insert).
     if (pgCode(err) !== "42703") throw err;
     await db.execute(sql`INSERT INTO kiosk_school_settings (household_id, lunch_menus)
-      VALUES (${householdId}, ${JSON.stringify(lunchMenus)}::jsonb)
+      VALUES (${householdId}, ${JSON.stringify(menus)}::jsonb)
       ON CONFLICT (household_id) DO UPDATE SET lunch_menus = EXCLUDED.lunch_menus, updated_at = now()`);
   }
 }
