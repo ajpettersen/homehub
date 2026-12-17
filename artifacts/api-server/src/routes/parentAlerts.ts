@@ -29,6 +29,8 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
   if (!scope) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
   for (const key of [...PARENT_ALERT_KINDS, "quietHours"] as const) {
+    // Added later (migration 0130): a page from before it leaves it as it was.
+    if (key === "calendarIdeas" && body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") {
       res.status(400).json({ error: `${key} must be true or false` });
       return;
@@ -49,6 +51,9 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
     thermostats: body.thermostats as boolean,
     doorbell: body.doorbell as boolean,
     kidsAsks: body.kidsAsks as boolean,
+    calendarIdeas: typeof body.calendarIdeas === "boolean"
+      ? body.calendarIdeas
+      : (await readParentAlertPrefs(scope.householdId, scope.linkedFamilyMemberId!).catch(() => null))?.prefs.calendarIdeas ?? true,
     quietHours: body.quietHours as boolean,
     quietStart: body.quietStart,
     quietEnd: body.quietEnd,

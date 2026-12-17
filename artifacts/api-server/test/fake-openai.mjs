@@ -113,6 +113,20 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
     const request = JSON.parse(body.toString() || "{}");
     console.log(`chat: ${request.model}, reasoning ${request.reasoning_effort ?? "default"}, stream ${!!request.stream}, ${Math.round(body.length / 1024)} KB`);
     await sleep(CHAT_FIRST_MS);
+    // Get-ready ideas from the calendar (lib/calendarSuggestions.ts): "Pack for the
+    // cabin" for any event with "cabin" or "trip" in its title, nothing for the rest.
+    if (request.response_format?.json_schema?.name === "prep_ideas") {
+      const user = JSON.parse(request.messages?.at(-1)?.content ?? "{}");
+      const kids = (user.people ?? []).filter(person => person.role === "kid").map(person => person.id);
+      const events = (user.events ?? []).filter(event => /cabin|trip/i.test(event.title ?? "")).map(event => ({
+        n: event.n,
+        ideas: [
+          { title: "Pack for the cabin", for: "kids", memberIds: kids },
+          { title: "Buy groceries for the weekend", for: "parents", memberIds: [] },
+        ],
+      }));
+      return json(res, 200, { id: "chatcmpl-fake", object: "chat.completion", model: request.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ events }) } }] });
+    }
     const pieces = FAKE_RECIPE.match(/.{1,4}/gs) ?? [];
     if (!request.stream) {
       await sleep((pieces.length / CHAT_TOKENS_PER_SECOND) * 1000);

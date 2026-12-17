@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:settings-suggestions": "node ./test/run-test.mjs settings-suggestions.test.ts",
     "test:home-snoozes": "node ./test/run-test.mjs home-snoozes.test.ts",
+    "test:calendar-suggestions": "node ./test/run-test.mjs calendar-suggestions.test.ts",
     "test:workout-health": "node ./test/run-test.mjs workout-health.test.ts",
     "test:workout-reminder": "node ./test/run-test.mjs workout-reminder.integration.ts",
     "test:parent-alerts": "node ./test/run-test.mjs parent-alerts.test.ts && node ./test/run-test.mjs parent-alerts.integration.ts",

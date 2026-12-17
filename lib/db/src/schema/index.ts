@@ -89,3 +89,4 @@ export * from "./workoutHealth";
 export * from "./kidPictures";
 export * from "./householdAnniversaries";
 export * from "./memberAvatars";
+export * from "./calendarSuggestions";

@@ -13,6 +13,7 @@
 import { and, desc, eq, gt, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   db,
+  calendarSuggestionsTable,
   familyMembersTable,
   groceryRequestsTable,
   householdActivityTable,
@@ -48,6 +49,7 @@ import {
   tabletOkAlert,
   thermostatClearedAlert,
   thermostatRaisedAlert,
+  type CalendarIdeaRow,
   type DeliveryKind,
   type Device,
   type KidAsk,
@@ -65,12 +67,41 @@ export function needsMigration(err: unknown): boolean {
 
 // ── settings ─────────────────────────────────────────────────────────────────
 
+const missingColumn = (err: unknown) => ((err as { code?: string } | null)?.code
+  ?? (err as { cause?: { code?: string } } | null)?.cause?.code) === "42703";
+
+/** Every column but calendar_ideas (migration 0130): read that way until 0130 is applied. */
+const SETTINGS_BEFORE_0130 = {
+  householdId: parentAlertSettingsTable.householdId,
+  memberId: parentAlertSettingsTable.memberId,
+  connections: parentAlertSettingsTable.connections,
+  tabletHeat: parentAlertSettingsTable.tabletHeat,
+  thermostats: parentAlertSettingsTable.thermostats,
+  doorbell: parentAlertSettingsTable.doorbell,
+  kidsAsks: parentAlertSettingsTable.kidsAsks,
+  quietHours: parentAlertSettingsTable.quietHours,
+  quietStart: parentAlertSettingsTable.quietStart,
+  quietEnd: parentAlertSettingsTable.quietEnd,
+  timezone: parentAlertSettingsTable.timezone,
+};
+type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, "calendarIdeas" | "updatedAt"> & { calendarIdeas?: boolean };
+
+/** Settings rows; before 0130 without calendar_ideas (so its default, on). */
+async function selectSettings(where: ReturnType<typeof eq>): Promise<SettingsRow[]> {
+  try {
+    return await db.select().from(parentAlertSettingsTable).where(where);
+  } catch (err) {
+    if (!missingColumn(err)) throw err;
+    return db.select(SETTINGS_BEFORE_0130).from(parentAlertSettingsTable).where(where);
+  }
+}
+
 export async function readParentAlertPrefs(householdId: number, memberId: number): Promise<{ prefs: ParentAlertPrefs; available: boolean }> {
   try {
-    const [row] = await db.select().from(parentAlertSettingsTable).where(and(
+    const [row] = await selectSettings(and(
       eq(parentAlertSettingsTable.householdId, householdId),
       eq(parentAlertSettingsTable.memberId, memberId),
-    )).limit(1);
+    )!);
     return { prefs: prefsOrDefaults(row), available: true };
   } catch (err) {
     if (needsMigration(err)) return { prefs: prefsOrDefaults(null), available: false };
@@ -85,17 +116,33 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
     thermostats: prefs.thermostats,
     doorbell: prefs.doorbell,
     kidsAsks: prefs.kidsAsks,
+    calendarIdeas: prefs.calendarIdeas,
     quietHours: prefs.quietHours,
     quietStart: prefs.quietStart,
     quietEnd: prefs.quietEnd,
     timezone: prefs.timezone,
   };
-  const [row] = await db.insert(parentAlertSettingsTable).values({ householdId, memberId, ...values })
-    .onConflictDoUpdate({
-      target: [parentAlertSettingsTable.householdId, parentAlertSettingsTable.memberId],
-      set: { ...values, updatedAt: new Date() },
-    }).returning();
-  return prefsOrDefaults(row);
+  try {
+    const [row] = await db.insert(parentAlertSettingsTable).values({ householdId, memberId, ...values })
+      .onConflictDoUpdate({
+        target: [parentAlertSettingsTable.householdId, parentAlertSettingsTable.memberId],
+        set: { ...values, updatedAt: new Date() },
+      }).returning();
+    return prefsOrDefaults(row);
+  } catch (err) {
+    if (!missingColumn(err)) throw err;
+    // Before 0130: everything but the calendar ideas switch, which stays on.
+    // By hand: Drizzle names every schema column in an insert, the new one too.
+    await db.execute(sql`
+      INSERT INTO parent_alert_settings (household_id, member_id, connections, tablet_heat, thermostats, doorbell, kids_asks, quiet_hours, quiet_start, quiet_end, timezone)
+      VALUES (${householdId}, ${memberId}, ${values.connections}, ${values.tabletHeat}, ${values.thermostats}, ${values.doorbell}, ${values.kidsAsks}, ${values.quietHours}, ${values.quietStart}, ${values.quietEnd}, ${values.timezone})
+      ON CONFLICT (household_id, member_id) DO UPDATE SET
+        connections = EXCLUDED.connections, tablet_heat = EXCLUDED.tablet_heat, thermostats = EXCLUDED.thermostats,
+        doorbell = EXCLUDED.doorbell, kids_asks = EXCLUDED.kids_asks, quiet_hours = EXCLUDED.quiet_hours,
+        quiet_start = EXCLUDED.quiet_start, quiet_end = EXCLUDED.quiet_end, timezone = EXCLUDED.timezone, updated_at = now()`);
+    const { prefs } = await readParentAlertPrefs(householdId, memberId);
+    return prefs;
+  }
 }
 
 /** The household's clock: Settings → Notifications' zone, else Workouts', else UTC. */
@@ -149,9 +196,9 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
   if (rows.length === 0) return { devices: [], zones: new Map() };
   const householdIds = [...new Set(rows.map(row => row.householdId))];
   const zones = await householdZones(householdIds);
-  let settings: Array<typeof parentAlertSettingsTable.$inferSelect> = [];
+  let settings: SettingsRow[] = [];
   try {
-    settings = await db.select().from(parentAlertSettingsTable).where(inArray(parentAlertSettingsTable.householdId, householdIds));
+    settings = await selectSettings(inArray(parentAlertSettingsTable.householdId, householdIds));
   } catch (err) {
     // Before 0121: everyone on the defaults.
     if (!needsMigration(err)) throw err;
@@ -303,6 +350,31 @@ async function kidAsks(householdIds: number[], now: number): Promise<{ grocery: 
   return { grocery: grocery.map(shape), reward: reward.map(shape) };
 }
 
+/**
+ * Open get-ready ideas for events today or later (lib/calendarSuggestions*.ts):
+ * ids and dates only, never words. Nothing before migration 0130.
+ */
+async function calendarIdeas(householdIds: number[], now: number): Promise<CalendarIdeaRow[]> {
+  try {
+    const rows = await db.select({
+      id: calendarSuggestionsTable.id,
+      householdId: calendarSuggestionsTable.householdId,
+      dueDate: calendarSuggestionsTable.dueDate,
+      eventDate: calendarSuggestionsTable.eventDate,
+      eventAt: calendarSuggestionsTable.eventAt,
+    }).from(calendarSuggestionsTable).where(and(
+      inArray(calendarSuggestionsTable.householdId, householdIds),
+      eq(calendarSuggestionsTable.state, "open"),
+      // Today or later anywhere on Earth; the planner checks each parent's own day.
+      gte(calendarSuggestionsTable.eventDate, new Date(now - 36 * 60 * 60_000).toISOString().slice(0, 10)),
+    )).limit(200);
+    return rows.map(row => ({ ...row, eventAt: row.eventAt ? row.eventAt.getTime() : null }));
+  } catch (err) {
+    if (needsMigration(err)) return [];
+    throw err;
+  }
+}
+
 // ── what was sent ────────────────────────────────────────────────────────────
 
 async function sentKeys(keys: string[]): Promise<Set<string>> {
@@ -313,6 +385,8 @@ async function sentKeys(keys: string[]): Promise<Set<string>> {
 }
 
 const KIDS_DELIVERY_KINDS: DeliveryKind[] = ["parent.kids-grocery", "parent.kids-reward"];
+/** Grouped pushes whose last one per device decides the next (kids' asks, calendar ideas). */
+const GROUPED_DELIVERY_KINDS: DeliveryKind[] = [...KIDS_DELIVERY_KINDS, "parent.calendar-ideas"];
 
 async function lastKidsPushes(householdIds: number[]): Promise<Map<string, { at: number; entityId: number }>> {
   const rows = await db.selectDistinctOn([notificationDeliveryTable.recipient, notificationDeliveryTable.kind], {
@@ -322,7 +396,7 @@ async function lastKidsPushes(householdIds: number[]): Promise<Map<string, { at:
     sentAt: notificationDeliveryTable.sentAt,
   }).from(notificationDeliveryTable).where(and(
     inArray(notificationDeliveryTable.householdId, householdIds),
-    inArray(notificationDeliveryTable.kind, KIDS_DELIVERY_KINDS),
+    inArray(notificationDeliveryTable.kind, GROUPED_DELIVERY_KINDS),
     isNotNull(notificationDeliveryTable.sentAt),
   )).orderBy(notificationDeliveryTable.recipient, notificationDeliveryTable.kind, desc(notificationDeliveryTable.sentAt));
   const map = new Map<string, { at: number; entityId: number }>();
@@ -414,12 +488,13 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     }
   };
   const anyWants = (kind: keyof ParentAlertPrefs) => devices.some(device => device.prefs[kind] === true);
-  const [connections, tablet, thermostats, doorbell, asks] = await Promise.all([
+  const [connections, tablet, thermostats, doorbell, asks, ideas] = await Promise.all([
     anyWants("connections") ? guard("connections", () => connectionAlerts(householdIds, nowMs), []) : [],
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
     anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : stopWatchingRings(),
     anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), { grocery: [], reward: [] }) : { grocery: [], reward: [] },
+    anyWants("calendarIdeas") ? guard("calendar ideas", () => calendarIdeas(householdIds, nowMs), [] as CalendarIdeaRow[]) : [] as CalendarIdeaRow[],
   ]);
   const alerts = [...connections, ...tablet, ...thermostats, ...doorbell];
   const keys = devices.flatMap(device => alerts.flatMap(alert => [
@@ -428,9 +503,9 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
   ]));
   const [sent, lastKids] = await Promise.all([
     sentKeys([...new Set(keys)]),
-    asks.grocery.length + asks.reward.length > 0 ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
+    asks.grocery.length + asks.reward.length + ideas.length > 0 ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
   ]);
-  const plans = planParentAlerts({ alerts, kidAsks: asks, devices, sent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
+  const plans = planParentAlerts({ alerts, kidAsks: asks, calendarIdeas: ideas, zones: found.zones, devices, sent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
   return { plans, zones: found.zones };
 }
 
@@ -456,7 +531,7 @@ export async function runParentAlerts(log: { info: (data: object, message: strin
     if (nowMs - lastPrune > 24 * 60 * 60_000) {
       lastPrune = nowMs;
       await db.delete(notificationDeliveryTable).where(and(
-        inArray(notificationDeliveryTable.kind, ["parent.doorbell", ...KIDS_DELIVERY_KINDS]),
+        inArray(notificationDeliveryTable.kind, ["parent.doorbell", ...GROUPED_DELIVERY_KINDS]),
         sql`${notificationDeliveryTable.createdAt} < ${new Date(nowMs - 30 * 24 * 60 * 60_000)}`,
       ));
     }

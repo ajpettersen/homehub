@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Check, ChevronRight, CircleCheck, X } from "lucide-react";
+import { CalendarCheck, Check, ChevronRight, CircleCheck, X } from "lucide-react";
 import {
   ACTIVITY_QUERY_KEY, SEEN_AFTER_MS, loadActivity, markItem, markReadUpTo, timeAgo,
   type ActivityFeed, type ActivityItem, type NeedsLookRow,
 } from "@/components/activity/HomeActivity";
 import { useSetupSuggestions } from "@/components/settings/SettingsSuggestions";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import {
+  CALENDAR_IDEAS_KEY, actOnIdea, canAddAsChore, choreButtonLabel, ideaHint, loadCalendarIdeas, primaryAction,
+  type CalendarIdea,
+} from "@/lib/calendarIdeas";
 
 /**
  * Home's one "For you" list (owner, 2026-12-15: "notifications and also things I
@@ -22,6 +27,10 @@ import { PersonAvatar } from "@/components/PersonAvatar";
  * - **New**: unread activity. The check marks one read for this account
  *   (migration 0113); ignoring is the same thing. Once the list has been on
  *   screen a moment, what it shows counts as read (archived on the next visit).
+ * - **Get ready**: prep ideas from tomorrow's and the next day's family events
+ *   (lib/calendarIdeas.ts; parents only, the server sends nobody else any).
+ *   "Add as chore" (one each for the kids it's for, 0 stars), "Add to-do"
+ *   (House projects) or "Not needed". Nothing is added until a parent taps.
  * - **Not set up yet**: Settings' suggestions (GET /api/settings/suggestions),
  *   each with "Set up" and a hide that is the same per-person dismissal Settings
  *   uses, so hiding it here hides it there too.
@@ -65,7 +74,8 @@ async function unsnooze(key: string): Promise<void> {
 type Crossed =
   | { kind: "read"; item: ActivityItem }
   | { kind: "snooze"; key: string }
-  | { kind: "setup"; id: string };
+  | { kind: "setup"; id: string }
+  | { kind: "idea"; id: number; did: "chore" | "todo" | "dismiss" };
 
 
 export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, className = "" }: {
@@ -104,6 +114,19 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     ...(snoozes.data?.snoozed ?? []).filter(entry => new Date(entry.until).getTime() > now).map(entry => entry.key),
     ...snoozedHere,
   ]);
+
+  // ── Get ready (calendar ideas)
+  const ideasQuery = useQuery({
+    queryKey: CALENDAR_IDEAS_KEY,
+    queryFn: () => loadCalendarIdeas(getResolvedTimeZone()),
+    retry: false,
+    refetchInterval: 5 * 60_000,
+    refetchOnWindowFocus: true,
+  });
+  const [ideasDoneHere, setIdeasDoneHere] = useState<ReadonlySet<number>>(new Set());
+  const [ideaBusy, setIdeaBusy] = useState<number | null>(null);
+  const today = getLocalDateOnly();
+  const ideas = (ideasQuery.data?.ideas ?? []).filter(idea => !ideasDoneHere.has(idea.id));
 
   // ── Not set up yet
   const setup = useSetupSuggestions(clerkId, item => item.id !== "hatch" || hatchVisible);
@@ -155,6 +178,24 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
       showUndo({ crossed: [], failed: "Couldn’t hide that. Try again in a moment." });
     });
   };
+  const setIdeaDone = (id: number, on: boolean) => setIdeasDoneHere(before => {
+    const next = new Set(before);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
+  const actIdea = (idea: CalendarIdea, did: "chore" | "todo" | "dismiss") => {
+    if (ideaBusy !== null) return;
+    setIdeaBusy(idea.id);
+    // Adding waits for the server (it makes the chores); "Not needed" goes at once.
+    if (did === "dismiss") { setIdeaDone(idea.id, true); addCrossed({ kind: "idea", id: idea.id, did }); }
+    actOnIdea(idea.id, did, getResolvedTimeZone()).then(() => {
+      if (did !== "dismiss") { setIdeaDone(idea.id, true); addCrossed({ kind: "idea", id: idea.id, did }); }
+    }, (err: unknown) => {
+      setIdeaDone(idea.id, false);
+      showUndo({ crossed: [], failed: err instanceof Error ? err.message : "Couldn’t do that. Try again in a moment." });
+      void queryClient.invalidateQueries({ queryKey: CALENDAR_IDEAS_KEY });
+    }).finally(() => setIdeaBusy(null));
+  };
   const hideSetup = (id: string) => {
     setup.hideHere(id);
     pendingSetup.current.add(id);
@@ -170,6 +211,12 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
         void unsnooze(entry.key).finally(() => void queryClient.invalidateQueries({ queryKey: SNOOZES_KEY }));
       }
       if (entry.kind === "setup") { pendingSetup.current.delete(entry.id); setup.unhideHere(entry.id); }
+      if (entry.kind === "idea") {
+        const id = entry.id;
+        reads.push(actOnIdea(id, "undo", getResolvedTimeZone()).then(() => setIdeaDone(id, false), () => {
+          showUndo({ crossed: [], failed: "Couldn’t undo that. Change it in Kids or Tasks." });
+        }).finally(() => void queryClient.invalidateQueries({ queryKey: CALENDAR_IDEAS_KEY })));
+      }
     }
     flushSetup();
     if (reads.length > 0) void Promise.allSettled(reads).finally(() => void queryClient.invalidateQueries({ queryKey: activityKey }));
@@ -244,7 +291,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     </Link>
   );
   const undoLine = undo && <UndoLine undo={undo} onUndo={undoAll} />;
-  const total = notifications.length + setup.shown.length;
+  const total = notifications.length + ideas.length + setup.shown.length;
 
   if (activity.isLoading) {
     return <div className={`hh-bone h-14 rounded-2xl ${className}`} aria-label="Loading" role="status" />;
@@ -272,8 +319,8 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
         <h2 id="home-for-you-heading" className="flex items-center gap-2 text-lg font-semibold text-foreground">
           For you
           {/* Only what needs a look or is new: setup suggestions aren't news. */}
-          {notifications.length > 0 && (
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-primary" aria-label={`${notifications.length} to look at`}>{notifications.length}</span>
+          {notifications.length + ideas.length > 0 && (
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-primary" aria-label={`${notifications.length + ideas.length} to look at`}>{notifications.length + ideas.length}</span>
           )}
         </h2>
         <span className="flex-1" />
@@ -317,8 +364,15 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
             ))}
           </Group>
         )}
+        {ideas.length > 0 && (
+          <Group title="Get ready" divided={shownNeeds.length > 0}>
+            {ideas.map(idea => (
+              <IdeaRow key={idea.id} idea={idea} today={today} busy={ideaBusy === idea.id} disabled={ideaBusy !== null} onAct={did => actIdea(idea, did)} />
+            ))}
+          </Group>
+        )}
         {shownNew.length > 0 && (
-          <Group title="New" divided={shownNeeds.length > 0}>
+          <Group title="New" divided={shownNeeds.length > 0 || ideas.length > 0}>
             {shownNew.map(item => (
               <Row
                 key={item.id}
@@ -344,7 +398,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
             label={allNotifications ? "Show fewer" : `Show ${notifications.length - NOTIFICATIONS_AT_FIRST} more`} />
         )}
         {shownSetup.length > 0 && (
-          <Group title="Not set up yet" divided={notifications.length > 0}>
+          <Group title="Not set up yet" divided={notifications.length + ideas.length > 0}>
             {shownSetup.map(item => (
               <Row
                 key={item.id}
@@ -444,6 +498,53 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
   );
 }
 
+/**
+ * A "Get ready" idea: what to do, then "Cabin trip tomorrow · for Holden &
+ * Daphne", then its buttons on their own line (they don't fit beside the words
+ * on a phone). The one that fits who it's for leads.
+ */
+function IdeaRow({ idea, today, busy, disabled, onAct }: {
+  idea: CalendarIdea;
+  today: string;
+  busy: boolean;
+  disabled: boolean;
+  onAct: (did: "chore" | "todo" | "dismiss") => void;
+}) {
+  const lead = primaryAction(idea);
+  const button = (primary: boolean) => `inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold sm:min-h-9 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+    primary ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border border-border text-foreground hover:bg-muted"}`;
+  const chore = canAddAsChore(idea) && (
+    <button key="chore" type="button" className={button(lead === "chore")} disabled={disabled} onClick={() => onAct("chore")}
+      aria-label={`${choreButtonLabel(idea)}: ${idea.title}`}>
+      {choreButtonLabel(idea)}
+    </button>
+  );
+  const todo = (
+    <button key="todo" type="button" className={button(lead === "todo")} disabled={disabled} onClick={() => onAct("todo")}
+      aria-label={`Add to-do: ${idea.title}`}>
+      Add to-do
+    </button>
+  );
+  return (
+    <li className="py-2.5 pl-4 pr-2" data-testid="calendar-idea" aria-busy={busy || undefined}>
+      <div className="flex items-start gap-3">
+        <IconLead quiet><CalendarCheck className="h-4 w-4" /></IconLead>
+        <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
+          <span className="break-words font-medium">{idea.title}</span>
+          <span className="block break-words text-[13px] leading-snug text-muted-foreground">{ideaHint(idea, today)}</span>
+        </p>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 pl-11">
+        {lead === "chore" ? [chore, todo] : [todo, chore]}
+        <button type="button" disabled={disabled} onClick={() => onAct("dismiss")} aria-label={`Not needed: ${idea.title}`}
+          className="inline-flex min-h-11 items-center rounded-full px-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 sm:min-h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          Not needed
+        </button>
+      </div>
+    </li>
+  );
+}
+
 function RowButton({ label, title, onClick, children }: { label: string; title: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
@@ -522,6 +623,11 @@ function undoText(crossed: Crossed[]): string {
   const only = crossed[0];
   if (only?.kind === "snooze") return "Hidden until tomorrow.";
   if (only?.kind === "setup") return "Hidden here and in Settings.";
+  if (only?.kind === "idea") {
+    if (only.did === "chore") return "Added to Kids → Chores, 0 stars.";
+    if (only.did === "todo") return "Added to House projects.";
+    return "Skipped.";
+  }
   return "Marked read.";
 }
 
