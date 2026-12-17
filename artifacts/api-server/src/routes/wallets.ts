@@ -6,6 +6,7 @@ import {
   familyMembersTable,
   walletTransactionsTable,
 } from "@workspace/db";
+import { bucketsReady, recordManual } from "../lib/walletBuckets";
 import {
   getApprovedHouseholdScope,
   requireApprovedLinkedAdult,
@@ -114,28 +115,54 @@ router.post("/wallets/:memberId/transactions", async (req, res) => {
     return;
   }
 
+  // With Spend, Invest and Give (migration 0131) a parent says which bucket:
+  // money added goes to To split unless they pick Spend, money taken comes
+  // out of Spend unless they pick To split. Never Invest or Give.
+  const rawBucket = req.body.bucket;
+  if (rawBucket !== undefined && rawBucket !== "split" && rawBucket !== "spend") {
+    res.status(400).json({ error: "bucket must be split or spend" });
+    return;
+  }
+
   try {
-    const [child] = await db.select({ id: familyMembersTable.id })
-      .from(familyMembersTable)
-      .where(and(
-        eq(familyMembersTable.id, memberId),
-        eq(familyMembersTable.householdId, scope.householdId),
-        eq(familyMembersTable.role, "child"),
-      )).limit(1);
-    if (!child) {
-      res.status(404).json({ error: "Child wallet not found" });
-      return;
+    let created: typeof walletTransactionsTable.$inferSelect;
+    if (await bucketsReady()) {
+      const bucket = rawBucket ?? (amountCents > 0 ? "split" : "spend");
+      const result = await recordManual(db, {
+        householdId: scope.householdId, memberId, amountCents, type, description, bucket, createdBy: scope.clerkId,
+      });
+      if (result.kind === "missing") {
+        res.status(404).json({ error: "Child wallet not found" });
+        return;
+      }
+      if (result.kind === "notEnough") {
+        res.status(409).json({ error: `Only $${(result.available / 100).toFixed(2)} is there to take.` });
+        return;
+      }
+      created = result.row;
+    } else {
+      const [child] = await db.select({ id: familyMembersTable.id })
+        .from(familyMembersTable)
+        .where(and(
+          eq(familyMembersTable.id, memberId),
+          eq(familyMembersTable.householdId, scope.householdId),
+          eq(familyMembersTable.role, "child"),
+        )).limit(1);
+      if (!child) {
+        res.status(404).json({ error: "Child wallet not found" });
+        return;
+      }
+      [created] = await db.insert(walletTransactionsTable).values({
+        householdId: scope.householdId,
+        memberId,
+        amountCents,
+        type,
+        description,
+        choreId: null,
+        occurrenceKey: null,
+        createdBy: scope.clerkId,
+      }).returning();
     }
-    const [created] = await db.insert(walletTransactionsTable).values({
-      householdId: scope.householdId,
-      memberId,
-      amountCents,
-      type,
-      description,
-      choreId: null,
-      occurrenceKey: null,
-      createdBy: scope.clerkId,
-    }).returning();
     await recordForAccount(scope, {
       kind: amountCents > 0 ? "wallet.added" : "wallet.taken",
       subjectMemberId: memberId,

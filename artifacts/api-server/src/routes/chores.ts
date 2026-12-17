@@ -1,6 +1,7 @@
 import { WALL_SCREEN, actorForAccount, recordActivity, recordForAccount, type ActivityActor } from "../lib/householdActivity";
 import { PARENT_ONLY_MESSAGE, parentOnlyChange } from "../lib/choreEditRules";
 import { grabsFor, parseGrabFields } from "../lib/choreGrabs";
+import { convertStarsSoon } from "../lib/walletBucketJob";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import {
@@ -855,6 +856,8 @@ export async function markChoreComplete(
       // Anyone at the screen can tap a kid's chore, so say where it happened.
       detail: actor === "assignee" ? "at the wall screen" : null,
     });
+    // Stars that reach the household's payout level become money (lib/walletBucketJob.ts).
+    if (result.pointsEarned > 0) convertStarsSoon(scope.householdId);
   }
   return result;
 }

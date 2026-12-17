@@ -24,6 +24,9 @@
 // Kids' routines (/api/kiosk/routines for Kids → Routines, and summary.routines for Home's "now" strip): three kids' morning routines open
 // from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
+// Kids → Money (/api/kiosk/money, components/kiosk/KioskMoney.tsx): three kids' Spend, Invest and Give, one with money to
+// split and one with unlocked Invest money; splitting (with its 15 s Undo) and asking work in this tab only. window.__kioskFakeMoney = "off"
+// hides the Money tab; = "many" gives 6 kids (paging).
 // Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
 // Leaving & countdowns (busy and long): four countdowns, and window.__kioskFakeLeave picks the banner above Home:
 //   "bus" (default) School bus in 8 min: the full-screen countdown (tap to close; the pill / Home's strip line stay)
@@ -93,6 +96,48 @@
       return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const path = new URL(url, location.origin).pathname;
+    // Kids → Money: Spend, Invest and Give.
+    if (path.startsWith("/api/kiosk/money") && fakeMode !== "empty" && window.__kioskFakeMoney !== "off") {
+      if (!window.__fakeMoney) {
+        const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString();
+        const long = fakeMode === "long";
+        const base = [
+          { memberId: "k0", name: long ? "Maximilian-Alexander" : "Noah", color: "#BEF264", toSplit: 1250, spend: 830, give: 400, invest: { invested: 2420, unlocked: 1100, askable: 1100, nextUnlock: { at: inDays(12), cents: 1320 } }, askedCents: 0 },
+          { memberId: "k1", name: "Emma", color: "#C2185B", toSplit: 0, spend: 1575, give: 1000, invest: { invested: 550, unlocked: 0, askable: 0, nextUnlock: { at: inDays(25), cents: 550 } }, askedCents: 0 },
+          { memberId: "k2", name: "Liam", color: "#1D4ED8", toSplit: 300, spend: 0, give: 0, invest: { invested: 0, unlocked: 0, askable: 0, nextUnlock: null }, askedCents: 500 },
+        ];
+        const extra = window.__kioskFakeMoney === "many" ? ["Ava", "Mia", "Leo"].map((name, i) => ({ ...base[1], memberId: `k${3 + i}`, name, color: ["#F59E0B", "#7C3AED", "#0F766E"][i] })) : [];
+        window.__fakeMoney = { available: true, matchPct: 100, ratePct: 10, lockDays: 30, kids: [...base, ...extra] };
+      }
+      const money = window.__fakeMoney;
+      // Undo of a split made here in the last 15 s (the real route checks this screen and the window).
+      const undoMatch = path.match(/^\/api\/kiosk\/money\/splits\/([^/]+)\/undo$/);
+      if (undoMatch && init?.method === "POST") {
+        const last = window.__fakeMoneySplits?.[undoMatch[1]];
+        if (!last || Date.now() - last.at > 15_000) return new Response(JSON.stringify({ error: "Too late to undo that one." }), { status: 409, headers: { "Content-Type": "application/json" } });
+        const kid = money.kids.find(k => k.memberId === last.memberId);
+        kid.toSplit += last.spend + last.invest + last.give; kid.spend -= last.spend; kid.give -= last.give; kid.invest.invested -= last.invest;
+        delete window.__fakeMoneySplits[undoMatch[1]];
+        return fakeJson({ ok: true });
+      }
+      const match = path.match(/^\/api\/kiosk\/money\/([^/]+)\/(split|ask)$/);
+      if (match && init?.method === "POST") {
+        const kid = money.kids.find(k => k.memberId === match[1]);
+        const body = JSON.parse(init.body || "{}");
+        if (match[2] === "split") {
+          const give = body.give || 0; const matched = Math.floor(give * money.matchPct / 100);
+          kid.toSplit -= (body.spend || 0) + (body.invest || 0) + give; kid.spend += body.spend || 0; kid.give += give + matched;
+          kid.invest.invested += body.invest || 0;
+          if (body.invest) kid.invest.nextUnlock = kid.invest.nextUnlock ?? { at: new Date(Date.now() + 30 * 86400000).toISOString(), cents: body.invest };
+          const splitId = `s${Date.now()}`;
+          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: body.spend || 0, invest: body.invest || 0, give: give + matched } };
+          return fakeJson({ ok: true, match: matched, splitId, undoMs: 15_000 });
+        }
+        kid.askedCents += body.amountCents; kid.invest.askable -= body.amountCents;
+        return fakeJson({ ok: true, amountCents: body.amountCents });
+      }
+      return fakeJson(money);
+    }
     // Kids' routines (components/kiosk/KioskRoutines.tsx).
     const routinesMode = window.__kioskFakeRoutines;
     const ensureFakeRoutines = () => {
@@ -445,7 +490,8 @@
         { id: "n2", text: "Out of milk", authorName: "Noah", authorColor: "#9333ea", authorInitials: "N", createdAt: new Date(Date.now() - 3 * 3600_000).toISOString() },
       ] };
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
-    const merged = { ...s, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const money = window.__kioskFakeMoney !== "off";
+    const merged = { ...s, money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

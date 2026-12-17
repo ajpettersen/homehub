@@ -272,7 +272,7 @@ export default function Kiosk() {
   const tabs = TABS.filter(t => t.id !== "sitter" || babysitter.on);
   // Kids' sections: Teams once a parent set up fantasy teams, Grocery when there are kids to ask.
   const routines = useKioskRoutines(state.kind === "ready");
-  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : []), ...(state.kind === "ready" && state.summary.coloringPages ? ["coloring" as const] : [])];
+  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(state.kind === "ready" && state.summary.money ? ["money" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : []), ...(state.kind === "ready" && state.summary.coloringPages ? ["coloring" as const] : [])];
   const kidsSectionShown: KidsSection = kidsSections.includes(kidsSection) ? kidsSection : "chores";
   // Switched off (or its time ran out) while open: back to Home.
   useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);

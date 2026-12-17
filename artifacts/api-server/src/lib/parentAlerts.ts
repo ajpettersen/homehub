@@ -22,6 +22,7 @@ import {
   notificationDeliveryTable,
   parentAlertSettingsTable,
   rewardRequestsTable,
+  walletInvestRequestsTable,
   thermostatAlertsTable,
   userProfilesTable,
   userSessionsTable,
@@ -334,7 +335,7 @@ function stopWatchingRings(): ParentAlert[] {
   return [];
 }
 
-async function kidAsks(householdIds: number[], now: number): Promise<{ grocery: KidAsk[]; reward: KidAsk[] }> {
+async function kidAsks(householdIds: number[], now: number): Promise<{ grocery: KidAsk[]; reward: KidAsk[]; money: KidAsk[] }> {
   const since = new Date(now - KIDS_ASK_MAX_AGE_MS);
   const [grocery, reward] = await Promise.all([
     db.select({ id: groceryRequestsTable.id, householdId: groceryRequestsTable.householdId, name: familyMembersTable.name, createdAt: groceryRequestsTable.createdAt })
@@ -347,7 +348,13 @@ async function kidAsks(householdIds: number[], now: number): Promise<{ grocery: 
       .where(and(inArray(rewardRequestsTable.householdId, householdIds), eq(rewardRequestsTable.status, "pending"), gt(rewardRequestsTable.createdAt, since))),
   ]);
   const shape = (row: { id: number; householdId: number; name: string | null; createdAt: Date }): KidAsk => ({ id: row.id, householdId: row.householdId, name: row.name, createdAt: row.createdAt.getTime() });
-  return { grocery: grocery.map(shape), reward: reward.map(shape) };
+  // Asks to move Invest money to Spend (lib/walletBuckets.ts); none before migration 0131.
+  const money = await db.select({ id: walletInvestRequestsTable.id, householdId: walletInvestRequestsTable.householdId, name: familyMembersTable.name, createdAt: walletInvestRequestsTable.createdAt })
+    .from(walletInvestRequestsTable)
+    .leftJoin(familyMembersTable, and(eq(familyMembersTable.id, walletInvestRequestsTable.memberId), eq(familyMembersTable.householdId, walletInvestRequestsTable.householdId)))
+    .where(and(inArray(walletInvestRequestsTable.householdId, householdIds), eq(walletInvestRequestsTable.status, "pending"), gt(walletInvestRequestsTable.createdAt, since)))
+    .catch(err => { if (needsMigration(err)) return []; throw err; });
+  return { grocery: grocery.map(shape), reward: reward.map(shape), money: money.map(shape) };
 }
 
 /**
@@ -384,7 +391,7 @@ async function sentKeys(keys: string[]): Promise<Set<string>> {
   return new Set(rows.map(row => row.key));
 }
 
-const KIDS_DELIVERY_KINDS: DeliveryKind[] = ["parent.kids-grocery", "parent.kids-reward"];
+const KIDS_DELIVERY_KINDS: DeliveryKind[] = ["parent.kids-grocery", "parent.kids-reward", "parent.kids-money"];
 /** Grouped pushes whose last one per device decides the next (kids' asks, calendar ideas). */
 const GROUPED_DELIVERY_KINDS: DeliveryKind[] = [...KIDS_DELIVERY_KINDS, "parent.calendar-ideas"];
 
@@ -493,7 +500,7 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
     anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : stopWatchingRings(),
-    anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), { grocery: [], reward: [] }) : { grocery: [], reward: [] },
+    anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), { grocery: [], reward: [], money: [] }) : { grocery: [], reward: [], money: [] },
     anyWants("calendarIdeas") ? guard("calendar ideas", () => calendarIdeas(householdIds, nowMs), [] as CalendarIdeaRow[]) : [] as CalendarIdeaRow[],
   ]);
   const alerts = [...connections, ...tablet, ...thermostats, ...doorbell];
@@ -503,7 +510,7 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
   ]));
   const [sent, lastKids] = await Promise.all([
     sentKeys([...new Set(keys)]),
-    asks.grocery.length + asks.reward.length + ideas.length > 0 ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
+    asks.grocery.length + asks.reward.length + asks.money.length + ideas.length > 0 ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
   ]);
   const plans = planParentAlerts({ alerts, kidAsks: asks, calendarIdeas: ideas, zones: found.zones, devices, sent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
   return { plans, zones: found.zones };

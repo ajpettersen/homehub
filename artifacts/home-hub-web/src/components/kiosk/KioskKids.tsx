@@ -1,4 +1,4 @@
-import { ListChecks, ListTodo, Palette, ShoppingCart, Trophy, type LucideIcon } from "lucide-react";
+import { ListChecks, ListTodo, Palette, PiggyBank, ShoppingCart, Trophy, type LucideIcon } from "lucide-react";
 
 // The wall screen's Kids tab gathers the kids' things: chores, their fantasy
 // teams and grocery asks. Nothing scrolls, so a row of big buttons at the top
@@ -7,11 +7,13 @@ import { ListChecks, ListTodo, Palette, ShoppingCart, Trophy, type LucideIcon } 
 // when a parent set up fantasy teams, Grocery only when the household has
 // kids to ask, Coloring only when a parent turned coloring pages on.
 
-export type KidsSection = "chores" | "routines" | "teams" | "grocery" | "coloring";
+// Money only when the household uses wallets (Spend, Invest and Give, KioskMoney.tsx).
+export type KidsSection = "chores" | "routines" | "money" | "teams" | "grocery" | "coloring";
 
 const SECTIONS: Record<KidsSection, { label: string; Icon: LucideIcon }> = {
   chores: { label: "Chores", Icon: ListChecks },
   routines: { label: "Routines", Icon: ListTodo },
+  money: { label: "Money", Icon: PiggyBank },
   teams: { label: "Teams", Icon: Trophy },
   grocery: { label: "Grocery", Icon: ShoppingCart },
   coloring: { label: "Coloring", Icon: Palette },

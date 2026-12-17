@@ -12,7 +12,7 @@ import { and, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-o
 import { alias } from "drizzle-orm/pg-core";
 import {
   db, familyMembersTable, groceryRequestsTable, householdActivityItemReadsTable, householdActivityReadsTable, householdActivityTable,
-  kioskTabletBatteryTable, rewardRequestsTable, thermostatAlertsTable, userProfilesTable,
+  kioskTabletBatteryTable, rewardRequestsTable, thermostatAlertsTable, userProfilesTable, walletInvestRequestsTable,
 } from "@workspace/db";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import { KEEP_DAYS, activityText, onActivityError, pruneActivity } from "../lib/householdActivity";
@@ -104,7 +104,7 @@ async function itemReads(scope: Scope, ids: number[]): Promise<Map<number, Date>
 
 /** What's still waiting, from HomeHub's own tables (never a provider). Each is empty before its migration. */
 async function openThings(householdId: number): Promise<OpenThings> {
-  const [alerts, tablet, groceryAsks, rewardAsks] = await Promise.all([
+  const [alerts, tablet, groceryAsks, rewardAsks, moneyAsks] = await Promise.all([
     nullIfMissingTable(db.select({ kind: thermostatAlertsTable.kind, place: thermostatAlertsTable.place, name: thermostatAlertsTable.name })
       .from(thermostatAlertsTable)
       .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)))),
@@ -116,12 +116,16 @@ async function openThings(householdId: number): Promise<OpenThings> {
     nullIfMissingTable(db.select({ memberId: rewardRequestsTable.memberId, createdAt: rewardRequestsTable.createdAt })
       .from(rewardRequestsTable)
       .where(and(eq(rewardRequestsTable.householdId, householdId), eq(rewardRequestsTable.status, "pending")))),
+    nullIfMissingTable(db.select({ memberId: walletInvestRequestsTable.memberId, createdAt: walletInvestRequestsTable.createdAt })
+      .from(walletInvestRequestsTable)
+      .where(and(eq(walletInvestRequestsTable.householdId, householdId), eq(walletInvestRequestsTable.status, "pending")))),
   ]);
   return {
     thermostatAlerts: (alerts ?? []).map(alert => ({ kind: alert.kind, label: thermostatLabel(alert.place, alert.name) })),
     tabletAlertStartedAt: tablet?.[0]?.startedAt ?? null,
     groceryAsks: groceryAsks ?? [],
     rewardAsks: rewardAsks ?? [],
+    moneyAsks: moneyAsks ?? [],
   };
 }
 

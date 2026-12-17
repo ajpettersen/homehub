@@ -1,0 +1,435 @@
+import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { getGetWalletsQueryKey } from "@workspace/api-client-react";
+import { AlertTriangle, Check, Coins, Heart, Lock, Plus, Settings2, ShoppingBag, Sprout, X } from "lucide-react";
+import { PersonAvatar } from "@/components/PersonAvatar";
+import { BUCKETS, dollarsExact, matchOf, shortDate, type MoneyBucket } from "@/lib/moneySplit";
+
+// Kids → Wallet with Spend, Invest and Give (server: routes/walletBuckets.ts,
+// lib/walletBuckets.ts). Money that comes in waits in To split until a kid
+// (here or at the wall screen) or a parent splits it. Invest is locked for a
+// while and earns interest; Give is matched by the parents and only leaves as
+// a donation a parent records. Money is a record only: nothing pays anyone.
+// Before migration 0131 the server says it isn't available and the old
+// wallet list (`fallback`) shows instead.
+
+interface History { id: string; at: string; cents: number; bucket: "split" | MoneyBucket; text: string }
+interface Kid {
+  memberId: string; name: string; color: string;
+  total: number; toSplit: number; spend: number; give: number;
+  invest: { invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null; nextInterestAt: string | null };
+  askedCents: number;
+  history: History[];
+}
+interface Settings { investRatePct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null }
+interface Ask { id: string; memberId: string; memberName: string; amountCents: number; source: string; createdAt: string }
+interface Data { available: boolean; canManage?: boolean; settings?: Settings; centsPerPoint?: number | null; kids: Kid[]; asks: Ask[] }
+
+const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
+const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
+const quietButton = "inline-flex items-center justify-center gap-2 min-h-11 px-3 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50";
+const label = "text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block";
+
+const LOOK: Record<MoneyBucket | "split", { name: string; Icon: typeof Coins; tile: string }> = {
+  split: { name: "To split", Icon: Coins, tile: "bg-amber-400/25 text-amber-800 dark:text-amber-200" },
+  spend: { name: "Spend", Icon: ShoppingBag, tile: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
+  invest: { name: "Invest", Icon: Sprout, tile: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
+  give: { name: "Give", Icon: Heart, tile: "bg-rose-500/15 text-rose-700 dark:text-rose-300" },
+};
+
+/** "12.50" → 1250; anything else null. */
+function toCents(text: string): number | null {
+  if (!/^\d{0,6}(\.\d{0,2})?$/.test(text.trim()) || text.trim() === "" || text.trim() === ".") return null;
+  const cents = Math.round(Number(text) * 100);
+  return Number.isFinite(cents) ? cents : null;
+}
+
+async function send(method: string, url: string, body: object): Promise<string | null> {
+  try {
+    const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (response.ok) return null;
+    const found = await response.json().catch(() => null) as { error?: string } | null;
+    return found?.error ?? "Couldn't save. Please try again.";
+  } catch {
+    return "Couldn't save. Please try again.";
+  }
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-foreground/20 backdrop-blur-sm animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="bg-card w-full max-w-md max-h-full overflow-y-auto rounded-[2rem] shadow-2xl border-2 border-border animate-in zoom-in-95 duration-300">
+        <div className="px-6 py-4 border-b border-border/50 flex items-center justify-between gap-3 bg-muted/30">
+          <h2 className="font-serif text-xl font-bold text-foreground min-w-0 break-words">{title}</h2>
+          <button onClick={onClose} aria-label="Close" className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="p-6">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function MoneyInput({ value, onChange, autoFocus = false, id }: { value: string; onChange: (value: string) => void; autoFocus?: boolean; id?: string }) {
+  return (
+    <div className="relative">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold">$</span>
+      <input id={id} autoFocus={autoFocus} inputMode="decimal" value={value} onChange={e => onChange(e.target.value)} className={`${inputClass} pl-7 tabular-nums`} placeholder="0.00" />
+    </div>
+  );
+}
+
+export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: boolean; activeMemberId: string | null; fallback: React.ReactNode }) {
+  const queryClient = useQueryClient();
+  const [data, setData] = useState<Data | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [modal, setModal] = useState<{ kind: "split" | "move" | "donate" | "manual"; kid: Kid } | { kind: "settings" } | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/wallet-buckets", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      setData(await response.json() as Data);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const done = () => {
+    setModal(null);
+    void load();
+    void queryClient.invalidateQueries({ queryKey: getGetWalletsQueryKey() });
+  };
+
+  if (failed && !data) {
+    return (
+      <div className="rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4 flex items-center gap-3">
+        <AlertTriangle className="text-destructive w-5 h-5 shrink-0" />
+        <p className="text-sm font-medium text-destructive flex-1">Failed to load wallets.</p>
+        <button onClick={() => void load()} className="text-xs min-h-11 px-3 font-bold border border-destructive/30 rounded-lg hover:bg-destructive/10">Retry</button>
+      </div>
+    );
+  }
+  if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (!data.available) return <>{fallback}</>;
+
+  const manage = isParent && !!data.canManage;
+  const kids = isParent ? data.kids : data.kids.filter(kid => kid.memberId === activeMemberId);
+  const settings = data.settings!;
+  const decide = async (ask: Ask, approve: boolean) => {
+    setAskError(await send("POST", `/api/invest-requests/${encodeURIComponent(ask.id)}/${approve ? "approve" : "decline"}`, {}));
+    done();
+  };
+
+  return (
+    <div className="space-y-4">
+      {manage && data.asks.length > 0 && (
+        <section className="rounded-3xl border-2 border-sky-500/30 bg-sky-500/5 p-4" aria-label="Asks to move Invest money">
+          <h3 className="font-bold text-foreground mb-2">Waiting for you</h3>
+          <ul className="divide-y divide-border">
+            {data.asks.map(ask => (
+              <li key={ask.id} className="flex flex-wrap items-center gap-3 py-2">
+                <p className="min-w-0 flex-1 text-sm"><span className="font-bold">{ask.memberName}</span> asked to move {dollarsExact(ask.amountCents)} from Invest to Spend</p>
+                <button className={primaryButton} onClick={() => void decide(ask, true)}><Check className="h-4 w-4" /> Approve</button>
+                <button className={quietButton} onClick={() => void decide(ask, false)}>Decline</button>
+              </li>
+            ))}
+          </ul>
+          {askError && <p role="alert" className="mt-2 text-sm font-semibold text-destructive">{askError}</p>}
+        </section>
+      )}
+
+      {kids.length === 0 ? (
+        <p className="text-muted-foreground">No wallets yet.</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 lg:gap-4 items-start">
+          {kids.map(kid => (
+            <KidCard key={kid.memberId} kid={kid} manage={manage} canSplit={manage || kid.memberId === activeMemberId} isParent={isParent}
+              onOpen={kind => setModal({ kind, kid })} />
+          ))}
+        </div>
+      )}
+
+      {manage && (
+        <section className="rounded-3xl border-2 border-border bg-card p-4 flex flex-wrap items-center gap-3">
+          <Settings2 className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden="true" />
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+            Invest earns <span className="font-bold text-foreground">{settings.investRatePct}%</span> every 30 days, locked {settings.investLockDays} days.
+            {" "}Give is matched <span className="font-bold text-foreground">{settings.giveMatchPct}%</span>.
+            {" "}{settings.starsEvery && data.centsPerPoint
+              ? <>Every <span className="font-bold text-foreground">{settings.starsEvery} stars</span> become {dollarsExact(settings.starsEvery * data.centsPerPoint)}.</>
+              : "Stars don't turn into money by themselves."}
+          </p>
+          <button className={quietButton} onClick={() => setModal({ kind: "settings" })}>Change</button>
+        </section>
+      )}
+
+      {modal?.kind === "split" && <SplitModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "move" && <MoveModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "donate" && <DonateModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "manual" && <ManualModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "settings" && <SettingsModal settings={settings} centsPerPoint={data.centsPerPoint ?? null} onClose={() => setModal(null)} onDone={done} />}
+    </div>
+  );
+}
+
+function KidCard({ kid, manage, canSplit, isParent, onOpen }: {
+  kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean;
+  onOpen: (kind: "split" | "move" | "donate" | "manual") => void;
+}) {
+  const investLine = kid.invest.nextUnlock
+    ? `${kid.invest.unlocked > 0 ? `${dollarsExact(kid.invest.unlocked)} unlocked · ` : ""}${dollarsExact(kid.invest.nextUnlock.cents)} unlocks ${shortDate(kid.invest.nextUnlock.at)}`
+    : kid.invest.invested > 0 ? "All unlocked" : "Nothing invested yet";
+  return (
+    <section className="@container bg-card border-2 border-border p-3 lg:p-4 rounded-3xl shadow-sm min-w-0" aria-label={`${kid.name}'s wallet`}>
+      <div className="flex items-center gap-2.5">
+        <PersonAvatar memberId={kid.memberId} name={kid.name} color={kid.color} label={kid.name.charAt(0)} className="w-10 h-10 shrink-0 font-bold text-base shadow-sm" decorative />
+        <h3 className="min-w-0 flex-1 font-bold text-foreground truncate">{isParent ? kid.name : "My wallet"}</h3>
+        <span className={`shrink-0 font-serif text-2xl font-bold tabular-nums ${kid.total < 0 ? "text-destructive" : "text-foreground"}`}>{dollarsExact(kid.total)}</span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {(["split", ...BUCKETS] as const).map(bucket => {
+          const { name, Icon, tile } = LOOK[bucket];
+          const cents = bucket === "split" ? kid.toSplit : bucket === "invest" ? kid.invest.invested : kid[bucket];
+          return (
+            <div key={bucket} className={`min-w-0 rounded-2xl p-2.5 ${bucket === "split" && kid.toSplit > 0 ? "bg-amber-400/15" : "bg-muted/40"}`}>
+              <div className="flex items-center gap-2">
+                <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tile}`}><Icon className="h-4 w-4" aria-hidden="true" /></span>
+                <span className="min-w-0 truncate text-sm font-bold">{name}</span>
+              </div>
+              <p className="mt-1 truncate font-serif text-xl font-bold tabular-nums">{dollarsExact(cents)}</p>
+              {bucket === "invest" && (
+                <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                  {kid.invest.nextUnlock && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{investLine}</span>
+                </p>
+              )}
+              {bucket === "invest" && kid.askedCents > 0 && <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">Asked to move {dollarsExact(kid.askedCents)}</p>}
+              {bucket === "split" && kid.toSplit > 0 && canSplit && (
+                <button className={`${primaryButton} mt-1.5 w-full`} onClick={() => onOpen("split")}>Split</button>
+              )}
+              {bucket === "invest" && manage && kid.invest.unlocked > 0 && (
+                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("move")}>Move to Spend</button>
+              )}
+              {bucket === "give" && manage && kid.give > 0 && (
+                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("donate")}>Record a donation</button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {manage && (
+        <button className={`${quietButton} mt-2 w-full`} onClick={() => onOpen("manual")} aria-label={`Add or take money for ${kid.name}`}>
+          <Plus className="h-4 w-4" /> Add or take money
+        </button>
+      )}
+
+      {kid.history.length > 0 ? (
+        <ul className="mt-3 divide-y divide-border border-t border-border">
+          {kid.history.slice(0, 5).map(line => (
+            <li key={line.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground truncate" title={line.text}>{line.text}</p>
+                <p className="text-xs text-muted-foreground">{LOOK[line.bucket].name} · {new Date(line.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p>
+              </div>
+              <span className={`shrink-0 text-sm font-bold tabular-nums ${line.cents < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
+                {line.cents < 0 ? "" : "+"}{dollarsExact(line.cents)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 border-t border-border pt-2.5 text-sm text-muted-foreground">No activity yet.</p>
+      )}
+    </section>
+  );
+}
+
+function SplitModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid; matchPct: number; lockDays: number; onClose: () => void; onDone: () => void }) {
+  const [values, setValues] = useState<Record<MoneyBucket, string>>({ spend: "", invest: "", give: "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cents = Object.fromEntries(BUCKETS.map(bucket => [bucket, values[bucket].trim() === "" ? 0 : toCents(values[bucket])])) as Record<MoneyBucket, number | null>;
+  const valid = BUCKETS.every(bucket => cents[bucket] !== null);
+  const total = valid ? BUCKETS.reduce((sum, bucket) => sum + (cents[bucket] ?? 0), 0) : 0;
+  const left = kid.toSplit - total;
+  const match = matchOf(cents.give ?? 0, matchPct);
+  return (
+    <Modal title={`Split ${kid.name}'s ${dollarsExact(kid.toSplit)}`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (!valid || total <= 0 || left < 0) return;
+        setSaving(true);
+        const failed = await send("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/split`, { spend: cents.spend, invest: cents.invest, give: cents.give });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        {BUCKETS.map((bucket, index) => (
+          <div key={bucket}>
+            <label className={label} htmlFor={`split-${bucket}`}>{LOOK[bucket].name}</label>
+            <MoneyInput id={`split-${bucket}`} autoFocus={index === 0} value={values[bucket]} onChange={value => setValues(current => ({ ...current, [bucket]: value }))} />
+            {bucket === "invest" && <p className="mt-1 text-xs text-muted-foreground">Locked {lockDays} days, then it can move to Spend.</p>}
+            {bucket === "give" && match > 0 && <p className="mt-1 text-xs font-semibold text-rose-700 dark:text-rose-300">+{dollarsExact(match)} matched by Mom &amp; Dad</p>}
+          </div>
+        ))}
+        <p className={`text-sm font-semibold ${left < 0 ? "text-destructive" : "text-muted-foreground"}`}>
+          {left < 0 ? `That's ${dollarsExact(-left)} more than there is.` : `${dollarsExact(left)} stays in To split.`}
+        </p>
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || total <= 0 || left < 0 || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Split it"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function MoveModal({ kid, onClose, onDone }: { kid: Kid; onClose: () => void; onDone: () => void }) {
+  const [value, setValue] = useState((kid.invest.unlocked / 100).toFixed(2));
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cents = toCents(value);
+  const valid = cents !== null && cents > 0 && cents <= kid.invest.unlocked;
+  return (
+    <Modal title={`Move ${kid.name}'s Invest money to Spend`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (!valid) return;
+        setSaving(true);
+        const failed = await send("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/invest-to-spend`, { amountCents: cents });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        <p className="text-sm text-muted-foreground">{dollarsExact(kid.invest.unlocked)} is unlocked. What stays keeps earning.</p>
+        <MoneyInput autoFocus value={value} onChange={setValue} />
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || saving} className={`${primaryButton} w-full`}>{saving ? "Moving…" : "Move to Spend"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function DonateModal({ kid, onClose, onDone }: { kid: Kid; onClose: () => void; onDone: () => void }) {
+  const [value, setValue] = useState("");
+  const [to, setTo] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cents = toCents(value);
+  const valid = cents !== null && cents > 0 && cents <= kid.give && to.trim().length > 0;
+  return (
+    <Modal title={`Record ${kid.name}'s donation`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (!valid) return;
+        setSaving(true);
+        const failed = await send("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/donate`, { amountCents: cents, to: to.trim() });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        <p className="text-sm text-muted-foreground">Give has {dollarsExact(kid.give)}. Money in Give only ever leaves as a donation.</p>
+        <div>
+          <label className={label}>Amount</label>
+          <MoneyInput autoFocus value={value} onChange={setValue} />
+        </div>
+        <div>
+          <label className={label} htmlFor="donate-to">Who it went to</label>
+          <input id="donate-to" maxLength={60} value={to} onChange={e => setTo(e.target.value)} className={inputClass} placeholder="e.g. Food shelf" />
+        </div>
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Record donation"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function ManualModal({ kid, onClose, onDone }: { kid: Kid; onClose: () => void; onDone: () => void }) {
+  const [add, setAdd] = useState(true);
+  const [bucket, setBucket] = useState<"split" | "spend">("split");
+  const [value, setValue] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cents = toCents(value);
+  const valid = cents !== null && cents > 0 && description.trim().length > 0;
+  const choose = (nextAdd: boolean) => { setAdd(nextAdd); setBucket(nextAdd ? "split" : "spend"); };
+  const toggle = "flex-1 min-h-11 py-2 text-sm font-bold rounded-lg transition-all";
+  return (
+    <Modal title={`${add ? "Add money for" : "Take money from"} ${kid.name}`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (!valid || cents === null) return;
+        setSaving(true);
+        const failed = await send("POST", `/api/wallets/${encodeURIComponent(kid.memberId)}/transactions`, {
+          amountCents: add ? cents : -cents, type: add ? "manual_credit" : "manual_debit", description: description.trim(), bucket,
+        });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        <div className="flex p-1 bg-muted rounded-xl gap-1 border border-border/50">
+          <button type="button" onClick={() => choose(true)} className={`${toggle} ${add ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}>Add</button>
+          <button type="button" onClick={() => choose(false)} className={`${toggle} ${!add ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}>Take (spent)</button>
+        </div>
+        <div>
+          <label className={label}>Amount</label>
+          <MoneyInput autoFocus value={value} onChange={setValue} />
+        </div>
+        <div>
+          <span className={label}>{add ? "Put it in" : "Take it from"}</span>
+          <div className="flex p-1 bg-muted rounded-xl gap-1 border border-border/50">
+            {(["split", "spend"] as const).map(option => (
+              <button key={option} type="button" onClick={() => setBucket(option)} className={`${toggle} ${bucket === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}>
+                {LOOK[option].name} ({dollarsExact(option === "split" ? kid.toSplit : kid.spend)})
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Invest and Give can't be taken from here.</p>
+        </div>
+        <div>
+          <label className={label} htmlFor="manual-reason">Reason</label>
+          <input id="manual-reason" value={description} onChange={e => setDescription(e.target.value)} className={inputClass} placeholder={add ? "e.g. Birthday money" : "e.g. Bought a toy"} />
+        </div>
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Save"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function SettingsModal({ settings, centsPerPoint, onClose, onDone }: { settings: Settings; centsPerPoint: number | null; onClose: () => void; onDone: () => void }) {
+  const [rate, setRate] = useState(String(settings.investRatePct));
+  const [lock, setLock] = useState(String(settings.investLockDays));
+  const [match, setMatch] = useState(String(settings.giveMatchPct));
+  const [every, setEvery] = useState(settings.starsEvery ? String(settings.starsEvery) : "");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const field = (id: string, text: string, value: string, set: (value: string) => void, hint: string) => (
+    <div>
+      <label className={label} htmlFor={id}>{text}</label>
+      <input id={id} inputMode="numeric" value={value} onChange={e => set(e.target.value)} className={inputClass} />
+      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
+  return (
+    <Modal title="Spend, Invest and Give" onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        setSaving(true);
+        const failed = await send("PUT", "/api/wallet-buckets/settings", {
+          investRatePct: Number(rate), investLockDays: Number(lock), giveMatchPct: Number(match), starsEvery: every.trim() === "" ? null : Number(every),
+        });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        {field("rate", "Invest interest (% every 30 days)", rate, setRate, "0 to 50. Paid on what's in Invest, interest included.")}
+        {field("lock", "Days Invest money is locked", lock, setLock, "1 to 365. After that a kid can ask to move it to Spend.")}
+        {field("match", "Give match (%)", match, setMatch, "100 means you add a dollar for every dollar a kid puts in Give.")}
+        {field("every", "Turn stars into money every … stars", every, setEvery,
+          centsPerPoint ? `Empty = never by itself. At ${centsPerPoint}¢ a star; stars held by waiting reward asks are left alone.` : "Give stars a dollar value first (Stars → Stars to allowance).")}
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Save"}</button>
+      </form>
+    </Modal>
+  );
+}
