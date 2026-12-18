@@ -1,7 +1,8 @@
 // A lookup's answer while the wall screen says "Let me look that up"
 // (LOOKUP_FILLER): /kiosk/voice/command answers with the filler and an id the
 // moment a search starts, and the screen collects the real answer from
-// /kiosk/voice/lookup. Only in this server's memory, for one minute, single
+// /kiosk/voice/lookup. The same for the rest of an answer whose first
+// sentence went out early (the body's `said`). Only in this server's memory, for one minute, single
 // use, and only for the household that asked. The id is random (a UUID), so
 // one screen can't guess another's.
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,8 @@ import { randomUUID } from "node:crypto";
 export const PENDING_LOOKUP_MS = 60_000;
 export const PENDING_LOOKUP_MAX = 50;
 
-export type CommandBody = { heard: string; action: Record<string, unknown>; actions?: unknown[]; reply: string; expectsReply?: boolean };
+/** `said`: the reply's first part, already said from /command's early answer; only the rest is new. */
+export type CommandBody = { heard: string; action: Record<string, unknown>; actions?: unknown[]; reply: string; expectsReply?: boolean; said?: string };
 
 const pending = new Map<string, { householdId: number; at: number; body: Promise<CommandBody> }>();
 

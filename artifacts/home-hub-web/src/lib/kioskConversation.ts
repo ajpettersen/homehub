@@ -74,3 +74,12 @@ export function replyExpectsAnswer(reply: string, expectsReply: boolean | undefi
   if (typeof expectsReply === "boolean") return expectsReply;
   return /\?["”')]*(?:\s|$)/.test(reply.trim());
 }
+
+/**
+ * What's left to say of a reply whose first sentence was already said (the
+ * server's early answer). Nothing when the reply doesn't carry on from that
+ * sentence: the server then cut it to what was said, so nothing is repeated.
+ */
+export function restAfterSaid(reply: string, said: string): string {
+  return reply.startsWith(`${said} `) ? reply.slice(said.length).trim() : "";
+}
