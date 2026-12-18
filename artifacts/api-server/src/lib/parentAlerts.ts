@@ -58,6 +58,7 @@ import {
   type ParentAlertPrefs,
   type PlannedAlert,
 } from "./parentAlertRules";
+import { guessedGroceryAsks } from "./voiceAskerMarks";
 
 /** Missing table (42P01) or column (42703): migration 0121 hasn't been applied. */
 export function needsMigration(err: unknown): boolean {
@@ -354,7 +355,9 @@ async function kidAsks(householdIds: number[], now: number): Promise<{ grocery: 
     .leftJoin(familyMembersTable, and(eq(familyMembersTable.id, walletInvestRequestsTable.memberId), eq(familyMembersTable.householdId, walletInvestRequestsTable.householdId)))
     .where(and(inArray(walletInvestRequestsTable.householdId, householdIds), eq(walletInvestRequestsTable.status, "pending"), gt(walletInvestRequestsTable.createdAt, since)))
     .catch(err => { if (needsMigration(err)) return []; throw err; });
-  return { grocery: grocery.map(shape), reward: reward.map(shape), money: money.map(shape) };
+  // Askers Homie guessed by voice are marked as guesses in the push (none before migration 0135).
+  const guessed = await guessedGroceryAsks(grocery.map(row => row.id));
+  return { grocery: grocery.map(row => ({ ...shape(row), ...(guessed.has(row.id) ? { byVoice: true } : {}) })), reward: reward.map(shape), money: money.map(shape) };
 }
 
 /**

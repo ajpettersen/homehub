@@ -13,6 +13,7 @@ import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { closesConversation, notForScreen, replyExpectsAnswer, restAfterSaid } from "@/lib/kioskConversation";
 import { wakeTurnWas } from "@/lib/kioskWakeBurst";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
+import { speakerForWake } from "@/lib/kioskWakeSpeaker";
 import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
 import { coloringFromVoice } from "./KioskColoring";
 
@@ -257,6 +258,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   const gaveUp = useRef(false);
   /** This conversation was started by the wake name (not a tap): misfires end quietly. */
   const fromWake = useRef(false);
+  /** When the wake that started this conversation was heard, to send its speaker guess with the first turn only. */
+  const wakeAt = useRef<number | null>(null);
   /** How the music was quieted for this conversation (it spans follow-ups). */
   const musicLowered = useRef<Promise<"ducked" | "paused" | null> | null>(null);
   /** When the music was lowered or paused for this conversation (Date.now()). */
@@ -539,7 +542,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
         // followUp: heard without the name after a reply; words that aren't for the screen then end it quietly.
         // early: this screen can say an answer's first sentence while the rest is written (the rest comes from /voice/lookup).
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp, early: true }),
+        // speaker: on the turn right after the wake name only, whose taught voice it most likely was (an opaque key).
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp, early: true, speaker: !inFollowUp && fromWake.current ? speakerForWake(wakeAt.current) ?? undefined : undefined }),
         signal: controller.signal,
       });
       let result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -653,6 +657,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     const listenAt = performance.now();
     const wake = followUp ? null : recentWake();
     if (!followUp) fromWake.current = wake !== null;
+    if (!followUp) wakeAt.current = wake?.at ?? null;
     timing.current = lastFirstAudio.current !== null ? { lastFirstAudioMs: lastFirstAudio.current } : {};
     if (!followUp) noteTurnStart(wake !== null);
     Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 });

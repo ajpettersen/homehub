@@ -98,8 +98,45 @@ let zeroHits = 0;
 for (let i = 0; i < 10; i++) zeroHits += heard(new V.Listener([padded]), pad(word(HOMIE), 1.5, 1)) > 0 ? 1 : 0;
 assert.ok(zeroHits >= 8, `takes with digital silence around them still match (${zeroHits}/10)`);
 
+// Who said it (a label for a grocery ask or a "remind me" reminder, never more):
+// each person's opaque key from the server, "sure" only when one fits clearly best.
+const KEY_A = "taught-voice-key-aaaaaaaaaaaaaaaa";
+const KEY_B = "taught-voice-key-bbbbbbbbbbbbbbbb";
+const shifted = (sounds, by) => sounds.map(([f1, f2, secs, level]) => [f1 * by, f2 * by, secs, level]);
+const HOMIE_B = shifted(HOMIE, 1.35);
+const takesB = Array.from({ length: 6 }, () => V.template(pad(word(HOMIE_B, { f0: 330 }))));
+function wakeGuess(listener, samples) {
+  for (let off = 0; off < samples.length; off += R / 50) if (listener.push(samples.subarray(off, off + R / 50))) return listener.heard;
+  return undefined;
+}
+let rightA = 0, rightB = 0, sureWrong = 0, sureCount = 0;
+for (let i = 0; i < 10; i++) {
+  const a = wakeGuess(new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]), pad(word(HOMIE), 1.5, 1));
+  const b = wakeGuess(new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]), pad(word(HOMIE_B, { f0: 330 }), 1.5, 1));
+  if (a?.key === KEY_A) rightA++;
+  if (b?.key === KEY_B) rightB++;
+  for (const [guess, key] of [[a, KEY_A], [b, KEY_B]]) {
+    if (guess?.sure) { sureCount++; if (guess.key !== key) sureWrong++; }
+  }
+}
+assert.ok(rightA >= 8 && rightB >= 8, `guesses whose voice it was (${rightA}/10, ${rightB}/10)`);
+assert.equal(sureWrong, 0, "never sure of the wrong person");
+assert.ok(sureCount > 0, "and sure of some");
+// Without keys from the server there's nothing to report; a key of the wrong shape is dropped.
+const noKeys = wakeGuess(new V.Listener([takes, takesB]), pad(word(HOMIE), 1.5, 1));
+assert.ok(noKeys && noKeys.key === null && noKeys.sure === false, "no key, never sure");
+const badKey = wakeGuess(new V.Listener([takes, takesB], V.SLACK, ["Holden", KEY_B]), pad(word(HOMIE), 1.5, 1));
+assert.ok(badKey && badKey.key === null && badKey.sure === false, "a name instead of a key is ignored");
+// The keyword listener's wake asks for a guess too (guess(), then reset()).
+const asked = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
+assert.equal(asked.guess().person, -1, "nothing heard yet: nobody");
+assert.ok(V.GUESS_MARGIN > 1, "sure needs a clear margin");
+
 // The tablet runs this same file next to the keyword listener.
 const worker = fs.readFileSync(new URL("worker.js", dir), "utf8");
 assert.match(worker, /importScripts\(BASE \+ "voices\.js"/);
 assert.match(worker, /new HomeHubVoices\.Listener\(/);
+// The page gets only a key and "sure" with a wake, never scores or a person's number.
+assert.match(worker, /const speaker = guess && guess\.key \? \{ key: guess\.key, sure: guess\.sure === true \} : undefined;/);
+assert.ok(!/postMessage\([^)]*(?:scores|relative|person)/.test(worker), "no scores or person numbers leave the worker");
 console.log("kiosk-wake-voices: ok");

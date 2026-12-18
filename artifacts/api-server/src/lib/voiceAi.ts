@@ -463,11 +463,22 @@ function itemSaid(item: string, said: string): boolean {
  * the wall screen.
  */
 function askerSaid(asker: string | null, said: string, family: string[], pets: string[]): string | null {
-  const name = asker?.toLowerCase().split(/\s+/)[0]?.replace(/'s$/, "");
+  const name = memberSaid(asker, said, family, pets);
+  if (!name) return null;
+  if (new RegExp(`\\b(?:remind|tell|ask|let|reminder for|reminder to) ${name}\\b`).test(plainWords(said))) return null;
+  return name;
+}
+
+/**
+ * A family member's first name the model passed, only when it was said
+ * ("Emmy" or "Emmy's"), and never a pet. Else null: the model can't pick a
+ * person nobody named (from a calendar title, or a guess at who's talking).
+ */
+function memberSaid(person: string | null, said: string, family: string[], pets: string[]): string | null {
+  const name = person?.toLowerCase().split(/\s+/)[0]?.replace(/'s$/, "");
   if (!name || !/^[a-z']+$/.test(name)) return null;
   const spoken = plainWords(said);
   if (!spoken.includes(` ${name} `) && !spoken.includes(` ${name}'s `)) return null;
-  if (new RegExp(`\\b(?:remind|tell|ask|let|reminder for|reminder to) ${name}\\b`).test(spoken)) return null;
   const first = (member: string) => member.toLowerCase().split(/\s+/)[0];
   if (pets.some(pet => first(pet) === name)) return null;
   return family.some(member => first(member) === name) ? name : null;
@@ -528,7 +539,8 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
     case "complete_chore": {
       const choreName = str(a.chore, 120);
       if (!choreName || !cueAllows("chore", context.said) || !choreNamed(choreName, context.said)) return notUnderstood();
-      return { type: "chore.complete", choreName: choreName.toLowerCase(), person: str(a.person, 40)?.toLowerCase() ?? null };
+      // Whose chore only when that name was said; otherwise as if none was given ("Which one?" when it could be two).
+      return { type: "chore.complete", choreName: choreName.toLowerCase(), person: memberSaid(str(a.person, 40), context.said, context.family ?? [], context.pets ?? []) };
     }
     case "ask_for_grocery": {
       const item = str(a.item, 80);

@@ -133,6 +133,8 @@ export const KEEP_DAYS = 30;
 /** Who did it: a family member when known, else a short label ("Wall screen"). */
 export interface ActivityActor { memberId: number | null; label: string | null }
 export const WALL_SCREEN: ActivityActor = { memberId: null, label: "Wall screen" };
+/** A grocery ask's `detail` when Homie guessed the asker from their voice (Kitchen says "(by voice)"). */
+export const ACTIVITY_GUESSED_BY_VOICE = "by voice";
 
 export interface ActivityInput {
   householdId: number;
@@ -287,7 +289,8 @@ export function activityText(item: {
     case "recipe.saved": return n > 1 ? `saved ${n} recipes to the cookbook` : `saved ${t ?? "a recipe"} to the cookbook`;
     case "reminder.voice":
     case "reminder.kid": return `added a reminder: ${t ?? "(untitled)"}${item.detail ? ` for ${dayLabel(item.detail)}` : ""}`;
-    case "request.grocery": return n > 1 ? `asked for ${n} things from the store` : `asked for ${t ?? "something"} from the store`;
+    case "request.grocery": return (n > 1 ? `asked for ${n} things from the store` : `asked for ${t ?? "something"} from the store`)
+      + (item.detail === ACTIVITY_GUESSED_BY_VOICE ? " (name guessed by voice)" : "");
     case "request.reward": return `asked for the reward ${t ?? ""}`.trim();
     case "camera.viewed": return n > 1 ? `looked at the ${item.target ?? "a"} camera ${n} times` : `looked at the ${item.target ?? "a"} camera`;
     // The actor is "Thermostat"; target is "Cabin · Living room", detail "48°F".

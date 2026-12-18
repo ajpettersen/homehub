@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 process.env.SESSION_SECRET ??= "wake-voices-test-secret-wake-voices-test";
-const { WAKE_VOICE_LIMITS, cleanTemplates, openTemplates, sealTemplates, takeVoiceSave } = await import("../src/lib/wakeVoices");
+const { WAKE_VOICE_LIMITS, cleanTemplates, openTemplates, sealTemplates, speakerKey, takeVoiceSave } = await import("../src/lib/wakeVoices");
 
 const frame = (v = 1.234) => Array.from({ length: 12 }, (_, i) => v + i / 1000);
 const take = (frames = 40) => Array.from({ length: frames }, (_, i) => frame(i % 7 - 3));
@@ -58,9 +58,25 @@ test("the routes never log the numbers or the request body, and the screen gets 
     assert.ok(!/templates\b(?!\.length)|req\.body|name|memberId/.test(line.replace(/"[^"]*"/g, "").replace(/\(err as Error\)\?\.name/g, "")), line);
   }
   const lib = readFileSync(new URL("../src/lib/wakeVoices.ts", import.meta.url), "utf8");
-  const screen = lib.slice(lib.indexOf("export async function wakeVoicesForScreen"), lib.indexOf("// Saves per household"));
-  assert.ok(!/memberId|name:/.test(screen.replace(/wakeName/g, "")), "wakeVoicesForScreen returns templates only");
+  const from = lib.indexOf("export async function wakeVoicesForScreen");
+  const screen = lib.slice(from, lib.indexOf("\n}\n", from) + 2);
+  assert.ok(screen.length > 100);
+  // The member id is read only to make each person's opaque key.
+  assert.match(screen, /keys\.push\(speakerKey\(householdId, row\.person, wakeName\)\)/);
+  const rest = screen.replace(/wakeName/g, "").replace("speakerKey(householdId, row.person, ", "").replace("person: wakeVoicesTable.familyMemberId", "");
+  assert.ok(!/memberId|name:|\bperson\b/.test(rest), "wakeVoicesForScreen returns templates and opaque keys only");
+  assert.match(screen, /return \{ voices: voices\.slice\(0, WAKE_VOICE_LIMITS\.people\), keys: keys\.slice\(0, WAKE_VOICE_LIMITS\.people\) \}/);
   const kiosk = readFileSync(new URL("../src/routes/kioskWake.ts", import.meta.url), "utf8");
   assert.match(kiosk, /voices,/);
-  assert.ok(!/listWakeVoices|memberId/.test(kiosk));
+  assert.match(kiosk, /voiceKeys,/);
+  assert.ok(!/listWakeVoices|memberId|taughtSpeakerKeys|speakerKey\(/.test(kiosk));
+});
+
+test("speaker keys are opaque, per household, member and wake name", () => {
+  const key = speakerKey(7, 42, "Homie");
+  assert.match(key, /^[A-Za-z0-9_-]{32}$/, "the shape the tablet accepts");
+  assert.equal(speakerKey(7, 42, " homie "), key, "the wake name's case and spacing don't matter");
+  assert.notEqual(speakerKey(8, 42, "Homie"), key, "another household");
+  assert.notEqual(speakerKey(7, 43, "Homie"), key, "another person");
+  assert.notEqual(speakerKey(7, 42, "Hey Homie"), key, "another wake name");
 });

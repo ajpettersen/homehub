@@ -159,16 +159,22 @@
    * `slack` times above the typical fit. Returns one limit for all of them.
    */
   function limitFor(templates, slack) {
+    const median = typicalFit(templates);
+    if (median === null) return null;
+    // A ceiling, so takes that disagree (noise, odd recordings) can't make it wake on anything.
+    // Kid-like voices fit at 10.9–15.4 in dev/wake-voices-eval.mjs, so ×1.2 stays under it.
+    return Math.round(Math.min(median * slack, MAX_LIMIT) * 1000) / 1000;
+  }
+
+  /** How well one person's recordings fit each other: the median of every take matched against every other. Null with fewer than 2. */
+  function typicalFit(templates) {
     const fits = [];
     templates.forEach((tpl, i) => templates.forEach((other, j) => {
       if (i !== j) fits.push(bestFit(tpl, other));
     }));
     if (!fits.length) return null;
     fits.sort((a, b) => a - b);
-    const median = fits[Math.floor(fits.length / 2)];
-    // A ceiling, so takes that disagree (noise, odd recordings) can't make it wake on anything.
-    // Kid-like voices fit at 10.9–15.4 in dev/wake-voices-eval.mjs, so ×1.2 stays under it.
-    return Math.round(Math.min(median * slack, MAX_LIMIT) * 1000) / 1000;
+    return fits[Math.floor(fits.length / 2)];
   }
 
   /**
@@ -179,18 +185,21 @@
    * 12 numbers per template per 10 ms.
    */
   class Matcher {
-    constructor(templates) {
+    constructor(templates, people = 1) {
       this.items = templates.map(t => {
         const m = t.frames.length;
         // Two rows each, swapped every frame (nothing allocated while listening).
-        return { frames: t.frames, limit: t.limit, cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m), nextCost: new Float64Array(m), nextLen: new Float64Array(m) };
+        return { frames: t.frames, limit: t.limit, person: t.person ?? 0, cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m), nextCost: new Float64Array(m), nextLen: new Float64Array(m) };
       });
       this.hit = false;
+      /** This frame's best fit per person (whose takes the templates are), for guessing who spoke. */
+      this.personBest = new Float64Array(Math.max(1, people)).fill(Infinity);
     }
     step(frame) {
       const x = frame.v ?? frame;
       let best = Infinity;
       this.hit = false;
+      this.personBest.fill(Infinity);
       for (const item of this.items) {
         const { frames, cost, len, nextCost, nextLen } = item;
         const m = frames.length;
@@ -210,6 +219,7 @@
         if (L >= 0.6 * m && L <= 1.8 * m) {
           const score = nextCost[m - 1] / L;
           if (score < best) best = score;
+          if (score < this.personBest[item.person]) this.personBest[item.person] = score;
           if (score < item.limit) this.hit = true;
         }
       }
@@ -243,46 +253,117 @@
   /** After a wake, this many 10 ms frames are ignored (1 s). */
   const HOLD_OFF = 100;
 
+  // ---- Who said the name (the owner's ask, 2026-12-17: "guess by voice, and
+  // if they really don't know then ask"). Only a label for a grocery ask or a
+  // "remind me" reminder: never used for anything that changes or unlocks
+  // something. Measured with dev/wake-speaker-eval.mjs.
+  /** The last 2.5 s of each person's best fit: the keyword listener wakes up to about 0.7 s after the name ends. */
+  const GUESS_WINDOW = 250;
+  /**
+   * "Sure" only when the best person's fit is under their own wake limit and
+   * the second-best person's is at least this many times worse. Measured with
+   * dev/wake-speaker-eval.mjs (8 taught kid-like `say` voices, 2026-12-17):
+   * at 1.15, 11 of 47 wakes by a taught voice were sure (23%), none of them
+   * the wrong person, and no false wake was; at 1.05, 2 of 16 sure ones were
+   * wrong. Comparing each person against their own takes' typical fit, or
+   * waiting longer after a wake, did worse. An untaught brother or sister
+   * whose voice is very like a taught one can still come out as them (4 of 6
+   * in the same test): teach everyone who talks to the screen.
+   */
+  const GUESS_MARGIN = 1.15;
+  /** What the server's speaker keys look like (an HMAC, base64url): anything else is ignored. */
+  const KEY_SHAPE = /^[A-Za-z0-9_-]{16,64}$/;
+
   /**
    * The tablet's side: 16 kHz pieces in, true when one of the taught voices
    * just said the name. `people`: each person's templates (lists of frames).
    * A person whose recordings don't agree with each other is left out.
+   * `keys`: each person's opaque key from the server, in the same order (no
+   * names or ids), so a wake can say whose voice it most likely was.
    */
   class Listener {
-    constructor(people, slack = SLACK) {
+    constructor(people, slack = SLACK, keys = null) {
       const templates = [];
-      for (const list of (Array.isArray(people) ? people : []).slice(0, MAX_PEOPLE)) {
+      /** Per person kept: their key (or null), wake limit and typical fit between their own takes. */
+      this.people = [];
+      (Array.isArray(people) ? people : []).slice(0, MAX_PEOPLE).forEach((list, index) => {
         const own = (Array.isArray(list) ? list : []).slice(0, MAX_TAKES).filter(validTake);
+        const typical = own.length >= 2 ? typicalFit(own) : null;
         const limit = own.length >= 2 ? limitFor(own, slack) : null;
-        if (!limit || !Number.isFinite(limit)) continue;
-        for (const frames of own) templates.push({ frames, limit });
-      }
+        if (!limit || !Number.isFinite(limit) || !typical) return;
+        const key = Array.isArray(keys) && typeof keys[index] === "string" && KEY_SHAPE.test(keys[index]) ? keys[index] : null;
+        const person = this.people.length;
+        this.people.push({ key, limit, typical });
+        for (const frames of own) templates.push({ frames, limit, person });
+      });
       this.size = templates.length;
-      this.matcher = new Matcher(templates);
+      this.matcher = new Matcher(templates, this.people.length);
       this.features = new Features();
       this.frames = [];
       this.peak = -120;
       this.holdOff = 0;
+      // Each person's best fit per 10 ms over the last GUESS_WINDOW frames (a ring).
+      this.recent = new Float64Array(Math.max(1, this.people.length) * GUESS_WINDOW).fill(Infinity);
+      this.at = 0;
+      /** The guess taken when a taught voice woke it (push() returned true). */
+      this.heard = null;
     }
     push(samples) {
       if (!this.size) return false;
       this.frames.length = 0;
       this.features.push(samples, this.frames);
       let heard = false;
+      const count = this.people.length;
       for (const frame of this.frames) {
         this.peak = Math.max(frame.db, this.peak - 0.3);
         this.matcher.step(frame);
+        this.recent.set(this.matcher.personBest.subarray(0, count), this.at * count);
+        this.at = (this.at + 1) % GUESS_WINDOW;
         if (this.holdOff > 0) { this.holdOff--; continue; }
-        if (this.matcher.hit && this.peak > SPEECH_DB) { heard = true; this.reset(); }
+        if (this.matcher.hit && this.peak > SPEECH_DB) {
+          heard = true;
+          this.heard = this.guess();
+          this.reset();
+        }
       }
       return heard;
     }
-    /** Starts afresh (after a wake from either listener, or a pause). */
+    /**
+     * Whose voice said the name, from the last 2.5 s: call it when either
+     * listener wakes, before reset(). Null with nobody taught. `sure` only
+     * when that person fits under their own wake limit and clearly better
+     * than anyone else (GUESS_MARGIN); `key` is null if the server sent none.
+     * `scores` (each person's best fit) and `relative` (each over their own
+     * takes' typical fit) are for dev/wake-speaker-eval.mjs.
+     */
+    guess() {
+      const count = this.people.length;
+      if (!count) return null;
+      const scores = new Array(count).fill(Infinity);
+      for (let f = 0; f < GUESS_WINDOW; f++) {
+        for (let p = 0; p < count; p++) {
+          const v = this.recent[f * count + p];
+          if (v < scores[p]) scores[p] = v;
+        }
+      }
+      const relative = scores.map((score, p) => score / this.people[p].typical);
+      let best = -1, second = Infinity;
+      scores.forEach((value, p) => {
+        if (best < 0 || value < scores[best]) { if (best >= 0) second = Math.min(second, scores[best]); best = p; }
+        else second = Math.min(second, value);
+      });
+      if (!Number.isFinite(scores[best])) return { person: -1, key: null, sure: false, scores, relative };
+      const person = this.people[best];
+      const clear = !Number.isFinite(second) || second >= scores[best] * GUESS_MARGIN;
+      const sure = scores[best] <= person.limit && clear && person.key !== null;
+      return { person: best, key: person.key, sure, scores, relative };
+    }
     reset() {
       this.matcher.reset();
+      this.recent.fill(Infinity);
       this.holdOff = HOLD_OFF;
     }
   }
 
-  root.HomeHubVoices = { Listener, SLACK, oddOneOut, RATE, DIMS, Features, template, limitFor, bestFit, Matcher, SPEECH_DB };
+  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB };
 })(typeof self !== "undefined" ? self : globalThis);

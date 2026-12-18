@@ -25,6 +25,7 @@ import { isFlagged, type VoiceAiClient } from "./voiceAi";
 import { REMINDER_DAYS_AHEAD } from "./voiceCommands";
 import { householdOfProperty, storeForNewItem } from "./groceryStoreMemory";
 import { groceryItemKey } from "./groceryItemKey";
+import { markGroceryAskerIn, type VoiceAskerSource } from "./voiceAskerMarks";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -171,7 +172,8 @@ export type GroceryRequestResult =
 export async function requestGroceryItem(
   // anyMember: by voice a parent may ask too (typed asks stay kids only).
   // memberId null: said at the wall screen without a name (voice only); filed as from "Wall screen".
-  args: { householdId: number; memberId: number | null; text: unknown; anyMember?: boolean },
+  // askerSource: how voice knew the asker (lib/voiceAskerMarks.ts), saved with the ask.
+  args: { householdId: number; memberId: number | null; text: unknown; anyMember?: boolean; askerSource?: VoiceAskerSource },
   moderate: Moderator = moderateScreenText,
   ex: Executor = db,
   limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
@@ -212,6 +214,7 @@ export async function requestGroceryItem(
       text,
       status: "pending",
     }).returning({ id: groceryRequestsTable.id });
+    if (args.askerSource && kid) await markGroceryAskerIn(tx, args.householdId, row.id, args.askerSource);
     return row;
   });
   if (outcome === "daily") return { ok: false, status: 429, error: "That's enough grocery asks for today. Try again tomorrow." };

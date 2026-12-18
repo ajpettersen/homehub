@@ -45,9 +45,19 @@ export function expectsReply(reply: string, heard: string, flagged = false): boo
  */
 export function answerToWhosAsking(last: { heard: string; reply: string } | undefined, said: string, whoReply: string): string | null {
   if (!last || last.reply !== whoReply) return null;
-  const name = said.trim()
-    .replace(/^(?:it'?s|it is|i'?m|i am|this is|me,?|for)\s+/i, "")
-    .replace(/(?:\s+(?:here|is asking|asking|wants it))?[\s.!,]*$/i, "");
-  if (!/^[A-Za-z][A-Za-z'-]{1,29}$/.test(name)) return null;
+  const name = nameAnswer(said);
+  if (!name) return null;
   return `${last.heard.trim().replace(/[.!?]+$/, "").replace(/\s+for\s+[A-Za-z'-]+$/i, "")} for ${name}`;
+}
+
+/**
+ * A one-name answer to "Who's asking?" or "Who's this?": "Holden", "it's
+ * Holden", "I'm Holden", "me, Holden", "Holden here". The name as said, or
+ * null when it isn't just a name (then it's an ordinary request). Pattern only.
+ */
+export function nameAnswer(said: string): string | null {
+  const name = said.trim()
+    .replace(/^(?:it'?s|it is|i'?m|i am|this is|me,?|for|my name is|my name'?s)\s+/i, "")
+    .replace(/(?:\s+(?:here|is asking|asking|wants it|is talking|talking))?[\s.!,]*$/i, "");
+  return /^[A-Za-z][A-Za-z'-]{1,29}$/.test(name) ? name : null;
 }

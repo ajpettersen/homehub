@@ -240,7 +240,8 @@ expectAction("remind Holden and Brody to feed the dog at 6", { type: "reminder.a
 expectAction("remind Holden, Brody and Daphne to brush teeth at 8", { type: "reminder.add", who: { ...nobody, names: ["holden", "brody", "daphne"] } });
 expectAction("remind the kids to brush their teeth at 8", { type: "reminder.add", title: "Brush their teeth", who: { ...nobody, kids: true } });
 expectAction("remind everyone at 5 to leave for church", { type: "reminder.add", title: "Leave for church", who: { ...nobody, family: true } });
-expectAction("remind us to take out the trash at 7 pm", { type: "reminder.add", who: { ...nobody, self: true } });
+// "Us" is more than the one talking, so a guess at whose voice it was never fills it in.
+expectAction("remind us to take out the trash at 7 pm", { type: "reminder.add", who: { ...nobody, self: true, us: true } });
 expectAction("Set a reminder for 5 pm to feed the dog", { type: "reminder.add", who: nobody });
 expectAction("remind me tomorrow at 8 to call grandma", { type: "reminder.add", who: { ...nobody, self: true } });
 // No time: "What time?" (the answer finishes it in the follow-up).

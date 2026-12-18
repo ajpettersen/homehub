@@ -4,6 +4,7 @@ import { wakeNote } from "@/lib/kioskWakeNote";
 import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
+import { noteWakeSpeaker } from "@/lib/kioskWakeSpeaker";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -41,6 +42,8 @@ interface WakeConfig {
   paths?: number;
   /** Taught voices (Settings → Voice): per person, each recording's numbers. A second way to hear the name. */
   voices?: number[][][][];
+  /** Each taught person's opaque key, in the same order (no names or ids): the listener says whose voice it most likely was. */
+  voiceKeys?: string[];
   quietStart: string | null;
   quietEnd: string | null;
 }
@@ -210,7 +213,9 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
   const lift = config?.enabled && typeof config.lift === "number" ? config.lift : 1;
   const paths = config?.enabled && typeof config.paths === "number" ? config.paths : 8;
   // As text, so the listener restarts only when the voices really change (the settings are re-read every 5 minutes).
-  const voicesText = useMemo(() => (config?.enabled && Array.isArray(config.voices) && config.voices.length ? JSON.stringify(config.voices) : ""), [config]);
+  const voicesText = useMemo(() => (config?.enabled && Array.isArray(config.voices) && config.voices.length
+    ? JSON.stringify({ voices: config.voices, keys: Array.isArray(config.voiceKeys) ? config.voiceKeys : [] })
+    : ""), [config]);
   nameRef.current = config?.name ?? null;
   const mentionsName = (line: string) => {
     const last = nameRef.current?.toLowerCase().split(/\s+/).filter(Boolean).pop();
@@ -270,7 +275,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       worker = new Worker(`${ASSET_BASE}worker.js`);
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
-        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string };
+        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string; speaker?: unknown };
         if (message.type === "ready") {
           setRunning("listening");
           setError(null);
@@ -300,12 +305,14 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
           const heardAt = performance.now();
           void playChime("wake");
           noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null, message.via === "voice");
+          // Whose taught voice it most likely was (an opaque key), for this wake's Talk turn only.
+          noteWakeSpeaker(heardAt, message.speaker);
           wakeRef.current();
         }
       };
-      const voices = voicesText ? JSON.parse(voicesText) as number[][][][] : [];
-      noteTaughtVoices(voices.length);
-      worker.postMessage({ type: "keywords", keywords, lift, paths, voices });
+      const taught = voicesText ? JSON.parse(voicesText) as { voices: number[][][][]; keys: string[] } : { voices: [], keys: [] };
+      noteTaughtVoices(taught.voices.length);
+      worker.postMessage({ type: "keywords", keywords, lift, paths, voices: taught.voices, voiceKeys: taught.keys });
 
       // Capture runs at the microphone's own rate; the worker brings it down to 16 kHz.
       context = new AudioContext();

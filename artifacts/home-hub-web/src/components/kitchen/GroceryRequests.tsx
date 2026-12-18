@@ -8,7 +8,7 @@ import {
 import { Check, Hand, X } from "lucide-react";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 
-type Ask = { id: string; memberName: string; text: string; itemKey: string; createdAt: string };
+type Ask = { id: string; memberName: string; askerSource?: "said" | "voice" | "answer"; text: string; itemKey: string; createdAt: string };
 
 /** Asks for the same item (same `itemKey`) become one row: "Takis · Ben and Leo". */
 function groupAsks(asks: Ask[]): Ask[][] {
@@ -20,8 +20,14 @@ function groupAsks(asks: Ask[]): Ask[][] {
   return [...groups.values()];
 }
 
+/** "Holden", or "Holden (by voice)" when Homie guessed whose voice asked, so a parent can tell a guess from a name. */
+function askerLabel(ask: Pick<Ask, "memberName" | "askerSource">): string {
+  const name = ask.memberName || "A kid";
+  return ask.askerSource === "voice" ? `${name} (by voice)` : name;
+}
+
 function names(asks: Ask[]): string {
-  const all = [...new Set(asks.map(ask => ask.memberName || "A kid"))];
+  const all = [...new Set(asks.map(askerLabel))];
   return all.length <= 1 ? all[0] ?? "A kid" : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`;
 }
 

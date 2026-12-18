@@ -5,11 +5,14 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { GroceryRequestAskerSource } from './groceryRequestAskerSource';
 
 export interface GroceryRequest {
   id: string;
   memberId: string;
   memberName: string;
+  /** A voice ask's asker was named (said), guessed from a taught voice (voice), or answered when asked (answer). Missing otherwise. */
+  askerSource?: GroceryRequestAskerSource;
   text: string;
   /** The item's grocery key (lowercase, plural folded); asks with the same key are the same item. */
   itemKey: string;

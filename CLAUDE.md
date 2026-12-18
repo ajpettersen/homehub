@@ -702,12 +702,23 @@ the same route and checks.
   name, a pet, or not said). A pet is never who's asking: "buy food for
   Biscuit" is "food for biscuit" from "Wall screen" (the route sends which
   names are pets, `petNames`). With no
-  name it's filed as from "Wall screen" (`member_id` null, migration 0116;
+  name said, a sure guess from the taught voice that said the wake name
+  names the asker (see "Guess by voice who's asking" under Taught voices);
+  otherwise it's filed as from "Wall screen" (`member_id` null, migration 0116;
   AJ's yes 2026-12-15): still an ask a parent approves, same checks and caps,
-  answered "Okay, I asked a parent to add X." A name said must be one of the
+  answered "Okay, I asked a parent to add X. Who's asking? Just say your
+  name." The answer ("Holden", "it's Holden"; pattern only, `nameAnswer`,
+  server memory for 2 minutes, only right after that turn,
+  `lib/voiceGroceryWho.ts`) moves that one waiting ask to them; silence
+  leaves it from "Wall screen", and an unknown name says so. A name said
+  must be one of the
   household's family members (exact first name, `pickAsker`; never a pet; by
   voice that may be a parent, `anyMember`, since adults talk to the screen
-  too), else it asks "Who's asking?" (the answer replaces a misheard name).
+  too), else it asks "Who's asking?" before filing anything (the answer
+  replaces a misheard name). Kitchen shows how the asker was known
+  (`voice_asker_marks`, migration 0135: `said`, `voice` shown as "Holden (by
+  voice)", `answer`; `askerSource` on `/api/grocery-requests`; reads and
+  writes skip it until 0135 is applied).
   Anything else about groceries is still refused (reading the list is
   `household_info`).
 - **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second
@@ -902,8 +913,12 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   (`kiosk_reminders.family_member_id`). Names said ("remind Holden and
   Daphne…", "the kids") are family members by exact first name (`pickAsker`,
   parents too, never pets), one reminder each, spoken to them ("Holden, take
-  your library book"). "Everyone"/"the family" is one for everyone. "Me",
-  "us" or no name **saves it for everyone first**, then asks "Who's the
+  your library book"). "Everyone"/"the family" is one for everyone. "Me" or
+  no name goes to whose taught voice said the wake name when the tablet is
+  sure (see "Guess by voice who's asking"; Calendar → Reminders shows "(by
+  voice)", `whoSource`, cleared when a parent changes the person); "us",
+  "we", a name that isn't the family's ("remind Grandma…") or an unsure
+  guess **saves it for everyone first**, then asks "Who's the
   reminder for?": silence closes the follow-up listen without telling the
   server, so saving only on an answer would lose it. The next follow-up
   ("Holden", "me, AJ", "the kids"; pattern only, server memory for 2
@@ -1179,8 +1194,10 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     message starts with a fixed note that it was heard without the name.
     `not_for_me` next to an action that ran says the action's results.
     "Who's asking?" answered with just a name ("Holden") is the grocery ask
-    again with that name (`answerToWhosAsking`), pattern only; the question
-    is "Who's asking? Just say your name."
+    again with that name (`answerToWhosAsking`), pattern only, when nothing
+    was filed yet (a misheard name); after an ask filed from "Wall screen" the
+    name moves that ask instead (`answerGroceryWho`), never a second one. The
+    question is "Who's asking? Just say your name."
   - **The sheet gets out of the way.** A reply goes into the follow-up
     listen, shown only as the Talk button glowing "I'm listening" plus the
     reply on a small card for 2–5 s. With no follow-up (music started, a
@@ -1476,7 +1493,9 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   as `voices` in `/api/kiosk/voice/wake` (no names or ids; so any paired
   screen can fetch them, which the owner has to approve, like the rental
   arrivals; recordings for an old wake name are kept, unused, until
-  deleted), and the worker
+  deleted). Since the voice guess (below), a paired screen can put a first
+  name to each voiceprint: `voiceKeys` come in the same order, and "who am
+  I?" says whose a sure match is. The worker
   matches the microphone against them with open-start DTW (`Listener`, same
   file) as a second "heard it" next to the keyword spotter: a fit under 1.2×
   that person's typical fit between their own takes, while there's speech,
@@ -1501,6 +1520,55 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   `say` repeats itself, so real kids will match their takes less well than
   this; check `voiceWakeCount` on the tablet. About 1% of a Mac core for 10
   people.
+- **Guess by voice who's asking** (AJ, 2026-12-17: "Guess by voice / and if
+  they really dont know then ask"; `Listener.guess()` in `voices.js`,
+  `lib/kioskWakeSpeaker.ts`, server `lib/voiceSpeakerGuess.ts`, test
+  `test:voice-speaker-guess`). On a wake (keyword spotter or taught voice)
+  the worker compares the last 2.5 s with each taught person's takes and
+  sends `speaker: {key, sure}` with the wake, nothing else: "sure" only when
+  the best person fits within their own limit and the second best fits at
+  least 1.15× worse (`GUESS_MARGIN`). Each person's templates come with an
+  opaque key (`voiceKeys`, HMAC of household, member and wake name with
+  SESSION_SECRET, `speakerKey`), never a name or id; the server maps it back
+  among parents and children with taught voices for the current wake name
+  (never a pet). The screen sends it with `/command` only on the turn right
+  after a wake; taps and follow-ups never have one (`SpeakerGuess.fromRequest`
+  drops it). **A label only**: it is read in exactly three places in
+  `routes/kioskVoice.ts`, a grocery ask's asker with no name said
+  (`askForGrocery`), a "me"/no-name reminder's person (`addReminder`), and
+  "who am I?" (`answerWhoIsTalking`), and the test fails if anything else
+  imports or calls it (stars, chores, rewards, PINs, cameras, thermostats
+  and logs never see it). **The AI never gets the guess as data**: a
+  guessed name is said to the room, but the AI's tool result and the
+  follow-up memory get the no-name wording (`noName` on an action's result:
+  "Okay, I asked a parent to add Takis.", "I'll remind you…", "(I said
+  whose voice it sounded like.)"), and the AI's `complete_chore` person
+  counts only when that name was said (`memberSaid`, like the grocery
+  asker), else "Which one?". A name said out loud always wins, and a name
+  said that isn't the family's ("remind Grandma…") is never filled in by
+  the guess (`guessMayFill`).
+  **"Who am I?"** ("do you know who's talking", "guess who this is"; free
+  pattern, `isWhoIsTalking`, action `speaker.who`, nothing saved): sure →
+  "You sound like Daphne!"; unsure → "I'm not sure. Who's this?" and a name
+  gets "Hi, Daphne!" (nothing kept); a tap, a follow-up or nobody taught →
+  "I can only guess when you say Homie first, and a parent has taught me
+  your voice in Settings." Logs: `speaker` (sure/unsure/none) on wake
+  turns, `askedWho`, matched `grocery.who` / `speaker.hello`; never keys,
+  names or words. A guessed asker is marked as a guess wherever a parent
+  sees it: Kitchen "Holden (by voice)", the push "Holden (by voice) asked
+  for something on the grocery list", Activity "… (name guessed by
+  voice)" (the mark is saved in the ask's own transaction). Measured with `dev/wake-speaker-eval.mjs` (8 taught
+  kid-like `say` voices, three pitch-shifted "siblings" per voice, two
+  untaught siblings and two strangers; close, quiet, far, shouted, music,
+  kitchen): sensitivity 10 sure on 11 of 47 taught wakes (23%), Eager 11 of
+  56 (20%), none of them wrong, none on 54 false wakes, none on strangers;
+  sure guesses came close, quiet and shouted, never far or over music. But
+  an untaught sibling whose voice is very close to a taught one (Shelley +6
+  against a taught Shelley +4) was "sure" as that sibling 4 times of 4:
+  teach every kid who uses the screen. Eleven sure guesses can't prove a
+  low wrong rate, and `say` repeats itself, so real kids will be sure less
+  often and wrong more: check `speaker` counts and Kitchen's "(by voice)"
+  on the tablet.
 - Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
   is paired (`paired` on `useWakeWord`), again the moment it pairs without a
   reload (the Android app's first run got a 401 before pairing and then

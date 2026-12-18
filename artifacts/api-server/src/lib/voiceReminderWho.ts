@@ -57,6 +57,17 @@ export function resolveReminderPeople(who: ReminderWho | undefined, people: Hous
   return { members, family: ask, ask, unknown };
 }
 
+/**
+ * Whether a sure guess at whose voice said the wake name may stand in for
+ * "me" or no name (lib/voiceSpeakerGuess.ts). Never for "us"/"we" (more than
+ * the one talking), never when a name was said that isn't the family's
+ * ("remind Grandma…": she isn't the one talking), and never when everyone
+ * named is already known.
+ */
+export function guessMayFill(who: ReminderWho | undefined, people: ReminderPeople): boolean {
+  return people.ask && people.unknown.length === 0 && who?.us !== true;
+}
+
 /** The first name a person is spoken of by. */
 export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] || name;

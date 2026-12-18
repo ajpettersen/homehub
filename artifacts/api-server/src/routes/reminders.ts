@@ -4,12 +4,13 @@ import { and, asc, eq, gt, gte, isNull, or } from "drizzle-orm";
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { MAX_REMINDERS, parseReminderInput, type ReminderInput } from "../lib/reminders";
+import { clearReminderWho, reminderWhoSources, type VoiceAskerSource } from "../lib/voiceAskerMarks";
 
 // Reminders the wall screen says out loud. Anyone in the household can see
 // them; only a linked parent can change them.
 const router = Router();
 
-function toJson(reminder: KioskReminder) {
+function toJson(reminder: KioskReminder, whoSource?: VoiceAskerSource) {
   return {
     id: String(reminder.id),
     title: reminder.title,
@@ -20,6 +21,8 @@ function toJson(reminder: KioskReminder) {
     enabled: reminder.enabled,
     // "screen": a kid added it at the wall screen; "voice": said to the wall screen.
     source: reminder.source,
+    // A voice reminder's person: "said" (named), "voice" (Homie guessed whose voice), "answer" (answered "Who's it for?").
+    ...(whoSource && reminder.familyMemberId !== null ? { whoSource } : {}),
   };
 }
 
@@ -57,7 +60,9 @@ router.get("/reminders", async (req, res) => {
     const rows = await db.select().from(kioskRemindersTable)
       .where(eq(kioskRemindersTable.householdId, scope.householdId))
       .orderBy(asc(kioskRemindersTable.time), asc(kioskRemindersTable.id));
-    res.json(rows.map(toJson));
+    // Only voice reminders can carry a mark (migration 0135; none before it).
+    const sources = await reminderWhoSources(scope.householdId, rows.filter(row => row.source === "voice").map(row => row.id));
+    res.json(rows.map(row => toJson(row, sources.get(row.id))));
   } catch (err) {
     req.log.error({ err }, "Failed to list reminders");
     res.status(500).json({ error: "Internal server error" });
@@ -118,6 +123,8 @@ router.patch("/reminders/:id", async (req, res) => {
       .set({ ...parsed.value, ...(scheduleChanged ? { lastDoneOn: null } : {}) })
       .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, scope.householdId)))
       .returning();
+    // A parent picked the person now: it's no longer a guess or an answer.
+    if (updated.familyMemberId !== current.familyMemberId) await clearReminderWho(scope.householdId, id);
     res.json(toJson(updated));
   } catch (err) {
     req.log.error({ err }, "Failed to update reminder");

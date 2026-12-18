@@ -5,6 +5,7 @@ import { db, familyMembersTable, groceryRequestsTable } from "@workspace/db";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { approveGroceryRequest, declineGroceryRequest } from "../lib/kidScreenRequests";
 import { groceryItemKey } from "../lib/groceryItemKey";
+import { groceryAskerSources } from "../lib/voiceAskerMarks";
 
 // Grocery requests kids made at the wall screen. Anyone in the family can see
 // what's waiting; only a parent approves one onto a real list or declines it.
@@ -31,11 +32,14 @@ router.get("/grocery-requests", async (req, res) => {
       ))
       .orderBy(asc(groceryRequestsTable.createdAt))
       .limit(100);
+    // How a voice ask's asker was known (migration 0135; empty before it): Kitchen shows a guess as "(by voice)".
+    const sources = await groceryAskerSources(scope.householdId, rows.map(({ request }) => request.id));
     res.json(rows.map(({ request, memberName }) => ({
       id: String(request.id),
       // No member: said at the wall screen without a name (migration 0116).
       memberId: request.memberId === null ? "" : String(request.memberId),
       memberName: request.memberId === null ? "Wall screen" : memberName ?? "",
+      ...(request.memberId !== null && sources.get(request.id) ? { askerSource: sources.get(request.id) } : {}),
       text: request.text,
       // Asks with the same key are one item: the app shows them as one row.
       itemKey: groceryItemKey(request.text),

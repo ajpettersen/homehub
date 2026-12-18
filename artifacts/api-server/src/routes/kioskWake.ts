@@ -17,7 +17,11 @@ router.get("/kiosk/voice/wake", requireKioskPairing, async (req, res) => {
     const keywords = settings.enabled && settings.wakeName ? wakeKeywordLine(settings.wakeName, settings.sensitivity) : null;
     const { lift, paths } = wakeTuning(settings.sensitivity);
     // Taught voices (Settings → Voice): only the numbers each recording became, for this name, with no names or ids.
-    const voices = keywords && settings.wakeName ? await wakeVoicesForScreen(getKioskScope(res).householdId, settings.wakeName) : [];
+    // voiceKeys: one opaque key per person, in the same order, so a wake can say whose voice it most likely was
+    // (lib/voiceSpeakerGuess.ts maps it back, and only for a grocery ask's asker or a "remind me" reminder).
+    const { voices, keys: voiceKeys } = keywords && settings.wakeName
+      ? await wakeVoicesForScreen(getKioskScope(res).householdId, settings.wakeName)
+      : { voices: [], keys: [] };
     res.setHeader("Cache-Control", "no-store");
     res.json({
       enabled: keywords !== null,
@@ -29,6 +33,7 @@ router.get("/kiosk/voice/wake", requireKioskPairing, async (req, res) => {
       lift: keywords ? lift : 1,
       paths: keywords ? paths : 8,
       voices,
+      voiceKeys,
       quietStart: settings.quietStart,
       quietEnd: settings.quietEnd,
     });
