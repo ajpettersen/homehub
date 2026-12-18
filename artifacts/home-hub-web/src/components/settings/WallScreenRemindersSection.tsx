@@ -16,6 +16,8 @@ interface Reminder {
   enabled: boolean;
   /** "screen": a kid added it at the wall screen; "voice": said to the wall screen. */
   source?: "app" | "screen" | "voice";
+  /** A voice reminder's person: named, guessed from a taught voice, or answered when asked. */
+  whoSource?: "said" | "voice" | "answer";
 }
 interface Member { id: string | number; name: string; color?: string | null; role?: string | null }
 
@@ -148,7 +150,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                   <p className="text-xs text-muted-foreground">
                     {timeLabel(reminder.time)} · {scheduleLabel(reminder)}{person ? ` · ${person.name}` : ""}
                     {reminder.source === "screen" && <span className="mt-1 block w-fit max-w-full rounded-md bg-primary/10 px-1.5 py-0.5 font-bold text-primary">{person ? `${person.name.split(" ")[0]} added this` : "Added at the wall screen"}</span>}
-                    {reminder.source === "voice" && <span className="mt-1 block w-fit max-w-full rounded-md bg-muted px-1.5 py-0.5 font-bold">Said to the wall screen</span>}
+                    {reminder.source === "voice" && <span className="mt-1 block w-fit max-w-full rounded-md bg-muted px-1.5 py-0.5 font-bold">{person && reminder.whoSource === "voice" ? `Said to the wall screen · ${person.name.split(" ")[0]} (by voice)` : "Said to the wall screen"}</span>}
                   </p>
                 </div>
                 {canEdit && (

@@ -4700,6 +4700,10 @@ components:
           type: string
         memberName:
           type: string
+        askerSource:
+          type: string
+          enum: [said, voice, answer]
+          description: A voice ask's asker was named (said), guessed from a taught voice (voice), or answered when asked (answer). Missing otherwise.
         text:
           type: string
         itemKey:

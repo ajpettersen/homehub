@@ -1,7 +1,8 @@
 // HomeHub wall screen: on-device wake-word listening (sherpa-onnx keyword
 // spotting, compiled to WebAssembly; see NOTICE.md). Audio comes in from the
 // page, is checked for the wake name here, and is then thrown away. The only
-// thing this ever reports is "heard it" and timing figures.
+// thing this ever reports is "heard it" (with, when voices are taught, an
+// opaque key for whose voice it most likely was) and timing figures.
 // Next to the keyword spotter, taught voices (voices.js: a parent recorded a
 // family member saying the name in Settings) are a second way to hear it.
 /* global importScripts, createKws */
@@ -46,9 +47,9 @@ importScripts(BASE + "voices.js", BASE + "sherpa-onnx-kws.js", BASE + "sherpa-on
 // The taught voices' matcher (none until the page sends some).
 let voices = null;
 
-function buildVoices(people) {
+function buildVoices(people, keys) {
   try {
-    const listener = new HomeHubVoices.Listener(people);
+    const listener = new HomeHubVoices.Listener(people, HomeHubVoices.SLACK, keys);
     voices = listener.size ? listener : null;
   } catch (err) {
     voices = null;
@@ -200,18 +201,26 @@ function listen(samples, rate, at, arrived) {
     }
   }
   // Taught voices hear the sound as it came (no lift: they compare shapes, not loudness).
+  // On a wake, they also guess whose voice said the name (voices.js guess()):
+  // only an opaque key and "sure", passed to the page with the wake.
+  let guess = null;
   if (voices && voices.push(plain) && !heard) {
     heard = true;
     via = "voice";
+    guess = voices.heard;
     spotter.reset(stream);
   } else if (heard && voices) {
+    guess = voices.guess();
     voices.reset();
   }
+  if (voices && heard) voices.lastGuess = guess;
   busyMs += performance.now() - started;
   audioMs += (chunk.length / TARGET_RATE) * 1000;
   // `at`: when the page got the chunk that finished the name, so the page can tell how far behind listening runs.
   // `lagMs` (direct chunks): how long that chunk waited here before the name was heard.
-  if (heard) self.postMessage({ type: "wake", via, at, lagMs: arrived === undefined ? undefined : performance.now() - arrived });
+  // `speaker`: whose taught voice it most likely was, only when the server gave that person a key.
+  const speaker = guess && guess.key ? { key: guess.key, sure: guess.sure === true } : undefined;
+  if (heard) self.postMessage({ type: "wake", via, at, lagMs: arrived === undefined ? undefined : performance.now() - arrived, speaker });
   else if (stopHeard) self.postMessage({ type: "stop" });
   if (Date.now() - statsAt > 30000 && audioMs > 0) {
     // Share of real time spent listening (0.05 = 5% of one CPU core), and the
@@ -241,7 +250,7 @@ self.onmessage = event => {
     wantedKeywords = message.keywords;
     paths = Number.isInteger(message.paths) && message.paths >= 4 && message.paths <= 32 ? message.paths : 8;
     maxLift = typeof message.lift === "number" && message.lift >= 1 && message.lift <= 16 ? message.lift : 1;
-    buildVoices(Array.isArray(message.voices) ? message.voices : null);
+    buildVoices(Array.isArray(message.voices) ? message.voices : null, Array.isArray(message.voiceKeys) ? message.voiceKeys : null);
     if (runtimeReady) build(wantedKeywords);
   } else if (message.type === "audio") {
     listen(message.samples, message.rate, message.at);

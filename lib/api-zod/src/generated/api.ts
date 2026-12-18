@@ -972,6 +972,7 @@ export const GetGroceryRequestsResponseItem = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "memberName": zod.string(),
+  "askerSource": zod.enum(['said', 'voice', 'answer']).optional().describe('A voice ask\'s asker was named (said), guessed from a taught voice (voice), or answered when asked (answer). Missing otherwise.'),
   "text": zod.string(),
   "itemKey": zod.string().describe('The item\'s grocery key (lowercase, plural folded); asks with the same key are the same item.'),
   "createdAt": zod.coerce.date()

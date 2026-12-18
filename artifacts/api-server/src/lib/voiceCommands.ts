@@ -55,6 +55,10 @@ export type VoiceAction =
   // "Make a coloring page of a dragon playing hockey": the screen opens Kids → Coloring and asks for it
   // there (POST /api/kiosk/coloring), with that route's own checks. The words "coloring page" must be said.
   | { type: "coloring.make"; subject: string }
+  // "Who am I?", "do you know who's talking?": whose taught voice said the
+  // wake name, read out (lib/voiceSpeakerGuess.ts whoIsTalking). Nothing is
+  // saved or changed. Pattern only; the AI has no such tool.
+  | { type: "speaker.who" }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
   | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow"; place?: ThermostatPlace }
@@ -1024,7 +1028,11 @@ function saidDay(rest: string, weekday: number | null | undefined): { days: numb
  * "the family" (family), "the kids" (kids). Names are matched against the
  * household later (lib/voiceReminderWho.ts); nothing here is trusted.
  */
-export interface ReminderWho { names: string[]; self: boolean; family: boolean; kids: boolean }
+export interface ReminderWho {
+  names: string[]; self: boolean; family: boolean; kids: boolean;
+  /** "us", "we", "both of us": more than the one talking, so a guess at whose voice it was can't fill it in. */
+  us?: boolean;
+}
 
 export const NOBODY_NAMED: ReminderWho = { names: [], self: false, family: false, kids: false };
 /** Nobody named, or only "me"/"us": the screen asks who it's for. */
@@ -1048,7 +1056,10 @@ export function parseReminderPeople(said: string): ReminderWho | null {
   if (parts.length === 0 || parts.length > 6) return null;
   const who: ReminderWho = { names: [], self: false, family: false, kids: false };
   for (const part of parts) {
-    if (SELF_REMINDER_WORDS.test(part)) who.self = true;
+    if (SELF_REMINDER_WORDS.test(part)) {
+      who.self = true;
+      if (!/^(?:me|myself|i)$/.test(part)) who.us = true;
+    }
     else if (FAMILY_WORDS.test(part)) who.family = true;
     else if (KIDS_WORDS.test(part)) who.kids = true;
     else if (/^[a-z][a-z'-]{0,29}$/.test(part) && !NOT_A_NAME.test(part)) {
@@ -1344,9 +1355,56 @@ function parseRead(text: string): VoiceAction | null {
 // ---------------------------------------------------------------------------
 
 /** Turns a transcript into exactly one allowed action, or a refusal. */
+/**
+ * "Who am I?", "do you know who I am?", "do you know who's talking?", "who's
+ * talking?", "guess who this is", "can you tell who this is?", "do you know
+ * my voice?": asking Homie to say whose voice it is. The whole sentence
+ * only, so "who is talking at the game" or "who is this song by" aren't.
+ */
+const WHO_IS_TALKING = new RegExp(`^(?:${[
+  "who am i",
+  "(?:do|can|could) you (?:know|tell|guess) who(?: i am| this is| it is| is talking| is speaking|'s talking|'s speaking| is asking|'s asking| is here|'s here)",
+  "(?:do|can) you (?:know|recogni[sz]e) (?:me|my voice)",
+  // "Can you tell who this is?" arrives as "tell who this is" (normalizeTranscript drops "can you").
+  "(?:tell|guess) (?:me )?who(?: i am| this is| it is| is talking|'s talking)",
+  "(?:recogni[sz]e|know) (?:me|my voice)",
+  "who(?: is|'s) (?:talking|speaking)(?: now| right now| to you)?",
+  "who(?: is|'s) this",
+  "guess who(?: this is| i am| is talking| it is)?",
+].join("|")})(?: homie| home ?hub)?$`);
+
+export function isWhoIsTalking(text: string): boolean {
+  return WHO_IS_TALKING.test(normalizeTranscript(text));
+}
+
+/** "Who am I?" when the voice is taught but the guess isn't sure: listens for a name, and only says hello. */
+export const SPEAKER_UNSURE_REPLY = "I'm not sure. Who's this?";
+
+/** "Who am I?" answered from a taught voice. */
+export function speakerSureReply(firstName: string): string {
+  return `You sound like ${firstName}!`;
+}
+
+/** "Who am I?" on a tap, a follow-up, with the wake name off, or with nobody taught. */
+export function speakerCantReply(wakeName: string | null): string {
+  const name = wakeName?.trim() ? wakeName.trim() : "my name";
+  return `I can only guess when you say ${name} first, and a parent has taught me your voice in Settings.`;
+}
+
+/** "Who's this?" answered with a family member's name: a hello, and nothing is kept. */
+export function speakerHelloReply(firstName: string | null): string {
+  return firstName ? `Hi, ${firstName}!` : "Hi! I don't know that name yet.";
+}
+
+/** One word that isn't an answer to "Who's asking?" or "Who's this?" (they go on as an ordinary request). */
+export const NOT_A_NAME_ANSWER = /^(?:me|i|it|us|we|you|no|nope|nah|yes|yeah|yep|ok|okay|sure|thanks|nobody|never|nothing|stop|cancel|what|huh|hello|hi|hey|mom|mommy|dad|daddy)$/i;
+
 export function parseVoiceCommand(raw: string, context: VoiceContext = {}): VoiceAction {
   const text = normalizeTranscript(typeof raw === "string" ? raw : "");
   if (!text) return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+
+  // "Who am I?": the whole sentence, nothing more (lib/voiceSpeakerGuess.ts answers it).
+  if (isWhoIsTalking(text)) return { type: "speaker.who" };
 
   // A reminder's wording is only ever spoken back, so "remind me to feed the
   // dog and check the mail" is fine as one reminder.

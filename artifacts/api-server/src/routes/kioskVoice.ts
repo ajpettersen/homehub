@@ -2,7 +2,7 @@ import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { MEAL_TYPE_ORDER, mealTypeRank } from "../lib/mealPlanSlots";
 import { cleanPlaceName } from "../lib/musicPlaces";
-import { db, choresTable, familyMembersTable, kioskDeparturesTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
+import { db, choresTable, familyMembersTable, groceryRequestsTable, kioskDeparturesTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
 import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
@@ -24,7 +24,20 @@ import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
-import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
+import { answerToWhosAsking, expectsReply, nameAnswer } from "../lib/voiceConversation";
+import { SpeakerGuess, groceryAskerByVoice, reminderPersonByVoice, speakerLogKind, whoIsTalking } from "../lib/voiceSpeakerGuess";
+import { markGroceryAsker, markReminderWho } from "../lib/voiceAskerMarks";
+import {
+  GROCERY_WHO_UNKNOWN_REPLY,
+  claimGroceryWho,
+  dropUnclaimedGroceryWho,
+  forgetGroceryWho,
+  groceryWhoReply,
+  holdGroceryWho,
+  pendingGroceryWho,
+  takeGroceryWho,
+  type PendingGroceryWho,
+} from "../lib/voiceGroceryWho";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
 import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, restAfter, runVoiceAi, systemPrompt, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceAiResult, type VoiceTurn } from "../lib/voiceAi";
@@ -48,7 +61,12 @@ import {
   describeDuration,
   dateReply,
   GROCERY_WHO_REPLY,
+  NOT_A_NAME_ANSWER,
   NOT_UNDERSTOOD_REPLY,
+  SPEAKER_UNSURE_REPLY,
+  speakerCantReply,
+  speakerHelloReply,
+  speakerSureReply,
   notUnderstoodReply,
   groceryAskReply,
   pickAsker,
@@ -89,6 +107,7 @@ import {
   answerToReminderTime,
   claimReminderWho,
   dropUnclaimedReminderWho,
+  firstName,
   holdReminderWho,
   pendingReminderWho,
   namesOf,
@@ -510,13 +529,21 @@ async function reminderPeople(householdId: number): Promise<HouseholdPerson[]> {
  * fails closed; each row takes one of voice's 10 a day and counts toward
  * the 100 cap.
  */
-async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string, fromAi: boolean) {
+async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string, fromAi: boolean, voiceGuess: SpeakerGuess | null) {
   // One-off, today up to a week ahead; anything else never reaches the database.
   if (!Number.isInteger(action.day) || action.day < 0 || action.day > REMINDER_DAYS_AHEAD) {
     return { ok: false as const, reply: "From the wall screen I can set one-off reminders for the next week." };
   }
   const onDate = addMaintenanceDays(today, action.day);
-  const people = resolveReminderPeople(action.who, await reminderPeople(scope.householdId));
+  const household = await reminderPeople(scope.householdId);
+  let people = resolveReminderPeople(action.who, household);
+  // "Remind me…" or no name, after the wake name in a taught voice the tablet
+  // was sure of: that person, without asking (lib/voiceSpeakerGuess.ts; a
+  // label only). Never for "us"/"we", which is more than the one talking.
+  const guessed = people.ask && action.who?.us !== true ? await reminderPersonByVoice(voiceGuess, scope.householdId, household) : null;
+  if (guessed) people = { ...people, members: [guessed, ...people.members.filter(member => member.id !== guessed.id)], family: false, ask: false };
+  // "Remind me to take my pills", known to be Holden's: "Holden, take your pills".
+  const guessedSelf = guessed !== null && action.who?.self === true && people.members.length === 1;
   const title = titleWithUnknown(action.title, people.unknown);
   // Same checks as a reminder added in Settings, always one-off.
   const parsed = parseReminderInput({ title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
@@ -548,7 +575,7 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
     .values(saving.map(row => ({
       ...parsed.value,
       // "Holden, take your library book": said to that one person.
-      title: row.member ? titleForOne(parsed.value.title, false).slice(0, REMINDER_TITLE_MAX) : parsed.value.title,
+      title: row.member ? titleForOne(parsed.value.title, guessedSelf).slice(0, REMINDER_TITLE_MAX) : parsed.value.title,
       familyMemberId: row.member?.id ?? null,
       householdId: scope.householdId,
       source: "voice",
@@ -556,6 +583,11 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
     .returning({ id: kioskRemindersTable.id, familyMemberId: kioskRemindersTable.familyMemberId });
   // Home → Activity: the reminder's title, never what was said.
   await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: parsed.value.title, detail: onDate });
+  // How each person was known, for Calendar → Reminders ("by voice"): a label only.
+  const guessedIds = created.filter(row => guessed !== null && row.familyMemberId === guessed.id).map(row => row.id);
+  const saidIds = created.filter(row => row.familyMemberId !== null && !guessedIds.includes(row.id)).map(row => row.id);
+  await markReminderWho(scope.householdId, guessedIds, "voice");
+  await markReminderWho(scope.householdId, saidIds, "said");
   const names = namesOf(saving.flatMap(row => (row.member ? [row.member] : [])));
   const left = rows.length - saving.length;
   const short = left > 0 ? ` That's all the reminders I can add right now, so ${left === 1 ? "one wasn't" : `${left} weren't`} saved.` : "";
@@ -571,7 +603,8 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
       : `${reminderSavedAskWho(parsed.value.title, action.day, parsed.value.time, onDate)}${short}`;
     return { ok: true as const, id: String(created[0].id), onDate, asks: true, reply };
   }
-  const reply = `${reminderReply(parsed.value.title, action.day, parsed.value.time, onDate, names.length > 0 ? names : null, action.toDo === true)}${short}`;
+  const said = guessedSelf ? titleForOne(parsed.value.title, true) : parsed.value.title;
+  const reply = `${reminderReply(said, action.day, parsed.value.time, onDate, names.length > 0 ? names : null, action.toDo === true)}${short}`;
   return { ok: true as const, id: String(created[0].id), onDate, asks: false, reply };
 }
 
@@ -599,15 +632,17 @@ async function answerReminderWho(pendingWho: PendingWho, who: ReminderWho, scope
     ))
     .returning({ id: kioskRemindersTable.id });
   if (moved.length === 0) return { ok: false as const, reply: "That reminder isn't there any more. Say the whole reminder again." };
+  await markReminderWho(scope.householdId, [pendingWho.reminderId], "answer");
   const added: HouseholdPerson[] = [first];
   if (others.length > 0) {
     const existing = await countLiveReminders(scope.householdId, today);
     const extra = others.slice(0, Math.max(0, MAX_REMINDERS - existing)).filter(() => takeVoiceSlot(VOICE_REMINDER_LIMITS, scope.householdId));
     if (extra.length > 0) {
-      await db.insert(kioskRemindersTable).values(extra.map(member => ({
+      const copies = await db.insert(kioskRemindersTable).values(extra.map(member => ({
         householdId: scope.householdId, title: titleForOne(pendingWho.title, false).slice(0, REMINDER_TITLE_MAX), time: pendingWho.time,
         onDate: pendingWho.onDate, days: 0, familyMemberId: member.id, source: "voice",
-      })));
+      }))).returning({ id: kioskRemindersTable.id });
+      await markReminderWho(scope.householdId, copies.map(row => row.id), "answer");
       added.push(...extra);
       // Home → Activity, like the first one: the saved words, never what was said.
       await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: titleForOne(pendingWho.title, false).slice(0, REMINDER_TITLE_MAX), detail: pendingWho.onDate });
@@ -626,22 +661,26 @@ async function answerReminderWho(pendingWho: PendingWho, who: ReminderWho, scope
  * family members; the words go through the same plain-text check and
  * moderation (failing closed) and the same caps, plus voice's own daily one.
  */
-async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" }>, scope: KioskScope) {
-  // No name said: filed as from "Wall screen" (AJ's ask, 2026-12-15), still an ask a
-  // parent approves, since the screen can't tell a parent's voice from a kid's.
-  // A name said must be a family member's, or it asks again.
-  let asker: { id: number; name: string } | null = null;
+async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" }>, scope: KioskScope, voiceGuess: SpeakerGuess | null) {
+  // A name said must be a family member's, or it asks again. No name said:
+  // whose taught voice said the wake name, when the tablet was sure
+  // (lib/voiceSpeakerGuess.ts; a label only). Otherwise filed as from "Wall
+  // screen" (AJ's ask, 2026-12-15) and then "Who's asking?", whose answer
+  // moves it (answerGroceryWho). Always an ask a parent approves.
+  const members = await reminderPeople(scope.householdId);
+  let asker: HouseholdPerson | null = null;
+  let source: "said" | "voice" | null = null;
   if (action.person) {
-    const members = await db.select({ id: familyMembersTable.id, name: familyMembersTable.name })
-      .from(familyMembersTable).where(and(
-        eq(familyMembersTable.householdId, scope.householdId),
-        inArray(familyMembersTable.role, ["parent", "child"]),
-      )).limit(40);
     asker = pickAsker(members, action.person);
     if (!asker) return { ok: false as const, reply: GROCERY_WHO_REPLY };
+    source = "said";
   }
   if (!takeVoiceSlot(VOICE_GROCERY_LIMITS, scope.householdId)) {
     return { ok: false as const, reply: "That's enough grocery asks by voice for today. A parent can add things in the HomeHub app." };
+  }
+  if (!asker) {
+    asker = await groceryAskerByVoice(voiceGuess, scope.householdId, members);
+    if (asker) source = "voice";
   }
   const item = action.item.charAt(0).toUpperCase() + action.item.slice(1);
   let result: Awaited<ReturnType<typeof requestGroceryItem>>;
@@ -661,9 +700,48 @@ async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" 
   }
   // Home → Activity, the same entry a typed ask makes.
   await recordActivity({ householdId: scope.householdId, kind: "request.grocery", actor: asker ? { memberId: asker.id, label: null } : WALL_SCREEN, target: result.text, groupKey: "asks" });
-  if (!asker) return { ok: true as const, id: String(result.id), reply: groceryAskReply(result.text, null) };
-  const firstName = asker.name.trim().split(/\s+/)[0] || asker.name;
-  return { ok: true as const, id: String(result.id), reply: groceryAskReply(result.text, firstName) };
+  if (!asker) {
+    // Filed already; the answer to "Who's asking?" moves it, and silence leaves it from the wall screen.
+    holdGroceryWho(scope.householdId, result.id);
+    return { ok: true as const, id: String(result.id), asks: true, reply: `${groceryAskReply(result.text, null)} ${GROCERY_WHO_REPLY}` };
+  }
+  // Kitchen shows a guessed asker as "Holden (by voice)".
+  if (source) await markGroceryAsker(scope.householdId, result.id, source);
+  return { ok: true as const, id: String(result.id), asks: false, reply: groceryAskReply(result.text, firstName(asker.name)) };
+}
+
+/**
+ * "Who's asking?" answered after a grocery ask filed from "Wall screen":
+ * a family member's first name moves that ask to them (only that row, still
+ * waiting, still from the wall screen); any other name leaves it, and says so.
+ */
+async function answerGroceryWho(waiting: PendingGroceryWho, asker: HouseholdPerson | null, scope: KioskScope) {
+  if (!asker) return { ok: false as const, reply: GROCERY_WHO_UNKNOWN_REPLY };
+  const moved = await db.update(groceryRequestsTable)
+    .set({ memberId: asker.id })
+    .where(and(
+      eq(groceryRequestsTable.id, waiting.requestId),
+      eq(groceryRequestsTable.householdId, scope.householdId),
+      eq(groceryRequestsTable.status, "pending"),
+      isNull(groceryRequestsTable.memberId),
+    ))
+    .returning({ id: groceryRequestsTable.id });
+  if (moved.length === 0) return { ok: false as const, reply: "A parent already has that one. It's from the wall screen." };
+  await markGroceryAsker(scope.householdId, waiting.requestId, "answer");
+  return { ok: true as const, reply: groceryWhoReply(firstName(asker.name)) };
+}
+
+/**
+ * "Who am I?", "do you know who's talking?": whose taught voice said the wake
+ * name, read out. Nothing is saved or changed (lib/voiceSpeakerGuess.ts).
+ */
+async function answerWhoIsTalking(scope: KioskScope, voiceGuess: SpeakerGuess | null) {
+  const family = await reminderPeople(scope.householdId);
+  const answer = await whoIsTalking(voiceGuess, scope.householdId, family);
+  if (answer.kind === "sure") return { ok: true as const, known: true, asks: false, reply: speakerSureReply(firstName(answer.member.name)) };
+  if (answer.kind === "unsure") return { ok: true as const, known: false, asks: true, reply: SPEAKER_UNSURE_REPLY };
+  const wakeName = await getWakeSettings(scope.householdId).then(settings => (settings.enabled ? settings.wakeName : null)).catch(() => null);
+  return { ok: true as const, known: false, asks: false, reply: speakerCantReply(wakeName) };
 }
 
 async function completeChore(action: Extract<VoiceAction, { type: "chore.complete" }>, scope: KioskScope, today: string) {
@@ -1314,7 +1392,7 @@ async function checkTimerLabel(label: string, householdId: number): Promise<stri
 }
 
 /** Carries out one allowed action, with all its usual checks. */
-async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string, lastPlace: string | null = null, fromAi = false): Promise<Done> {
+async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string, lastPlace: string | null = null, fromAi = false, voiceGuess: SpeakerGuess | null = null): Promise<Done> {
   switch (action.type) {
     case "timer.start": {
       // A timer's name goes on the screen for everyone, so it gets a kid's typed words' checks.
@@ -1332,7 +1410,7 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       return { action, reply: action.reply, ok: true };
     case "reminder.add": {
       // fromAi: the AI step already moderated its title (lib/voiceAi.ts) before asking for this.
-      const result = await addReminder(action, scope, today, fromAi);
+      const result = await addReminder(action, scope, today, fromAi, voiceGuess);
       return {
         action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
         reply: result.reply,
@@ -1340,13 +1418,18 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       };
     }
     case "grocery.ask": {
-      const result = await askForGrocery(action, scope);
+      const result = await askForGrocery(action, scope, voiceGuess);
       return {
         // The words said aren't echoed back in the action; the reply has them.
         action: result.ok ? { type: action.type, done: true, requestId: result.id } : { type: action.type, done: false },
         reply: result.reply,
         ok: result.ok,
       };
+    }
+    case "speaker.who": {
+      // Read-only: nothing is saved, and the guess never goes to the AI.
+      const result = await answerWhoIsTalking(scope, voiceGuess);
+      return { action: { type: action.type, known: result.known }, reply: result.reply, ok: result.ok };
     }
     case "chore.complete": {
       const result = await completeChore(action, scope, today);
@@ -1620,6 +1703,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const takesEarly = req.body?.early === true;
     // The screen's own timings (numbers only), for tuning the wake and the answer speed on the tablet.
     const screen = screenTimings(req.body?.timing);
+    // Whose taught voice said the wake name, as the tablet guessed it: only on
+    // the turn right after a wake, and only ever a label for a grocery ask's
+    // asker, a "remind me" reminder or "who am I?" (lib/voiceSpeakerGuess.ts).
+    const voiceGuess = SpeakerGuess.fromRequest(req.body?.speaker, { followUp, viaWake: screen?.viaWake === 1 });
+    // For the log: "sure" / "unsure" / "none" on a wake turn; never the key or a name.
+    const guessKind = speakerLogKind(voiceGuess);
     const now = new Date();
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
@@ -1631,7 +1720,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // "Who's asking?" answered with just a name: the grocery ask again, with it.
     const lastTurn = followUp ? recentTurns(scope.householdId).at(-1) : undefined;
     dropUnclaimedReminderWho(scope.householdId);
-    const rewritten = answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY);
+    dropUnclaimedGroceryWho(scope.householdId);
+    // Not when the ask was already filed and is waiting for its name (answerGroceryWho below): never a second ask.
+    const rewritten = pendingGroceryWho(scope.householdId) ? null : answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY);
     // Only ever a grocery ask: the earlier words are never reused for anything else.
     const asGroceryAsk = rewritten !== null && parseVoiceCommand(stripWakeName(rewritten, wakeName), { localTime: nowTime }).type === "grocery.ask";
     let plain = stripWakeName(asGroceryAsk ? rewritten : heard, wakeName);
@@ -1648,6 +1739,33 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       if (speakAhead) void prepareSpeech(scope.householdId, answered.reply, false);
       res.json({ heard, action: { type: "reminder.who", done: answered.ok }, reply: answered.reply, expectsReply: false });
       return;
+    }
+    // "Who's asking?" after a grocery ask filed from the wall screen, answered
+    // with a name ("Holden", "it's Holden"): that ask moves to them. Pattern only.
+    // Only right after a turn that asked one of those (no family read otherwise).
+    const askedForName = followUp && (pendingGroceryWho(scope.householdId) !== null || lastTurn?.reply === SPEAKER_UNSURE_REPLY);
+    const askerName = askedForName ? nameAnswer(plain) : null;
+    if (askerName) {
+      const asker = pickAsker(await reminderPeople(scope.householdId), askerName);
+      const waitingAsk = asker || !NOT_A_NAME_ANSWER.test(askerName) ? takeGroceryWho(scope.householdId, lastTurn?.heard) : null;
+      if (waitingAsk) {
+        const answered = await answerGroceryWho(waitingAsk, asker, scope);
+        req.log.info({ screen, matched: "grocery.who", ok: answered.ok, followUp }, "Wall screen voice command");
+        remember(scope.householdId, { heard, reply: answered.reply });
+        // A name: moderated before it's said.
+        if (speakAhead) void prepareSpeech(scope.householdId, answered.reply, false);
+        res.json({ heard, action: { type: "grocery.who", done: answered.ok }, reply: answered.reply, expectsReply: false });
+        return;
+      }
+      // "I'm not sure. Who's this?" answered: a hello to a family member, and nothing is kept.
+      if (lastTurn?.reply === SPEAKER_UNSURE_REPLY && (asker || !NOT_A_NAME_ANSWER.test(askerName))) {
+        const reply = speakerHelloReply(asker ? firstName(asker.name) : null);
+        req.log.info({ screen, matched: "speaker.hello", ok: true, followUp }, "Wall screen voice command");
+        remember(scope.householdId, { heard, reply });
+        if (speakAhead) void prepareSpeech(scope.householdId, reply, false);
+        res.json({ heard, action: { type: "speaker.hello" }, reply, expectsReply: false });
+        return;
+      }
     }
     // "What time?" answered ("at 5", "tomorrow at 7:30"): the reminder said again with it.
     const timeAnswer = followUp && !asGroceryAsk ? answerToReminderTime(lastTurn, plain, REMINDER_TIME_REPLY) : undefined;
@@ -1727,7 +1845,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
           }
-          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard, lastPlace, true);
+          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard, lastPlace, true, voiceGuess);
           if (action.type === "timer.start") screenTimers++;
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
@@ -1774,10 +1892,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           const usage = result.timings.usage;
           // Timing only: no transcript or reply in the log.
           req.log.info({
-            ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
+            ms: Date.now() - started, screen, speaker: guessKind, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
             actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
             reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
-            followUp, asks: result.asks, brainMode,
+            followUp, asks: result.asks, brainMode, ...(pendingGroceryWho(scope.householdId)?.heard === "" ? { askedWho: true } : {}),
             // Started early: when the first sentence was ready (from the request's start), and its length in characters.
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
             ...(usage.length ? {
@@ -1791,9 +1909,14 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           // A reminder saved for everyone because nobody was named: make sure the reply asks who it's for.
           const asksWho = pendingReminderWho(scope.householdId)?.heard === "";
           if (asksWho && !/\?/.test(result.reply)) result.reply = `${result.reply} ${REMINDER_WHO_QUESTION}`.trim();
+          // A grocery ask filed from the wall screen: "Who's asking?", unless the reminder's question is already being asked.
+          const asksAsker = !asksWho && pendingGroceryWho(scope.householdId)?.heard === "";
+          if (asksWho) forgetGroceryWho(scope.householdId);
+          if (asksAsker && !/\?/.test(result.reply)) result.reply = `${result.reply} ${GROCERY_WHO_REPLY}`.trim();
           // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
           remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
           claimReminderWho(scope.householdId, heard);
+          claimGroceryWho(scope.householdId, heard);
           // Already moderated by the AI step, so speaking it needn't check again.
           noteIssuedLine(scope.householdId, result.reply);
           if (result.firstPart) {
@@ -1815,7 +1938,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             actions: done.map(item => item.action),
             reply: result.reply,
             // Listen for an answer only when the reply invites one (or they trailed off): lib/voiceConversation.ts.
-            expectsReply: expectsReply(result.reply, heard, result.asks || asksWho) || (result.type === "not_understood" && !followUp),
+            expectsReply: expectsReply(result.reply, heard, result.asks || asksWho || asksAsker) || (result.type === "not_understood" && !followUp),
           };
         });
         const first = await Promise.race([finished, lookingUp, startedEarly]);
@@ -1882,12 +2005,15 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       return;
     }
     const matchedStarted = Date.now();
-    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace);
-    if (outcome.ok && matched.type !== "read") forgetAiData(scope.householdId);
-    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp }, "Wall screen voice command");
+    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace, false, voiceGuess);
+    if (outcome.ok && matched.type !== "read" && matched.type !== "speaker.who") forgetAiData(scope.householdId);
+    // speaker: how sure the tablet was on a wake turn; asked: this turn asked "Who's asking?". Counts only.
+    const askedWho = pendingGroceryWho(scope.householdId)?.heard === "";
+    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp, speaker: guessKind, ...(askedWho ? { askedWho } : {}) }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
     claimReminderWho(scope.householdId, heard);
+    claimGroceryWho(scope.householdId, heard);
     // Matched replies can repeat what was typed or outside text (calendar
     // titles), so speaking them moderates them first, unless the line is
     // wholly the server's own fixed wording (isOwnLine: "Paused.", "Timer

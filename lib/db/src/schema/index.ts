@@ -61,6 +61,7 @@ export * from "./kioskSchoolSettings";
 export * from "./schoolCalendars";
 export * from "./kioskWakeSettings";
 export * from "./wakeVoices";
+export * from "./voiceAskerMarks";
 export * from "./kioskExitPins";
 export * from "./espnFantasy";
 export * from "./kioskMusicSettings";

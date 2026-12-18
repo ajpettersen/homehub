@@ -1456,10 +1456,24 @@ export interface MovePointsResult {
   amountCents: number;
 }
 
+/**
+ * A voice ask's asker was named (said), guessed from a taught voice (voice), or answered when asked (answer). Missing otherwise.
+ */
+export type GroceryRequestAskerSource = typeof GroceryRequestAskerSource[keyof typeof GroceryRequestAskerSource];
+
+
+export const GroceryRequestAskerSource = {
+  said: 'said',
+  voice: 'voice',
+  answer: 'answer',
+} as const;
+
 export interface GroceryRequest {
   id: string;
   memberId: string;
   memberName: string;
+  /** A voice ask's asker was named (said), guessed from a taught voice (voice), or answered when asked (answer). Missing otherwise. */
+  askerSource?: GroceryRequestAskerSource;
   text: string;
   /** The item's grocery key (lowercase, plural folded); asks with the same key are the same item. */
   itemKey: string;

@@ -62,6 +62,7 @@ const allowedTests = new Set([
     "voice-commands.test.ts",
     "voice-reminder-check.test.ts",
     "voice-reminder-who.test.ts",
+    "voice-speaker-guess.test.ts",
     "voice-ai.test.ts",
     "voice-brain-parity.test.ts",
     "voice-brain-live.test.ts",

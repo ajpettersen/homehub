@@ -77,6 +77,7 @@ export * from './groceryCategoryKey';
 export * from './groceryItem';
 export * from './groceryList';
 export * from './groceryRequest';
+export * from './groceryRequestAskerSource';
 export * from './groceryRequestDecision';
 export * from './groceryRequestDecisionStatus';
 export * from './healthStatus';

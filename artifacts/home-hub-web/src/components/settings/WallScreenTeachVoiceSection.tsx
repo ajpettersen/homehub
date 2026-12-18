@@ -157,6 +157,10 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
         from each recording is saved, encrypted, and sent to your paired wall screen so it can recognise them. Delete it
         any time.
       </p>
+      <p className="text-sm text-muted-foreground">
+        Homie also uses these to guess who's asking when someone says "{wakeName}" and then asks for groceries, a
+        reminder, or "who am I?". A guess is only a label (Kitchen shows "by voice"), and when it isn't sure it asks.
+      </p>
       <ul className="divide-y divide-border rounded-xl border border-border">
         {data.people.map(person => {
           const taught = person.takes > 0;
