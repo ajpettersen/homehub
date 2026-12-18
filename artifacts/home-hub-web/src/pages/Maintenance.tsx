@@ -30,6 +30,7 @@ import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { BulkAddMaintenance } from "@/components/maintenance/BulkAddMaintenance";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
 import { RentalTurnovers } from "@/components/rentals/RentalTurnovers";
+import { HomeCheckCard } from "@/components/home-check/HomeCheckCard";
 import {
   SuppliesSection, SupplyDoneDialog, SupplySuggestionPrompt, TaskSupplyControls, supplyNotice,
 } from "@/components/maintenance/MaintenanceSupplies";
@@ -1134,6 +1135,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
       />
 
       {currentProperty && !viewingVehicles && <RentalTurnovers property={currentProperty} />}
+
+      {currentProperty && !viewingVehicles && <HomeCheckCard property={currentProperty} />}
 
       {/* Category filter chips */}
       {usedCategories.length > 1 && (

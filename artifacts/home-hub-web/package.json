@@ -15,6 +15,7 @@
     "test:due-day-label": "node ./test/due-day-label.test.mjs",
     "test:person-colors": "node ./test/person-colors.test.mjs",
     "test:avatar-crop": "node ./test/avatar-crop.test.mjs",
+    "test:home-check": "node ./test/home-check.test.mjs",
     "test:themes": "node ./test/themes.test.mjs",
     "test:tablet-battery": "node ./test/tablet-battery.test.mjs",
     "test:wall-corner-spot": "node ./test/wall-corner-spot.test.mjs",
