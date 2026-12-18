@@ -142,7 +142,8 @@ const CHOICE_EVERY_MS = 60_000;
 let chosen = false;
 let watching = false;
 
-async function readChoice(): Promise<void> {
+/** Asks the server what Settings → Voice chose (every minute while the app can speak, and on coming back into view). */
+export async function readSpeechChoice(): Promise<void> {
   if (document.visibilityState === "hidden") return;
   try {
     const response = await fetch("/api/kiosk/voice/speech", { cache: "no-store" });
@@ -157,9 +158,9 @@ async function readChoice(): Promise<void> {
 function watchChoice(): void {
   if (watching) return;
   watching = true;
-  void readChoice();
-  window.setInterval(() => void readChoice(), CHOICE_EVERY_MS);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void readChoice(); });
+  void readSpeechChoice();
+  window.setInterval(() => void readSpeechChoice(), CHOICE_EVERY_MS);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void readSpeechChoice(); });
 }
 
 /** Settings chose the tablet's own voice and this app can speak with it: Homie speaks every line on the tablet. */

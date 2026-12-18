@@ -1290,7 +1290,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   being heard, shared or cached unless the line passes. The screen's ask
   joins it. The shared call stops when every screen waiting on it gives up,
   or after 6 s if none asked. Lines the server didn't write are moderated
-  before anything is made. On any failure the tablet's own voice says it.
+  before anything is made. On a failure the device's own voice says it, but
+  only a line the server cleared (below); a refused line is said by no voice.
   **Fixed confirmations skip moderation** (`isOwnLine`, `lib/voiceOwnLines.ts`,
   test `test:voice-own-lines`): exact shapes of the server's own wording
   plus numbers ("Paused.", "Volume 4.", "Timer set for 10 minutes.", "It's
@@ -1314,7 +1315,50 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   (`SPEECH_SPEED`). Its WebSocket must always have an `error` listener: an
   unhandled one crashes the whole server. The SDK always connects with
   `wss`, so a local fake needs TLS (and `NODE_TLS_REJECT_UNAUTHORIZED=0`
-  locally only).
+  locally only). What the gate costs the first word
+  (`test/speech-gate.sim.ts`, `FAKE_SPEECH_TEXT` on the fake): 0 ms when a
+  word's text follows its audio, about 150 ms when the text leads with
+  OpenAI-style leading spaces (a word counts only once the next one starts,
+  since a word still being written can turn into another), about 300 ms when the text
+  lags a word; no stalls mid-line. A shorter lead doesn't make it sooner,
+  and counting a word that may still grow isn't safe, so it was left as is
+  (2026-12-17). The real ordering shows as `gateMs` on the "Wall screen
+  speech" log line.
+- **Tablet's own voice** (2026-12-17; Settings → Voice → Homie's voice,
+  stored as `speech_voice = 'tablet'`, no migration; `lib/deviceSpeech.ts`,
+  `lib/wallAppSpeech.ts`, `TabletVoice.java` / `TabletSpeech.java` in the
+  wall app, 12 and later). **Android's WebView has no `speechSynthesis`**
+  (MDN's compatibility data: not in WebView Android), so before this the
+  backup voice and guided cooking's read-aloud were silent on the tablet,
+  in the wall app and Fully Kiosk alike. Now the page asks the app over its
+  private channel (`tts:speak:ID:RATE:TEXT`, `tts:stop`, `tts:hello`; back
+  `tts:ready:ENGINE:1|0`, `start`, `done`, `error`; never
+  `addJavascriptInterface`), and the app speaks with Android's
+  TextToSpeech: Google's engine when installed, the best English voice
+  that needs **no network** (none: `ready` says 0 and the OpenAI voice
+  stays), one queue, 500 characters, 30 lines a minute, 3 waiting, only
+  while the WebView shows HomeHub, stopped on a page load or leaving the
+  app. It's the backup voice everywhere, and with the choice made, every
+  line (`tabletVoiceInUse`: the choice from `GET /api/kiosk/voice/speech`,
+  read every minute, and the app's voice ready); elsewhere (a browser, an
+  older app) the default OpenAI voice speaks. **Safety is the same as the
+  OpenAI voice's**: a voice the server didn't make says only the server's
+  own wording (`isOwnLine`; the screen's copy is `lib/kioskOwnLines.ts`,
+  kept identical by tests on both sides) or a line `POST
+  /api/kiosk/voice/speak-check` cleared (`lib/voiceSpeechCheck.ts`: lines
+  the server issued and cheers pass at once, anything else is moderated
+  once, then remembered as issued; flagged 422, moderation down 503, both
+  mean silence; `SPEECH_CHECK_LIMITS`; never logs the line). `/command`
+  takes `speakAhead: "check"` and starts that moderation as soon as a
+  matched reply is written (`speechAheadFor`), so the screen's ask finds it
+  done. Recipe steps and the alarm preview (`speakOnDevice`) are read as
+  shown, unchecked, as before. The screen counts as talking from the line
+  being queued until the app's `done` (plus the 0.7 s echo tail), so
+  follow-up listening, barge-in (`stopSpeaking` sends `tts:stop`) and the
+  wake listener's pauses work as with the OpenAI voice; `lastFirstAudioMs`
+  is the app's `start`. Tests: `test:wall-app-speech`,
+  `test:kiosk-tablet-voice` (kioskAudio end to end against a fake app on a
+  real MessageChannel), `test:voice-speech-check`, `TabletSpeechTest`.
 - Cost is bounded by the clip checks (compressed audio ≤ 256 KB, WAV only plain
   PCM/float with an honest header and ≤ 12 s), no retries on the paid call, and
   per-household plus server-wide daily caps (`AI_LIMITS` for the AI step,
@@ -2850,8 +2894,9 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   server logs "Recipe photo timings" (sizes and ms only).
   `test/fake-openai.mjs` answers chat completions with a made-up recipe.
 - Read aloud in guided cooking uses the device's own voice (speechSynthesis;
-  `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen), never the paid
-  speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
+  `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen; in the wall
+  screen app, 12 and later, Android's own text-to-speech, since WebView has
+  no speechSynthesis: see "Tablet's own voice"), never the paid speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
 
 ## Grocery stores (Kitchen → Shopping)
 
