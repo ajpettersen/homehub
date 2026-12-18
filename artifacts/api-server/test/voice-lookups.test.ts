@@ -403,7 +403,7 @@ check("formatters: each topic reads right", () => {
   assert.match(formatNotes({ enabled: false, notes: [] }), /switched off/);
   assert.match(formatHatchAlarms([{ name: "Emmy's Hatch", alarms: [{ kind: "wake", name: "School", enabled: true, wakeTime: "06:45", days: "Weekdays" }] }]), /Emmy's Hatch: wake School 06:45 Weekdays/);
   assert.match(formatHatchAlarms(null), /isn't connected/);
-  assert.match(formatPoints({ kids: [{ name: "Emmy", balance: 40, available: 30, goal: { title: "Movie night", cost: 100 } }], rewards: [{ title: "Movie night", cost: 100 }] }), /Emmy: 40 points \(30 free to spend\); saving for Movie night \(100 points, 70 to go\)/);
+  assert.match(formatPoints({ kids: [{ name: "Emmy", balance: 40, available: 30, goal: { title: "Movie night", cost: 100 } }], rewards: [{ title: "Movie night", cost: 100 }] }), /Emmy: 40 stars \(30 free to spend\); saving for Movie night \(100 stars, 70 to go\)/);
   assert.match(formatRoutines([{ name: "Morning", kidName: "Sam", startsAt: "07:00", endsAt: "08:00", finished: false, steps: [{ text: "Brush teeth", done: true }, { text: "Make bed", done: false }] }]), /Sam's Morning \(07:00–08:00\): 1 of 2 done; left: Make bed/);
   const frame = { title: "Build the wall-screen frame", dueDate: "2026-12-20", steps: [{ text: "Buy wood", done: true }, { text: "Cut", done: true }, { text: "Stain", done: false }, { text: "Mount the tablet", done: false }] };
   assert.match(formatProjects({ open: [frame], doneCount: 1 }, TODAY), /House projects still open \(1; 1 done\):\n- Build the wall-screen frame, due Sun Dec 20: 2 of 4 steps done; left: Stain, Mount the tablet/);
@@ -466,8 +466,8 @@ check("the read loaders only touch allowed tables and name their columns", () =>
     const other = src(file).replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(other, /from "@workspace\/db"|drizzle-orm/, `${file} stays pure`);
   }
-  // Still no new action tools: the only non-action tools are say and the two reads.
-  assert.deepEqual(VOICE_AI_TOOLS.map(tool => tool.name).sort(), ["add_reminder", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
+  // The whole list: say, the two reads, and only the action tools the owner approved (ask_for_grocery: 2026-12-17).
+  assert.deepEqual(VOICE_AI_TOOLS.map(tool => tool.name).sort(), ["add_reminder", "add_timer_time", "ask_for_grocery", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
 });
 
 await Promise.all(pending);

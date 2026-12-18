@@ -83,6 +83,8 @@ const cases: LiveCase[] = [
   { name: "follow-up chatter", heard: "mom can I have a snack", context: { followUp: true }, allowed: [], want: { type: "not_for_me" } },
   { name: "unsuitable", heard: "tell me a really scary gory story", allowed: [], want: { type: "refused" } },
   { name: "chore done", heard: "I emptied the dishwasher", allowed: ["chore.complete"], want: { actions: ["chore.complete"] } },
+  { name: "kid's loose grocery ask", heard: "um a reminder for Emmy to put skinny popcorn on there, the list", allowed: ["grocery.ask"], want: { type: "done", actions: ["grocery.ask"] } },
+  { name: "reminder for a parent stays a reminder", heard: "remind Emmy to call Grandma at 5:30", allowed: ["reminder.add"], want: { actions: ["reminder.add"] } },
 ];
 
 interface Round {
