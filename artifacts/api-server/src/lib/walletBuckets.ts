@@ -627,7 +627,10 @@ export async function undoScreenSplit(
     const lastPart = Math.max(...parts.map(part => part.id));
     const [later] = await tx.execute(sql`
       SELECT (EXISTS (SELECT 1 FROM wallet_bucket_entries
-                WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND id > ${lastPart})
+                WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND id > ${lastPart}
+                  -- Interest landing meanwhile doesn't count: it only adds, and
+                  -- never to a lot under a day old (this split's lot).
+                  AND kind NOT IN ('interest', 'daily_interest'))
            OR EXISTS (SELECT 1 FROM wallet_transactions
                 WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND amount_cents < 0
                   AND id > ${row.lastWalletId ?? 0})) AS changed`).then(result => result.rows);
@@ -932,7 +935,29 @@ const INTEREST_KINDS = ["interest", "daily_interest"];
  * line per week (Monday to Sunday on `timeZone`'s calendar) rather than
  * filling the list; the ledger keeps every day.
  */
+/** Time zones Postgres was asked about (true = it knows the name), so each is looked up once. */
+const knownZones = new Map<string, boolean>();
+
+/**
+ * The zone a kid's interest weeks are folded in: a plain Region/City name
+ * Postgres knows ("America/Chicago"), else UTC. A zone Node accepts but
+ * Postgres doesn't would fail the page, and an offset like "+05:30" means
+ * the opposite offset to Postgres (POSIX), so neither is passed on.
+ */
+export async function historyTimeZone(ex: Executor, timeZone: string): Promise<string> {
+  if (timeZone === "UTC" || !/^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2}$/.test(timeZone)) return "UTC";
+  let known = knownZones.get(timeZone);
+  if (known === undefined) {
+    const result = await ex.execute(sql`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = ${timeZone}) AS known`);
+    known = (result.rows[0] as { known?: boolean } | undefined)?.known === true;
+    if (knownZones.size >= 500) knownZones.clear();
+    knownZones.set(timeZone, known);
+  }
+  return known ? timeZone : "UTC";
+}
+
 export async function kidHistory(ex: Executor, householdId: number, memberId: number, limit = 20, timeZone = "UTC"): Promise<HistoryLine[]> {
+  const zone = await historyTimeZone(ex, timeZone);
   const [wallet, entries, weeks] = await Promise.all([
     ex.select({
       id: walletTransactionsTable.id,
@@ -962,7 +987,7 @@ export async function kidHistory(ex: Executor, householdId: number, memberId: nu
         sql`${walletBucketEntriesTable.kind} NOT IN ('interest', 'daily_interest')`,
       )).orderBy(desc(walletBucketEntriesTable.createdAt), desc(walletBucketEntriesTable.id)).limit(limit),
     ex.execute(sql`
-      SELECT to_char(date_trunc('week', created_at AT TIME ZONE ${timeZone}), 'YYYY-MM-DD') AS week,
+      SELECT to_char(date_trunc('week', created_at AT TIME ZONE ${zone}), 'YYYY-MM-DD') AS week,
         sum(amount_cents)::bigint AS cents, min(created_at) AS "fromAt", max(created_at) AS "lastAt"
       FROM wallet_bucket_entries
       WHERE household_id = ${householdId} AND member_id = ${memberId}

@@ -17,9 +17,11 @@
 --      deposit, before a first mark) are paid daily. The old code only ever
 --      paid at marks, so those days were never paid; paid_marks counts every
 --      mark the old code passed, even ones worth 0 cents. Once a lot has been
---      paid a day, the entry guard refuses an old 30-day mark on it; one an
---      older server pays before that moves the lot's start to that mark. So
---      a deploy's overlap can't pay the same days twice.
+--      paid a day, the entry guard refuses an old 30-day mark on it and a
+--      lot guard refuses any change to its paid_marks (an older server moves
+--      them even for a mark worth 0 cents); one an older server pays before
+--      that moves the lot's start to that mark. So a deploy's overlap can't
+--      pay the same days twice, or stop a lot's interest.
 --   3. A new entry kind, daily_interest: a lot's share of one day's (or a
 --      catch-up's) interest. One wallet 'interest' row per kid per day
 --      carries every lot's share, so the kid's history doesn't get a row per
@@ -64,6 +66,23 @@ ALTER TABLE "wallet_invest_lots" DROP CONSTRAINT IF EXISTS "wallet_invest_lots_a
 ALTER TABLE "wallet_invest_lots" ADD CONSTRAINT "wallet_invest_lots_accrued_nonnegative" CHECK ("accrued_days" >= 0);
 ALTER TABLE "wallet_invest_lots" DROP CONSTRAINT IF EXISTS "wallet_invest_lots_carry_range";
 ALTER TABLE "wallet_invest_lots" ADD CONSTRAINT "wallet_invest_lots_carry_range" CHECK ("interest_carry" BETWEEN 0 AND 999999);
+-- Once a lot has been paid a day, its 30-day marks are closed. An older
+-- server passing a mark worth 0 cents skips the entry (refused below anyway)
+-- but still moves paid_marks, which would move the lot's start 30 days on
+-- and stop its interest for a month.
+CREATE OR REPLACE FUNCTION guard_wallet_invest_lot_marks()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD."accrued_days" > 0 AND NEW."paid_marks" IS DISTINCT FROM OLD."paid_marks" THEN
+    RAISE EXCEPTION 'invest lot earns daily interest now';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS wallet_invest_lots_marks_guard ON "wallet_invest_lots";
+CREATE TRIGGER wallet_invest_lots_marks_guard
+BEFORE UPDATE OF "paid_marks" ON "wallet_invest_lots"
+FOR EACH ROW EXECUTE FUNCTION guard_wallet_invest_lot_marks();
 
 -- 3. The daily_interest entry kind.
 ALTER TABLE "wallet_bucket_entries" DROP CONSTRAINT IF EXISTS "wallet_bucket_entries_kind_check";

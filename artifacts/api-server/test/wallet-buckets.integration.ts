@@ -17,6 +17,7 @@ import {
   dailyReady,
   decideInvestAsk,
   donateFromGive,
+  historyTimeZone,
   kidHistory,
   kidsBuckets,
   moveFromSpend,
@@ -484,6 +485,32 @@ try {
     }), (error: { message?: string; cause?: { message?: string } }) => /earns daily interest now/.test(`${error.cause?.message ?? ""} ${error.message ?? ""}`),
     "an old server's next 30-day mark is refused once a day is paid");
     assert.deepEqual(await lotNow(PIP), { days: 10, cents: compoundDaily(10_000, 75, 10) }, "and nothing changed");
+    // An older server passing a mark worth 0 cents skips the entry but still
+    // moves paid_marks: refused once the lot has been paid a day (or its start
+    // would jump 30 days and it would earn nothing for a month).
+    const [pipLot] = (await tx.execute(sql`SELECT id FROM wallet_invest_lots WHERE member_id = ${PIP}`)).rows as Array<{ id: number }>;
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE id = ${pipLot.id}`);
+    }), (error: { message?: string; cause?: { message?: string } }) => /earns daily interest now/.test(`${error.cause?.message ?? ""} ${error.message ?? ""}`),
+    "an old server can't move a daily lot's marks");
+    // A lot not yet paid a day can still be moved on by an old server's mark.
+    class Undo extends Error {}
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`INSERT INTO wallet_invest_lots (household_id, member_id, principal_cents, deposited_at, unlocks_at)
+        VALUES (${H}, ${PIP}, 1, now(), now() + interval '30 days')`);
+      await inner.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE member_id = ${PIP} AND accrued_days = 0`);
+      throw new Undo();
+    }), Undo, "before its first day a lot's marks may still move");
+
+    // Interest landing during a wall-screen Undo doesn't stop the Undo: it
+    // only adds, and never to the split's own lot (under a day old).
+    await recordManual(tx, { householdId: H, memberId: PIP, amountCents: 1_000, type: "manual_credit", description: "Allowance", bucket: "split", createdBy: by });
+    const pipWall = await splitMoney(tx, { householdId: H, memberId: PIP, split: { spend: 100, give: 200 }, createdBy: "wall-screen", source: "screen", now: T });
+    assert.ok(pipWall.kind === "ok" && pipWall.splitId !== null);
+    const landed = await payInterestDue(tx, new Date(T.getTime() + 2 * DAY - 1));
+    assert.ok((landed.find(item => item.memberId === PIP)?.cents ?? 0) > 0, "a day's interest landed meanwhile");
+    assert.equal((await undoScreenSplit(tx, { householdId: H, splitId: pipWall.kind === "ok" ? pipWall.splitId! : 0, createdBy: "wall-screen" })).kind, "ok",
+      "interest landing doesn't make it too late to undo");
 
     // Kit: one dollar into Invest, earning 0.75% a day.
     await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (5, ${H}, 'Kit', 'child')`);
@@ -608,6 +635,13 @@ try {
       { cents: 6, from: "2026-01-05T15:00:00.000Z", at: "2026-01-12T03:00:00.000Z" },
     ], "on the family's own clock, Sunday evening is still the week before");
     assert.ok((await kidHistory(tx, H, 6, 20)).some(line => line.text === "Split from To split"), "other lines are still there");
+    // Only a plain Region/City zone Postgres knows: anything else is UTC.
+    assert.equal(await historyTimeZone(tx, "America/Chicago"), "America/Chicago");
+    assert.equal(await historyTimeZone(tx, "America/Argentina/Buenos_Aires"), "America/Argentina/Buenos_Aires");
+    assert.equal(await historyTimeZone(tx, "+05:30"), "UTC", "an offset means the opposite to Postgres");
+    assert.equal(await historyTimeZone(tx, "Mars/Olympus_Mons"), "UTC", "a name Postgres doesn't know");
+    assert.deepEqual(await weeks("+05:30"), await weeks("UTC"), "an offset folds in UTC, not the opposite offset");
+    assert.deepEqual(await weeks("Mars/Olympus_Mons"), await weeks("UTC"), "an unknown zone doesn't fail the page");
     // Only the history: the wallet rows stay one a day.
     assert.equal(((await tx.execute(sql`SELECT count(*)::int AS n FROM wallet_transactions WHERE member_id = 6 AND type = 'interest'`)).rows[0] as { n: number }).n, 4);
     await tx.execute(sql`SET CONSTRAINTS wallet_transactions_interest_shares IMMEDIATE`);
