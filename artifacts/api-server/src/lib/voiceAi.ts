@@ -54,7 +54,7 @@ import {
   type VoiceAction,
 } from "./voiceCommands";
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
-import { mightBeAboutVacuum, vacuumActionSaid, vacuumNameSaid, vacuumRoomsSaid, type VoiceVacuum } from "./voiceVacuum";
+import { mightBeAboutVacuum, vacuumNameSaid, vacuumRoomsSaid, vacuumWordsFor, type VoiceVacuum } from "./voiceVacuum";
 import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
 import { openAiBrain, stoppedNormally, type BrainTurn, type BrainUsage, type BrainWatch, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
@@ -182,10 +182,13 @@ export interface VoiceAiContext {
    * and "didn't understand" both end the conversation quietly.
    */
   followUp?: boolean;
+  /** In a follow-up right after an exchange about the robot vacuum: what was said then (lib/voiceVacuum.ts vacuumWordsFor). */
+  vacuumBefore?: string | null;
 }
 
 /** One earlier exchange on this screen, kept in server memory for two minutes. */
-export interface VoiceTurn { heard: string; reply: string }
+/** vacuum: that exchange was about the robot vacuum (a follow-up may then start it; lib/voiceVacuum.ts). Never sent to a model. */
+export interface VoiceTurn { heard: string; reply: string; vacuum?: boolean }
 
 /** Outside text (calendar titles from iCal feeds) is cut short and kept on one line. */
 function clip(text: string, max = 80): string {
@@ -504,7 +507,7 @@ const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_U
  * that doesn't fit (unknown tool, wrong types, out-of-range numbers, no
  * matching word in what was said) becomes not_understood.
  */
-export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[]; family?: string[]; pets?: string[]; vacuums?: VoiceVacuum[]; speakers?: string[] }): VoiceAction {
+export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[]; family?: string[]; pets?: string[]; vacuums?: VoiceVacuum[]; speakers?: string[]; followUp?: boolean; vacuumBefore?: string | null }): VoiceAction {
   if (typeof call.args !== "object" || call.args === null) return notUnderstood();
   const a = call.args as Record<string, unknown>;
   const label = () => str(a.label, 40);
@@ -622,18 +625,20 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       const people = [...(context.family ?? []), ...(context.pets ?? [])];
       // A vacuum named like a room or speaker is only "the vacuum" ("stop upstairs" is music's).
       const places = [...(context.roomNames ?? []), ...(context.speakers ?? [])];
-      if (!cueAllows("vacuum", context.said) && !mightBeAboutVacuum(context.said, vacuums.map(vacuum => vacuum.name), people, places)) return notUnderstood();
       const action = a.action;
       if (action !== "start" && action !== "pause" && action !== "home") return notUnderstood();
-      // A word for that action, not just a vacuum word ("is the robot vacuum done?" never starts it).
-      if (!vacuumActionSaid(action, context.said)) return notUnderstood();
+      const rooms = Array.isArray(a.rooms) ? a.rooms.filter((room): room is string => typeof room === "string") : [];
+      // A word for that action, not just a vacuum word ("is the robot vacuum done?" never starts it); in a
+      // follow-up, starting only right after talk about the vacuum, whose words then count too.
+      const words = vacuumWordsFor(action, rooms, context.said, { followUp: context.followUp === true, before: context.vacuumBefore ?? null });
+      if (words === null) return notUnderstood();
+      if (!cueAllows("vacuum", words) && !mightBeAboutVacuum(words, vacuums.map(vacuum => vacuum.name), people, places)) return notUnderstood();
       // Which vacuum only when its name was said; otherwise the server picks the only one, or asks which.
       const asked = str(a.vacuum, 60)?.toLowerCase();
-      const named = asked ? vacuums.find(vacuum => vacuum.name.toLowerCase() === asked && vacuumNameSaid(context.said, vacuum.name, people, places)) ?? null : null;
-      const rooms = Array.isArray(a.rooms) ? a.rooms.filter((room): room is string => typeof room === "string") : [];
+      const named = asked ? vacuums.find(vacuum => vacuum.name.toLowerCase() === asked && vacuumNameSaid(words, vacuum.name, people, places)) ?? null : null;
       if (action === "start" && rooms.length > 0) {
         // Only rooms the vacuum knows and the person named (a calendar title can't pick them).
-        const said = vacuumRoomsSaid(rooms, named ? [named] : vacuums, context.said);
+        const said = vacuumRoomsSaid(rooms, named ? [named] : vacuums, words);
         if (!said || said.length === 0) return notUnderstood();
         return { type: "vacuum.command", command: "rooms", rooms: said, vacuum: named?.name ?? null };
       }
@@ -1006,7 +1011,7 @@ export async function runVoiceAi(
         failedThisRound = true;
       } else {
         attempted++;
-        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms), family: context.family, pets: context.pets, vacuums: context.vacuums, speakers: context.music?.speakers });
+        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms), family: context.family, pets: context.pets, vacuums: context.vacuums, speakers: context.music?.speakers, followUp: context.followUp, vacuumBefore: context.vacuumBefore });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
           const checkStarted = Date.now();

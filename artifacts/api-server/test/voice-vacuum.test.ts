@@ -17,6 +17,7 @@ import {
   mightBeAboutVacuum,
   parseVacuumPhrase,
   vacuumCommandReply,
+  vacuumNeedsEarlierTalk,
   vacuumNight,
   vacuumNightZone,
   vacuumReplyForMemory,
@@ -206,8 +207,9 @@ assert.equal(vacuumReplyForMemory('Which room? Say "vacuum" and the room: the Ki
 assert.equal(vacuumReplyForMemory("Okay, starting the vacuum."), null);
 {
   const route = kioskVoice;
-  assert.match(route, /matched\.type === "vacuum\.status" \? VACUUM_STATUS_MEMORY/, "the status is remembered as a placeholder");
-  assert.match(route, /vacuumReplyForMemory\(kept\) \?\? kept/, "refusals are remembered without their lists");
+  assert.match(route, /ok: answer\?\.status === "ok", noName: VACUUM_STATUS_MEMORY \}/, "the status is remembered as a placeholder");
+  assert.equal((route.match(/const kept = vacuumReplyForMemory\((?:reply|action\.reply)\);/g) ?? []).length, 2, "refusals are remembered without their lists");
+  assert.match(route, /: outcome\.noName \?\? outcome\.reply \}\);/, "what's remembered is noName when there is one");
   assert.doesNotMatch(VACUUM_STATUS_MEMORY, /Rosie|Kitchen/);
 }
 
@@ -292,6 +294,32 @@ assert.equal(vacuumStatusReply(answer([card(), card({ name: "Max", battery: 50 }
   assert.equal(ai({ action: "pause", rooms: [], vacuum: null }, "robot, freeze").type, "vacuum.command");
   assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "the vacuum needs to recharge").type, "vacuum.command");
   assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "put the robot back on its base").type, "vacuum.command");
+  // Follow-ups (no wake name): starting only right after vacuum talk; pausing and sending home always.
+  const after = (args: Record<string, unknown>, said: string, before: string | null) =>
+    aiCallToAction({ name: "vacuum", args }, { localTime: "16:30", said, timers: [], family: ["Holden", "Daphne"], vacuums, followUp: true, vacuumBefore: before });
+  assert.equal(after({ action: "start", rooms: [], vacuum: null }, "start the vacuum", null).type, "not_understood", "a TV line can't start it");
+  assert.equal(after({ action: "start", rooms: ["Kitchen"], vacuum: null }, "vacuum the kitchen with the robot", null).type, "not_understood");
+  assert.deepEqual(after({ action: "pause", rooms: [], vacuum: null }, "stop the vacuum", null), { type: "vacuum.command", command: "pause", rooms: [], vacuum: null });
+  assert.deepEqual(after({ action: "home", rooms: [], vacuum: null }, "send the robot home", null), { type: "vacuum.command", command: "home", rooms: [], vacuum: null });
+  assert.deepEqual(after({ action: "start", rooms: ["Living Room"], vacuum: null }, "and the living room too", "vacuum the kitchen"),
+    { type: "vacuum.command", command: "rooms", rooms: ["Living Room"], vacuum: null });
+  assert.deepEqual(after({ action: "start", rooms: [], vacuum: null }, "do it again", "Homie, start the vacuum"), { type: "vacuum.command", command: "start", rooms: [], vacuum: null });
+  assert.equal(after({ action: "start", rooms: [], vacuum: null }, "is it done?", "vacuum the kitchen").type, "not_understood", "still a word for the action now");
+  assert.equal(after({ action: "start", rooms: ["Office"], vacuum: null }, "and the living room too", "vacuum the kitchen").type, "not_understood", "only rooms said");
+  assert.equal(after({ action: "start", rooms: ["Living Room"], vacuum: null }, "the living room", "how's the vacuum doing").type, "not_understood", "a room alone after a status question isn't a start");
+  assert.equal(after({ action: "start", rooms: ["Living Room"], vacuum: null }, "clean the living room", "how's the vacuum doing").type, "vacuum.command");
+  assert.equal(ai({ action: "start", rooms: [], vacuum: null }, "start the vacuum").type, "vacuum.command", "with the wake name, as before");
+  // The pattern path's rule, and the route uses it.
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.command", command: "start" }, true, false), true);
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.command", command: "rooms" }, true, false), true);
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.command", command: "rooms" }, true, true), false);
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.command", command: "start" }, false, false), false);
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.command", command: "pause" }, true, false), false);
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.command", command: "home" }, true, false), false);
+  assert.equal(vacuumNeedsEarlierTalk({ type: "vacuum.status" }, true, false), false);
+  const route = kioskVoiceSource();
+  assert.match(route, /if \(vacuumNeedsEarlierTalk\(matched, followUp, lastTurn\?\.vacuum === true\)\) \{[\s\S]{0,240}type: "not_for_me"/);
+  assert.match(route, /context\.vacuumBefore = followUp && lastTurn\?\.vacuum \? lastTurn\.heard : null;/);
   const prompt = systemPrompt(true);
   assert.match(prompt, /vacuum/);
 }

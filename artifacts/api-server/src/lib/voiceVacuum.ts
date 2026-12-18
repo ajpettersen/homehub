@@ -107,7 +107,8 @@ const QUESTION_START = new Set([
   "does", "doesn't", "doesnt", "did", "didn't", "didnt", "how", "how's", "hows", "what", "what's", "whats", "where", "where's", "wheres",
   "when", "when's", "whens", "why", "which", "who", "who's", "whose",
 ]);
-const PRONOUNS = new Set(["you", "we", "i", "they", "it", "he", "she", "ya", "y'all"]);
+/** "Do you…" asks; "do it again" doesn't. */
+const PRONOUNS = new Set(["you", "we", "i", "they", "ya", "y'all"]);
 /** "Vacuum" after these is the machine, not the verb ("the vacuum", "robot vacuum", "Rosie's vacuum"). */
 const NOUN_BEFORE = new Set(["the", "a", "an", "my", "our", "your", "his", "her", "their", "this", "that", "robot", "robo", "roborock", "rock"]);
 /** …and before these too ("vacuum is stuck", "vacuum battery"). */
@@ -279,6 +280,32 @@ export function parseVacuumPhrase(text: string, raw: string, vacuums: VoiceVacuu
     if (vacuums.length === 0) return null;
     return roomsAction(m[1], vacuums, null, false);
   }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Follow-ups (heard without the wake name: maybe a TV). The owner's default,
+// 2026-12-18: starting or cleaning rooms only right after an exchange about
+// the vacuum ("and the living room too"); pausing and sending it home always.
+
+/** A start or clean-rooms the pattern matched in a follow-up that didn't come right after talk about the vacuum. */
+export function vacuumNeedsEarlierTalk(action: { type: string; command?: string }, followUp: boolean, afterVacuumTalk: boolean): boolean {
+  return followUp && !afterVacuumTalk && action.type === "vacuum.command" && (action.command === "start" || action.command === "rooms");
+}
+
+/**
+ * The words an AI vacuum call is checked against, or null when it's refused.
+ * `before` is the previous request, when it was about the vacuum and this is
+ * a follow-up: its words count for the vacuum and its name ("and the living
+ * room too" after "vacuum the kitchen"), but the action still needs its own
+ * word now, except more rooms named now after a request that started it.
+ */
+export function vacuumWordsFor(action: "start" | "pause" | "home", rooms: string[], said: string, opts: { followUp: boolean; before: string | null }): string | null {
+  const before = opts.followUp ? opts.before : null;
+  if (opts.followUp && action === "start" && before === null) return null;
+  const text = before !== null ? `${before}\n${said}` : said;
+  if (vacuumActionSaid(action, said)) return text;
+  if (before !== null && action === "start" && rooms.length > 0 && vacuumActionSaid("start", before) && rooms.some(room => placeNamedIn(room, said))) return text;
   return null;
 }
 

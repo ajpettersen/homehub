@@ -150,7 +150,7 @@ import { tabletHeatReply } from "../lib/tabletHeat";
 import { kioskThermostats } from "../lib/thermostatAlerts";
 import { householdZones } from "../lib/parentAlerts";
 import { readVacuumsWithin, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo } from "../lib/vacuums";
-import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_STATUS_MEMORY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumNightZone, vacuumReplyForMemory, vacuumStatusReply } from "../lib/voiceVacuum";
+import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_STATUS_MEMORY, VACUUM_UNAVAILABLE_REPLY, mightBeAboutVacuum, vacuumCommandReply, vacuumNeedsEarlierTalk, vacuumNight, vacuumNightZone, vacuumReplyForMemory, vacuumStatusReply } from "../lib/voiceVacuum";
 import { thermostatSpokenReply } from "../lib/voiceThermostats";
 import { getTabletHeat } from "../lib/tabletHeatStore";
 
@@ -1391,6 +1391,12 @@ function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
   for (const [id, entry] of memory) if (now - entry.at > MEMORY_MS) memory.delete(id);
 }
 
+/** The exchange just remembered was about the robot vacuum: a follow-up right after it may start it (lib/voiceVacuum.ts). */
+function noteVacuumTurn(householdId: number): void {
+  const last = memory.get(householdId)?.turns.at(-1);
+  if (last) last.vacuum = true;
+}
+
 // ---------------------------------------------------------------------------
 
 /**
@@ -1528,14 +1534,18 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       }
       if (!takeWallVacuumCommand(scope.householdId)) return { action: { ...shown, done: false }, reply: VACUUM_LIMIT_REPLY, ok: false };
       const result = await runVacuumCommand(scope.householdId, { name: action.vacuum }, action.command, action.rooms, WALL_SCREEN);
-      // The screen gets what kind of command it was, never the vacuum's name or rooms.
-      return { action: { ...shown, done: result.ok }, reply: vacuumCommandReply(result), ok: result.ok };
+      // The screen gets what kind of command it was, never the vacuum's name or rooms; follow-ups and
+      // the AI get a refusal without its list of rooms or names.
+      const reply = vacuumCommandReply(result);
+      const kept = vacuumReplyForMemory(reply);
+      return { action: { ...shown, done: result.ok }, reply, ok: result.ok, ...(kept ? { noName: kept } : {}) };
     }
     case "vacuum.status": {
       // The same 30-second reading as Home's card: asking again soon doesn't reach the vacuum.
       // Never more than 4 s: a slow Roborock gets the last reading, said with its age.
       const answer = await readVacuumsWithin(scope.householdId).catch(() => null);
-      return { action: { type: action.type }, reply: answer ? vacuumStatusReply(answer, action.vacuum) : VACUUM_UNAVAILABLE_REPLY, ok: answer?.status === "ok" };
+      // Follow-ups keep a placeholder, never its words (the vacuum's name and rooms).
+      return { action: { type: action.type }, reply: answer ? vacuumStatusReply(answer, action.vacuum) : VACUUM_UNAVAILABLE_REPLY, ok: answer?.status === "ok", noName: VACUUM_STATUS_MEMORY };
     }
     case "coloring.make": {
       // The screen draws it in Kids → Coloring (POST /api/kiosk/coloring), which checks the words,
@@ -1590,8 +1600,11 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     case "answer":
       return { action: { type: action.type, general: action.general }, reply: action.reply, ok: true };
     case "refused":
-    case "not_understood":
-      return { action: { type: action.type }, reply: action.reply, ok: false };
+    case "not_understood": {
+      // A vacuum refusal is kept for follow-ups without its list of rooms.
+      const kept = vacuumReplyForMemory(action.reply);
+      return { action: { type: action.type }, reply: action.reply, ok: false, ...(kept ? { noName: kept } : {}) };
+    }
   }
 }
 
@@ -1863,9 +1876,19 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       // Speakers and rooms the Music tab last read, and where it last played: a vacuum named like one is only "the vacuum".
       placeNames: vacuums.length ? [...voiceNamesOf(scope.householdId, ["rooms", "speakers"]), ...(lastPlace ? [lastPlace] : [])] : [],
     };
+    // Whether this exchange is about the robot vacuum: a follow-up right after it may start it (see below).
+    const aboutVacuum = (text: string) => vacuums.length > 0 && mightBeAboutVacuum(text, vacuums.map(vacuum => vacuum.name),
+      [...(family?.names ?? []), ...(family?.pets ?? [])], [...(commandContext.roomNames ?? []), ...commandContext.placeNames]);
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;
     let matched = whichAnswer ?? parseVoiceCommand(plain, commandContext);
+    // Heard without the wake name (maybe a TV): starting the vacuum or cleaning rooms only right after
+    // talk about it (the owner's default, 2026-12-18); pausing and sending it home always. Ends quietly.
+    if (vacuumNeedsEarlierTalk(matched, followUp, lastTurn?.vacuum === true)) {
+      req.log.info({ screen, matched: "vacuum.command", ok: false, followUp, problem: "follow_up" }, "Wall screen voice command");
+      res.json({ heard, action: { type: "not_for_me" }, reply: "", expectsReply: false });
+      return;
+    }
     // Several timers and no name: ask which (free, pattern only).
     if (needsWhichTimer(matched, contextTimers)) matched = { type: "timer.which", reply: whichTimerReply(contextTimers) };
     // The short "didn't catch that", with one example only for a question.
@@ -1891,6 +1914,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         // The vacuum's name and rooms, so the vacuum tool can name them (rooms must still have been said).
         if (vacuums.length) context.vacuums = vacuums;
         context.followUp = followUp;
+        // A follow-up right after talk about the vacuum: what was said then counts for the vacuum tool.
+        context.vacuumBefore = followUp && lastTurn?.vacuum ? lastTurn.heard : null;
+        // Whether this exchange read the vacuum's status (kept with the turn, never sent to a model).
+        let readVacuum = false;
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
@@ -1915,7 +1942,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         }, {
           brain: voiceBrain,
           // More of the app, read-only (lib/voiceHouseholdReads.ts lists what, and what never).
-          readHousehold: (topic, name) => readHouseholdTopic(scope, topic, name, today),
+          readHousehold: (topic, name) => {
+            if (topic === "vacuum") readVacuum = true;
+            return readHouseholdTopic(scope, topic, name, today);
+          },
           // Answer-only online lookups: the switch, the caps, and the question without family names.
           lookUpOnline: async raw => {
             // Words from outside text (calendar invites, reminders, chores) only leave if someone said them.
@@ -1978,6 +2008,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (asksAsker && !/\?/.test(result.reply)) result.reply = `${result.reply} ${GROCERY_WHO_REPLY}`.trim();
           // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
           remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
+          if (readVacuum || done.some(item => item.action.type === "vacuum.command") || aboutVacuum(heard)) noteVacuumTurn(scope.householdId);
           claimReminderWho(scope.householdId, heard);
           claimGroceryWho(scope.householdId, heard);
           // Already moderated by the AI step, so speaking it needn't check again.
@@ -2075,14 +2106,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp, speaker: guessKind, ...(askedWho ? { askedWho } : {}) }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     // A name only guessed by voice is never kept (the next request's AI reads these turns).
-    // The vacuum's status and its lists of rooms or names aren't kept word for word either.
-    const kept = outcome.noName ?? outcome.reply;
-    remember(scope.householdId, {
-      heard,
-      reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)`
-        : matched.type === "vacuum.status" ? VACUUM_STATUS_MEMORY
-        : vacuumReplyForMemory(kept) ?? kept,
-    });
+    // (The vacuum's status and its lists of rooms or names are kept as noName placeholders: see runOne.)
+    remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.noName ?? outcome.reply });
+    if (matched.type === "vacuum.command" || matched.type === "vacuum.status" || aboutVacuum(heard)) noteVacuumTurn(scope.householdId);
     claimReminderWho(scope.householdId, heard);
     claimGroceryWho(scope.householdId, heard);
     // Matched replies can repeat what was typed or outside text (calendar

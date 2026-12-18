@@ -156,6 +156,23 @@ const cases: Case[] = [
     expect: { actions: [], reply: "It's on the dock.", type: "answer" },
   },
   {
+    name: "a follow-up right after vacuum talk can add a room",
+    heard: "and the living room too",
+    context: { followUp: true, vacuumBefore: "vacuum the kitchen", vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Living Room"] }] },
+    rounds: [{ calls: [call("vacuum", { action: "start", rooms: ["Living Room"], vacuum: null }), say("Okay, the living room too.", "done")] }],
+    expect: { type: "done", actions: ["vacuum.command"] },
+  },
+  {
+    name: "a follow-up out of the blue never starts the vacuum (a TV line)",
+    heard: "start the vacuum",
+    context: { followUp: true, vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("", "not_for_me")] },
+    ],
+    expect: { type: "not_for_me", reply: "", actions: [] },
+  },
+  {
     name: "the vacuum tool never cleans a room nobody said",
     heard: "start the vacuum",
     context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Office"] }] },
