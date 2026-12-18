@@ -9,6 +9,7 @@ import { startThermostatAlertChecks } from "./lib/thermostatAlerts";
 import { startParentAlerts } from "./lib/parentAlerts";
 import { startCalendarSuggestions } from "./lib/calendarSuggestionsService";
 import { startWalletJob } from "./lib/walletBucketJob";
+import { startHomeCheckStillsTidy } from "./lib/homeCheckPlans";
 
 const rawPort = process.env["PORT"];
 
@@ -51,4 +52,6 @@ app.listen(port, async (err) => {
   startCalendarSuggestions({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Invest interest and stars into money (lib/walletBucketJob.ts): counts only in the log.
   startWalletJob({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
+  // Home check: stills from a walk-through nobody finished are deleted after a day. Counts only in the log.
+  startHomeCheckStillsTidy({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
 });

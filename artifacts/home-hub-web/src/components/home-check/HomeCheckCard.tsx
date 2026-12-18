@@ -60,7 +60,9 @@ export function HomeCheckCard({ property }: { property: { id: string; name: stri
           <p className="mt-0.5 break-words text-sm text-muted-foreground">
             {finished.length || active
               ? `Photograph the same spots again and see what changed at ${property.name}.`
-              : `Photograph a few spots around ${property.name} and get what's worth fixing, from your own photos.`}
+              : data.plan === "none"
+                ? `Film a quick walk-through of ${property.name} to get its own photo list, then photograph those spots and see what's worth fixing.`
+                : `Photograph a few spots around ${property.name} and get what's worth fixing, from your own photos.`}
           </p>
         </div>
         {active ? (

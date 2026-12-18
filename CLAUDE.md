@@ -2789,8 +2789,10 @@ around a home, answers a few quick tap questions, and gets what the photos
 show is worth fixing, each finding addable to Maintenance. His bar: "It
 cannot just be canned stuff." (`routes/homeChecks.ts`, `lib/homeChecks.ts`,
 `lib/homeCheckRules.ts`, `lib/homeCheckPrompts.ts`, `lib/homeCheckModel.ts`,
-`lib/homeCheckShots.ts`; web `pages/HomeCheck.tsx`, `components/home-check/`,
-`lib/homeCheck.ts`, `lib/homeCheckRules.ts`; migration 0133.) **Signed-in
+`lib/homeCheckShots.ts`, `lib/homeCheckPlans.ts`, `lib/homeCheckFacts.ts`,
+`lib/homeCheckBase.ts`; web `pages/HomeCheck.tsx`, `components/home-check/`,
+`lib/homeCheck.ts`, `lib/homeCheckRules.ts`, `lib/homeCheckVideo.ts`;
+migrations 0133 and 0134.) **Signed-in
 app only, parents only** (`requireApprovedLinkedAdult` on every route):
 never the wall screen, voice, cleaners or kids.
 
@@ -2808,6 +2810,44 @@ never the wall screen, voice, cleaners or kids.
   automatic; it keeps the answers already given. Some photos failing still
   ends `done` with "Try them again". Taking over stale work matches the row's
   status and `work_at` as read, so two servers can't both start it.
+- **A home's own list, from a filmed walk-through** (AJ, 2026-12-17: "an
+  onboarding that offers to take a video of the house and then provides the
+  photos to take moving forward"; `lib/homeCheckPlans.ts`, `Walkthrough.tsx`,
+  `home_check_plans` / `home_check_plan_frames`, migration 0134, routes
+  `/api/home-check-plans/:propertyId/*`). A home's first check offers it
+  before the photos (until it's filmed or skipped; later from a link on the
+  photo list). **The video never leaves the phone**: the browser picks up to
+  40 stills from it (`lib/homeCheckVideo.ts`: equal stretches at least 3 s
+  long, the sharper of two moments in each, black frames dropped, long edge
+  1092), sends each on its own (the photo checks: JPEG, 512 KB, strict
+  strip; 240 an hour per household; own 1 MB body limit), and one model
+  call with every still (`kind: "plan"`, 4 a day per household, 30
+  server-wide, about 30–45 cents) says of each built-in spot whether it was
+  seen (with the still and where it is in this home), not seen (stays on the
+  list) or not at this home (left out **only with a stated reason**), and
+  adds up to 12 spots only this home has. `tidyPlan` keeps the server's own
+  words for built-in spots; a spot the model doesn't mention stays, and an
+  answer that names none of them is thrown away ("unreadable"), so an odd
+  answer never empties or replaces a list. What the model wrote (a spot's
+  name, how, what to look at, where, a reason) is plain text with links and
+  phone-like numbers removed (`spotText`), and a later review is told a
+  home's own spot as a quoted description, never in the server's voice
+  (`forModel`): a note left in view of the camera must not become an
+  instruction. Left-out spots are listed with their reason and an "Add
+  back". The list (`spots`, per home, `homeSpots()`) is what every later
+  visit asks for, shows and tells the reviewer; photos taken for a spot
+  that has left the list keep their built-in meaning. Only the stills the
+  list points at are kept (shown beside each spot, until a new
+  walk-through, "Use the standard list" or the home is deleted); the rest
+  are deleted when the list is made, when a new walk-through starts, or a
+  day after an unfinished or interrupted one (`dropAbandonedStills`, on a
+  read and hourly from `index.ts`). Filming again keeps the list in use
+  until the new one is made. Status: `filming` → `planning` (claimed under
+  the plan's advisory lock, background job, heartbeat every 30 s, stale
+  after 3 minutes, the page asks again once and then offers "Try again") →
+  `ready`; a failure goes back to `filming` with a problem code and the
+  stills kept, "Try again" is a tap. Before 0134 every home uses the
+  built-in list, the plan reads as `off` and its POSTs answer 503.
 - **Photos** are shrunk in the browser to the largest size the model reads
   whole (28 px patches, edge ≤ 2576, ≤ 4784 patches: an iPhone photo becomes
   2212×1659; `modelSize`, the same numbers as the server's `fitsModel`) so
@@ -2842,7 +2882,7 @@ never the wall screen, voice, cleaners or kids.
 - **Cost is bounded** (in memory, per day): 160 photo reviews and 16
   question/summary calls per household, 600 and 80 server-wide
   (`HOME_CHECK_CALLS`); Harper's key also spends `AGENT_AI_LIMITS` on
-  `/questions` and `/review`. About 3–5 cents a photo on Opus 5.5. Keep
+  `/questions`, `/review` and a walk-through's `/make`. About 3–5 cents a photo on Opus 5.5. Keep
   both caps if you change either.
 - **Findings into Maintenance**: "Add to Maintenance" makes one one-time
   task on that home (category from the finding, due in 7 / 45 / 90 days by

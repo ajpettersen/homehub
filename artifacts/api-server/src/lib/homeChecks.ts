@@ -19,15 +19,11 @@ import {
   homeCheckMarksTable,
   homeCheckPhotosTable,
   homeChecksTable,
-  homeSetupAnswersTable,
   maintenanceTasksTable,
-  propertiesTable,
   type HomeCheck,
 } from "@workspace/db";
-import { isMissingTable } from "./dbErrors";
-import { stateFromAddress } from "./groceryEstimateMath";
-import { homePart } from "./homeSetup";
-import { cleanHomeAnswers, defaultHomeAnswers, type HomeAnswers } from "./homeSetupAnswers";
+import { HomeCheckError, HomeChecksNeedMigration, findProperty, migrated, type CheckLog, type CheckScope } from "./homeCheckBase";
+import { dateOnly, homeFacts } from "./homeCheckFacts";
 import { canonicalizeMaintenanceTitle } from "./maintenanceCanonicalization";
 import { askHomeCheckModel, homeCheckModel, homeCheckReady, type AskModel, type AskPart, type AskProblem } from "./homeCheckModel";
 import { PHOTO_SCHEMA, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, homeData, photoSystem, questionsSystem, summarySystem, type Answered, type HomeFacts } from "./homeCheckPrompts";
@@ -36,34 +32,10 @@ import {
   tidyQuestions, tidyReview, tidySummary,
   type Mark, type PhotoReview, type Question, type Summary,
 } from "./homeCheckRules";
-import { OTHER_SHOT, isShotKey, shotByKey, shotForModel, shotsFor } from "./homeCheckShots";
+import { homeCheckPlanView, homeSpots } from "./homeCheckPlans";
+import { OTHER_SHOT, shotByKey } from "./homeCheckShots";
 
-export interface CheckScope {
-  clerkId: string;
-  householdId: number;
-  propertyIds: number[];
-}
-
-export type CheckLog = { info: (fields: object, message: string) => void; warn: (fields: object, message: string) => void };
-
-/** Migration 0133 hasn't been applied yet. */
-export class HomeChecksNeedMigration extends Error {
-  constructor() { super("home_checks is missing"); this.name = "HomeChecksNeedMigration"; }
-}
-
-/** Something the person can be told, with the status to answer. */
-export class HomeCheckError extends Error {
-  constructor(readonly status: 400 | 404 | 409 | 413 | 429 | 503, message: string) { super(message); this.name = "HomeCheckError"; }
-}
-
-async function migrated<T>(work: Promise<T>): Promise<T> {
-  try {
-    return await work;
-  } catch (err) {
-    if (isMissingTable(err)) throw new HomeChecksNeedMigration();
-    throw err;
-  }
-}
+export { HomeCheckError, HomeChecksNeedMigration, type CheckLog, type CheckScope } from "./homeCheckBase";
 
 const UNFINISHED = ["taking", "asking", "questions", "reviewing"];
 /** A visit whose model work hasn't reported for this long was interrupted (a deploy, a crash). */
@@ -71,15 +43,6 @@ const STALE_MS = 3 * 60_000;
 const AT_ONCE = 4;
 
 // ── finding things, scoped to the household ───────────────────────────────────
-
-async function findProperty(scope: CheckScope, propertyId: number) {
-  if (!scope.propertyIds.includes(propertyId)) throw new HomeCheckError(404, "That home isn't one of yours.");
-  const [home] = await db.select({ id: propertiesTable.id, name: propertiesTable.name, type: propertiesTable.type, address: propertiesTable.address })
-    .from(propertiesTable)
-    .where(and(eq(propertiesTable.id, propertyId), eq(propertiesTable.householdId, scope.householdId)));
-  if (!home) throw new HomeCheckError(404, "That home isn't one of yours.");
-  return home;
-}
 
 async function findCheck(scope: CheckScope, checkId: number): Promise<HomeCheck> {
   const [check] = await migrated(db.select().from(homeChecksTable)
@@ -111,7 +74,7 @@ export async function homeCheckOverview(scope: CheckScope, propertyId: number) {
       .where(and(eq(homeChecksTable.householdId, scope.householdId), eq(homeChecksTable.propertyId, home.id)))
       .orderBy(desc(homeChecksTable.createdAt)).limit(HOME_CHECK_LIMITS.keptPerProperty + 1));
   } catch (err) {
-    if (err instanceof HomeChecksNeedMigration) return { ready: false, modelReady: false, checks: [], activeId: null };
+    if (err instanceof HomeChecksNeedMigration) return { ready: false, modelReady: false, checks: [], activeId: null, plan: "off" };
     throw err;
   }
   const photos = checks.length
@@ -121,6 +84,8 @@ export async function homeCheckOverview(scope: CheckScope, propertyId: number) {
   return {
     ready: true,
     modelReady: homeCheckReady(),
+    /** Where this home's walk-through stands: the card offers one until it's filmed or skipped. */
+    plan: (await homeCheckPlanView(home.id, home.type === "cabin")).status,
     activeId: checks.find(check => UNFINISHED.includes(check.status))?.id ?? null,
     checks: checks.map(check => {
       const mine = photos.filter(photo => photo.checkId === check.id);
@@ -172,6 +137,14 @@ export async function loadHomeCheck(scope: CheckScope, checkId: number) {
     : [];
   const working = check.status === "asking" || check.status === "reviewing";
   const done = check.status === "done";
+  const isCabin = home.type === "cabin";
+  const spots = await homeSpots(home.id, isCabin);
+  // A photo taken for a built-in spot the list has since dropped still gets its row.
+  const listed = new Set(spots.list.map(spot => spot.key));
+  const strays = [...new Set(photos.map(photo => photo.shot))].flatMap(key => {
+    const shot = listed.has(key) ? undefined : shotByKey(key);
+    return shot ? [{ ...shot, where: "", frameId: null as number | null, seen: false, custom: false }] : [];
+  });
   return {
     id: check.id,
     status: check.status,
@@ -182,8 +155,9 @@ export async function loadHomeCheck(scope: CheckScope, checkId: number) {
     finishedAt: check.finishedAt?.toISOString() ?? null,
     comparedTo: earlier?.createdAt.toISOString() ?? null,
     modelReady: homeCheckReady(),
-    property: { id: String(home.id), name: home.name, isCabin: home.type === "cabin" },
-    shots: shotsFor(home.type === "cabin").map(({ key, area, title, how }) => ({ key, area, title, how })),
+    property: { id: String(home.id), name: home.name, isCabin },
+    shots: [...spots.list, ...strays].map(({ key, area, title, how, where, frameId, seen, custom }) => ({ key, area, title, how, where, frameId, seen, custom })),
+    plan: await homeCheckPlanView(home.id, isCabin),
     limits: { photos: HOME_CHECK_LIMITS.photosPerCheck, perShot: HOME_CHECK_LIMITS.perShot, perOther: HOME_CHECK_LIMITS.perOther },
     photos: photos.map(photo => ({
       id: photo.id,
@@ -210,13 +184,13 @@ export async function addHomeCheckPhoto(scope: CheckScope, checkId: number, body
   const check = await findCheck(scope, checkId);
   if (check.status !== "taking") throw new HomeCheckError(409, "This home check is already being looked at.");
   const home = await findProperty(scope, check.propertyId);
-  if (!isShotKey(body.shot, home.type === "cabin")) throw new HomeCheckError(400, "That isn't one of this home's photos.");
+  if (body.shot !== OTHER_SHOT && !(await homeSpots(home.id, home.type === "cabin")).takes(body.shot)) throw new HomeCheckError(400, "That isn't one of this home's photos.");
   const full = parsePhoto(body.image, "full");
   if (!full.ok) throw new HomeCheckError(full.status, full.error);
   const small = parsePhoto(body.small, "small");
   if (!small.ok) throw new HomeCheckError(small.status, small.error);
   if (!takeUpload(scope.householdId)) throw new HomeCheckError(429, "That's a lot of photos. Try again in a while.");
-  const shot = body.shot;
+  const shot = body.shot as string;
   return db.transaction(async tx => {
     // Counted under a lock, so photos sent together can't slip past the limits.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('home_check_photos'), ${check.id})`);
@@ -251,56 +225,6 @@ export async function deleteHomeCheck(scope: CheckScope, checkId: number): Promi
   const check = await findCheck(scope, checkId);
   // Photos and marks go with it. Tasks made from its findings stay in Maintenance.
   await db.delete(homeChecksTable).where(eq(homeChecksTable.id, check.id));
-}
-
-// ── what the model is told about the home ─────────────────────────────────────
-
-const BUILT: Record<string, string> = { before1980: "Built before 1980", "1980to2000": "Built between 1980 and 2000", after2000: "Built after 2000" };
-const words = (value: string) => value.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-
-/** Quick setup's answers as plain lines. Only what a parent actually saved, never the starting guesses. */
-export function setupLines(answers: HomeAnswers, isCabin: boolean): string[] {
-  const lines: string[] = [];
-  if (answers.built && BUILT[answers.built]) lines.push(BUILT[answers.built]);
-  lines.push(`Winters: ${answers.winters}`);
-  if (answers.systems.length) lines.push(`Heating and cooling: ${answers.systems.map(words).join(", ")}`);
-  if (answers.filterSizes.length) lines.push(`Furnace filter size: ${answers.filterSizes.join(", ")}`);
-  if (answers.waterHeater && answers.waterHeater !== "none") lines.push(`Water heater: ${words(answers.waterHeater)}`);
-  if (answers.water.length) lines.push(`Water: ${answers.water.map(words).join(", ")}`);
-  if (answers.outside.length) lines.push(`Outside: ${answers.outside.map(words).join(", ")}`);
-  if (answers.inside.length) lines.push(`Inside: ${answers.inside.map(words).join(", ")}`);
-  if (isCabin) {
-    lines.push(answers.cabinUse === "seasonal" ? "Closed for the winter and opened in spring" : "Used all year");
-    if (answers.cabinExtras.length) lines.push(`Also: ${answers.cabinExtras.map(words).join(", ")}`);
-    if (answers.rentedOut) lines.push("Rented to short-term guests at times");
-  }
-  return lines;
-}
-
-const dateOnly = (value: Date) => value.toISOString().slice(0, 10);
-
-async function homeFacts(check: HomeCheck, today: string, lastVisit: Date | null): Promise<HomeFacts> {
-  const [home] = await db.select({ name: propertiesTable.name, type: propertiesTable.type, address: propertiesTable.address })
-    .from(propertiesTable).where(eq(propertiesTable.id, check.propertyId));
-  const isCabin = home?.type === "cabin";
-  const [saved] = await db.select({ answers: homeSetupAnswersTable.answers }).from(homeSetupAnswersTable)
-    .where(and(eq(homeSetupAnswersTable.householdId, check.householdId), eq(homeSetupAnswersTable.part, homePart(check.propertyId))))
-    .catch(() => []); // before Quick setup's own migration: nothing saved
-  const tasks = await db.select({
-    title: maintenanceTasksTable.title, lastCompletedAt: maintenanceTasksTable.lastCompletedAt,
-    nextDueDate: maintenanceTasksTable.nextDueDate, isCompleted: maintenanceTasksTable.isCompleted,
-  }).from(maintenanceTasksTable).where(eq(maintenanceTasksTable.propertyId, check.propertyId))
-    .orderBy(asc(maintenanceTasksTable.nextDueDate)).limit(40);
-  return {
-    name: plain(home?.name, 60) || "Home",
-    isCabin,
-    today,
-    // Only the state ever leaves the server, never the address.
-    state: stateFromAddress(home?.address),
-    setup: saved ? setupLines(cleanHomeAnswers(saved.answers, defaultHomeAnswers(home?.type ?? "house", { winters: "cold", southern: false })), isCabin) : [],
-    tasks: tasks.map(task => `${plain(task.title, 80)}: ${task.lastCompletedAt ? `last done ${dateOnly(task.lastCompletedAt)}` : "not done yet"}${task.isCompleted ? "" : `, next due ${task.nextDueDate}`}`),
-    lastVisit: lastVisit ? dateOnly(lastVisit) : null,
-  };
 }
 
 // ── the model's work, in the background ───────────────────────────────────────
@@ -362,14 +286,16 @@ async function runQuestions(check: HomeCheck, today: string, log: CheckLog, ask:
   const photos = await db.select({ id: homeCheckPhotosTable.id, shot: homeCheckPhotosTable.shot, small: homeCheckPhotosTable.small })
     .from(homeCheckPhotosTable).where(eq(homeCheckPhotosTable.checkId, check.id)).orderBy(asc(homeCheckPhotosTable.id));
   const earlier = await earlierVisit(check);
+  const home = await homeFacts(check, today, earlier?.createdAt ?? null);
+  const spots = await homeSpots(check.propertyId, home.isCabin);
   const parts: AskPart[] = [];
   for (const photo of photos) {
-    parts.push({ text: `Photo ${photo.id}. Taken for: ${shotByKey(photo.shot)?.title ?? "something else they wanted looked at"}.` }, { image: photo.small });
+    parts.push({ text: `Photo ${photo.id}. Taken for: ${spots.title(photo.shot) ?? "something else they wanted looked at"}.` }, { image: photo.small });
   }
   parts.push({ text: "Those are this visit's photos. Ask your quick questions." });
   const asked = await ask({
     kind: "questions", system: questionsSystem(HOME_CHECK_LIMITS.questions),
-    data: homeData(await homeFacts(check, today, earlier?.createdAt ?? null)), parts, schema: QUESTIONS_SCHEMA,
+    data: homeData(home), parts, schema: QUESTIONS_SCHEMA,
   });
   log.info({ event: "home_check_questions", ok: asked.ok, problem: asked.ok ? undefined : asked.problem, photos: photos.length, ms: asked.ms }, "Home check");
   if (!asked.ok) {
@@ -422,6 +348,7 @@ async function runReview(check: HomeCheck, today: string, log: CheckLog, ask: As
   const started = Date.now();
   const earlier = await earlierVisit(check);
   const home = await homeFacts(check, today, earlier?.createdAt ?? null);
+  const spots = await homeSpots(check.propertyId, home.isCabin);
   const questions = check.questions as Question[];
   const given = check.answers as Record<string, string>;
   const answered: Answered[] = questions.filter(question => given[question.id]).map(question => ({ question, answer: given[question.id] }));
@@ -444,7 +371,7 @@ async function runReview(check: HomeCheck, today: string, log: CheckLog, ask: As
     if (!mine) return "gone"; // the visit was deleted meanwhile
     if (!takeHomeCheckCall("photo", check.householdId)) return "limit";
     const parts: AskPart[] = [
-      { text: `Photo ${photo.id}, ${photo.width}×${photo.height} pixels. Taken for: ${shotForModel(photo.shot)}` },
+      { text: `Photo ${photo.id}, ${photo.width}×${photo.height} pixels. Taken for: ${spots.forModel(photo.shot)}` },
       { image: mine.image },
     ];
     const then = before.get(photo.shot);
@@ -501,7 +428,7 @@ async function runReview(check: HomeCheck, today: string, log: CheckLog, ask: As
       system: summarySystem(),
       data,
       parts: [{
-        text: JSON.stringify(reviewed.map(photo => ({ photo: photo.id, taken_for: shotByKey(photo.shot)?.title ?? "something else", review: photo.review }))),
+        text: JSON.stringify(reviewed.map(photo => ({ photo: photo.id, taken_for: spots.title(photo.shot) ?? "something else", review: photo.review }))),
       }],
       schema: SUMMARY_SCHEMA,
     });

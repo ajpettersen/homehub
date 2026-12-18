@@ -74,9 +74,12 @@ app.put(AVATAR_UPLOAD, express.json({ limit: "300kb" }));
 // a small copy, base64 in JSON): 7 MB, not the 15 MB below.
 const HOME_CHECK_PHOTO = /^\/api\/home-checks\/[^/]+\/photos\/?$/i;
 app.post(HOME_CHECK_PHOTO, express.json({ limit: "7mb" }));
+// A walk-through still is one small picture (at most 512 KB, base64 in JSON).
+const HOME_CHECK_STILL = /^\/api\/home-check-plans\/[^/]+\/frames\/?$/i;
+app.post(HOME_CHECK_STILL, express.json({ limit: "1mb" }));
 // Too big for that limit: a bare 413, matched the same way as the parser
 // (any case, trailing slash), so nothing reaches Express's default handler.
-app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery", AVATAR_UPLOAD, HOME_CHECK_PHOTO], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery", AVATAR_UPLOAD, HOME_CHECK_PHOTO, HOME_CHECK_STILL], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if ((err as { type?: string } | null)?.type === "entity.too.large") {
     res.status(413).end();
     return;

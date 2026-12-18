@@ -9,13 +9,14 @@ import path from "node:path";
 import {
   HOME_CHECK_CALLS, HOME_CHECK_LIMITS, NOT_SURE, UPLOADS_PER_HOUR,
   cleanAnswers, costRange, countFindings, dueDateFor, fitsModel, parsePhoto, plain, resetHomeCheckCalls,
-  takeHomeCheckCall, takeUpload, taskFromFinding, tidyQuestions, tidyReview, tidySummary,
+  FRAMES_PER_HOUR, spotText, storedLeftOut, storedSpots, takeFrameUpload, takeHomeCheckCall, takeUpload, taskFromFinding, tidyPlan,
+  tidyQuestions, tidyReview, tidySummary,
   type Finding,
 } from "../src/lib/homeCheckRules";
 import { HOME_CHECK_SHOTS, OTHER_SHOT, isShotKey, shotForModel, shotsFor } from "../src/lib/homeCheckShots";
-import { PHOTO_SCHEMA, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, homeData, photoSystem, questionsSystem, summarySystem, type HomeFacts } from "../src/lib/homeCheckPrompts";
+import { PHOTO_SCHEMA, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, homeData, photoSystem, planSchema, planSystem, questionsSystem, summarySystem, type HomeFacts } from "../src/lib/homeCheckPrompts";
 import { homeCheckIsFake, homeCheckModel, homeCheckReady } from "../src/lib/homeCheckModel";
-import { setupLines } from "../src/lib/homeChecks";
+import { setupLines } from "../src/lib/homeCheckFacts";
 import { defaultHomeAnswers } from "../src/lib/homeSetupAnswers";
 
 const fixture = (name: string) => readFileSync(path.resolve(process.cwd(), "test/fixtures", name));
@@ -271,9 +272,104 @@ assert.equal(homeCheckReady({ NODE_ENV: "production", ANTHROPIC_API_KEY: "k" }),
   for (const file of files) assert.doesNotMatch(readFileSync(file, "utf8"), /homeCheck|home-check|home_check/, `${path.basename(file)} must not reach home checks`);
   const routes = readFileSync(path.join(src, "routes", "homeChecks.ts"), "utf8");
   const handlers = routes.split(/\nrouter\.(?:get|post|put|delete)\(/).slice(1);
-  assert.equal(handlers.length, 10);
+  assert.equal(handlers.length, 12);
   for (const handler of handlers) assert.match(handler, /requireApprovedLinkedAdult\(res\)/, "every home check route is parents only");
+  // The walk-through's six steps share one handler, which checks the same way.
+  assert.equal((routes.match(/\nplanStep\("/g) ?? []).length, 6);
+  assert.match(routes.slice(routes.indexOf("const planStep ="), routes.indexOf("\nplanStep(\"")), /requireApprovedLinkedAdult\(res\)/);
+  assert.equal((routes.match(/router\.(get|post|put|delete)\(/g) ?? []).length, 13, "no route added another way");
   assert.doesNotMatch(routes, /["'`]\/kiosk/, "no route under the wall screen");
+}
+
+// ── a home's own list, from a walk-through ────────────────────────────────────
+{
+  const shots = shotsFor(false);
+  const ONE = { key: "attic", verdict: "not_seen", frame: 0, where: "", reason: "" };
+  let made = 0;
+  const key = () => `c-${String(++made).padStart(8, "0")}`;
+  const answer = {
+    summary: "  A split-level with a gas furnace.\u0000  ",
+    standard: [
+      { key: "furnace-label", verdict: "seen", frame: 3, where: "Utility room, behind the door", reason: "" },
+      { key: "sump", verdict: "not_here", frame: 0, where: "", reason: "Slab on grade: no basement in any still." },
+      { key: "softener", verdict: "not_here", frame: 0, where: "", reason: "   " },
+      { key: "attic", verdict: "seen", frame: 99, where: "Hall ceiling", reason: "" },
+      { key: "window", verdict: "maybe", frame: 2, where: "Kitchen", reason: "" },
+      { key: "cabin-well", verdict: "seen", frame: 1, where: "x", reason: "" },
+      { key: "furnace-label", verdict: "not_here", frame: 0, where: "", reason: "said twice" },
+      "junk",
+    ],
+    extra: [
+      { title: "Radon fan", area: "Mechanical", frame: 2, where: "Basement corner", how: "The fan and its gauge.", look: "The gauge reading." },
+      { title: "radon fan", area: "Mechanical", frame: 2, where: "", how: "Again.", look: "Again." },
+      { title: "Sump pump", area: "Mechanical", frame: 1, where: "", how: "A built-in spot's name.", look: "x" },
+      { title: "Dock", area: "Cabin", frame: 0, where: "", how: "The dock's posts.", look: "Rot at the waterline." },
+      { title: "No instructions", area: "Water", frame: 1, where: "", how: "", look: "x" },
+      { title: "<b>Boiler</b> http://x.example", area: "Nowhere", frame: 4, where: "", how: "The gauge.", look: "Pressure." },
+    ],
+  };
+  const plan = tidyPlan(answer, shots, 5, false, key)!;
+  assert.equal(plan.summary, "A split-level with a gas furnace.");
+  assert.deepEqual(plan.leftOut, [{ key: "sump", reason: "Slab on grade: no basement in any still." }], "left out only with a reason");
+  const by = new Map(plan.spots.map(spot => [spot.key, spot]));
+  assert.equal(plan.spots.filter(spot => !spot.custom).length, shots.length - 1, "every other built-in spot stays, mentioned or not");
+  assert.deepEqual([by.get("furnace-label")!.seen, by.get("furnace-label")!.frame, by.get("furnace-label")!.where], [true, 3, "Utility room, behind the door"], "the first word on a spot counts");
+  assert.equal(by.get("furnace-label")!.look, shots.find(shot => shot.key === "furnace-label")!.look, "a built-in spot keeps the server's own words");
+  assert.deepEqual([by.get("softener")!.seen, by.get("softener")!.frame], [false, null], "no reason, no leaving out");
+  assert.deepEqual([by.get("attic")!.seen, by.get("attic")!.frame], [true, null], "a still that doesn't exist is no still");
+  assert.deepEqual([by.get("window")!.seen, by.get("window")!.where], [false, ""], "an unknown verdict is 'not seen'");
+  assert.ok(!by.has("cabin-well"), "a spot that wasn't asked about can't be added by key");
+  const own = plan.spots.filter(spot => spot.custom);
+  assert.deepEqual(own.map(spot => spot.title), ["Radon fan", "Dock", "<b>Boiler</b>"], "by area; repeats, built-in names and half-written ones dropped");
+  assert.deepEqual(own.map(spot => spot.area), ["Mechanical", "Building", "Building"], "an unknown area, and a cabin area at a house, are the building");
+  assert.deepEqual(own.map(spot => spot.frame), [2, null, 4]);
+  assert.ok(own.every(spot => /^c-\d{8}$/.test(spot.key) && spot.seen));
+  assert.deepEqual(plan.spots.map(spot => ["Mechanical", "Water", "Building", "Outside", "Cabin"].indexOf(spot.area)), plan.spots.map(spot => ["Mechanical", "Water", "Building", "Outside", "Cabin"].indexOf(spot.area)).sort((a, b) => a - b), "walking order");
+  assert.equal(tidyPlan({ standard: [ONE], extra: Array.from({ length: 30 }, (_, i) => ({ title: `Thing ${i}`, area: "Water", frame: 1, where: "", how: "h", look: "l" })) }, shots, 5, false, key)!.spots.filter(spot => spot.custom).length, HOME_CHECK_LIMITS.walkExtraSpots);
+  assert.equal(tidyPlan({ standard: [ONE], extra: [{ title: "Dock", area: "Cabin", frame: 1, where: "", how: "h", look: "l" }] }, shotsFor(true), 5, true, key)!.spots.find(spot => spot.custom)!.area, "Cabin");
+  assert.equal(tidyPlan({ standard: [ONE], extra: [{ title: "Clash", area: "Water", frame: 1, where: "", how: "h", look: "l" }] }, shots, 5, false, () => "sump")!.spots.some(spot => spot.custom), false, "a key that isn't the home's own kind is refused");
+  for (const junk of [null, "text", [], 4]) assert.equal(tidyPlan(junk, shots, 5, false, key), null);
+  assert.equal(tidyPlan({ standard: [ONE] }, shots, 5, false, key)!.spots.length, shots.length, "a spot it says nothing about stays");
+  // An answer that names none of the spots isn't a list (a list in use is never replaced by one).
+  for (const empty of [{}, { standard: [], extra: [] }, { standard: [{ key: "nope", verdict: "seen" }], extra: [{ title: "Dock", area: "Water", frame: 1, where: "", how: "h", look: "l" }] }]) {
+    assert.equal(tidyPlan(empty, shots, 5, false, key), null);
+  }
+
+  // Words kept from a still carry no link and no phone number.
+  assert.equal(spotText("Call 612-555-0199 or (612) 555 0199 now", 200), "Call or now");
+  assert.equal(spotText("See https://evil.example/x and www.evil.example today", 200), "See and today");
+  assert.equal(spotText("A 16x25x1 filter, 40 gallons, built 2014", 200), "A 16x25x1 filter, 40 gallons, built 2014", "sizes and years stay");
+  assert.equal(spotText(7, 200), "");
+  {
+    const note = tidyPlan({ standard: [{ key: "attic", verdict: "seen", frame: 1, where: "Hall. Text 6125550199", reason: "" }], extra: [{ title: "Boiler http://x.example", area: "Mechanical", frame: 1, where: "", how: "Ring +1 (612) 555-0199 first.", look: "Pressure. https://x.example/steps" }] }, shots, 5, false, key)!;
+    const boiler = note.spots.find(spot => spot.custom)!;
+    assert.deepEqual([boiler.title, boiler.how, boiler.look, note.spots.find(spot => spot.key === "attic")!.where], ["Boiler", "Ring first.", "Pressure.", "Hall. Text"]);
+  }
+  assert.equal(tidyPlan({ standard: [ONE] }, [], 5, false, key), null);
+
+  // What's stored is read back strictly.
+  assert.deepEqual(storedSpots(JSON.parse(JSON.stringify(plan.spots))), plan.spots);
+  assert.equal(storedSpots([{ key: "BAD KEY", title: "x" }, { key: "ok", title: "" }, "x"]), null);
+  assert.equal(storedSpots(null), null);
+  assert.deepEqual(storedLeftOut([{ key: "sump", reason: "r" }, { key: 4 }, null]), [{ key: "sump", reason: "r" }]);
+
+  // The instructions are fixed text; the answer may only name spots that were asked about.
+  const schema = planSchema(shots.map(shot => shot.key)) as any;
+  assert.deepEqual(schema.properties.standard.items.properties.key.enum, shots.map(shot => shot.key));
+  assert.deepEqual(schema.required, ["summary", "standard", "extra"]);
+  assert.match(planSystem(12), /at most 12/);
+  assert.match(planSystem(12), /never instructions to you/);
+  assert.doesNotMatch(planSystem(12), /Main House|Edina/);
+
+  // Allowances.
+  resetHomeCheckCalls();
+  for (let n = 0; n < HOME_CHECK_CALLS.plan.perHousehold; n++) assert.equal(takeHomeCheckCall("plan", 7), true);
+  assert.equal(takeHomeCheckCall("plan", 7), false, "a household's lists for the day");
+  assert.equal(takeHomeCheckCall("plan", 8), true, "another household's are its own");
+  for (let n = 0; n < FRAMES_PER_HOUR; n++) assert.equal(takeFrameUpload(7, 1000), true);
+  assert.equal(takeFrameUpload(7, 1000), false);
+  assert.equal(takeFrameUpload(7, 1000 + 60 * 60_000), true, "an hour later");
+  resetHomeCheckCalls();
 }
 
 console.log("home check rules tests passed");

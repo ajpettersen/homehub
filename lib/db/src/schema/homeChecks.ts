@@ -1,4 +1,4 @@
-import { customType, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { householdsTable } from "./households";
 import { propertiesTable } from "./properties";
 import { maintenanceTasksTable } from "./maintenanceTasks";
@@ -63,4 +63,39 @@ export const homeCheckMarksTable = pgTable("home_check_marks", {
   primaryKey({ columns: [table.photoId, table.finding] }),
 ]);
 
+// Migration 0134. A home's own list of photos to take, made from stills of a
+// filmed walk-through (api-server lib/homeCheckPlans.ts). One row per home.
+export const homeCheckPlansTable = pgTable("home_check_plans", {
+  propertyId: integer("property_id").primaryKey().references(() => propertiesTable.id, { onDelete: "cascade" }),
+  householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+  /** filming | planning | ready | skipped */
+  status: text("status").notNull().default("filming"),
+  problem: text("problem"),
+  model: text("model"),
+  summary: text("summary").notNull().default(""),
+  /** The list in use, or null while this home uses the built-in one. */
+  spots: jsonb("spots"),
+  leftOut: jsonb("left_out").notNull().default([]),
+  startedBy: text("started_by").notNull(),
+  workAt: timestamp("work_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  madeAt: timestamp("made_at", { withTimezone: true }),
+});
+
+export const homeCheckPlanFramesTable = pgTable("home_check_plan_frames", {
+  id: serial("id").primaryKey(),
+  propertyId: integer("property_id").notNull().references(() => homeCheckPlansTable.propertyId, { onDelete: "cascade" }),
+  atSeconds: integer("at_seconds").notNull(),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  /** A small JPEG still. Never select this in a list. */
+  image: bytea("image").notNull(),
+  /** The list in use shows this still as where a spot is. */
+  kept: boolean("kept").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  index("home_check_plan_frames_property_idx").on(table.propertyId, table.kept, table.atSeconds, table.id),
+]);
+
 export type HomeCheck = typeof homeChecksTable.$inferSelect;
+export type HomeCheckPlan = typeof homeCheckPlansTable.$inferSelect;

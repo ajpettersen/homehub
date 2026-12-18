@@ -1,5 +1,7 @@
 // Home check (lib/homeChecks.ts): photos of set spots around a home, a few
-// quick questions, then findings from a vision model. Signed-in app only and
+// quick questions, then findings from a vision model. The first time, a
+// filmed walk-through can make the home's own list of spots
+// (lib/homeCheckPlans.ts, /home-check-plans/*). Signed-in app only and
 // parents only: an approved adult linked to a parent record (or the owner's
 // API key). Never under /api/kiosk, never voice, never a cleaner: these are
 // photos of the inside of the house. Nothing here logs a photo or any text
@@ -12,6 +14,9 @@ import {
   addHomeCheckPhoto, beginQuestions, beginReview, deleteHomeCheck, homeCheckOverview, homeCheckPhotoBytes,
   loadHomeCheck, markHomeCheckFinding, removeHomeCheckPhoto, startHomeCheck,
 } from "../lib/homeChecks";
+import {
+  addBackSpot, addPlanFrame, beginFilming, beginPlan, cancelFilming, loadHomeCheckPlan, planFrameBytes, skipHomeCheckPlan,
+} from "../lib/homeCheckPlans";
 
 const router = Router();
 
@@ -209,6 +214,87 @@ router.put("/home-checks/:id/findings/:photoId/:index", async (req, res) => {
     res.json(await markHomeCheckFinding(scope, id, photoId, index, req.body ?? {}, localToday(req.body?.timezone)));
   } catch (err) {
     fail(res, req, err, "mark a home check finding");
+  }
+});
+
+// ── the walk-through: a home's own list of photos to take ────────────────────
+
+/** The home's id from the address, or a 404 already sent. */
+function homeId(req: Request, res: Response): number | null {
+  const id = idParam(req.params.propertyId);
+  if (id === null) res.status(404).json({ error: "That home isn't one of yours." });
+  return id;
+}
+
+/** GET /api/home-check-plans/:propertyId — where this home's walk-through stands. */
+router.get("/home-check-plans/:propertyId", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const id = homeId(req, res);
+    if (id === null) return;
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(await loadHomeCheckPlan(scope, id));
+  } catch (err) {
+    fail(res, req, err, "load a home check walk-through");
+  }
+});
+
+/** One step of the walk-through that only changes HomeHub's own rows. */
+const planStep = (path: string, what: string, step: (scope: NonNullable<ReturnType<typeof requireApprovedLinkedAdult>>, propertyId: number, req: Request) => Promise<unknown>, status = 200) =>
+  router.post(`/home-check-plans/:propertyId/${path}`, async (req, res) => {
+    try {
+      const scope = requireApprovedLinkedAdult(res);
+      if (!scope) return;
+      const id = homeId(req, res);
+      if (id === null) return;
+      await step(scope, id, req);
+      res.status(status).json(await loadHomeCheckPlan(scope, id));
+    } catch (err) {
+      fail(res, req, err, what);
+    }
+  });
+
+/** POST …/film — start a walk-through, or start it over. */
+planStep("film", "start a home check walk-through", (scope, id) => beginFilming(scope, id));
+/** POST …/frames {image, at} — one still the browser picked from the video. */
+planStep("frames", "save a walk-through still", (scope, id, req) => addPlanFrame(scope, id, req.body ?? {}), 201);
+/** POST …/make {timezone} — the stills are in: the model makes this home's list (paid). */
+planStep("make", "make a home's photo list", (scope, id, req) => beginPlan(scope, id, localToday(req.body?.timezone), req.log), 202);
+/** POST …/cancel — stop a walk-through and keep the list in use. */
+planStep("cancel", "stop a home check walk-through", (scope, id) => cancelFilming(scope, id));
+/** POST …/skip — use the built-in list at this home. */
+planStep("skip", "skip a home check walk-through", (scope, id) => skipHomeCheckPlan(scope, id));
+/** POST …/spots {key} — put a built-in spot the walk-through left out back on the list. */
+planStep("spots", "add a spot back", (scope, id, req) => addBackSpot(scope, id, req.body?.key));
+
+/** GET /api/home-check-plans/:propertyId/frames/:frameId — the still that shows where a spot is. */
+router.get("/home-check-plans/:propertyId/frames/:frameId", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const id = idParam(req.params.propertyId);
+    const frameId = idParam(req.params.frameId);
+    const bytes = id !== null && frameId !== null ? await planFrameBytes(scope, id, frameId) : null;
+    if (!bytes) {
+      res.status(404).end();
+      return;
+    }
+    // A still never changes once saved. Vary: Cookie, as for a visit's photos.
+    res.set({
+      "Cache-Control": "private, max-age=86400, immutable",
+      "Vary": "Cookie",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'",
+    });
+    res.type("image/jpeg").send(bytes);
+  } catch (err) {
+    if (err instanceof HomeCheckError || err instanceof HomeChecksNeedMigration) {
+      res.status(404).end();
+      return;
+    }
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to load a walk-through still");
+    res.status(500).end();
   }
 });
 
