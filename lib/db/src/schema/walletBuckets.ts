@@ -21,11 +21,13 @@ import { walletTransactionsTable } from "./walletTransactions";
 /**
  * The household's bucket choices; no row = the defaults. Migration 0132
  * adds wall_move_rule and wall_move_limit_cents (the wall screen's limit on
- * moves out of Spend), raw-SQL only and left out here on purpose, like
- * wallet_screen_splits.source: don't drizzle-push over 0132.
+ * moves out of Spend), and 0137 invest_daily_bp (Invest's rate a day, in
+ * hundredths of a percent), raw-SQL only and left out here on purpose, like
+ * wallet_screen_splits.source: don't drizzle-push over 0132 or 0137.
  */
 export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
+  /** The old "% per 30 days" (0131). Unread since 0137's daily rate. */
   investRatePct: integer("invest_rate_pct").notNull().default(10),
   investLockDays: integer("invest_lock_days").notNull().default(30),
   giveMatchPct: integer("give_match_pct").notNull().default(100),
@@ -34,7 +36,12 @@ export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** One deposit into Invest: locked until unlocksAt, earning at each 30-day mark. */
+/**
+ * One deposit into Invest: locked until unlocksAt, earning daily (0137). Its
+ * interest_from, accrued_days and interest_carry (days paid and the fraction
+ * of a cent carried) are raw SQL only, like 0132's columns: Drizzle names
+ * every column in inserts, so splits keep working before 0137.
+ */
 export const walletInvestLotsTable = pgTable(
   "wallet_invest_lots",
   {
@@ -123,8 +130,10 @@ export const walletBucketEntriesTable = pgTable(
     bucket: text("bucket").notNull(), // spend | invest | give
     amountCents: integer("amount_cents").notNull(),
     // opening | split | match | interest | to_spend | from_invest | donation | manual | undo | from_spend | spend_in
+    // | daily_interest (0137: a lot's share of a kid's day of interest; several share one wallet row)
     kind: text("kind").notNull(),
     lotId: integer("lot_id").references(() => walletInvestLotsTable.id, { onDelete: "cascade" }),
+    /** interest: the 30-day mark it paid; daily_interest: the lot's last day it pays. */
     mark: integer("mark"),
     walletTransactionId: integer("wallet_transaction_id").references(() => walletTransactionsTable.id, { onDelete: "cascade" }),
     investRequestId: integer("invest_request_id").references(() => walletInvestRequestsTable.id, { onDelete: "cascade" }),

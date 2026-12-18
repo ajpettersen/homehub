@@ -3,14 +3,20 @@
 // split a kid's own To split money among their buckets, and ask (never move)
 // to move unlocked Invest money to Spend; a parent says yes in the app. A
 // split can be undone from this screen for 10 s (Undo in the "Nice!" sheet);
-// its Give match is paid once that has passed. It
+// its Give match is paid once that has passed, but Give shows it doubled at
+// once (`giveComing`), and the screen looks again until it has landed.
+// Invest always says when its next locked money opens ("$5.00 opens Fri,
+// Jan 16"), on every screen shape, or "$X ready" once it has. It
 // never spends, donates or changes settings, and money is a record only.
 // Nothing scrolls: one column per kid (four a page), fixed-height rows.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Coins, Heart, Loader2, Lock, ShoppingBag, Sprout, Undo2, X } from "lucide-react";
-import { BUCKETS, NO_SPLIT, dollars, dollarsExact, fillRest, leftToSplit, matchOf, shortDate, splitTotal, stepAmount, stepSplit, type MoneyBucket, type Split } from "@/lib/moneySplit";
+import {
+  BUCKETS, NO_SPLIT, dollars, dollarsExact, fillRest, giveComingLine, giveDoneLine, investNote, leftToSplit, matchOf, openDate, opensAfter,
+  splitTotal, stepAmount, stepSplit, type MoneyBucket, type Split,
+} from "@/lib/moneySplit";
 import { KioskAvatar } from "./KioskAvatar";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { kioskSheetRoot, useCloseAfter } from "./kioskSheet";
@@ -27,12 +33,15 @@ export interface KioskMoneyKid {
   give: number;
   invest: { invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null };
   askedCents: number;
+  /** Give money just put in here and the match coming once its Undo has passed (shown at once). */
+  giveComing?: { put: number; match: number } | null;
 }
 export interface KioskMoneyData {
   available: boolean; canMove?: boolean;
   /** A parent's limit on moves out of Spend here: a daily cap per kid, or the exit PIN above the amount. */
   moveRule?: "none" | "cap" | "pin"; moveLimit?: number | null;
-  matchPct?: number; ratePct?: number; lockDays?: number; kids: KioskMoneyKid[] }
+  /** Invest's interest in percent a day (0.75), compounding daily. */
+  matchPct?: number; dailyPct?: number; lockDays?: number; kids: KioskMoneyKid[] }
 
 const PER_PAGE = 4;
 /** A kid's column at its narrowest, and at its widest (one kid on a wide screen stays readable). */
@@ -109,6 +118,8 @@ const SHEET_CLOSE_MS = 120_000;
 /** How long Undo shows after a split (the server allows a little longer, for a slow network). */
 const UNDO_SHOW_MS = 10_000;
 const REFRESH_MS = 60_000;
+/** While a Give match is on its way (about 20 s), the screen looks again this often. */
+const MATCH_REFRESH_MS = 5_000;
 
 const LOOK: Record<MoneyBucket, { label: string; Icon: typeof ShoppingBag; tile: string; text: string }> = {
   spend: { label: "Spend", Icon: ShoppingBag, tile: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300", text: "text-emerald-800 dark:text-emerald-200" },
@@ -134,6 +145,13 @@ function useKioskMoney() {
     const timer = window.setInterval(() => void load(), REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [load]);
+  // A match coming: look again soon, so Give shows the real match once it lands.
+  const coming = !!data?.kids.some(kid => kid.giveComing);
+  useEffect(() => {
+    if (!coming) return;
+    const timer = window.setTimeout(() => void load(), MATCH_REFRESH_MS);
+    return () => window.clearTimeout(timer);
+  }, [coming, data, load]);
   return { data, failed, load };
 }
 
@@ -153,7 +171,7 @@ export function MoneySection({ glass }: { glass: string }) {
   const grid = (
     <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
       {onPage.map(kid => (
-        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data?.ratePct ?? 10} matchPct={data?.matchPct ?? 100} onSplit={() => setSplitting({ kid, from: "split" })}
+        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} dailyPct={data?.dailyPct ?? 0} matchPct={data?.matchPct ?? 100} onSplit={() => setSplitting({ kid, from: "split" })}
           onMove={data?.canMove ? () => setSplitting({ kid, from: "spend" }) : null} onAsk={() => setAsking(kid)} />
       ))}
     </div>
@@ -189,7 +207,7 @@ export function MoneySection({ glass }: { glass: string }) {
       {splitting && (
         <SplitSheet key={`${splitting.kid.memberId}:${splitting.from}`} kid={splitting.kid} from={splitting.from} matchPct={data.matchPct ?? 100} lockDays={data.lockDays ?? 30}
           pinAbove={data.moveRule === "pin" && typeof data.moveLimit === "number" ? data.moveLimit : null}
-          onClose={() => setSplitting(null)} onDone={() => { setSplitting(null); void load(); }} />
+          onClose={() => setSplitting(null)} onDone={() => { setSplitting(null); void load(); }} onRefresh={() => void load()} />
       )}
       {asking && (
         <AskSheet kid={asking} onClose={() => setAsking(null)} onDone={() => { void load(); }} />
@@ -223,19 +241,19 @@ function FitNote({ full, short, height }: { full: string; short: string; height:
   );
 }
 
-function KidMoney({ kid, rowHeight, inline, ratePct, matchPct, onSplit, onMove, onAsk }: {
-  kid: KioskMoneyKid; rowHeight: number; inline: boolean; ratePct: number; matchPct: number; onSplit: () => void;
+function KidMoney({ kid, rowHeight, inline, dailyPct, matchPct, onSplit, onMove, onAsk }: {
+  kid: KioskMoneyKid; rowHeight: number; inline: boolean; dailyPct: number; matchPct: number; onSplit: () => void;
   /** Move Spend money into Invest or Give (null until the server has migration 0132). */
   onMove: (() => void) | null; onAsk: () => void;
 }) {
   const row = { height: rowHeight };
-  // Under 60 px a row has room for one line: the notes under Invest and Give go.
+  // Under 60 px a row has room for one short line under its label: Give's
+  // standing match note goes, but Invest's opening and a match on its way stay.
   const tight = rowHeight < ROW_NOTES;
   const canAsk = kid.invest.askable > 0;
   const asked = kid.askedCents > 0 ? `Asked for ${dollars(kid.askedCents)} · waiting for a parent` : null;
-  const lockedLine = kid.invest.nextUnlock
-    ? `${dollars(kid.invest.nextUnlock.cents)} unlocks ${shortDate(kid.invest.nextUnlock.at)}`
-    : kid.invest.invested > 0 ? "All unlocked" : ratePct > 0 ? `Grows ${ratePct}% a month` : "Locked a while";
+  const invest = investNote(kid.invest, dailyPct);
+  const coming = giveComingLine(kid.giveComing);
   return (
     <article className="flex min-h-0 min-w-0 flex-col gap-2 rounded-3xl bg-background/50 p-3 dark:bg-white/5" aria-label={`${kid.name}'s money`}>
       <header className="flex h-12 shrink-0 items-center gap-3">
@@ -269,27 +287,32 @@ function KidMoney({ kid, rowHeight, inline, ratePct, matchPct, onSplit, onMove, 
 
       {BUCKETS.map(bucket => {
         const { label, Icon, tile } = LOOK[bucket];
-        const cents = bucket === "invest" ? kid.invest.invested : kid[bucket];
-        // On a short screen the only note kept is a waiting ask (it has nowhere else to go).
+        // Give shows a match on its way at once: doubled, not 20 s later.
+        const cents = bucket === "invest" ? kid.invest.invested : bucket === "give" ? kid.give + (kid.giveComing?.match ?? 0) : kid[bucket];
+        // On a short screen a waiting ask takes Invest's note (it has nowhere else to go).
         const askedNote = bucket === "invest" && inline && asked;
         // Spend with money in it is a button: tap to move some into Invest or Give.
         const movable = bucket === "spend" && onMove !== null && kid.spend > 0;
         const Row = movable ? "button" : "div";
-        // The note under the label gets the rest of the row's height: it wraps and gets smaller to fit, never "…".
-        const noteHeight = Math.max(20, rowHeight - (askedNote ? 24 : 28) - 4);
         const note = askedNote ? `Asked for ${dollars(kid.askedCents)}`
-          : bucket === "invest" && !tight ? `${kid.invest.unlocked > 0 && kid.invest.nextUnlock ? `${dollars(kid.invest.unlocked)} ready · ` : ""}${lockedLine}`
-            : bucket === "give" && !tight && matchPct > 0 ? matchLine(matchPct) : null;
-        // What it says when the whole note won't fit even small: the next unlock (Ask shows what's ready), or "Match 100%".
-        const shortNote = askedNote ? note : bucket === "invest" ? lockedLine : `Match ${matchPct}%`;
+          : bucket === "invest" ? invest.full
+            : bucket === "give" && coming ? coming
+              : bucket === "give" && !tight && matchPct > 0 ? matchLine(matchPct) : null;
+        // What it says when the whole note won't fit even small: the opening without its weekday, or "Match 100%".
+        const shortNote = askedNote ? note : bucket === "invest" ? invest.short
+          : coming ? `+${dollars(kid.giveComing?.match ?? 0)} from Mom & Dad` : `Match ${matchPct}%`;
+        // The note under the label gets the rest of the row's height: it wraps and gets smaller to fit, never "…".
+        // A tight row's label takes one 24 px line, so a one-line note still fits under it.
+        const oneLineLabel = !!askedNote || (tight && !!note);
+        const noteHeight = Math.max(20, rowHeight - (oneLineLabel ? 24 : 28) - 4);
         return (
           <Row key={bucket} style={row} {...(movable ? { type: "button" as const, onClick: onMove!, "aria-label": `Move ${kid.name}'s Spend money to Invest or Give` } : {})}
             className={`flex shrink-0 items-center gap-3 rounded-2xl px-3 text-left ${movable ? "bg-emerald-500/10 active:scale-[0.98]" : ""}`}>
             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tile}`}><Icon className="h-6 w-6" aria-hidden="true" /></span>
             <span className="min-w-0 flex-1">
-              <FitText className={`text-lg font-semibold ${askedNote ? "leading-6" : ""}`} min={0.75}>{label}</FitText>
+              <FitText className={`text-lg font-semibold ${oneLineLabel ? "leading-6" : ""}`} min={0.75}>{label}</FitText>
               {note && (
-                <span className="flex items-start gap-1 text-muted-foreground" style={{ height: noteHeight }}>
+                <span className={`flex items-start gap-1 ${bucket === "give" && coming ? "font-semibold text-rose-800 dark:text-rose-200" : "text-muted-foreground"}`} style={{ height: noteHeight }}>
                   {!askedNote && bucket === "invest" && kid.invest.nextUnlock && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                   <FitNote full={note} short={shortNote ?? note} height={noteHeight} />
                 </span>
@@ -320,22 +343,22 @@ function KidMoney({ kid, rowHeight, inline, ratePct, matchPct, onSplit, onMove, 
   );
 }
 
-/** "Mom & Dad match 100%": the household's Give match (nothing is shown at 0%). */
+/** "Mom & Dad double it" at 100%, else "Mom & Dad match 50%": the household's Give match (nothing is shown at 0%). */
 export function matchLine(matchPct: number): string {
-  return `Mom & Dad match ${matchPct}%`;
+  return matchPct === 100 ? "Mom & Dad double it" : `Mom & Dad match ${matchPct}%`;
 }
 
-async function post(url: string, body: object): Promise<{ ok: true; match?: number; splitId?: string | null; undoMs?: number } | { ok: false; error: string; needsPin?: boolean; pinLocked?: boolean }> {
+async function post(url: string, body: object): Promise<{ ok: true; match?: number; splitId?: string | null; undoMs?: number; matchInMs?: number } | { ok: false; error: string; needsPin?: boolean; pinLocked?: boolean }> {
   try {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const found = await response.json().catch(() => null) as { error?: string; needsPin?: boolean; match?: number; splitId?: string | null; undoMs?: number } | null;
+    const found = await response.json().catch(() => null) as { error?: string; needsPin?: boolean; match?: number; splitId?: string | null; undoMs?: number; matchInMs?: number } | null;
     if (!response.ok) {
       return {
         ok: false, error: found?.error ?? "That didn't work. Try again.", needsPin: found?.needsPin === true,
         pinLocked: response.status === 429 && /PIN/.test(found?.error ?? ""),
       };
     }
-    return { ok: true, match: found?.match, splitId: found?.splitId, undoMs: found?.undoMs };
+    return { ok: true, match: found?.match, splitId: found?.splitId, undoMs: found?.undoMs, matchInMs: found?.matchInMs };
   } catch {
     return { ok: false, error: "That didn't work. Try again." };
   }
@@ -385,7 +408,7 @@ function Stepper({ onStep, canDown, canUp, label }: { onStep: (delta: number) =>
  * "spend") money already in Spend into Invest and Give. Same −/+ steps, the
  * same 10 s Undo after, and Give's match comes once that has passed.
  */
-function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }: {
+function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone, onRefresh }: {
   kid: KioskMoneyKid; from: "split" | "spend"; matchPct: number; lockDays: number;
   /**
    * The exit PIN once a kid's moves out of Spend in 24 hours pass this many
@@ -394,6 +417,8 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
    */
   pinAbove: number | null;
   onClose: () => void; onDone: () => void;
+  /** Reloads the columns behind the sheet (Give doubled, the new lock). */
+  onRefresh: () => void;
 }) {
   const fromSpend = from === "spend";
   // The PIN step: the keypad replaces the sheet's body, and the PIN goes with the move.
@@ -402,7 +427,7 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
   const [split, setSplit] = useState<Split>(NO_SPLIT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ match: number; splitId: string | null } | null>(null);
+  const [done, setDone] = useState<{ match: number; give: number; invest: number; splitId: string | null } | null>(null);
   const [undo, setUndo] = useState<"can" | "working" | "done" | "gone">("gone");
   const [undoError, setUndoError] = useState<string | null>(null);
   const available = fromSpend ? kid.spend : kid.toSplit;
@@ -411,8 +436,10 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
 
   const finish = (result: { match?: number; splitId?: string | null; undoMs?: number }) => {
     const splitId = result.splitId ?? null;
-    setDone({ match: result.match ?? 0, splitId });
+    setDone({ match: result.match ?? 0, give: split.give, invest: split.invest, splitId });
     setUndo(splitId && (result.undoMs ?? 0) > 0 ? "can" : "gone");
+    // The columns behind the sheet show Give doubled at once.
+    doneRef.current.refresh?.();
   };
 
   const send = (pin?: string) => post(`/api/kiosk/money/${encodeURIComponent(kid.memberId)}/${fromSpend ? "move" : "split"}`,
@@ -450,8 +477,8 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
 
   // The "Nice!" sheet stays while Undo shows, then closes by itself. (A ref,
   // so the page's polling re-render doesn't restart the timers.)
-  const doneRef = useRef(onDone);
-  doneRef.current = onDone;
+  const doneRef = useRef<{ (): void; refresh?: () => void }>(onDone);
+  doneRef.current = Object.assign(() => onDone(), { refresh: onRefresh });
   useEffect(() => {
     if (!done) return;
     if (undo === "can") {
@@ -470,6 +497,7 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
     const result = await post(`/api/kiosk/money/splits/${encodeURIComponent(done.splitId)}/undo`, {});
     if (result.ok) {
       setUndo("done");
+      doneRef.current.refresh?.();
     } else {
       setUndoError(result.error);
       setUndo("gone");
@@ -477,9 +505,11 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
   };
 
   if (done) {
+    // Give looks doubled at once; Invest says when it opens.
+    const opens = done.invest > 0 ? `Your Invest ${dollars(done.invest)} opens ${openDate(opensAfter(lockDays))}.` : "";
     const message = undo === "done"
       ? `Undone. The money is back in ${fromSpend ? "Spend" : "To split"}.`
-      : undoError ?? (done.match > 0 ? `Mom & Dad will match your Give with ${dollars(done.match)}.` : "");
+      : undoError ?? [giveDoneLine(done.give, done.match, matchPct), opens].filter(Boolean).join(" ");
     return (
       <Sheet label="Money split" onClose={onDone}>
         <div className="flex flex-col items-center gap-3 py-10 text-center">
@@ -522,7 +552,7 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }
           const { label, Icon, tile, text } = LOOK[bucket];
           const step = (delta: number) => setSplit(current => stepSplit(current, bucket, delta, available));
           const note = bucket === "invest"
-            ? `Locked ${lockDays} days, then grows`
+            ? `Grows daily · opens ${openDate(opensAfter(lockDays))}`
             : bucket === "give"
               ? (matchPct > 0 ? `${matchLine(matchPct)}${match > 0 ? `: +${dollars(match)}` : ""}` : fromSpend ? "Only for giving away" : "For giving away")
               : "Yours to use";

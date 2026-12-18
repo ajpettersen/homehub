@@ -5,9 +5,12 @@ import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { rememberScreenSplit, takeScreenSplit } from "../lib/kioskMoneyUndo";
 import { settleMatchSoon } from "../lib/walletBucketJob";
-import { SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, moveReady, splitMoney, undoScreenSplit, wallMoveRule } from "../lib/walletBuckets";
+import {
+  SCREEN_MATCH_DELAY_MS, SPLIT_UNDO_MS, askToSpend, bucketSettings, bucketsMissing, kidsBuckets, moveReady, splitMoney,
+  undoScreenSplit, wallMoveRule,
+} from "../lib/walletBuckets";
 import { moveAtWall } from "../lib/kioskMoneyMove";
-import { parseCents, splitTarget } from "../lib/walletBucketMath";
+import { dailyPct, parseCents, splitTarget } from "../lib/walletBucketMath";
 
 // The wall screen's Kids → Money (lib/walletBuckets.ts). It may only:
 // - show each kid's To split, Spend, Invest and Give,
@@ -18,6 +21,9 @@ import { parseCents, splitTarget } from "../lib/walletBucketMath";
 //   Undo and deferred match; migration 0132), and
 // - ask (never move) to move unlocked Invest money to Spend; a parent
 //   approves in the app.
+// It shows Give doubled at once: money just put in whose match is still
+// waiting out the Undo window comes as `giveComing` (put and match), and the
+// screen asks again until the match lands.
 // Never spend, donate, change settings or touch Give beyond putting money
 // in. The kid must be a child of the household (findChild), every write is
 // one transaction with the kid's row locked, and the screen's request limits
@@ -45,7 +51,8 @@ router.get("/kiosk/money", requireKioskPairing, async (req, res) => {
       moveRule: moveRule.rule,
       moveLimit: moveRule.rule === "none" ? null : moveRule.limitCents,
       matchPct: settings.giveMatchPct,
-      ratePct: settings.investRatePct,
+      // Invest's interest, in percent a day (0.75), compounding daily.
+      dailyPct: dailyPct(settings.investDailyBp),
       lockDays: settings.investLockDays,
       kids: kids.map(kid => ({
         memberId: String(kid.memberId),
@@ -61,6 +68,7 @@ router.get("/kiosk/money", requireKioskPairing, async (req, res) => {
           nextUnlock: kid.invest.nextUnlock,
         },
         askedCents: kid.askedCents,
+        giveComing: kid.giveComing,
       })),
     });
   } catch (err) {
@@ -111,6 +119,8 @@ router.post("/kiosk/money/:memberId/split", requireKioskPairing, async (req, res
       ok: true, ...result.split, match: result.match,
       splitId: result.splitId === null ? null : String(result.splitId),
       undoMs: result.splitId === null ? 0 : SPLIT_UNDO_MS,
+      // When the Give match should have landed (the screen looks again then).
+      matchInMs: result.matchPending ? SCREEN_MATCH_DELAY_MS + 3_000 : 0,
     });
   } catch (err) {
     if (bucketsMissing(err)) {
@@ -183,6 +193,8 @@ router.post("/kiosk/money/:memberId/move", requireKioskPairing, async (req, res)
       ok: true, ...result.move, match: result.match,
       splitId: result.splitId === null ? null : String(result.splitId),
       undoMs: result.splitId === null ? 0 : SPLIT_UNDO_MS,
+      // When the Give match should have landed (the screen looks again then).
+      matchInMs: result.matchPending ? SCREEN_MATCH_DELAY_MS + 3_000 : 0,
     });
   } catch (err) {
     if (bucketsMissing(err)) {

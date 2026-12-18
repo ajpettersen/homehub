@@ -109,17 +109,29 @@
         const extra = window.__kioskFakeMoney === "many" ? ["Ava", "Mia", "Leo"].map((name, i) => ({ ...base[1], memberId: `k${3 + i}`, name, color: ["#F59E0B", "#7C3AED", "#0F766E"][i] })) : [];
         // window.__kioskFakeMoveRule = "cap" | "pin": a parent's limit on moves out of Spend ($5; the fake PIN is 1234).
         const rule = window.__kioskFakeMoveRule === "cap" || window.__kioskFakeMoveRule === "pin" ? window.__kioskFakeMoveRule : "none";
-        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, ratePct: 10, lockDays: 30, kids: [...base, ...extra] };
+        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, dailyPct: 0.75, lockDays: 30, kids: [...base, ...extra] };
       }
       const money = window.__fakeMoney;
+      // Give's match lands 20 s after a split or move here (like the server); until then it's `giveComing`.
+      const settleFake = () => {
+        for (const record of Object.values(window.__fakeMoneySplits || {})) {
+          if (record.settled || Date.now() - record.at < 20_000) continue;
+          record.settled = true;
+          money.kids.find(k => k.memberId === record.memberId).give += record.matched;
+        }
+        for (const kid of money.kids) {
+          const waiting = Object.values(window.__fakeMoneySplits || {}).filter(r => r.memberId === kid.memberId && !r.settled && r.matched > 0);
+          kid.giveComing = waiting.length ? { put: waiting.reduce((n, r) => n + r.give, 0), match: waiting.reduce((n, r) => n + r.matched, 0) } : null;
+        }
+      };
       // Undo of a split made here in the last 15 s (the real route checks this screen and the window).
       const undoMatch = path.match(/^\/api\/kiosk\/money\/splits\/([^/]+)\/undo$/);
       if (undoMatch && init?.method === "POST") {
         const last = window.__fakeMoneySplits?.[undoMatch[1]];
         if (!last || Date.now() - last.at > 15_000) return new Response(JSON.stringify({ error: "Too late to undo that one." }), { status: 409, headers: { "Content-Type": "application/json" } });
         const kid = money.kids.find(k => k.memberId === last.memberId);
-        if (last.fromSpend) kid.spend += last.invest + last.give - last.matched;
-        else kid.toSplit += last.spend + last.invest + last.give - last.matched;
+        if (last.fromSpend) kid.spend += last.invest + last.give;
+        else kid.toSplit += last.spend + last.invest + last.give;
         kid.spend -= last.spend; kid.give -= last.give; kid.invest.invested -= last.invest;
         delete window.__fakeMoneySplits[undoMatch[1]];
         return fakeJson({ ok: true });
@@ -130,12 +142,12 @@
         const body = JSON.parse(init.body || "{}");
         if (match[2] === "split") {
           const give = body.give || 0; const matched = Math.floor(give * money.matchPct / 100);
-          kid.toSplit -= (body.spend || 0) + (body.invest || 0) + give; kid.spend += body.spend || 0; kid.give += give + matched;
+          kid.toSplit -= (body.spend || 0) + (body.invest || 0) + give; kid.spend += body.spend || 0; kid.give += give;
           kid.invest.invested += body.invest || 0;
           if (body.invest) kid.invest.nextUnlock = kid.invest.nextUnlock ?? { at: new Date(Date.now() + 30 * 86400000).toISOString(), cents: body.invest };
           const splitId = `s${Date.now()}`;
-          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: body.spend || 0, invest: body.invest || 0, give: give + matched, matched } };
-          return fakeJson({ ok: true, match: matched, splitId, undoMs: 15_000 });
+          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: body.spend || 0, invest: body.invest || 0, give, matched } };
+          return fakeJson({ ok: true, match: matched, splitId, undoMs: 15_000, matchInMs: matched > 0 ? 23_000 : 0 });
         }
         if (match[2] === "move") {
           const invest = body.invest || 0; const give = body.give || 0; const matched = Math.floor(give * money.matchPct / 100);
@@ -149,15 +161,16 @@
             if (body.pin !== "1234") return refuse(401, "That PIN isn't right.", { needsPin: true });
           }
           money.movedToday[kid.memberId] = (money.movedToday[kid.memberId] || 0) + invest + give;
-          kid.spend -= invest + give; kid.give += give + matched; kid.invest.invested += invest;
+          kid.spend -= invest + give; kid.give += give; kid.invest.invested += invest;
           if (invest) kid.invest.nextUnlock = kid.invest.nextUnlock ?? { at: new Date(Date.now() + 30 * 86400000).toISOString(), cents: invest };
           const splitId = `m${Date.now()}`;
-          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: 0, invest, give: give + matched, matched, fromSpend: true } };
-          return fakeJson({ ok: true, invest, give, match: matched, splitId, undoMs: 15_000 });
+          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: 0, invest, give, matched, fromSpend: true } };
+          return fakeJson({ ok: true, invest, give, match: matched, splitId, undoMs: 15_000, matchInMs: matched > 0 ? 23_000 : 0 });
         }
         kid.askedCents += body.amountCents; kid.invest.askable -= body.amountCents;
         return fakeJson({ ok: true, amountCents: body.amountCents });
       }
+      settleFake();
       return fakeJson(money);
     }
     // Kids' routines (components/kiosk/KioskRoutines.tsx).

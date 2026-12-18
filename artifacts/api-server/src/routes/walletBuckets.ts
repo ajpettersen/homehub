@@ -11,6 +11,7 @@ import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import {
   bucketSettings,
   bucketsMissing,
+  dailyReady,
   decideInvestAsk,
   donateFromGive,
   kidHistory,
@@ -21,12 +22,14 @@ import {
   pendingAsks,
   saveBucketSettings,
   saveWallMoveRule,
+  settingsJson,
   splitMoney,
   checkWallMoveRule,
   wallMoveRule,
   type WallMoveRule,
 } from "../lib/walletBuckets";
 import { getExitPinHash } from "../lib/kioskExitPin";
+import { resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { checkSettings, parseCents, splitTarget } from "../lib/walletBucketMath";
 import { convertStarsSoon } from "../lib/walletBucketJob";
 
@@ -82,19 +85,22 @@ router.get("/wallet-buckets", async (req, res) => {
   }
   try {
     const role = await linkedRole(scope);
-    const [kids, settings, cents, asks, canMove, moveRule] = await Promise.all([
+    // The page's own clock, for folding interest into weeks (UTC when missing or odd).
+    const timeZone = resolveMaintenanceTimeZone(req.query.timezone) ?? "UTC";
+    const [kids, settings, cents, asks, canMove, moveRule, daily] = await Promise.all([
       kidsBuckets(db, scope.householdId),
       bucketSettings(db, scope.householdId),
       centsPerPoint(db, scope.householdId),
       pendingAsks(db, scope.householdId),
       moveReady(db),
       wallMoveRule(db, scope.householdId),
+      dailyReady(db),
     ]);
     const hasExitPin = role === "parent" ? !!(await getExitPinHash(scope.householdId)) : false;
     // A kid's own sign-in sees their own wallet only, as Kids → Wallet always has.
     const visible = role === "child" ? kids.filter(kid => kid.memberId === scope.linkedFamilyMemberId) : kids;
     const ids = new Set(visible.map(kid => kid.memberId));
-    const histories = await Promise.all(visible.map(kid => kidHistory(db, scope.householdId, kid.memberId, 12)));
+    const histories = await Promise.all(visible.map(kid => kidHistory(db, scope.householdId, kid.memberId, 12, timeZone)));
     res.json({
       available: true,
       canManage: role === "parent",
@@ -102,7 +108,9 @@ router.get("/wallet-buckets", async (req, res) => {
       canMoveFromSpend: canMove,
       // The wall screen's limit on those moves (a parent's choice; "none" by default).
       wallMoves: wallMovesJson(moveRule, hasExitPin),
-      settings,
+      settings: settingsJson(settings),
+      // Daily interest (migration 0137): until it's applied the rate can't be saved and none is paid.
+      dailyInterest: daily,
       centsPerPoint: cents,
       kids: visible.map((kid, index) => ({ ...kid, memberId: String(kid.memberId), history: histories[index] })),
       asks: asks.filter(ask => ids.has(ask.memberId)).map(ask => ({
@@ -254,10 +262,15 @@ router.put("/wallet-buckets/settings", async (req, res) => {
       res.status(400).json({ error: checked.error });
       return;
     }
+    // The daily rate needs migration 0137; the other settings save without it.
+    if (checked.settings.investDailyBp !== current.investDailyBp && !(await dailyReady(db))) {
+      res.status(503).json({ error: "Daily interest isn't switched on yet." });
+      return;
+    }
     await saveBucketSettings(db, scope.householdId, checked.settings, scope.clerkId);
     // A new stars level takes effect now, not at the next job run.
     if (checked.settings.starsEvery) convertStarsSoon(scope.householdId);
-    res.json(checked.settings);
+    res.json(settingsJson(checked.settings));
   } catch (err) {
     failed(res, req, err, "Failed to save wallet bucket settings");
   }
