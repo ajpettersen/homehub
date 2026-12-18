@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 // Node 24 runs the TypeScript file as is (it only has erasable types).
 const {
   MODEL_EDGE, MODEL_PATCHES, SMALL_EDGE, SEVERITY_ORDER,
-  areaTitle, costLabel, countsLabel, fitsModel, modelSize, problemText, smallSize,
+  WALK_MIN_SECONDS, areaTitle, costLabel, countsLabel, fitsModel, listLabel, modelSize, problemText, sharpness, smallSize, stillSlots,
 } = await import("../src/lib/homeCheckRules.ts");
 
 // --- The size the model reads whole ---------------------------------------------------
@@ -45,5 +45,33 @@ assert.equal(areaTitle("Somewhere new"), "Somewhere new");
 for (const problem of ["busy", "limit", "no_key", "declined", "cut_off", "unreadable", "failed", null, "anything"]) {
   assert.match(problemText(problem), /^[A-Z].*\.$/, `plain words for ${problem}`);
 }
+
+// --- Stills from a filmed walk-through --------------------------------------------------
+assert.deepEqual(stillSlots(WALK_MIN_SECONDS - 1, 40), [], "too short to work from");
+assert.deepEqual(stillSlots(Infinity, 40), []);
+assert.deepEqual(stillSlots(NaN, 40), []);
+assert.deepEqual(stillSlots(120, 0), []);
+assert.equal(stillSlots(24, 40).length, 8, "never closer than 3 seconds apart");
+assert.equal(stillSlots(180, 40).length, 40, "a 3-minute walk-through fills the limit");
+assert.equal(stillSlots(600, 40).length, 40, "a long one is spread thinner, not cut off");
+for (const duration of [20, 24, 95.5, 180, 600]) {
+  const moments = stillSlots(duration, 40).flat();
+  assert.ok(moments.every((moment, index) => moment > 0 && moment < duration && (index === 0 || moment > moments[index - 1])), `${duration}s: in order, inside the video`);
+  assert.ok(stillSlots(duration, 40).every(slot => slot.length === 2), "two moments to choose between");
+}
+{
+  // A checkerboard is all edges; the same picture smeared flat has none; black shows nothing.
+  const size = 24;
+  const picture = fill => { const data = new Uint8ClampedArray(size * size * 4); for (let i = 0; i < size * size; i++) { const v = fill(i % size, Math.floor(i / size)); data.set([v, v, v, 255], i * 4); } return data; };
+  const crisp = sharpness(picture((x, y) => (x + y) % 2 ? 255 : 0), size, size);
+  const flat = sharpness(picture(() => 128), size, size);
+  const black = sharpness(picture(() => 0), size, size);
+  assert.ok(crisp.sharp > 100 && flat.sharp === 0, "edges count, flat grey doesn't");
+  assert.ok(Math.abs(crisp.light - 127.5) < 1 && Math.abs(flat.light - 128) < 0.01 && black.light === 0);
+  assert.deepEqual(sharpness(new Uint8ClampedArray(8), size, size), { sharp: 0, light: 0 }, "too little data");
+  assert.deepEqual(sharpness(picture(() => 9), 2, 2), { sharp: 0, light: 0 });
+}
+assert.equal(listLabel(1, 0), "1 spot");
+assert.equal(listLabel(26, 3), "26 spots · 3 only at this home");
 
 console.log("home check tests passed");

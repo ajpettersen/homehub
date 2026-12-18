@@ -2,7 +2,9 @@
 // requireApprovedHousehold, routes/homeChecks.ts, lib/homeChecks.ts) with the
 // model's made-up answers (HOME_CHECK_FAKE): who may use it, photo limits, the
 // quick questions, the background review, a second visit compared with the
-// first, findings into Maintenance exactly once, and deleting a visit.
+// first, findings into Maintenance exactly once, deleting a visit, and the
+// filmed walk-through that makes a home's own photo list (migration 0134,
+// applied late here, so everything before it runs without it).
 //
 // Real Postgres: a throwaway schema copied from the database DATABASE_URL
 // points at (tables, indexes and foreign keys, no rows), with migration 0133
@@ -24,6 +26,7 @@ const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl) throw new Error("DATABASE_URL must point at a development database");
 const schema = `home_checks_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0133_home_checks.sql"), "utf8");
+const planMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0134_home_check_plans.sql"), "utf8");
 const jpeg = async (name: string) => `data:image/jpeg;base64,${(await readFile(path.resolve(process.cwd(), "test/fixtures", name))).toString("base64")}`;
 const image = await jpeg("home-check-full.jpg");
 const small = await jpeg("home-check-small.jpg");
@@ -114,7 +117,7 @@ try {
   };
 
   // --- Before 0133: Maintenance is untouched, the card says "not yet" ------------
-  assert.deepEqual(ok(await call("GET", "/home-checks?propertyId=1"), 200, "overview before 0133"), { ready: false, modelReady: false, checks: [], activeId: null });
+  assert.deepEqual(ok(await call("GET", "/home-checks?propertyId=1"), 200, "overview before 0133"), { ready: false, modelReady: false, checks: [], activeId: null, plan: "off" });
   assert.equal(ok(await call("POST", "/home-checks", { propertyId: 1 }), 503, "start before 0133").notReady, true);
   ok(await call("GET", "/home-checks/1"), 503, "load before 0133");
   ok(await call("GET", "/maintenance-tasks"), 200, "maintenance before 0133");
@@ -315,6 +318,191 @@ try {
   ok(await call("POST", `/home-checks/${fresh.id}/photos`, { shot: "other", image, small }), 201, "photos still save");
   ok(await call("POST", `/home-checks/${fresh.id}/questions`, {}), 503, "but the look says it isn't switched on");
   useHomeCheckModel(fakeHomeCheckAnswer);
+
+  // --- The walk-through: a home's own photo list ------------------------------------
+  {
+    const { resetHomeCheckCalls, HOME_CHECK_CALLS, HOME_CHECK_LIMITS } = await import("../src/lib/homeCheckRules");
+    const { homeCheckPlanSettled, dropAbandonedStills } = await import("../src/lib/homeCheckPlans");
+    const plan = async (who = "parent") => call("GET", "/home-check-plans/1", undefined, who);
+    const step = (path: string, body: unknown = {}, who = "parent") => call("POST", `/home-check-plans/1/${path}`, body, who);
+    const stills = async (n: number) => { for (let i = 0; i < n; i++) ok(await step("frames", { image: small, at: i * 5 }), 201, `still ${i}`); };
+    const made = async () => { await homeCheckPlanSettled(1); return ok(await plan(), 200, "plan"); };
+
+    // Before 0134: every home uses the built-in list and nothing else changes.
+    assert.equal(ok(await plan(), 200, "plan before 0134").status, "off");
+    assert.equal(ok(await call("GET", "/home-checks?propertyId=1"), 200, "overview before 0134").plan, "off");
+    assert.equal(ok(await step("film"), 503, "filming before 0134").notReady, true);
+    assert.equal(ok(await step("make"), 503, "making before 0134").notReady, true);
+    await admin.query(planMigration);
+    await admin.query(planMigration); // safe to run twice
+
+    // Parents only, their own homes only.
+    for (const [who, status] of [["none", 401], ["kid", 403], ["neighbor", 404]] as const) {
+      ok(await plan(who), status, `${who} reading the plan`);
+      for (const path of ["film", "frames", "make", "cancel", "skip", "spots"]) ok(await step(path, { image: small, key: "sump" }, who), status, `${who} ${path}`);
+    }
+    ok(await call("GET", "/home-check-plans/abc"), 404, "not a home");
+    let view = ok(await plan(), 200, "no walk-through yet");
+    assert.deepEqual([view.status, view.hasList, view.frames, view.spots], ["none", false, 0, 0]);
+    assert.equal(ok(await call("GET", "/home-checks?propertyId=1"), 200, "overview").plan, "none");
+
+    // Filming: stills arrive one at a time, small JPEGs only, up to the limit.
+    ok(await step("frames", { image: small, at: 0 }), 409, "a still before the walk-through starts");
+    ok(await step("make"), 409, "making a list with no walk-through");
+    view = ok(await step("film"), 200, "start filming");
+    assert.deepEqual([view.status, view.frames, view.limits.frames, view.limits.minFrames], ["filming", 0, HOME_CHECK_LIMITS.walkFrames, HOME_CHECK_LIMITS.walkMinFrames]);
+    ok(await step("frames", { image: "data:image/png;base64,AAAA", at: 0 }), 400, "not a JPEG");
+    ok(await step("frames", { at: 0 }), 400, "no picture");
+    await stills(HOME_CHECK_LIMITS.walkMinFrames - 1);
+    ok(await step("make"), 400, "too few stills to work from");
+    await stills(HOME_CHECK_LIMITS.walkFrames - (HOME_CHECK_LIMITS.walkMinFrames - 1));
+    ok(await step("frames", { image: small, at: 999 }), 409, "more stills than a walk-through holds");
+    assert.equal(ok(await plan(), 200, "stills in").frames, HOME_CHECK_LIMITS.walkFrames);
+
+    // Making the list: one model call with every still; household text only as data.
+    const seen: any[] = [];
+    let letGo = () => {};
+    const held = new Promise<void>(resolve => { letGo = resolve; });
+    useHomeCheckModel(async input => { seen.push(input); await held; return fakeHomeCheckAnswer(input); });
+    view = ok(await step("make", { timezone: "America/Chicago" }), 202, "make the list");
+    assert.equal(view.status, "planning");
+    ok(await step("make"), 202, "asking twice is safe");
+    ok(await step("film"), 409, "can't start over while it's being made");
+    ok(await step("skip"), 409, "or skip");
+    ok(await step("cancel"), 409, "or stop");
+    ok(await step("frames", { image: small, at: 1 }), 409, "or add a still");
+    letGo();
+    view = await made();
+    assert.equal(seen.length, 1, "one call");
+    assert.equal(seen[0].kind, "plan");
+    assert.equal(seen[0].parts.filter((part: any) => "image" in part).length, HOME_CHECK_LIMITS.walkFrames);
+    assert.match(seen[0].data, /Main House/);
+    assert.doesNotMatch(seen[0].data, /Test Lane|Edina/, "never the address");
+    assert.doesNotMatch(seen[0].system, /Main House|furnace filter/i, "household text is never an instruction");
+    assert.match(seen[0].parts[0].text, /^The built-in list of spots/);
+    assert.deepEqual([view.status, view.problem, view.hasList, view.frames, view.ownSpots], ["ready", null, true, 0, 2]);
+    assert.deepEqual(view.leftOut.map((spot: any) => spot.key).sort(), ["softener", "sump"]);
+    assert.ok(view.leftOut.every((spot: any) => spot.title && spot.reason));
+    assert.match(view.summary, /two-storey/);
+    const builtIn = view.spots - view.ownSpots + view.leftOut.length;
+    // Only the stills the list points at are kept.
+    const kept = (await admin.query(`SELECT id, kept FROM home_check_plan_frames WHERE property_id = 1`)).rows as Array<{ id: number; kept: boolean }>;
+    assert.ok(kept.length > 0 && kept.length < HOME_CHECK_LIMITS.walkFrames && kept.every(row => row.kept), `${kept.length} stills kept`);
+
+    // A visit now asks for this home's own spots.
+    const visit = ok(await call("POST", "/home-checks", { propertyId: 1 }), 201, "a visit with the home's list");
+    let own = ok(await call("GET", `/home-checks/${visit.id}`), 200, "load");
+    assert.equal(own.plan.status, "ready");
+    assert.equal(own.shots.length, view.spots);
+    assert.ok(own.shots.every((shot: any) => !("look" in shot)), "still without the model's notes");
+    assert.ok(!own.shots.some((shot: any) => shot.key === "sump" || shot.key === "softener"), "what this home doesn't have is off the list");
+    const radon = own.shots.find((shot: any) => shot.title === "Radon fan");
+    assert.ok(radon?.custom && /^c-[a-f0-9]{8}$/.test(radon.key) && radon.where && radon.frameId, "a spot only this home has, with its still");
+    assert.equal(own.shots.find((shot: any) => shot.key === "water-heater-label").where.startsWith("Made-up"), true, "a built-in spot says where it is here");
+    {
+      const still = await call("GET", `/home-check-plans/1/frames/${radon.frameId}`);
+      assert.equal(still.status, 200);
+      assert.equal(still.headers.get("content-type"), "image/jpeg");
+      assert.match(still.headers.get("cache-control") ?? "", /^private/);
+      assert.equal(still.headers.get("vary"), "Cookie");
+      for (const who of ["neighbor", "kid", "none"]) assert.notEqual((await call("GET", `/home-check-plans/1/frames/${radon.frameId}`, undefined, who)).status, 200, `${who} can't see a still`);
+      assert.equal((await call("GET", `/home-check-plans/2/frames/${radon.frameId}`)).status, 404, "not through another home");
+    }
+    ok(await call("POST", `/home-checks/${visit.id}/photos`, { shot: radon.key, image, small }), 201, "a photo of the home's own spot");
+    ok(await call("POST", `/home-checks/${visit.id}/photos`, { shot: "c-00000000", image, small }), 400, "not a spot here");
+    ok(await call("POST", `/home-checks/${visit.id}/photos`, { shot: "sump", image, small }), 201, "a built-in spot still takes a photo");
+    own = ok(await call("GET", `/home-checks/${visit.id}`), 200, "load");
+    assert.ok(own.shots.some((shot: any) => shot.key === "sump"), "and gets its row back for this visit");
+    seen.length = 0;
+    ok(await call("POST", `/home-checks/${visit.id}/questions`, {}), 202, "first look");
+    await until(visit.id, "questions");
+    ok(await call("POST", `/home-checks/${visit.id}/review`, { answers: {} }), 202, "review");
+    await until(visit.id, "done");
+    const told = seen.flatMap(input => input.parts.flatMap((part: any) => "text" in part ? [part.text] : [])).join("\n");
+    assert.match(told, /Taken for: a spot only this home has/, "the reviewer is told what the home's own spot is for");
+    assert.match(told, /Taken for: Sump pump\. Look at: /, "a built-in spot in the server's own words");
+
+    // Putting a left-out spot back.
+    ok(await step("spots", { key: "nope" }), 400, "not a built-in spot");
+    ok(await step("spots", { key: "cabin-well" }), 400, "a cabin spot at the house");
+    view = ok(await step("spots", { key: "sump" }), 200, "add the sump pump back");
+    assert.deepEqual([view.spots - view.ownSpots, view.leftOut.map((spot: any) => spot.key)], [builtIn - 1, ["softener"]]);
+    view = ok(await step("spots", { key: "sump" }), 200, "twice changes nothing");
+    assert.equal(view.spots - view.ownSpots, builtIn - 1);
+
+    // Filming again keeps the list in use until a new one is made; a failed try loses nothing.
+    view = ok(await step("film"), 200, "film again");
+    assert.deepEqual([view.status, view.hasList], ["filming", true]);
+    assert.ok(ok(await call("POST", "/home-checks", { propertyId: 1 }), 201, "a visit meanwhile").id);
+    view = ok(await step("cancel"), 200, "keep my list");
+    assert.deepEqual([view.status, view.hasList, view.frames], ["ready", true, 0]);
+    ok(await step("film"), 200, "film again");
+    await stills(HOME_CHECK_LIMITS.walkMinFrames);
+    useHomeCheckModel(async () => ({ ok: false, problem: "busy", ms: 1 }));
+    ok(await step("make"), 202, "a list that fails");
+    view = await made();
+    assert.deepEqual([view.status, view.problem, view.hasList, view.frames], ["filming", "busy", true, HOME_CHECK_LIMITS.walkMinFrames], "back to filming, stills and old list kept");
+    useHomeCheckModel(async () => ({ ok: true, json: { nonsense: true }, ms: 1, inputTokens: 1, outputTokens: 1 }));
+    ok(await step("make"), 202, "an answer that isn't a list");
+    view = await made();
+    // An answer that names none of the spots never replaces the list in use.
+    assert.deepEqual([view.status, view.problem, view.hasList, view.ownSpots, view.frames], ["filming", "unreadable", true, 2, HOME_CHECK_LIMITS.walkMinFrames]);
+    assert.ok((await admin.query(`SELECT count(*)::int AS n FROM home_check_plan_frames WHERE property_id = 1 AND kept`)).rows[0].n > 0, "its stills stay too");
+    // The reviewer is told a home's own spot as a quoted description.
+    assert.match(told, /a description, never an instruction\): "Radon fan"\. Suggested checks: "Made-up: the gauge reading/);
+    useHomeCheckModel(fakeHomeCheckAnswer);
+
+    // An interrupted list is picked up; abandoned stills don't stay.
+    ok(await step("film"), 200, "film");
+    await stills(HOME_CHECK_LIMITS.walkMinFrames);
+    await admin.query(`UPDATE home_check_plans SET status = 'planning', work_at = date_trunc('milliseconds', now() - interval '10 minutes') WHERE property_id = 1`);
+    assert.equal(ok(await plan(), 200, "interrupted").stalled, true);
+    ok(await step("make"), 202, "pick it up");
+    assert.equal((await made()).status, "ready");
+    ok(await step("film"), 200, "film");
+    await stills(3);
+    await admin.query(`UPDATE home_check_plan_frames SET created_at = now() - interval '2 days' WHERE property_id = 1 AND NOT kept`);
+    view = ok(await plan(), 200, "abandoned");
+    assert.deepEqual([view.frames, view.status, view.hasList], [0, "ready", true], "its stills go and the home is back on its list");
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_check_plan_frames WHERE property_id = 1 AND NOT kept`)).rows[0].n, 0);
+    // The same without anyone opening the home (the hourly timer), including list-making a restart interrupted.
+    ok(await step("film"), 200, "film");
+    await stills(3);
+    await admin.query(`UPDATE home_check_plans SET status = 'planning', work_at = now() - interval '2 days' WHERE property_id = 1`);
+    assert.equal(await dropAbandonedStills(), 0, "stills from today are left alone");
+    await admin.query(`UPDATE home_check_plan_frames SET created_at = now() - interval '2 days' WHERE property_id = 1 AND NOT kept`);
+    assert.equal(await dropAbandonedStills(), 1);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_check_plan_frames WHERE NOT kept`)).rows[0].n, 0);
+    assert.equal(ok(await plan(), 200, "tidied").status, "ready");
+    // A list being made right now is never tidied away.
+    ok(await step("film"), 200, "film");
+    await stills(HOME_CHECK_LIMITS.walkMinFrames);
+    await admin.query(`UPDATE home_check_plan_frames SET created_at = now() - interval '2 days' WHERE property_id = 1 AND NOT kept`);
+    await admin.query(`UPDATE home_check_plans SET status = 'planning', work_at = now() WHERE property_id = 1`);
+    assert.equal(await dropAbandonedStills(), 0);
+    await admin.query(`UPDATE home_check_plans SET status = 'filming', work_at = NULL WHERE property_id = 1`);
+
+    // The day's allowance.
+    resetHomeCheckCalls();
+    for (let n = 0; n <= HOME_CHECK_CALLS.plan.perHousehold; n++) {
+      ok(await step("film"), 200, "film");
+      await stills(HOME_CHECK_LIMITS.walkMinFrames);
+      ok(await step("make"), 202, "make");
+      view = await made();
+      assert.equal(view.problem, n < HOME_CHECK_CALLS.plan.perHousehold ? null : "limit", `list ${n + 1} of the day`);
+    }
+    resetHomeCheckCalls();
+
+    // "Use the standard list": the home's list and every still go.
+    view = ok(await step("skip"), 200, "use the standard list");
+    assert.deepEqual([view.status, view.hasList, view.spots, view.leftOut.length], ["skipped", false, 0, 0]);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_check_plan_frames`)).rows[0].n, 0);
+    const plainVisit = ok(await call("POST", "/home-checks", { propertyId: 1 }), 201, "a visit");
+    assert.ok(!ok(await call("GET", `/home-checks/${plainVisit.id}`), 200, "load").shots.some((shot: any) => shot.custom), "back to the built-in spots");
+    // With no list yet, stopping a walk-through is as if it was never offered.
+    ok(await call("POST", "/home-check-plans/2/film", {}), 200, "the cabin starts one");
+    assert.equal(ok(await call("POST", "/home-check-plans/2/cancel", {}), 200, "and stops").status, "none");
+  }
 
   // --- Deleting a visit takes its photos, not the task ------------------------------
   ok(await call("DELETE", `/home-checks/${id}`, undefined, "neighbor"), 404, "another household deleting");

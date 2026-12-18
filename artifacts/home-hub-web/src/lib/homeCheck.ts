@@ -8,7 +8,39 @@ import { modelSize, smallSize, type Severity } from "@/lib/homeCheckRules";
 export type CheckStatus = "taking" | "asking" | "questions" | "reviewing" | "done";
 export type Mark = "useful" | "knew" | "wrong";
 
-export interface Shot { key: string; area: string; title: string; how: string }
+export interface Shot {
+  key: string;
+  area: string;
+  title: string;
+  how: string;
+  /** Where it is in this home, from the walk-through. */
+  where?: string;
+  /** The walk-through still that shows it. */
+  frameId?: number | null;
+  /** Only at this home: the walk-through added it. */
+  custom?: boolean;
+}
+
+/** off: not switched on yet. none: never offered. */
+export type PlanStatus = "off" | "none" | "filming" | "planning" | "ready" | "skipped";
+
+/** Where a home's filmed walk-through stands (api-server lib/homeCheckPlans.ts). */
+export interface HomePlan {
+  status: PlanStatus;
+  problem: string | null;
+  stalled: boolean;
+  /** Stills waiting to be looked at. */
+  frames: number;
+  /** This home has its own list in use. */
+  hasList: boolean;
+  summary: string;
+  madeAt: string | null;
+  spots: number;
+  ownSpots: number;
+  leftOut: Array<{ key: string; title: string; reason: string }>;
+  limits: { frames: number; minFrames: number };
+  modelReady: boolean;
+}
 
 export interface Finding {
   title: string;
@@ -67,6 +99,7 @@ export interface HomeCheck {
   modelReady: boolean;
   property: { id: string; name: string; isCabin: boolean };
   shots: Shot[];
+  plan: HomePlan;
   limits: { photos: number; perShot: number; perOther: number };
   photos: CheckPhoto[];
   questions: Question[];
@@ -79,6 +112,7 @@ export interface CheckOverview {
   ready: boolean;
   modelReady: boolean;
   activeId: number | null;
+  plan?: PlanStatus;
   checks: Array<{ id: number; status: CheckStatus; createdAt: string; finishedAt: string | null; photoCount: number; counts: Record<Severity, number> }>;
 }
 
@@ -91,8 +125,14 @@ export class HomeCheckApiError extends Error {
   }
 }
 
-export async function homeCheckApi<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const response = await fetch(`/api/home-checks${path}`, {
+export const homeCheckApi = <T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> => send<T>(`/api/home-checks${path}`, init);
+
+/** One step of a home's walk-through; answers where it stands afterwards. */
+export const homePlanApi = (propertyId: string, step: "film" | "frames" | "make" | "cancel" | "skip" | "spots", body: Record<string, unknown> = {}): Promise<HomePlan> =>
+  send<HomePlan>(`/api/home-check-plans/${encodeURIComponent(propertyId)}/${step}`, { method: "POST", body });
+
+async function send<T>(url: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const response = await fetch(url, {
     method: init?.method ?? "GET",
     cache: "no-store",
     headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
@@ -110,6 +150,8 @@ export const withZone = (body: Record<string, unknown> = {}) => ({ ...body, time
 
 export const photoUrl = (checkId: number, photoId: number, size: "small" | "full" = "full") =>
   `/api/home-checks/${checkId}/photos/${photoId}${size === "small" ? "?size=small" : ""}`;
+
+export const stillUrl = (propertyId: string, frameId: number) => `/api/home-check-plans/${encodeURIComponent(propertyId)}/frames/${frameId}`;
 
 export const homeCheckHref = (checkId: number) => `/home-check/${checkId}`;
 

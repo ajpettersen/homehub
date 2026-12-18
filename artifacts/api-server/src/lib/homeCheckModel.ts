@@ -31,7 +31,7 @@ export type Asked =
   | { ok: false; problem: AskProblem; ms: number; status?: number };
 
 export interface AskInput {
-  kind: "questions" | "photo" | "summary";
+  kind: "questions" | "photo" | "summary" | "plan";
   /** The instructions: fixed text only. */
   system: string;
   /** What the app knows about the home (homeData). Sent as quoted user content, never as instructions. */
@@ -118,6 +118,24 @@ export async function fakeHomeCheckAnswer(input: AskInput): Promise<Asked> {
         { photo: numbers[0] ?? "", question: "Has this spot ever been wet?", options: ["Never", "Once or twice", "Often"], why: "A stain that comes back points at an active leak." },
         { photo: numbers[1] ?? "", question: "When was this last serviced?", options: ["This year", "A few years ago", "Never"], why: "Decides whether service is due now." },
         { photo: "", question: "Is anyone home all winter?", options: ["Yes", "Mostly", "No"], why: "An empty house changes the freeze advice." },
+      ],
+    });
+  }
+  if (input.kind === "plan") {
+    // The built-in list arrives as JSON in the first part; the stills are numbered from 1.
+    const listed = input.parts.flatMap(part => "text" in part && part.text.startsWith("The built-in list") ? [part.text.slice(part.text.indexOf("[")) ] : []);
+    const keys: string[] = listed.length ? (JSON.parse(listed[0]) as Array<{ key: string }>).map(spot => spot.key) : [];
+    const stills = input.parts.filter(part => "image" in part).length;
+    return ok({
+      summary: "Made-up: a two-storey house with a gas furnace and water heater in a basement utility room.",
+      standard: keys.map((key, index) => key === "softener" || key === "sump"
+        ? { key, verdict: "not_here", frame: 0, where: "", reason: key === "sump" ? "Made-up: the basement floor has no pit or pump anywhere in the stills." : "Made-up: no softener beside the water heater or anywhere on the water line." }
+        : index % 3 === 2
+          ? { key, verdict: "not_seen", frame: 0, where: "", reason: "" }
+          : { key, verdict: "seen", frame: stills ? (index % stills) + 1 : 0, where: "Made-up: utility room, left of the furnace", reason: "" }),
+      extra: [
+        { title: "Radon fan", area: "Mechanical", frame: Math.min(2, stills), where: "Made-up: basement corner by the sump lid", how: "Made-up: the fan and the gauge on its pipe, close enough to read the gauge.", look: "Made-up: the gauge reading, cracks in the pipe, whether the fan is running." },
+        { title: "Garage ceiling stain", area: "Building", frame: Math.min(3, stills), where: "Made-up: above the second parking spot", how: "Made-up: the whole stain with a little ceiling around it.", look: "Made-up: whether the stain has grown or darkened, sagging, fresh drip marks." },
       ],
     });
   }

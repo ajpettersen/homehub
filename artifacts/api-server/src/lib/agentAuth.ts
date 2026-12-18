@@ -193,8 +193,8 @@ let aiDayUses: number[] = [];
 /** Paid model calls outside /ai, with no daily cap of their own. */
 const PAID_OUTSIDE_AI = new Set(["/workout-coach/conversations"]);
 
-/** A home check's first look and its review (routes/homeChecks.ts) each start paid model work. */
-const HOME_CHECK_PAID = /^\/home-checks\/[^/]+\/(questions|review)$/;
+/** A home check's first look and its review, and a walk-through's list (routes/homeChecks.ts), each start paid model work. */
+const HOME_CHECK_PAID = /^\/home-check(s\/[^/]+\/(questions|review)|-plans\/[^/]+\/make)$/;
 
 /** True for a request that calls a paid model: any POST under /ai, or one in PAID_OUTSIDE_AI. `clean` is normalized. */
 export function isPaidAiRequest(verb: string, clean: string): boolean {

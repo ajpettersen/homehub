@@ -2,16 +2,18 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useParams } from "wouter";
 import { ChevronLeft, Loader2, Trash2 } from "lucide-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
-import { HomeCheckApiError, homeCheckApi, withZone, type HomeCheck } from "@/lib/homeCheck";
+import { HomeCheckApiError, homeCheckApi, homePlanApi, withZone, type HomeCheck } from "@/lib/homeCheck";
 import { problemText } from "@/lib/homeCheckRules";
 import { TakePhotos } from "@/components/home-check/TakePhotos";
+import { Walkthrough } from "@/components/home-check/Walkthrough";
 import { QuickQuestions } from "@/components/home-check/QuickQuestions";
 import { Report } from "@/components/home-check/Report";
 
 /**
  * A home check (`/home-check/:id`, started from Maintenance): photograph set
  * spots around a home, answer a few quick questions, read what the photos
- * show. The reviewing happens on the server; this page asks how it's going
+ * show. A home's first check starts by offering a filmed walk-through, which
+ * makes that home's own list of spots. The reviewing happens on the server; this page asks how it's going
  * and can be left and come back to. Parents only.
  */
 export default function HomeCheckPage() {
@@ -22,6 +24,7 @@ export default function HomeCheckPage() {
   const [error, setError] = useState<HomeCheckApiError | null>(null);
   const [retrying, setRetrying] = useState(false);
   const nudged = useRef("");
+  const [listStuck, setListStuck] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -34,7 +37,11 @@ export default function HomeCheckPage() {
   useEffect(() => { void load(); }, [load]);
 
   const status = check?.status;
-  const working = status === "asking" || status === "reviewing";
+  // The walk-through comes before the photos: offered once (until it's filmed or skipped), and whenever one is under way.
+  const plan = check?.plan;
+  const filming = status === "taking" && !!plan
+    && (plan.status === "filming" || plan.status === "planning" || (plan.status === "none" && check?.photos.length === 0));
+  const working = status === "asking" || status === "reviewing" || (filming && plan?.status === "planning");
   // While the server is working, ask how it's going.
   useEffect(() => {
     if (!working) return;
@@ -61,6 +68,14 @@ export default function HomeCheckPage() {
     nudged.current = key;
     void (check.status === "asking" ? askQuestions() : review()).catch(() => undefined);
   }, [check, noQuestions, askQuestions, review]);
+  // The same for a home's list that a restart interrupted.
+  const listStalled = filming && !!plan?.stalled;
+  const propertyId = check?.property.id;
+  useEffect(() => {
+    if (!listStalled || !propertyId || nudged.current === `list:${propertyId}`) return;
+    nudged.current = `list:${propertyId}`;
+    void homePlanApi(propertyId, "make", withZone()).then(() => { setListStuck(false); return load(); }, () => setListStuck(true));
+  }, [listStalled, propertyId, load]);
 
   if (error && !check) {
     if (error.status === 403) return <Message title="This one's for parents" body="Home checks are done from a parent's account." />;
@@ -87,7 +102,8 @@ export default function HomeCheckPage() {
         </h1>
       </header>
 
-      {status === "taking" && <TakePhotos check={check} onChanged={load} onDone={askQuestions} />}
+      {filming && <Walkthrough check={check} onChanged={load} stuck={listStuck} />}
+      {status === "taking" && !filming && <TakePhotos check={check} onChanged={load} onDone={askQuestions} />}
 
       {status === "asking" && (
         <Working title={`Taking a first look at your ${check.photos.length} photo${check.photos.length === 1 ? "" : "s"}…`}
@@ -151,8 +167,8 @@ function Working({ title, body, progress }: { title: string; body: string; progr
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center px-6 py-14 text-center" role="status">
       <Loader2 className="h-7 w-7 animate-spin text-primary" />
-      <h2 className="mt-4 font-serif text-xl font-bold text-foreground">{title}</h2>
-      <p className="mt-2 text-sm text-muted-foreground">{body}</p>
+      <h2 className="mt-4 text-balance break-words font-serif text-xl font-bold text-foreground">{title}</h2>
+      <p className="mt-2 text-balance text-sm text-muted-foreground">{body}</p>
       {progress && progress.total > 0 && (
         <div className="mt-5 w-full">
           <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>

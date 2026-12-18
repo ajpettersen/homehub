@@ -83,3 +83,49 @@ const AREA_TITLES: Record<string, string> = {
   Mechanical: "Mechanical room", Water: "Water inside", Building: "The building", Outside: "Outside", Cabin: "At the cabin",
 };
 export const areaTitle = (area: string): string => AREA_TITLES[area] ?? area;
+
+// ── stills from a filmed walk-through ─────────────────────────────────────────
+
+/** The shortest walk-through worth working from, and the fewest stills. */
+export const WALK_MIN_SECONDS = 20;
+
+/**
+ * Where to look in a walk-through video for its stills: the video is cut
+ * into equal stretches (at most `max`, none shorter than 3 seconds), and two
+ * moments are tried in each, so the sharper one can be kept (a phone video
+ * blurs while walking). Empty when the video is too short to work from.
+ */
+export function stillSlots(duration: number, max: number): number[][] {
+  if (!Number.isFinite(duration) || duration < WALK_MIN_SECONDS || !(max >= 1)) return [];
+  const count = Math.min(Math.floor(max), Math.floor(duration / 3));
+  const each = duration / count;
+  return Array.from({ length: count }, (_, index) => [index * each + each * 0.3, index * each + each * 0.7]);
+}
+
+/**
+ * How sharp a small grey picture is (the mean size of its edges), and how
+ * bright. `pixels` is RGBA, row by row. A blurred or black frame scores low.
+ */
+export function sharpness(pixels: ArrayLike<number>, width: number, height: number): { sharp: number; light: number } {
+  if (!(width >= 3) || !(height >= 3) || pixels.length < width * height * 4) return { sharp: 0, light: 0 };
+  const grey = new Float32Array(width * height);
+  let light = 0;
+  for (let i = 0; i < grey.length; i++) {
+    grey[i] = 0.299 * pixels[i * 4] + 0.587 * pixels[i * 4 + 1] + 0.114 * pixels[i * 4 + 2];
+    light += grey[i];
+  }
+  let edges = 0;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const at = y * width + x;
+      edges += Math.abs(4 * grey[at] - grey[at - 1] - grey[at + 1] - grey[at - width] - grey[at + width]);
+    }
+  }
+  return { sharp: edges / ((width - 2) * (height - 2)), light: light / grey.length };
+}
+
+/** "12 spots · 3 only at this home", for a home's own list. */
+export function listLabel(spots: number, own: number): string {
+  const total = `${spots} spot${spots === 1 ? "" : "s"}`;
+  return own > 0 ? `${total} · ${own} only at this home` : total;
+}
