@@ -362,6 +362,9 @@ export class LiveRelay {
       this.flush();
     }, (error: unknown) => {
       this.finish("link_failed", "error", safeCode((error as Error)?.message));
+    }).catch(() => {
+      // Something above threw (replaying what was held): close everything rather than leave it half open.
+      this.finish("error", "error");
     });
   }
 

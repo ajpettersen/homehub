@@ -288,4 +288,29 @@ for (const misstep of [
   assert.equal(late.link.closed, true);
 }
 
+// Something throwing while the ready link is set up closes everything, never half open.
+{
+  let closed = false;
+  let summary: LiveSummary | null = null;
+  let linkClosed = false;
+  const screen: LiveToScreen[] = [];
+  const relay = new LiveRelay({
+    now: () => 0,
+    decode: () => new Float32Array(480),
+    openLink: async () => ({ append: () => undefined, commit: () => undefined, close: () => { linkClosed = true; } }),
+    start: () => 12,
+    spend: () => undefined,
+    toScreen: message => { if (message.t === "ready") throw new Error("socket gone"); screen.push(message); },
+    closeScreen: () => { closed = true; },
+    log: value => { summary = value; },
+  });
+  relay.text(JSON.stringify({ t: "start" }));
+  await tick();
+  await tick();
+  assert.equal(closed, true);
+  assert.equal(linkClosed, true);
+  assert.equal((summary as LiveSummary | null)?.outcome, "error");
+  assert.deepEqual(screen, [{ t: "error" }]);
+}
+
 console.log("voice live transcription tests passed");

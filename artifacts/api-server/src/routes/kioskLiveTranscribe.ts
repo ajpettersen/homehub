@@ -87,6 +87,8 @@ function serve(ws: WebSocket, householdId: number): void {
     else openCount.delete(householdId);
     openAll = Math.max(0, openAll - 1);
   };
+  // Released however the socket ends, even if setting up below throws.
+  ws.on("close", release);
   ws.on("error", () => undefined);
   const say = (message: LiveToScreen) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -98,8 +100,28 @@ function serve(ws: WebSocket, householdId: number): void {
     release();
     return;
   }
+  try {
+    relayTo(ws, householdId, say);
+  } catch (err) {
+    // Couldn't set up (the decoder, most likely): the screen goes back to clips.
+    logger.warn({ errName: (err as Error)?.name }, "Wall screen live transcription failed to start");
+    release();
+    say({ t: "error" });
+    try { ws.close(1011); } catch { /* already closing */ }
+  }
+}
 
+function relayTo(ws: WebSocket, householdId: number, say: (message: LiveToScreen) => void): void {
   const decoder = new OpusDecoder({ channels: 1, sampleRate: LIVE_RATE });
+  try {
+    wire(ws, householdId, say, decoder);
+  } catch (err) {
+    try { decoder.free(); } catch { /* never ready */ }
+    throw err;
+  }
+}
+
+function wire(ws: WebSocket, householdId: number, say: (message: LiveToScreen) => void, decoder: OpusDecoder<typeof LIVE_RATE>): void {
   const relay = new LiveRelay({
     now: () => Date.now(),
     decode: packet => {
@@ -144,7 +166,6 @@ function serve(ws: WebSocket, householdId: number): void {
   ws.on("close", () => {
     clearTimeout(lifetime);
     clearTimeout(startBy);
-    release();
     relay.gone();
     void chain.finally(() => { try { decoder.free(); } catch { /* already freed */ } });
   });
