@@ -544,9 +544,6 @@ export function PropertyRow({ property, onSaveInfo, onDelete, saving, deleting, 
   isDefault: boolean;
   onGoToTasks: () => void;
 }) {
-  const baseUrl = (import.meta.env.BASE_URL ?? "").replace(/\/$/, "");
-  const streetViewSrc = `${baseUrl}/api/properties/${property.id}/streetview`;
-  const [imgError, setImgError] = useState(false);
   const isCabin = property.type === "cabin";
   const [editingInfo, setEditingInfo] = useState(false);
   const [infoForm, setInfoForm] = useState<PropertyFormState>({
@@ -615,14 +612,8 @@ export function PropertyRow({ property, onSaveInfo, onDelete, saving, deleting, 
       {/* Property header */}
       <div className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4 bg-muted/20">
         {/* Thumbnail */}
-        <div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-muted">
-          {property.address && !imgError ? (
-            <img src={streetViewSrc} alt={property.name} className="w-full h-full object-cover" onError={() => setImgError(true)} />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              {isCabin ? <Mountain className="w-5 h-5 text-muted-foreground/40" /> : <Home className="w-5 h-5 text-muted-foreground/40" />}
-            </div>
-          )}
+        <div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-muted flex items-center justify-center">
+          {isCabin ? <Mountain className="w-5 h-5 text-muted-foreground/40" /> : <Home className="w-5 h-5 text-muted-foreground/40" />}
         </div>
 
         {editingInfo && canManage ? (
