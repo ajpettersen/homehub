@@ -148,8 +148,9 @@ import { errorCode, personalSpeakerReply, placeForVoice, playsInHouse, playsInRo
 import type { PlaceRoom } from "../lib/musicPlaces";
 import { tabletHeatReply } from "../lib/tabletHeat";
 import { kioskThermostats } from "../lib/thermostatAlerts";
+import { householdZones } from "../lib/parentAlerts";
 import { readVacuumsWithin, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo } from "../lib/vacuums";
-import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_STATUS_MEMORY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumReplyForMemory, vacuumStatusReply } from "../lib/voiceVacuum";
+import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_STATUS_MEMORY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumNightZone, vacuumReplyForMemory, vacuumStatusReply } from "../lib/voiceVacuum";
 import { thermostatSpokenReply } from "../lib/voiceThermostats";
 import { getTabletHeat } from "../lib/tabletHeatStore";
 
@@ -270,6 +271,12 @@ function mondayOf(dateOnly: string): string {
   // Meal plan weeks start Monday everywhere (see CLAUDE.md "Data model gotchas").
   const day = new Date(`${dateOnly}T00:00:00Z`).getUTCDay();
   return addMaintenanceDays(dateOnly, day === 0 ? -6 : 1 - day);
+}
+
+/** "HH:MM" on the household's stored clock (never the screen's word for it, unless none is stored). */
+async function householdClock(householdId: number, screenZone: string): Promise<string> {
+  const stored = await householdZones([householdId]).then(zones => zones.get(householdId), () => undefined);
+  return localTimeIn(vacuumNightZone(stored, screenZone));
 }
 
 function localTimeIn(timeZone: string, now = new Date()): string {
@@ -1516,7 +1523,9 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     case "vacuum.command": {
       // Only start, clean rooms, pause and send home (lib/vacuums.ts); never at night, and the wall's own limits.
       const shown = { type: action.type, command: action.command };
-      if ((action.command === "start" || action.command === "rooms") && vacuumNight(nowTime)) return { action: { ...shown, done: false }, reply: VACUUM_NIGHT_REPLY, ok: false };
+      if ((action.command === "start" || action.command === "rooms") && vacuumNight(await householdClock(scope.householdId, timeZone))) {
+        return { action: { ...shown, done: false }, reply: VACUUM_NIGHT_REPLY, ok: false };
+      }
       if (!takeWallVacuumCommand(scope.householdId)) return { action: { ...shown, done: false }, reply: VACUUM_LIMIT_REPLY, ok: false };
       const result = await runVacuumCommand(scope.householdId, { name: action.vacuum }, action.command, action.rooms, WALL_SCREEN);
       // The screen gets what kind of command it was, never the vacuum's name or rooms.

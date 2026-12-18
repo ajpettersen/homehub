@@ -18,6 +18,7 @@ import {
   parseVacuumPhrase,
   vacuumCommandReply,
   vacuumNight,
+  vacuumNightZone,
   vacuumReplyForMemory,
   vacuumStatusReply,
   type VoiceVacuum,
@@ -25,6 +26,9 @@ import {
 import type { VacuumCard, VacuumsAnswer } from "../src/lib/vacuums";
 import { VOICE_READ_TOPICS } from "../src/lib/voiceHouseholdReads";
 
+function kioskVoiceSource(): string {
+  return readFileSync(path.resolve("src/routes/kioskVoice.ts"), "utf8");
+}
 const vacuums: VoiceVacuum[] = [{ name: "Rosie", rooms: ["Kitchen", "Living Room", "Hallway", "Master Bedroom", "Kids Bathroom", "Office"] }];
 const context: VoiceContext = { vacuums, familyNames: ["Holden", "Daphne", "Emily", "AJ"], petNames: ["Biscuit"], localTime: "16:30" };
 const parse = (text: string, ctx: VoiceContext = context) => parseVoiceCommand(text, ctx);
@@ -137,10 +141,15 @@ assert.equal(vacuumNight("05:59"), true);
 assert.equal(vacuumNight("06:00"), false);
 assert.equal(vacuumNight("21:59"), false);
 assert.equal(vacuumNight(undefined), false);
+// The household's stored zone, never the screen's word for it; the screen's only when none is stored.
+assert.equal(vacuumNightZone("America/Chicago", "Pacific/Kiritimati"), "America/Chicago");
+assert.equal(vacuumNightZone("UTC", "America/Chicago"), "America/Chicago");
+assert.equal(vacuumNightZone(undefined, "America/Chicago"), "America/Chicago");
+assert.match(kioskVoiceSource(), /householdZones\(\[householdId\]\)[\s\S]{0,120}vacuumNightZone\(stored, screenZone\)/);
 assert.equal(VACUUM_NIGHT_REPLY, "I don't start the vacuum at night.");
 // The route checks it for start and rooms only; pause and send home work at night.
 const kioskVoice = readFileSync(path.resolve("src/routes/kioskVoice.ts"), "utf8");
-assert.match(kioskVoice, /if \(\(action\.command === "start" \|\| action\.command === "rooms"\) && vacuumNight\(nowTime\)\) return/);
+assert.match(kioskVoice, /if \(\(action\.command === "start" \|\| action\.command === "rooms"\) && vacuumNight\(await householdClock\(scope\.householdId, timeZone\)\)\) \{\s*return \{ action: \{ \.\.\.shown, done: false \}, reply: VACUUM_NIGHT_REPLY/);
 assert.match(kioskVoice, /if \(!takeWallVacuumCommand\(scope\.householdId\)\) return/);
 // The screen is told what kind of command it was, never the vacuum's name or rooms.
 assert.match(kioskVoice, /const shown = \{ type: action\.type, command: action\.command \};/);

@@ -284,6 +284,16 @@ export function vacuumNight(localTime: string | null | undefined): boolean {
   return hour >= VACUUM_NIGHT_FROM_HOUR || hour < VACUUM_NIGHT_UNTIL_HOUR;
 }
 
+/**
+ * Whose clock the night rule reads: the household's stored zone (Settings →
+ * Notifications, else Workouts; `householdZones`), so a screen can't send a
+ * zone where it's daytime. The screen's own zone only when none is stored
+ * (householdZones answers "UTC" then).
+ */
+export function vacuumNightZone(stored: string | null | undefined, screenZone: string): string {
+  return stored && stored !== "UTC" ? stored : screenZone;
+}
+
 // ---------------------------------------------------------------------------
 // What Homie says. Lines that say only "the vacuum" are fixed wording
 // (lib/voiceOwnLines.ts); a vacuum's name or a room makes them moderated.
