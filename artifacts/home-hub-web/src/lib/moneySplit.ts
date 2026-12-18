@@ -61,3 +61,70 @@ export function stepAmount(amount: number, delta: number, max: number): number {
 export function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+
+/** "Fri, Jan 16": the day locked Invest money opens, in the screen's own time zone. */
+export function openDate(when: string | Date): string {
+  return new Date(when).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** When money put in Invest now opens: `lockDays` days from `now`. */
+export function opensAfter(lockDays: number, now = new Date()): Date {
+  return new Date(now.getTime() + lockDays * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * What a daily rate (percent a day, compounding) comes to over 30 days, in
+ * whole percent, as Settings shows it: 0.75 → 25. Null for a rate that isn't
+ * a number.
+ */
+export function thirtyDayPercent(dailyPct: number): number | null {
+  if (!Number.isFinite(dailyPct) || dailyPct < 0) return null;
+  return Math.round((Math.pow(1 + dailyPct / 100, 30) - 1) * 100);
+}
+
+/** "0.75% a day": a daily rate without trailing zeros. */
+export function dailyRate(dailyPct: number): string {
+  return `${Number(dailyPct.toFixed(2))}% a day`;
+}
+
+/**
+ * What Invest's note says on the wall screen: when the next locked money
+ * opens ("$5.00 opens Fri, Jan 16", after "$3 ready · " when some already
+ * has), "$3 ready" once it all has, else how it grows. `short` is for a note
+ * that won't fit even small: the opening without the weekday (Ask shows
+ * what's ready).
+ */
+export function investNote(
+  invest: { unlocked: number; nextUnlock: { at: string; cents: number } | null },
+  dailyPct: number,
+): { full: string; short: string } {
+  const next = invest.nextUnlock;
+  if (next) {
+    const full = `${dollarsExact(next.cents)} opens ${openDate(next.at)}`;
+    return { full: invest.unlocked > 0 ? `${dollars(invest.unlocked)} ready · ${full}` : full, short: `${dollars(next.cents)} opens ${shortDate(next.at)}` };
+  }
+  if (invest.unlocked > 0) return { full: `${dollars(invest.unlocked)} ready`, short: `${dollars(invest.unlocked)} ready` };
+  const grows = dailyPct > 0 ? `Grows ${dailyRate(dailyPct)}` : "Locked a while";
+  return { full: grows, short: grows };
+}
+
+/**
+ * Give at the wall screen: money just put in whose match is still waiting
+ * out the Undo window shows doubled at once. "$1.25 + $1.25 from Mom & Dad"
+ * while it waits; null when nothing is coming.
+ */
+export function giveComingLine(coming: { put: number; match: number } | null | undefined): string | null {
+  if (!coming || coming.match <= 0) return null;
+  return `${dollars(coming.put)} + ${dollars(coming.match)} from Mom & Dad`;
+}
+
+/**
+ * What the "Nice!" sheet says about Give after a split or move: doubled at
+ * 100% ("Mom & Dad doubled it! $1.25 + $1.25"), else the match ("$1.25 +
+ * $0.62 from Mom & Dad"). Empty with no Give or no match.
+ */
+export function giveDoneLine(give: number, match: number, matchPct: number): string {
+  if (give <= 0 || match <= 0) return "";
+  if (matchPct === 100) return `Mom & Dad doubled it! ${dollars(give)} + ${dollars(match)} in Give.`;
+  return `${dollars(give)} + ${dollars(match)} from Mom & Dad in Give.`;
+}

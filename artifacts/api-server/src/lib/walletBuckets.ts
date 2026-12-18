@@ -14,8 +14,12 @@
  * - Give only goes down by a donation a parent records (the entries' shape
  *   check and trigger refuse anything else, and Give can't go below zero).
  * - Invest money leaves only from unlocked lots, only to Spend, and a lot
- *   can't go below zero. Interest is one entry per lot per 30-day mark
- *   (unique index), so a restart or two servers never pay twice.
+ *   can't go below zero. Interest compounds daily per lot (migration 0137):
+ *   each lot's days are counted in its own row (accrued_days, with the
+ *   fraction of a cent carried in interest_carry), updated with the kid's row
+ *   and the lot locked in the same transaction that pays, so a restart or two
+ *   servers never pay a day twice; (lot, day) is also a unique index. One
+ *   wallet row per kid per day carries all its lots' interest.
  * - Stars become money only at the household's value per star, never out of
  *   stars held by waiting reward asks.
  */
@@ -44,16 +48,17 @@ import {
 import { cleanScreenText } from "./kidScreenRequests";
 import {
   BUCKET_DEFAULTS,
-  MAX_MARKS_PER_RUN,
+  accrualStart,
+  accrueLot,
   checkSplit,
-  interestFor,
+  creditCutoff,
+  dailyPct,
   investView,
-  markAt,
-  marksDue,
   matchFor,
   starsToConvert,
   takeFromLots,
   type BucketSettings,
+  type LotChange,
   type LotNow,
   type SplitInput,
 } from "./walletBucketMath";
@@ -170,23 +175,73 @@ export async function movedAtWallRecently(ex: Executor, householdId: number, mem
   return Number((result.rows[0] as { cents?: string | number } | undefined)?.cents ?? 0);
 }
 
-export async function bucketSettings(ex: Executor, householdId: number): Promise<BucketSettings> {
-  const [row] = await ex.select().from(walletBucketSettingsTable)
-    .where(eq(walletBucketSettingsTable.householdId, householdId)).limit(1);
-  if (!row) return { ...BUCKET_DEFAULTS };
-  return {
-    investRatePct: row.investRatePct,
-    investLockDays: row.investLockDays,
-    giveMatchPct: row.giveMatchPct,
-    starsEvery: row.starsEvery,
-  };
+// --- Daily interest (migration 0137) ---------------------------------------
+// The daily rate (wallet_bucket_settings.invest_daily_bp), each lot's days
+// paid and carried fraction (wallet_invest_lots.accrued_days,
+// interest_carry) and the 'daily_interest' entries are raw SQL only, like
+// 0132's columns, so everything else keeps working before 0137. Before it,
+// the rate reads as the default, saving a rate answers 503 and no interest
+// is paid (the old "% per 30 days", invest_rate_pct, is no longer read).
+
+/** Whether migration 0137 is in. Asks the catalog, so it's safe inside a transaction. */
+export async function dailyReady(ex: Executor = db): Promise<boolean> {
+  try {
+    const result = await ex.execute(sql`
+      SELECT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'wallet_invest_lots' AND column_name = 'accrued_days')
+        AND EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'wallet_bucket_settings' AND column_name = 'invest_daily_bp') AS ready`);
+    return (result.rows[0] as { ready?: boolean } | undefined)?.ready === true;
+  } catch {
+    return false;
+  }
 }
 
+export async function bucketSettings(ex: Executor, householdId: number): Promise<BucketSettings> {
+  const [row] = await ex.select({
+    investLockDays: walletBucketSettingsTable.investLockDays,
+    giveMatchPct: walletBucketSettingsTable.giveMatchPct,
+    starsEvery: walletBucketSettingsTable.starsEvery,
+  }).from(walletBucketSettingsTable)
+    .where(eq(walletBucketSettingsTable.householdId, householdId)).limit(1);
+  if (!row) return { ...BUCKET_DEFAULTS };
+  let investDailyBp = BUCKET_DEFAULTS.investDailyBp;
+  if (await dailyReady(ex)) {
+    const daily = await ex.execute(sql`SELECT invest_daily_bp AS bp FROM wallet_bucket_settings WHERE household_id = ${householdId}`);
+    const bp = (daily.rows[0] as { bp?: number | null } | undefined)?.bp;
+    if (typeof bp === "number") investDailyBp = bp;
+  }
+  return { investDailyBp, investLockDays: row.investLockDays, giveMatchPct: row.giveMatchPct, starsEvery: row.starsEvery };
+}
+
+/**
+ * Saves the household's choices. The daily rate only with migration 0137
+ * (the route answers 503 for a rate before it); invest_rate_pct is never
+ * written again.
+ */
 export async function saveBucketSettings(ex: Executor, householdId: number, settings: BucketSettings, updatedBy: string) {
-  const values = { ...settings, updatedBy, updatedAt: new Date() };
-  await ex.insert(walletBucketSettingsTable)
-    .values({ householdId, ...values })
-    .onConflictDoUpdate({ target: walletBucketSettingsTable.householdId, set: values });
+  const values = {
+    investLockDays: settings.investLockDays, giveMatchPct: settings.giveMatchPct, starsEvery: settings.starsEvery,
+    updatedBy, updatedAt: new Date(),
+  };
+  await ex.transaction(async tx => {
+    await tx.insert(walletBucketSettingsTable)
+      .values({ householdId, ...values })
+      .onConflictDoUpdate({ target: walletBucketSettingsTable.householdId, set: values });
+    if (await dailyReady(tx)) {
+      await tx.execute(sql`UPDATE wallet_bucket_settings SET invest_daily_bp = ${settings.investDailyBp} WHERE household_id = ${householdId}`);
+    }
+  });
+}
+
+/** The settings as the app and the wall screen read them: the rate in percent a day. */
+export function settingsJson(settings: BucketSettings) {
+  return {
+    investDailyPct: dailyPct(settings.investDailyBp),
+    investLockDays: settings.investLockDays,
+    giveMatchPct: settings.giveMatchPct,
+    starsEvery: settings.starsEvery,
+  };
 }
 
 export interface Balances { total: number; spend: number; invest: number; give: number; toSplit: number }
@@ -275,10 +330,42 @@ export interface KidBuckets {
     /** Unlocked money not already asked for. */
     askable: number;
     nextUnlock: { at: string; cents: number } | null;
-    nextInterestAt: string | null;
+    /** Each locked deposit (interest included), soonest to open first (at most LOCKED_LISTED). */
+    locked: Array<{ at: string; cents: number }>;
+    lockedCount: number;
   };
   /** Waiting asks to move Invest money to Spend. */
   askedCents: number;
+  /**
+   * Money a kid just put in Give at the wall screen whose match is still
+   * waiting out the Undo window (SCREEN_MATCH_DELAY_MS): what they put in and
+   * the match coming. The screens show it doubled at once; null when none.
+   */
+  giveComing: { put: number; match: number } | null;
+}
+
+/**
+ * The Give match still waiting out each kid's wall-screen Undo window: the
+ * match of every split or move not yet matched or undone (and with no match
+ * entry, however it got there), and the Give money that split or move put in.
+ */
+export async function giveComingFor(ex: Executor, householdId: number, memberIds: number[]): Promise<Map<number, { put: number; match: number }>> {
+  const found = new Map<number, { put: number; match: number }>();
+  if (!memberIds.length) return found;
+  const result = await ex.execute(sql`
+    SELECT s.member_id AS "memberId", sum(s.match_cents)::bigint AS match,
+      coalesce(sum((SELECT sum(e.amount_cents) FROM wallet_bucket_entries e
+        WHERE e.split_id = s.id AND e.bucket = 'give' AND e.kind IN ('split', 'spend_in'))), 0)::bigint AS put
+    FROM wallet_screen_splits s
+    WHERE s.household_id = ${householdId} AND s.member_id IN (${sql.join(memberIds.map(id => sql`${id}`), sql`, `)})
+      AND s.matched_at IS NULL AND s.undone_at IS NULL AND s.match_cents > 0
+      AND NOT EXISTS (SELECT 1 FROM wallet_bucket_entries m WHERE m.split_id = s.id AND m.kind = 'match')
+    GROUP BY s.member_id`);
+  for (const row of result.rows as Array<{ memberId: number; match: string | number; put: string | number }>) {
+    const match = Number(row.match);
+    if (match > 0) found.set(Number(row.memberId), { put: Number(row.put), match });
+  }
+  return found;
 }
 
 /** Every kid's buckets, oldest first. */
@@ -286,9 +373,10 @@ export async function kidsBuckets(ex: Executor, householdId: number, now = new D
   const kids = await childrenOf(ex, householdId);
   if (!kids.length) return [];
   const ids = kids.map(kid => kid.id);
-  const [balances, lots, asks] = await Promise.all([
+  const [balances, lots, coming, asks] = await Promise.all([
     balancesFor(ex, householdId, ids),
     lotsFor(ex, householdId, ids),
+    giveComingFor(ex, householdId, ids),
     ex.select({
       memberId: walletInvestRequestsTable.memberId,
       total: sql<string>`coalesce(sum(${walletInvestRequestsTable.amountCents}), 0)`,
@@ -316,9 +404,11 @@ export async function kidsBuckets(ex: Executor, householdId: number, now = new D
         unlocked: view.unlocked,
         askable: Math.max(0, view.unlocked - askedCents),
         nextUnlock: view.nextUnlock ? { at: view.nextUnlock.at.toISOString(), cents: view.nextUnlock.cents } : null,
-        nextInterestAt: view.nextInterestAt?.toISOString() ?? null,
+        locked: view.locked.map(lot => ({ at: lot.at.toISOString(), cents: lot.cents })),
+        lockedCount: view.lockedCount,
       },
       askedCents,
+      giveComing: coming.get(kid.id) ?? null,
     };
   });
 }
@@ -537,7 +627,10 @@ export async function undoScreenSplit(
     const lastPart = Math.max(...parts.map(part => part.id));
     const [later] = await tx.execute(sql`
       SELECT (EXISTS (SELECT 1 FROM wallet_bucket_entries
-                WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND id > ${lastPart})
+                WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND id > ${lastPart}
+                  -- Interest landing meanwhile doesn't count: it only adds, and
+                  -- never to a lot under a day old (this split's lot).
+                  AND kind NOT IN ('interest', 'daily_interest'))
            OR EXISTS (SELECT 1 FROM wallet_transactions
                 WHERE household_id = ${args.householdId} AND member_id = ${child.id} AND amount_cents < 0
                   AND id > ${row.lastWalletId ?? 0})) AS changed`).then(result => result.rows);
@@ -814,13 +907,18 @@ export async function pendingAsks(ex: Executor, householdId: number) {
     .limit(50);
 }
 
-export interface HistoryLine { id: string; at: string; cents: number; bucket: "split" | "spend" | "invest" | "give"; text: string }
+export interface HistoryLine {
+  id: string; at: string; cents: number; bucket: "split" | "spend" | "invest" | "give"; text: string;
+  /** A week's interest folded into one line: when its first day's interest came (`at` is the last). */
+  from?: string;
+}
 
 const ENTRY_TEXT: Record<string, string> = {
   opening: "Wallet before buckets",
   split: "Split from To split",
   match: "Matched by Mom & Dad",
   interest: "Interest",
+  daily_interest: "Interest",
   from_invest: "Moved from Invest",
   to_spend: "Moved to Spend",
   undo: "Undone at the wall screen",
@@ -828,9 +926,39 @@ const ENTRY_TEXT: Record<string, string> = {
   spend_in: "Moved from Spend",
 };
 
-/** One kid's recent money, newest first: what came in (To split) and what moved between buckets. */
-export async function kidHistory(ex: Executor, householdId: number, memberId: number, limit = 20): Promise<HistoryLine[]> {
-  const [wallet, entries] = await Promise.all([
+/** Interest kinds: the old 30-day marks and the daily interest (migration 0137). */
+const INTEREST_KINDS = ["interest", "daily_interest"];
+
+/**
+ * One kid's recent money, newest first: what came in (To split) and what
+ * moved between buckets. Interest comes every day, so it's folded into one
+ * line per week (Monday to Sunday on `timeZone`'s calendar) rather than
+ * filling the list; the ledger keeps every day.
+ */
+/** Time zones Postgres was asked about (true = it knows the name), so each is looked up once. */
+const knownZones = new Map<string, boolean>();
+
+/**
+ * The zone a kid's interest weeks are folded in: a plain Region/City name
+ * Postgres knows ("America/Chicago"), else UTC. A zone Node accepts but
+ * Postgres doesn't would fail the page, and an offset like "+05:30" means
+ * the opposite offset to Postgres (POSIX), so neither is passed on.
+ */
+export async function historyTimeZone(ex: Executor, timeZone: string): Promise<string> {
+  if (timeZone === "UTC" || !/^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2}$/.test(timeZone)) return "UTC";
+  let known = knownZones.get(timeZone);
+  if (known === undefined) {
+    const result = await ex.execute(sql`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = ${timeZone}) AS known`);
+    known = (result.rows[0] as { known?: boolean } | undefined)?.known === true;
+    if (knownZones.size >= 500) knownZones.clear();
+    knownZones.set(timeZone, known);
+  }
+  return known ? timeZone : "UTC";
+}
+
+export async function kidHistory(ex: Executor, householdId: number, memberId: number, limit = 20, timeZone = "UTC"): Promise<HistoryLine[]> {
+  const zone = await historyTimeZone(ex, timeZone);
+  const [wallet, entries, weeks] = await Promise.all([
     ex.select({
       id: walletTransactionsTable.id,
       at: walletTransactionsTable.createdAt,
@@ -841,6 +969,8 @@ export async function kidHistory(ex: Executor, householdId: number, memberId: nu
     }).from(walletTransactionsTable).where(and(
       eq(walletTransactionsTable.householdId, householdId),
       eq(walletTransactionsTable.memberId, memberId),
+      // Interest is shown from its bucket entries (by the week, below).
+      sql`${walletTransactionsTable.type} <> 'interest'`,
     )).orderBy(desc(walletTransactionsTable.createdAt), desc(walletTransactionsTable.id)).limit(limit),
     ex.select({
       id: walletBucketEntriesTable.id,
@@ -854,8 +984,17 @@ export async function kidHistory(ex: Executor, householdId: number, memberId: nu
       .where(and(
         eq(walletBucketEntriesTable.householdId, householdId),
         eq(walletBucketEntriesTable.memberId, memberId),
+        sql`${walletBucketEntriesTable.kind} NOT IN ('interest', 'daily_interest')`,
       )).orderBy(desc(walletBucketEntriesTable.createdAt), desc(walletBucketEntriesTable.id)).limit(limit),
+    ex.execute(sql`
+      SELECT to_char(date_trunc('week', created_at AT TIME ZONE ${zone}), 'YYYY-MM-DD') AS week,
+        sum(amount_cents)::bigint AS cents, min(created_at) AS "fromAt", max(created_at) AS "lastAt"
+      FROM wallet_bucket_entries
+      WHERE household_id = ${householdId} AND member_id = ${memberId}
+        AND kind IN (${sql.join(INTEREST_KINDS.map(kind => sql`${kind}`), sql`, `)})
+      GROUP BY 1 ORDER BY 1 DESC LIMIT ${limit}`),
   ]);
+  const iso = (value: unknown) => (value instanceof Date ? value : new Date(String(value))).toISOString();
   const lines: HistoryLine[] = [
     ...wallet.filter(row => !row.linked).map(row => ({
       id: `w${row.id}`, at: row.at.toISOString(), cents: row.cents, bucket: "split" as const, text: row.description,
@@ -865,22 +1004,20 @@ export async function kidHistory(ex: Executor, householdId: number, memberId: nu
       bucket: row.bucket as HistoryLine["bucket"],
       text: row.kind === "donation" || row.kind === "manual" ? (row.description ?? "") : (ENTRY_TEXT[row.kind] ?? ""),
     })),
+    ...(weeks.rows as Array<{ week: string; cents: string | number; fromAt: unknown; lastAt: unknown }>).map(row => ({
+      id: `i${row.week}`, at: iso(row.lastAt), cents: Number(row.cents), bucket: "invest" as const,
+      text: "Interest", from: iso(row.fromAt),
+    })),
   ];
   return lines.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit);
 }
 
 // ── The job: interest, then stars into money ─────────────────────────────────
 
-export interface InterestPaid { householdId: number; memberId: number; cents: number }
-
-/**
- * Pays every lot's interest for 30-day marks that have passed, oldest mark
- * first, catching up marks a stopped server missed. Each lot is paid in its
- * own transaction with the kid's row and the lot locked; the unique
- * (lot, mark) index is the backstop against paying twice.
- */
 /** Where the job reports a lot or kid it couldn't do: an error's name and ids only. */
 export interface JobLog { warn: (data: object, message: string) => void }
+
+export interface InterestPaid { householdId: number; memberId: number; cents: number; lots: number }
 
 /**
  * No interest is paid on a lot holding more than this ($1,000,000): far past
@@ -888,70 +1025,123 @@ export interface JobLog { warn: (data: object, message: string) => void }
  */
 export const INTEREST_CEILING_CENTS = 100_000_000;
 
+/** Lots one job run looks at (the next run, 10 minutes later, takes the rest). */
+const LOTS_PER_RUN = 2_000;
+
+/** A lot's daily-interest start in SQL: accrualStart (lib/walletBucketMath.ts), in whole hours like its JS twin. */
+const LOT_START = sql`(l.deposited_at + make_interval(hours => l.paid_marks * 720))`;
+
+/**
+ * Pays Invest interest for every lot day that ended by the last midnight
+ * (UTC), compounding daily (accrueLot), catching up days a stopped server
+ * missed (at most MAX_DAYS_PER_RUN a lot per run). Each kid is one
+ * transaction with their row and their lots locked: one wallet row for the
+ * kid's interest, one entry per lot that earned a whole cent (so interest
+ * stays in its lot and unlocks with it), and each lot's days and carried
+ * fraction moved on. Two servers or a restart never pay a day twice. Before
+ * migration 0137 it pays nothing.
+ */
 export async function payInterestDue(ex: Executor = db, now = new Date(), log?: JobLog): Promise<InterestPaid[]> {
-  const due = await ex.select({
-    id: walletInvestLotsTable.id,
-    householdId: walletInvestLotsTable.householdId,
-    memberId: walletInvestLotsTable.memberId,
-  }).from(walletInvestLotsTable)
-    .where(sql`${walletInvestLotsTable.depositedAt} + make_interval(days => (${walletInvestLotsTable.paidMarks} + 1) * 30) <= ${now.toISOString()}::timestamptz`)
-    .orderBy(asc(walletInvestLotsTable.id))
-    .limit(500);
+  if (!(await dailyReady(ex))) return [];
+  const until = creditCutoff(now);
+  // A lot is due when a day has ended since the last one paid and it held
+  // money at some point since then (still does, or changed after it).
+  const due = await ex.execute(sql`
+    SELECT l.id, l.household_id AS "householdId", l.member_id AS "memberId"
+    FROM wallet_invest_lots l
+    WHERE ${LOT_START} + make_interval(hours => (l.accrued_days + 1) * 24) <= ${until.toISOString()}::timestamptz
+      AND (coalesce((SELECT sum(e.amount_cents) FROM wallet_bucket_entries e WHERE e.lot_id = l.id), 0) > 0
+        OR EXISTS (SELECT 1 FROM wallet_bucket_entries e WHERE e.lot_id = l.id AND e.kind NOT IN ('interest', 'daily_interest')
+          AND e.created_at > ${LOT_START} + make_interval(hours => l.accrued_days * 24)))
+    ORDER BY l.household_id, l.member_id, l.id
+    LIMIT ${LOTS_PER_RUN}`);
+  const kids = new Map<string, { householdId: number; memberId: number; lotIds: number[] }>();
+  for (const row of due.rows as Array<{ id: number; householdId: number; memberId: number }>) {
+    const key = `${row.householdId}:${row.memberId}`;
+    const kid = kids.get(key) ?? { householdId: Number(row.householdId), memberId: Number(row.memberId), lotIds: [] };
+    kid.lotIds.push(Number(row.id));
+    kids.set(key, kid);
+  }
   const paid: InterestPaid[] = [];
-  for (const lot of due) {
-    // One lot's failure never stops the others (or other households).
+  for (const kid of kids.values()) {
+    // One kid's failure never stops the others (or other households).
     try {
-      const cents = await payLot(ex, lot, now);
-      if (cents > 0) paid.push({ householdId: lot.householdId, memberId: lot.memberId, cents });
+      const result = await payKidInterest(ex, kid, until);
+      if (result.cents > 0) paid.push({ householdId: kid.householdId, memberId: kid.memberId, cents: result.cents, lots: result.lots });
     } catch (err) {
       if (bucketsMissing(err)) throw err;
-      log?.warn({ reason: (err as Error)?.name ?? "unknown", householdId: lot.householdId, memberId: lot.memberId, lotId: lot.id }, "Interest failed for a lot");
+      log?.warn({ reason: (err as Error)?.name ?? "unknown", householdId: kid.householdId, memberId: kid.memberId, lots: kid.lotIds.length }, "Interest failed for a kid");
     }
   }
   return paid;
 }
 
-async function payLot(ex: Executor, lot: { id: number; householdId: number; memberId: number }, now: Date): Promise<number> {
+async function payKidInterest(
+  ex: Executor,
+  kid: { householdId: number; memberId: number; lotIds: number[] },
+  until: Date,
+): Promise<{ cents: number; lots: number }> {
   return ex.transaction(async tx => {
-    // The kid's row first (every bucket writer locks it), then the lot.
+    // The kid's row first (every bucket writer locks it), then the lots.
     await tx.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
-      eq(familyMembersTable.id, lot.memberId),
-      eq(familyMembersTable.householdId, lot.householdId),
+      eq(familyMembersTable.id, kid.memberId),
+      eq(familyMembersTable.householdId, kid.householdId),
     )).for("update");
-    const [row] = await tx.select().from(walletInvestLotsTable)
-      .where(eq(walletInvestLotsTable.id, lot.id)).limit(1).for("update");
-    if (!row) return 0;
-    const upTo = Math.min(marksDue(row.depositedAt, now), row.paidMarks + MAX_MARKS_PER_RUN);
-    if (upTo <= row.paidMarks) return 0;
-    const { investRatePct } = await bucketSettings(tx, row.householdId);
-    let total = 0;
-    for (let mark = row.paidMarks + 1; mark <= upTo; mark += 1) {
-      const at = markAt(row.depositedAt, mark);
-      // What was in the lot at that mark: everything put in or taken out by
-      // then, plus the interest of earlier marks (paid late or not).
-      const [amount] = await tx.select({
-        cents: sql<string>`coalesce(sum(${walletBucketEntriesTable.amountCents}), 0)`,
-      }).from(walletBucketEntriesTable).where(and(
-        eq(walletBucketEntriesTable.lotId, row.id),
-        sql`((${walletBucketEntriesTable.kind} = 'interest' AND ${walletBucketEntriesTable.mark} < ${mark})
-          OR (${walletBucketEntriesTable.kind} <> 'interest' AND ${walletBucketEntriesTable.createdAt} <= ${at.toISOString()}::timestamptz))`,
-      ));
-      const inLot = Number(amount?.cents ?? 0);
-      if (inLot > INTEREST_CEILING_CENTS) continue;
-      const cents = interestFor(inLot, investRatePct);
-      if (cents <= 0) continue;
-      const base = { householdId: row.householdId, memberId: row.memberId, createdBy: "interest" };
-      const [wallet] = await tx.insert(walletTransactionsTable).values({
-        ...base, amountCents: cents, type: "interest", description: `Interest (${investRatePct}% for 30 days)`,
-      }).returning({ id: walletTransactionsTable.id });
-      await tx.insert(walletBucketEntriesTable).values({
-        ...base, bucket: "invest", amountCents: cents, kind: "interest", lotId: row.id, mark, walletTransactionId: wallet.id,
+    const ids = sql.join(kid.lotIds.map(id => sql`${id}`), sql`, `);
+    const lotRows = await tx.execute(sql`
+      SELECT id, deposited_at AS "depositedAt", paid_marks AS "paidMarks",
+        accrued_days AS "accruedDays", interest_carry AS carry
+      FROM wallet_invest_lots
+      WHERE id IN (${ids}) AND household_id = ${kid.householdId} AND member_id = ${kid.memberId}
+      ORDER BY id FOR UPDATE`);
+    const lots = (lotRows.rows as Array<{ id: number; depositedAt: unknown; paidMarks: number; accruedDays: number; carry: number }>)
+      .map(row => ({
+        id: Number(row.id), depositedAt: toDate(row.depositedAt),
+        paidMarks: Number(row.paidMarks), accruedDays: Number(row.accruedDays), carry: Number(row.carry),
+      }));
+    if (!lots.length) return { cents: 0, lots: 0 };
+    const entryRows = await tx.select({
+      lotId: walletBucketEntriesTable.lotId,
+      kind: walletBucketEntriesTable.kind,
+      cents: walletBucketEntriesTable.amountCents,
+      at: walletBucketEntriesTable.createdAt,
+    }).from(walletBucketEntriesTable).where(inArray(walletBucketEntriesTable.lotId, lots.map(lot => lot.id)));
+    const { investDailyBp } = await bucketSettings(tx, kid.householdId);
+    const results = lots.map(lot => {
+      const mine = entryRows.filter(row => row.lotId === lot.id);
+      const changes: LotChange[] = mine.filter(row => !INTEREST_KINDS.includes(row.kind)).map(row => ({ cents: row.cents, at: row.at }));
+      // Interest already in the lot is all for earlier days (old marks, or days up to accruedDays).
+      const interestCents = mine.filter(row => INTEREST_KINDS.includes(row.kind)).reduce((sum, row) => sum + row.cents, 0);
+      const accrued = accrueLot({
+        start: accrualStart(lot), accruedDays: lot.accruedDays, carry: lot.carry, bp: investDailyBp,
+        changes, interestCents, until, ceiling: INTEREST_CEILING_CENTS,
       });
-      total += cents;
+      return { lot, ...accrued };
+    }).filter(result => result.days > result.lot.accruedDays);
+    const total = results.reduce((sum, result) => sum + result.cents, 0);
+    const base = { householdId: kid.householdId, memberId: kid.memberId, createdBy: "interest" };
+    if (total > 0) {
+      const [wallet] = await tx.insert(walletTransactionsTable).values({
+        ...base, amountCents: total, type: "interest", description: `Interest (${dailyPct(investDailyBp)}% a day)`,
+      }).returning({ id: walletTransactionsTable.id });
+      for (const result of results) {
+        if (result.cents <= 0) continue;
+        // `mark` is the lot's last day this entry pays: unique per lot, so a day is never paid twice.
+        await tx.insert(walletBucketEntriesTable).values({
+          ...base, bucket: "invest", amountCents: result.cents, kind: "daily_interest", lotId: result.lot.id,
+          mark: result.days, walletTransactionId: wallet.id,
+        });
+      }
     }
-    await tx.update(walletInvestLotsTable).set({ paidMarks: upTo }).where(eq(walletInvestLotsTable.id, row.id));
-    return total;
+    for (const result of results) {
+      await tx.execute(sql`UPDATE wallet_invest_lots SET accrued_days = ${result.days}, interest_carry = ${result.carry} WHERE id = ${result.lot.id}`);
+    }
+    return { cents: total, lots: results.filter(result => result.cents > 0).length };
   });
+}
+
+function toDate(value: unknown): Date {
+  return value instanceof Date ? value : new Date(String(value));
 }
 
 export interface StarsConverted { householdId: number; memberId: number; points: number; cents: number }

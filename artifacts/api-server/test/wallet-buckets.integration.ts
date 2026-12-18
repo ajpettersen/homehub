@@ -1,4 +1,5 @@
-// Spend, Invest and Give (lib/walletBuckets.ts, migration 0131) against a real
+// Spend, Invest and Give (lib/walletBuckets.ts, migrations 0131, 0132 and
+// 0137) against a real
 // Postgres: everything runs inside one transaction, in a throwaway schema, and
 // is rolled back at the end, so the database the test points at is untouched.
 import assert from "node:assert/strict";
@@ -11,9 +12,12 @@ import { adjustPoints, balanceOf, setCentsPerPoint } from "../src/lib/chorePoint
 import {
   askToSpend,
   balancesFor,
+  bucketSettings,
   convertStarsAuto,
+  dailyReady,
   decideInvestAsk,
   donateFromGive,
+  historyTimeZone,
   kidHistory,
   kidsBuckets,
   moveFromSpend,
@@ -34,7 +38,7 @@ import {
 import { moveAtWall } from "../src/lib/kioskMoneyMove";
 import { checkExitPin, clearExitPinMisses, exitPinLocked } from "../src/lib/kioskExitPin";
 import { hashPassword } from "../src/lib/passwords";
-import { BUCKET_DEFAULTS } from "../src/lib/walletBucketMath";
+import { BUCKET_DEFAULTS, compoundDaily, creditCutoff } from "../src/lib/walletBucketMath";
 import { matchSoonAt, settleMatchSoon } from "../src/lib/walletBucketJob";
 
 class Rollback extends Error {}
@@ -47,6 +51,7 @@ const migrations = await Promise.all([
   "0131_wallet_buckets.sql",
 ].map(name => readFile(path.resolve(process.cwd(), `../../lib/db/migrations/${name}`), "utf8")));
 const moveMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0132_move_from_spend.sql"), "utf8");
+const dailyMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0137_invest_daily_interest.sql"), "utf8");
 const schemaName = `buckets_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
 async function rejects(tx: { transaction: typeof db.transaction }, statement: string, why: string) {
@@ -145,22 +150,25 @@ try {
     assert.equal((await recordManual(tx, { householdId: H, memberId: SAM, amountCents: -5000, type: "adjustment", description: "Fix", bucket: "spend", createdBy: by })).kind, "notEnough", "nor Spend below zero");
     assert.equal((await sam()).toSplit, 0);
 
-    // ── Invest: locked, compounding, paid once per mark ───────────────────
+    // ── Invest: locked; interest only once 0137 is in (below) ─────────────
     assert.deepEqual(await moveInvestToSpend(tx, { householdId: H, memberId: SAM, cents: 100, createdBy: by, now: later(10) }), { kind: "notEnough", unlocked: 0 }, "locked for 30 days");
     assert.equal((await askToSpend(tx, { householdId: H, memberId: SAM, amountCents: 100, source: "screen", now: later(10) })).kind, "notEnough", "can't even ask while locked");
-    assert.deepEqual(await payInterestDue(tx, later(29)), [], "nothing before the first mark");
-    const paid = await payInterestDue(tx, later(65));
-    assert.deepEqual(paid, [{ householdId: H, memberId: SAM, cents: 210 }], "10% at day 30 ($1), then 10% of $11 at day 60 ($1.10)");
-    assert.deepEqual(await payInterestDue(tx, later(65)), [], "a second run pays nothing");
-    assert.deepEqual(await payInterestDue(tx, later(66)), [], "a second server pays nothing either");
+    assert.equal(await dailyReady(tx), false, "daily interest is off until 0137");
+    assert.deepEqual(await payInterestDue(tx, later(65)), [], "no interest before 0137 (and the old 30-day marks are gone)");
+    assert.equal((await bucketSettings(tx, H)).investDailyBp, BUCKET_DEFAULTS.investDailyBp, "the rate reads as the default");
+    // What an older server did at Sam's lot's first 30-day mark ($1, 10%), before the switch.
+    const [samLot] = (await tx.execute(sql`SELECT id FROM wallet_invest_lots WHERE member_id = ${SAM}`)).rows as Array<{ id: number }>;
+    await tx.execute(sql`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by)
+        VALUES (${H}, ${SAM}, 100, 'interest', 'Interest (10% for 30 days)', 'interest') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+      SELECT ${H}, ${SAM}, 'invest', 100, 'interest', ${samLot.id}, 1, id, 'interest' FROM w`);
+    await tx.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE id = ${samLot.id}`);
     await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 1, 100, 'interest', 'x', 'x') RETURNING id)
       INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
-      SELECT 1, 1, 'invest', 100, 'interest', (SELECT id FROM wallet_invest_lots LIMIT 1), 1, id, 'x' FROM w`, "the same mark can't be paid twice");
-    assert.equal((await sam()).invest, 1210);
-    // Rounded down to the cent: Ava's 5 cents earn nothing at 10%.
+      SELECT 1, 1, 'invest', 100, 'interest', ${samLot.id}, 1, id, 'x' FROM w`, "the same mark can't be paid twice");
+    assert.equal((await sam()).invest, 1100);
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: 5, type: "manual_credit", description: "Found", bucket: "split", createdBy: by });
     await splitMoney(tx, { householdId: H, memberId: AVA, split: { invest: 5 }, createdBy: by });
-    assert.deepEqual(await payInterestDue(tx, later(31)), [], "half a cent rounds down to nothing");
 
     // The database refuses money leaving a lot that's still locked.
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, created_by)
@@ -173,27 +181,27 @@ try {
     // ── Asking and moving to Spend ────────────────────────────────────────
     const now = later(65);
     const [view] = (await kidsBuckets(tx, H, now)).filter(kid => kid.memberId === SAM);
-    assert.equal(view.invest.unlocked, 1210);
-    assert.equal(view.invest.askable, 1210);
+    assert.equal(view.invest.unlocked, 1100);
+    assert.equal(view.invest.askable, 1100);
+    assert.deepEqual(view.invest.locked, [], "nothing locked any more");
+    assert.equal(view.giveComing, null);
     const ask = await askToSpend(tx, { householdId: H, memberId: SAM, amountCents: 1000, source: "screen", now });
     assert.equal(ask.kind, "ok");
-    assert.deepEqual(await askToSpend(tx, { householdId: H, memberId: SAM, amountCents: 300, source: "screen", now }), { kind: "notEnough", askable: 210 }, "the first ask holds its money");
-    assert.equal((await sam()).invest, 1210, "asking moves nothing");
+    assert.deepEqual(await askToSpend(tx, { householdId: H, memberId: SAM, amountCents: 300, source: "screen", now }), { kind: "notEnough", askable: 100 }, "the first ask holds its money");
+    assert.equal((await sam()).invest, 1100, "asking moves nothing");
     assert.equal((await kidsBuckets(tx, H, now)).find(kid => kid.memberId === SAM)!.askedCents, 1000);
     const approved = await decideInvestAsk(tx, { householdId: H, requestId: ask.kind === "ok" ? ask.id : 0, approve: true, decidedBy: by, now });
     assert.equal(approved.kind, "ok");
     assert.equal((await decideInvestAsk(tx, { householdId: H, requestId: ask.kind === "ok" ? ask.id : 0, approve: true, decidedBy: by, now })).kind, "notPending", "approved once");
     assert.equal((await decideInvestAsk(tx, { householdId: 2, requestId: ask.kind === "ok" ? ask.id : 0, approve: true, decidedBy: by, now })).kind, "missing", "another household can't decide it");
-    assert.deepEqual({ spend: (await sam()).spend, invest: (await sam()).invest }, { spend: 2500, invest: 210 });
+    assert.deepEqual({ spend: (await sam()).spend, invest: (await sam()).invest }, { spend: 2500, invest: 100 });
     const declined = await askToSpend(tx, { householdId: H, memberId: SAM, amountCents: 100, source: "app", now });
     await decideInvestAsk(tx, { householdId: H, requestId: declined.kind === "ok" ? declined.id : 0, approve: false, decidedBy: by, now });
-    assert.equal((await sam()).invest, 210, "a declined ask moves nothing");
-    // Taking money out lowers what later marks pay on: day 90 pays 10% of $2.10.
-    assert.deepEqual(await payInterestDue(tx, later(95)), [{ householdId: H, memberId: SAM, cents: 21 }]);
+    assert.equal((await sam()).invest, 100, "a declined ask moves nothing");
     assert.equal((await moveInvestToSpend(tx, { householdId: H, memberId: SAM, cents: 1000, createdBy: by, now: later(95) })).kind, "notEnough");
-    assert.equal((await moveInvestToSpend(tx, { householdId: H, memberId: SAM, cents: 231, createdBy: by, now: later(95) })).kind, "ok");
+    assert.equal((await moveInvestToSpend(tx, { householdId: H, memberId: SAM, cents: 50, createdBy: by, now: later(95) })).kind, "ok");
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, created_by)
-      SELECT 1, 1, 'invest', -1, 'to_spend', id, 'x' FROM wallet_invest_lots WHERE member_id = 1 LIMIT 1`, "a lot can't go below zero");
+      SELECT 1, 1, 'invest', -51, 'to_spend', id, 'x' FROM wallet_invest_lots WHERE member_id = 1 LIMIT 1`, "a lot can't go below zero");
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, created_by)
       SELECT 1, 1, 'invest', 5, 'split', id, 'x' FROM wallet_invest_lots WHERE member_id = 4 LIMIT 1`, "another kid's lot");
 
@@ -235,12 +243,15 @@ try {
     assert.ok(wall.kind === "ok" && wall.splitId !== null && wall.matchPending && wall.match === 300);
     const wallId = wall.kind === "ok" ? wall.splitId! : 0;
     assert.equal((await ava()).give, start.give + 300, "no match yet");
+    const coming = async () => (await kidsBuckets(tx, H, t0)).find(kid => kid.memberId === AVA)!.giveComing;
+    assert.deepEqual(await coming(), { put: 300, match: 300 }, "the screens show the match coming at once");
     assert.deepEqual(await settleScreenMatches(tx, new Date(t0.getTime() + 5_000)), [], "the match waits out the Undo");
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'give', -100, 'undo', ${wallId}, 'x')`, "an undo must be exactly what the split put in");
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 1, 'give', -300, 'undo', ${wallId}, 'x')`, "another kid's split");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: 2, splitId: wallId, createdBy: "wall-screen" }), { kind: "missing" }, "another household's screen");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 600, fromSpend: false });
     assert.deepEqual(await ava(), start, "the money is back in To split");
+    assert.equal(await coming(), null, "an undone split has no match coming");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "changed" }, "once");
     assert.deepEqual(await settleScreenMatches(tx, later(1)), [], "an undone split is never matched");
     await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 4, 300, 'match', 'x', 'x') RETURNING id)
@@ -248,7 +259,9 @@ try {
 
     const kept = await splitMoney(tx, { householdId: H, memberId: AVA, split: { give: 300 }, createdBy: "wall-screen", source: "screen", now: t0 });
     const keptId = kept.kind === "ok" ? kept.splitId! : 0;
+    assert.deepEqual(await coming(), { put: 300, match: 300 });
     assert.deepEqual(await settleScreenMatches(tx, new Date(t0.getTime() + 21_000)), [{ householdId: H, memberId: AVA, cents: 300 }], "matched once the window passed");
+    assert.equal(await coming(), null, "once it has landed it's in Give itself, not coming");
     assert.deepEqual(await settleScreenMatches(tx, later(1)), [], "exactly once");
     assert.equal((await ava()).give, start.give + 600);
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: keptId, createdBy: "wall-screen" }), { kind: "changed" }, "too late once matched");
@@ -325,6 +338,7 @@ try {
     assert.ok(wallMove.kind === "ok" && wallMove.splitId !== null && wallMove.matchPending && wallMove.match === 100);
     const wallMoveId = wallMove.kind === "ok" ? wallMove.splitId! : 0;
     assert.equal((await ava()).give, beforeWall.give + 100, "no match yet");
+    assert.deepEqual(await coming(), { put: 100, match: 100 }, "a move from Spend shows its match coming too");
     assert.deepEqual(await settleScreenMatches(tx, new Date(t0.getTime() + 5_000)), []);
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'spend', 100, 'undo', ${wallMoveId}, 'x')`, "an undo puts back exactly what moved");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallMoveId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 150, fromSpend: true });
@@ -413,10 +427,229 @@ try {
     const settled = await ava();
     assert.equal(settled.total, settled.spend + settled.invest + settled.give + settled.toSplit, "still adds up");
 
+    // ── Daily interest (migration 0137) ───────────────────────────────────
+    // Another household was at 25% per 30 days; H was saved before 0137 (10%).
+    await tx.execute(sql`INSERT INTO wallet_bucket_settings (household_id, invest_rate_pct, invest_lock_days, give_match_pct, updated_by) VALUES (2, 25, 30, 100, 'p')`);
+    // Lots already in Invest at the switch lose no partial month. Pip put $100
+    // in 10 days ago (no 30-day mark yet); Rue put $100 in 40 days ago and was
+    // paid her first mark (10%, $10) 10 days ago. Their dates are moved back by
+    // hand (test schema only: entries are otherwise immutable).
+    const PIP = 7;
+    const RUE = 8;
+    await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (${PIP}, ${H}, 'Pip', 'child'), (${RUE}, ${H}, 'Rue', 'child')`);
+    for (const kid of [PIP, RUE]) {
+      await recordManual(tx, { householdId: H, memberId: kid, amountCents: 10_000, type: "manual_credit", description: "Birthday", bucket: "split", createdBy: by });
+      await splitMoney(tx, { householdId: H, memberId: kid, split: { invest: 10_000 }, createdBy: by });
+    }
+    const backdate = async (memberId: number, days: number) => {
+      await tx.execute(sql`ALTER TABLE wallet_bucket_entries DISABLE TRIGGER wallet_bucket_entries_immutable`);
+      await tx.execute(sql`UPDATE wallet_bucket_entries SET created_at = created_at - make_interval(days => ${days}) WHERE member_id = ${memberId}`);
+      await tx.execute(sql`UPDATE wallet_invest_lots SET deposited_at = deposited_at - make_interval(days => ${days}),
+        unlocks_at = unlocks_at - make_interval(days => ${days}) WHERE member_id = ${memberId}`);
+      await tx.execute(sql`ALTER TABLE wallet_bucket_entries ENABLE TRIGGER wallet_bucket_entries_immutable`);
+    };
+    await backdate(PIP, 10);
+    await backdate(RUE, 40);
+    const [rueLot] = (await tx.execute(sql`SELECT id FROM wallet_invest_lots WHERE member_id = ${RUE}`)).rows as Array<{ id: number }>;
+    await tx.execute(sql`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by, created_at)
+        VALUES (${H}, ${RUE}, 1000, 'interest', 'Interest (10% for 30 days)', 'interest', now() - interval '10 days') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by, created_at)
+      SELECT ${H}, ${RUE}, 'invest', 1000, 'interest', ${rueLot.id}, 1, id, 'interest', now() - interval '10 days' FROM w`);
+    await tx.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE id = ${rueLot.id}`);
+    await tx.execute(sql.raw(dailyMigration));
+    assert.equal(await dailyReady(tx), true);
+    assert.equal((await bucketSettings(tx, 2)).investDailyBp, 75, "25% a month became 0.75% a day");
+    assert.equal((await bucketSettings(tx, H)).investDailyBp, 32, "10% a month became 0.32% a day");
+    await saveBucketSettings(tx, H, { ...(await bucketSettings(tx, H)), investDailyBp: 75 }, by);
+    await tx.execute(sql.raw(dailyMigration));
+    assert.equal((await bucketSettings(tx, H)).investDailyBp, 75, "0137 is safe to run twice: a rate set since stays");
+    await rejects(tx, `UPDATE wallet_bucket_settings SET invest_daily_bp = 201 WHERE household_id = 1`, "at most 2% a day");
+    const T = new Date(String(((await tx.execute(sql`SELECT now() AS t`)).rows[0] as { t: unknown }).t));
+    const at = (days: number) => new Date(T.getTime() + days * DAY);
+    const daysBy = (from: Date, days: number) => Math.floor((creditCutoff(at(days)).getTime() - from.getTime()) / DAY);
+
+    // The switch-over: the first run after 0137, late on its first day (so
+    // exactly the 10 days since T − 10 have ended, whatever T's time of day).
+    const lotNow = async (memberId: number) => ((await tx.execute(sql`SELECT l.accrued_days AS days,
+        (SELECT sum(amount_cents)::int FROM wallet_bucket_entries WHERE lot_id = l.id) AS cents
+      FROM wallet_invest_lots l WHERE member_id = ${memberId}`)).rows as Array<{ days: number; cents: number }>)[0];
+    const switched = await payInterestDue(tx, new Date(T.getTime() + DAY - 1));
+    assert.deepEqual(await lotNow(PIP), { days: 10, cents: compoundDaily(10_000, 75, 10) }, "a deposit 10 days in gets its 10 days, from the deposit");
+    assert.deepEqual(await lotNow(RUE), { days: 10, cents: compoundDaily(11_000, 75, 10) }, "past a paid mark: only the 10 days since it, on the $110");
+    assert.equal(switched.find(item => item.memberId === PIP)?.cents, compoundDaily(10_000, 75, 10) - 10_000);
+    assert.equal(switched.find(item => item.memberId === RUE)?.cents, compoundDaily(11_000, 75, 10) - 11_000, "the $10 mark stays paid, never again");
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (${H}, ${RUE}, 1100, 'interest', 'x', 'x') RETURNING id)
+        INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+        SELECT ${H}, ${RUE}, 'invest', 1100, 'interest', ${rueLot.id}, 2, id, 'x' FROM w`);
+    }), (error: { message?: string; cause?: { message?: string } }) => /earns daily interest now/.test(`${error.cause?.message ?? ""} ${error.message ?? ""}`),
+    "an old server's next 30-day mark is refused once a day is paid");
+    assert.deepEqual(await lotNow(PIP), { days: 10, cents: compoundDaily(10_000, 75, 10) }, "and nothing changed");
+    // An older server passing a mark worth 0 cents skips the entry but still
+    // moves paid_marks: refused once the lot has been paid a day (or its start
+    // would jump 30 days and it would earn nothing for a month).
+    const [pipLot] = (await tx.execute(sql`SELECT id FROM wallet_invest_lots WHERE member_id = ${PIP}`)).rows as Array<{ id: number }>;
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE id = ${pipLot.id}`);
+    }), (error: { message?: string; cause?: { message?: string } }) => /earns daily interest now/.test(`${error.cause?.message ?? ""} ${error.message ?? ""}`),
+    "an old server can't move a daily lot's marks");
+    // A lot not yet paid a day can still be moved on by an old server's mark.
+    class Undo extends Error {}
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`INSERT INTO wallet_invest_lots (household_id, member_id, principal_cents, deposited_at, unlocks_at)
+        VALUES (${H}, ${PIP}, 1, now(), now() + interval '30 days')`);
+      await inner.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE member_id = ${PIP} AND accrued_days = 0`);
+      throw new Undo();
+    }), Undo, "before its first day a lot's marks may still move");
+
+    // Interest landing during a wall-screen Undo doesn't stop the Undo: it
+    // only adds, and never to the split's own lot (under a day old).
+    await recordManual(tx, { householdId: H, memberId: PIP, amountCents: 1_000, type: "manual_credit", description: "Allowance", bucket: "split", createdBy: by });
+    const pipWall = await splitMoney(tx, { householdId: H, memberId: PIP, split: { spend: 100, give: 200 }, createdBy: "wall-screen", source: "screen", now: T });
+    assert.ok(pipWall.kind === "ok" && pipWall.splitId !== null);
+    const landed = await payInterestDue(tx, new Date(T.getTime() + 2 * DAY - 1));
+    assert.ok((landed.find(item => item.memberId === PIP)?.cents ?? 0) > 0, "a day's interest landed meanwhile");
+    assert.equal((await undoScreenSplit(tx, { householdId: H, splitId: pipWall.kind === "ok" ? pipWall.splitId! : 0, createdBy: "wall-screen" })).kind, "ok",
+      "interest landing doesn't make it too late to undo");
+
+    // Kit: one dollar into Invest, earning 0.75% a day.
+    await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (5, ${H}, 'Kit', 'child')`);
+    const KIT = 5;
+    await recordManual(tx, { householdId: H, memberId: KIT, amountCents: 100, type: "manual_credit", description: "Allowance", bucket: "split", createdBy: by });
+    await splitMoney(tx, { householdId: H, memberId: KIT, split: { invest: 100 }, createdBy: by });
+    const kitLot = async () => ((await tx.execute(sql`SELECT id, accrued_days AS days, interest_carry AS carry FROM wallet_invest_lots WHERE member_id = ${KIT} ORDER BY id LIMIT 1`)).rows as Array<{ id: number; days: number; carry: number }>)[0];
+    const kitPaid = (paid: Awaited<ReturnType<typeof payInterestDue>>) => paid.find(item => item.memberId === KIT)?.cents ?? 0;
+    const kitRows = async () => ((await tx.execute(sql`SELECT count(*)::int AS n FROM wallet_transactions WHERE member_id = ${KIT} AND type = 'interest'`)).rows[0] as { n: number }).n;
+    assert.equal(kitPaid(await payInterestDue(tx, at(0.5))), 0, "no day has ended");
+    assert.deepEqual(await kitLot(), { id: (await kitLot()).id, days: 0, carry: 0 });
+    // Day one: three quarters of a cent, kept as a fraction, not rounded away.
+    assert.equal(daysBy(T, 2), 1);
+    assert.equal(kitPaid(await payInterestDue(tx, at(2))), 0, "under a cent: nothing paid yet");
+    assert.equal((await kitLot()).days, 1);
+    assert.equal((await kitLot()).carry, 750_000, "the fraction is carried");
+    assert.equal(await kitRows(), 0, "no wallet row for nothing");
+    // Day two: the carry passes a cent.
+    assert.equal(kitPaid(await payInterestDue(tx, at(3))), 1);
+    assert.deepEqual({ days: (await kitLot()).days, carry: (await kitLot()).carry }, { days: 2, carry: 505_625 });
+    assert.equal(kitPaid(await payInterestDue(tx, at(3))), 0, "a second run the same day pays nothing");
+    assert.equal(kitPaid(await payInterestDue(tx, new Date(creditCutoff(at(3)).getTime() + 23 * 60 * 60 * 1000))), 0, "nor a second server later that day");
+    // Thirty days: 25 cents, the same as all at once.
+    const d30 = daysBy(T, 31);
+    assert.equal(d30, 30);
+    const kit30 = kitPaid(await payInterestDue(tx, at(31)));
+    assert.equal(1 + kit30, compoundDaily(100, 75, 30) - 100, "paid in pieces = 30 days compounded daily");
+    assert.equal((await balancesFor(tx, H, [KIT])).get(KIT)!.invest, 125);
+    // One wallet row per kid per run, each lot its own share.
+    assert.equal(await kitRows(), 2, "a row for each day that paid a cent or more (here two runs)");
+    await recordManual(tx, { householdId: H, memberId: KIT, amountCents: 200, type: "manual_credit", description: "Allowance", bucket: "split", createdBy: by });
+    await splitMoney(tx, { householdId: H, memberId: KIT, split: { invest: 200 }, createdBy: by });
+    const both = await payInterestDue(tx, at(61));
+    assert.equal(both.find(item => item.memberId === KIT)?.lots, 2, "both lots earned");
+    assert.equal(await kitRows(), 3, "one wallet row for both lots");
+    const shares = (await tx.execute(sql`SELECT count(*)::int AS n, count(DISTINCT wallet_transaction_id)::int AS rows FROM wallet_bucket_entries WHERE member_id = ${KIT} AND kind = 'daily_interest'`)).rows[0] as { n: number; rows: number };
+    assert.deepEqual(shares, { n: 4, rows: 3 }, "each lot its own share; the two shares from the last run share a row");
+    // Catch-up after a long stop: a year a run, then the rest.
+    const before = (await balancesFor(tx, H, [KIT])).get(KIT)!.invest;
+    const firstGo = await payInterestDue(tx, at(600));
+    assert.equal((await kitLot()).days, 60 + 366, "a year at most in one run");
+    const secondGo = await payInterestDue(tx, at(600));
+    assert.equal((await kitLot()).days, daysBy(T, 600), "the next run catches up the rest");
+    assert.deepEqual(await payInterestDue(tx, at(600)), [], "and then nothing is due");
+    const kitInvest = (await balancesFor(tx, H, [KIT])).get(KIT)!.invest;
+    assert.equal(kitInvest - before, kitPaid(firstGo) + kitPaid(secondGo));
+    const lotOne = await kitLot();
+    const lotOneCents = Number(((await tx.execute(sql`SELECT sum(amount_cents)::int AS c FROM wallet_bucket_entries WHERE lot_id = ${lotOne.id}`)).rows[0] as { c: number }).c);
+    assert.equal(lotOneCents, compoundDaily(100, 75, lotOne.days), "the first lot holds exactly its daily compounding, however it was paid");
+    const lotTwo = ((await tx.execute(sql`SELECT l.id, l.accrued_days AS days, l.interest_carry AS carry, l.deposited_at AS "depositedAt",
+        (SELECT sum(amount_cents)::int FROM wallet_bucket_entries WHERE lot_id = l.id) AS cents
+      FROM wallet_invest_lots l WHERE member_id = ${KIT} ORDER BY id DESC LIMIT 1`)).rows as Array<{ days: number; carry: number; cents: number }>)[0];
+    assert.equal(lotTwo.cents, compoundDaily(200, 75, lotTwo.days), "so does the second");
+    assert.ok(lotTwo.carry >= 0 && lotTwo.carry < 1_000_000);
+
+    // Exactly once in the database too: a lot's day is paid once, a kid's interest row is exactly its shares.
+    await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 5, 5, 'interest', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+      SELECT 1, 5, 'invest', 5, 'daily_interest', ${lotOne.id}, ${lotOne.days}, id, 'x' FROM w`, "the same day can't be paid twice");
+    await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 5, 5, 'interest', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+      SELECT 1, 5, 'invest', 6, 'daily_interest', ${lotOne.id}, 9999, id, 'x' FROM w`, "shares never pass their row");
+    await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 5, 5, 'match', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+      SELECT 1, 5, 'invest', 5, 'daily_interest', ${lotOne.id}, 9999, id, 'x' FROM w`, "a share belongs to an interest row");
+    await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 5, 5, 'interest', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, wallet_transaction_id, created_by)
+      SELECT 1, 5, 'invest', 5, 'daily_interest', ${lotOne.id}, id, 'x' FROM w`, "a share says which day");
+    await rejects(tx, `WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 5, 5, 'interest', 'x', 'x') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+      SELECT 1, 5, 'invest', 5, 'interest', ${lotOne.id}, 40, id, 'x' FROM w`, "no old 30-day mark on a lot that earns daily");
+    // An interest row with nothing behind it fails at commit (checked here at once, in a savepoint).
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`SET CONSTRAINTS wallet_transactions_interest_shares IMMEDIATE`);
+      await inner.execute(sql`INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (1, 5, 7, 'interest', 'x', 'x')`);
+    }), undefined, "an interest row is exactly its shares");
+    await tx.execute(sql`SET CONSTRAINTS wallet_transactions_interest_shares DEFERRED`);
+
+    // The switch-over: Sam's lot was paid its first 30-day mark by the old
+    // interest, so daily interest starts there (day 30), not at its deposit.
+    const samDays = daysBy(new Date(T.getTime() + 30 * DAY), 45);
+    const samRow = ((await tx.execute(sql`SELECT accrued_days AS days, (SELECT sum(amount_cents)::int FROM wallet_bucket_entries WHERE lot_id = ${samLot.id}) AS cents FROM wallet_invest_lots WHERE id = ${samLot.id}`)).rows as Array<{ days: number; cents: number }>)[0];
+    assert.ok(samRow.days >= samDays, "days counted from the paid mark");
+    assert.equal(samRow.days, daysBy(new Date(T.getTime() + 30 * DAY), 600), "from day 30, not from the deposit");
+    assert.equal(samRow.cents, compoundDaily(50, 75, samRow.days), "the 50 cents left earn daily from there; the $1 mark stays paid, never again");
+    // Sub-cent days of Ava's 5 cents add up too.
+    const avaFive = ((await tx.execute(sql`SELECT l.accrued_days AS days, (SELECT sum(amount_cents)::int FROM wallet_bucket_entries WHERE lot_id = l.id) AS cents
+      FROM wallet_invest_lots l WHERE member_id = ${AVA} AND principal_cents = 5`)).rows as Array<{ days: number; cents: number }>)[0];
+    assert.equal(avaFive.cents, compoundDaily(5, 75, avaFive.days), "5 cents grow (0.75% a day since their deposit)");
+    assert.ok(avaFive.cents > 5, "where flooring each day would have paid nothing");
+
+    // Every interest row in this test is exactly its shares (the commit check, run now).
+    await tx.execute(sql`SET CONSTRAINTS wallet_transactions_interest_shares IMMEDIATE`);
+    await tx.execute(sql`SET CONSTRAINTS wallet_transactions_interest_shares DEFERRED`);
+    const kitTotals = (await balancesFor(tx, H, [KIT])).get(KIT)!;
+    assert.equal(kitTotals.total, kitTotals.spend + kitTotals.invest + kitTotals.give + kitTotals.toSplit, "the buckets still add up to the wallet");
+
+    // History: interest is one line a week, not a row a day.
+    const kitHistory = await kidHistory(tx, H, KIT, 20);
+    const interestLines = kitHistory.filter(line => line.text === "Interest");
+    assert.equal(interestLines.length, 1, "everything here was paid in the same week (the database's clock stands still in a test)");
+    assert.equal(interestLines[0].cents, kitInvest - 300, "the week's line is the week's interest");
+    assert.ok(interestLines[0].from, "with when the week's first interest came");
+    await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (6, ${H}, 'Lu', 'child')`);
+    await recordManual(tx, { householdId: H, memberId: 6, amountCents: 1000, type: "manual_credit", description: "Allowance", bucket: "split", createdBy: by });
+    await splitMoney(tx, { householdId: H, memberId: 6, split: { invest: 1000 }, createdBy: by });
+    const [luLot] = (await tx.execute(sql`SELECT id FROM wallet_invest_lots WHERE member_id = 6`)).rows as Array<{ id: number }>;
+    // Days paid on a Monday, a Wednesday, a Sunday evening in Minnesota (Monday in UTC) and the next Wednesday.
+    for (const [mark, when] of [[1, "2026-01-05T15:00:00Z"], [2, "2026-01-07T15:00:00Z"], [3, "2026-01-12T03:00:00Z"], [4, "2026-01-14T15:00:00Z"]] as const) {
+      await tx.execute(sql`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by, created_at)
+          VALUES (${H}, 6, ${mark}, 'interest', 'x', 'interest', ${when}::timestamptz) RETURNING id)
+        INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by, created_at)
+        SELECT ${H}, 6, 'invest', ${mark}, 'daily_interest', ${luLot.id}, ${mark}, id, 'interest', ${when}::timestamptz FROM w`);
+    }
+    const weeks = async (zone: string) => (await kidHistory(tx, H, 6, 20, zone)).filter(line => line.text === "Interest").map(line => ({ cents: line.cents, from: line.from, at: line.at }));
+    assert.deepEqual(await weeks("UTC"), [
+      { cents: 7, from: "2026-01-12T03:00:00.000Z", at: "2026-01-14T15:00:00.000Z" },
+      { cents: 3, from: "2026-01-05T15:00:00.000Z", at: "2026-01-07T15:00:00.000Z" },
+    ], "a line per week (Monday to Sunday)");
+    assert.deepEqual(await weeks("America/Chicago"), [
+      { cents: 4, from: "2026-01-14T15:00:00.000Z", at: "2026-01-14T15:00:00.000Z" },
+      { cents: 6, from: "2026-01-05T15:00:00.000Z", at: "2026-01-12T03:00:00.000Z" },
+    ], "on the family's own clock, Sunday evening is still the week before");
+    assert.ok((await kidHistory(tx, H, 6, 20)).some(line => line.text === "Split from To split"), "other lines are still there");
+    // Only a plain Region/City zone Postgres knows: anything else is UTC.
+    assert.equal(await historyTimeZone(tx, "America/Chicago"), "America/Chicago");
+    assert.equal(await historyTimeZone(tx, "America/Argentina/Buenos_Aires"), "America/Argentina/Buenos_Aires");
+    assert.equal(await historyTimeZone(tx, "+05:30"), "UTC", "an offset means the opposite to Postgres");
+    assert.equal(await historyTimeZone(tx, "Mars/Olympus_Mons"), "UTC", "a name Postgres doesn't know");
+    assert.deepEqual(await weeks("+05:30"), await weeks("UTC"), "an offset folds in UTC, not the opposite offset");
+    assert.deepEqual(await weeks("Mars/Olympus_Mons"), await weeks("UTC"), "an unknown zone doesn't fail the page");
+    // Only the history: the wallet rows stay one a day.
+    assert.equal(((await tx.execute(sql`SELECT count(*)::int AS n FROM wallet_transactions WHERE member_id = 6 AND type = 'interest'`)).rows[0] as { n: number }).n, 4);
+    await tx.execute(sql`SET CONSTRAINTS wallet_transactions_interest_shares IMMEDIATE`);
+
     // ── No interest on a lot over the ceiling ($1,000,000) ────────────────
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: INTEREST_CEILING_CENTS + 1, type: "manual_credit", description: "Lottery", bucket: "split", createdBy: by });
     await splitMoney(tx, { householdId: H, memberId: AVA, split: { invest: INTEREST_CEILING_CENTS + 1 }, createdBy: by });
-    assert.ok((await payInterestDue(tx, later(200))).every(item => item.memberId !== AVA || item.cents < 100_000), "the huge lot earns nothing (Ava's small lots still do)");
+    assert.ok((await payInterestDue(tx, at(700))).every(item => item.memberId !== AVA || item.cents < 100_000), "the huge lot earns nothing (Ava's small lots still do)");
 
     throw new Rollback();
   });

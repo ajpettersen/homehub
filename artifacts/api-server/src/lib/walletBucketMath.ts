@@ -3,67 +3,160 @@
  * database side). Amounts are whole cents.
  *
  * - To split is whatever of the wallet isn't in a bucket.
- * - Invest is lots: each deposit earns `ratePct` of its amount at that moment
- *   (interest already paid included) at every 30-day mark from its deposit,
- *   rounded down to the cent, and can leave Invest only after it unlocks.
+ * - Invest is lots: each deposit earns the household's daily rate (in
+ *   hundredths of a percent, "bp": 75 = 0.75% a day) for every whole day it
+ *   has been in, compounding: each day's interest earns interest after that.
+ *   Interest stays in its lot, so it unlocks with it. Fractions of a cent are
+ *   carried per lot (in millionths of a cent, `CARRY_UNITS`), never rounded
+ *   away. A lot leaves Invest only after it unlocks.
+ * - Before migration 0137 a lot earned a "% per 30 days" at every 30-day
+ *   mark; marks already paid stay paid, and daily interest starts after the
+ *   last of them (accrualStart).
  * - Give gets the parents' match on money a kid puts in; the match itself is
  *   never matched again.
  */
 
+/** The old interest period (migration 0131): still how far back a lot's paid marks reach. */
 export const INTEREST_PERIOD_DAYS = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** Most marks one job run catches up for a lot (about two years). */
-export const MAX_MARKS_PER_RUN = 24;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+/** A lot's carried fraction of a cent is kept in these units: a million to the cent. */
+export const CARRY_UNITS = 1_000_000;
+/** Most days one job run catches up for a lot (a year); the next run does the rest. */
+export const MAX_DAYS_PER_RUN = 366;
 /** Biggest amount one split, move, ask or donation can be: $100,000. */
 export const BUCKET_AMOUNT_MAX = 10_000_000;
 
 export type Bucket = "spend" | "invest" | "give";
 
 export interface BucketSettings {
-  investRatePct: number;
+  /** Invest interest a day, in hundredths of a percent: 75 = 0.75% a day. */
+  investDailyBp: number;
   investLockDays: number;
   giveMatchPct: number;
   /** Every N stars a kid can spend become money; null = never automatically. */
   starsEvery: number | null;
 }
 
-export const BUCKET_DEFAULTS: BucketSettings = { investRatePct: 10, investLockDays: 30, giveMatchPct: 100, starsEvery: null };
+/** 0.32% a day is the old default of 10% per 30 days, compounded daily (migration 0137's column default). */
+export const BUCKET_DEFAULTS: BucketSettings = { investDailyBp: 32, investLockDays: 30, giveMatchPct: 100, starsEvery: null };
+
+/** The daily rate a parent can pick: 0% to 2% a day, in steps of 0.01%. */
+export const DAILY_BP_MAX = 200;
 
 export const SETTING_LIMITS = {
-  investRatePct: [0, 50],
   investLockDays: [1, 365],
   giveMatchPct: [0, 300],
   starsEvery: [1, 100_000],
 } as const;
 
-/** When mark `k` (1, 2, …) of a lot deposited at `depositedAt` falls. */
+/** When mark `k` (1, 2, …) of a lot deposited at `depositedAt` fell (the old 30-day interest). */
 export function markAt(depositedAt: Date, k: number): Date {
   return new Date(depositedAt.getTime() + k * INTEREST_PERIOD_DAYS * DAY_MS);
 }
 
-/** Marks due by `now` (0 before the first). */
-export function marksDue(depositedAt: Date, now: Date): number {
-  const elapsed = now.getTime() - depositedAt.getTime();
-  return elapsed < 0 ? 0 : Math.floor(elapsed / (INTEREST_PERIOD_DAYS * DAY_MS));
+/**
+ * When a lot's daily interest starts: the last 30-day mark the old interest
+ * paid (before migration 0137), else its deposit. The old code only paid at
+ * marks and counted every mark it passed, even one worth 0 cents, so the
+ * days after the last one were never paid: a lot from before the switch
+ * loses no partial month, and nothing is paid twice.
+ */
+export function accrualStart(lot: { depositedAt: Date; paidMarks: number }): Date {
+  return markAt(lot.depositedAt, lot.paidMarks);
 }
 
-/** Interest on `amountCents` at `ratePct`, rounded down to the cent. Never negative. */
-export function interestFor(amountCents: number, ratePct: number): number {
-  if (amountCents <= 0 || ratePct <= 0) return 0;
-  return Math.floor((amountCents * ratePct) / 100);
+/**
+ * Interest is credited once a day, for every lot day that ended by the last
+ * midnight (UTC): one wallet row per kid per day, however many lots.
+ */
+export function creditCutoff(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+/**
+ * One day's interest on a lot holding `cents` plus `carry`, at `bp`, in
+ * carry units, never negative. Worked as two exact parts (whole cents, then
+ * the carry), so it stays exact in a double even for a $1,000,000 lot.
+ */
+export function dayInterestUnits(cents: number, carry: number, bp: number): number {
+  if (cents <= 0 || bp <= 0) return 0;
+  return cents * bp * (CARRY_UNITS / 10_000) + Math.floor((carry * bp) / 10_000);
+}
+
+/** Something that changed what's in a lot (a deposit, an undo, a move to Spend), and when. */
+export interface LotChange { cents: number; at: Date }
+
+/**
+ * A lot's interest for the days that ended by `until` and aren't paid yet
+ * (day k ends at `start` + k days), compounding daily: each day earns on what
+ * was in the lot at its end, interest already paid included, plus the carried
+ * fraction. Whole cents come out in `cents`; the rest stays in `carry`.
+ * A day the lot was empty (or held more than `ceiling`) earns nothing.
+ */
+export function accrueLot(input: {
+  start: Date;
+  accruedDays: number;
+  carry: number;
+  bp: number;
+  /** Everything put in or taken out of the lot except interest. */
+  changes: LotChange[];
+  /** Interest already paid into the lot (all of it for earlier days). */
+  interestCents: number;
+  until: Date;
+  maxDays?: number;
+  ceiling?: number;
+}): { days: number; carry: number; cents: number } {
+  const maxDays = input.maxDays ?? MAX_DAYS_PER_RUN;
+  const ceiling = input.ceiling ?? Number.POSITIVE_INFINITY;
+  const changes = [...input.changes].sort((a, b) => a.at.getTime() - b.at.getTime());
+  let days = input.accruedDays;
+  let carry = input.carry;
+  let cents = 0;
+  let principal = 0;
+  let next = 0;
+  while (days - input.accruedDays < maxDays) {
+    const end = input.start.getTime() + (days + 1) * DAY_MS;
+    if (end > input.until.getTime()) break;
+    while (next < changes.length && changes[next].at.getTime() <= end) principal += changes[next++].cents;
+    const inLot = principal + input.interestCents + cents;
+    if (inLot <= ceiling) {
+      carry += dayInterestUnits(inLot, carry, input.bp);
+      const whole = Math.floor(carry / CARRY_UNITS);
+      carry -= whole * CARRY_UNITS;
+      cents += whole;
+    }
+    days += 1;
+  }
+  return { days, carry, cents };
+}
+
+/** What `cents` grows to after `days` days at `bp` a day, fractions carried (for showing "about $X"). */
+export function compoundDaily(cents: number, bp: number, days: number): number {
+  return cents + accrueLot({
+    start: new Date(0), accruedDays: 0, carry: 0, bp, changes: [{ cents, at: new Date(0) }],
+    interestCents: 0, until: new Date(days * DAY_MS), maxDays: days,
+  }).cents;
+}
+
+/** What `bp` a day comes to over 30 days, compounded, in percent (75 → about 25.1). */
+export function thirtyDayPct(bp: number): number {
+  return (Math.pow(1 + bp / 10_000, INTEREST_PERIOD_DAYS) - 1) * 100;
+}
+
+/** The daily rate (bp) whose 30 days of compounding make `pct30` (migration 0137's backfill: 25 → 75). */
+export function dailyBpFor(pct30: number): number {
+  return Math.round((Math.pow(1 + pct30 / 100, 1 / INTEREST_PERIOD_DAYS) - 1) * 10_000);
+}
+
+/** "0.75" for 75 bp: the daily rate as parents type it. */
+export function dailyPct(bp: number): number {
+  return bp / 100;
 }
 
 /** The parents' match on `cents` put into Give, rounded down to the cent. */
 export function matchFor(cents: number, matchPct: number): number {
   if (cents <= 0 || matchPct <= 0) return 0;
   return Math.floor((cents * matchPct) / 100);
-}
-
-/** What a lot grows to after `marks` marks with nothing taken out (for showing "about $X in 30 days"). */
-export function compound(amountCents: number, ratePct: number, marks: number): number {
-  let amount = amountCents;
-  for (let i = 0; i < marks; i += 1) amount += interestFor(amount, ratePct);
-  return amount;
 }
 
 export interface SplitInput { spend: number; invest: number; give: number }
@@ -93,22 +186,31 @@ export function parseCents(value: unknown): number | null {
 
 export interface LotNow { id: number; amountCents: number; depositedAt: Date; unlocksAt: Date }
 
-/** Unlocked money now, and the next lot still locked (when it unlocks and how much is in it). */
+/** Most locked deposits listed for a kid (the app lists them; the wall screen needs the next). */
+export const LOCKED_LISTED = 60;
+
+/**
+ * Unlocked money now, the next lot still locked (when it unlocks and how
+ * much is in it), and every locked lot, soonest first.
+ */
 export function investView(lots: LotNow[], now: Date) {
   let invested = 0;
   let unlocked = 0;
   let nextUnlock: { at: Date; cents: number } | null = null;
-  let nextInterestAt: Date | null = null;
+  const locked: Array<{ at: Date; cents: number }> = [];
   for (const lot of lots) {
     if (lot.amountCents <= 0) continue;
     invested += lot.amountCents;
-    if (lot.unlocksAt.getTime() <= now.getTime()) unlocked += lot.amountCents;
-    else if (!nextUnlock || lot.unlocksAt < nextUnlock.at) nextUnlock = { at: lot.unlocksAt, cents: lot.amountCents };
+    if (lot.unlocksAt.getTime() <= now.getTime()) {
+      unlocked += lot.amountCents;
+      continue;
+    }
+    locked.push({ at: lot.unlocksAt, cents: lot.amountCents });
+    if (!nextUnlock || lot.unlocksAt < nextUnlock.at) nextUnlock = { at: lot.unlocksAt, cents: lot.amountCents };
     else if (lot.unlocksAt.getTime() === nextUnlock.at.getTime()) nextUnlock.cents += lot.amountCents;
-    const next = markAt(lot.depositedAt, marksDue(lot.depositedAt, now) + 1);
-    if (!nextInterestAt || next < nextInterestAt) nextInterestAt = next;
   }
-  return { invested, unlocked, nextUnlock, nextInterestAt };
+  locked.sort((a, b) => a.at.getTime() - b.at.getTime());
+  return { invested, unlocked, nextUnlock, locked: locked.slice(0, LOCKED_LISTED), lockedCount: locked.length };
 }
 
 /**
@@ -136,7 +238,25 @@ export function starsToConvert(available: number, every: number | null): number 
   return Math.floor(available / every) * every;
 }
 
-/** Checks the settings body. Fields left out keep `current`. */
+/**
+ * The daily rate a parent typed ("0.75", 0.75) in hundredths of a percent, or
+ * null: 0 to 2, at most two decimals.
+ */
+export function parseDailyPct(raw: unknown): number | null {
+  if (raw === null || raw === "" || typeof raw === "boolean" || raw === undefined) return null;
+  if (typeof raw === "string" && (raw.trim() === "" || !/^\s*\d{0,2}(\.\d{0,2})?\s*$/.test(raw))) return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  const bp = Math.round(n * 100);
+  if (Math.abs(n * 100 - bp) > 1e-6 || bp < 0 || bp > DAILY_BP_MAX) return null;
+  return bp;
+}
+
+/**
+ * Checks the settings body. Fields left out keep `current`. The daily rate
+ * comes as `investDailyPct` (percent a day); the old `investRatePct` is
+ * ignored (migration 0137 left it unread).
+ */
 export function checkSettings(body: Record<string, unknown>, current: BucketSettings):
   { ok: true; settings: BucketSettings } | { ok: false; error: string } {
   const next: BucketSettings = { ...current };
@@ -155,7 +275,14 @@ export function checkSettings(body: Record<string, unknown>, current: BucketSett
     (next as unknown as Record<string, number>)[key] = n;
     return null;
   };
-  const error = whole("investRatePct", "Interest")
+  const daily = (): string | null => {
+    if (!("investDailyPct" in body)) return null;
+    const bp = parseDailyPct(body.investDailyPct);
+    if (bp === null) return "Interest must be from 0 to 2 (% a day), with at most two decimals.";
+    next.investDailyBp = bp;
+    return null;
+  };
+  const error = daily()
     ?? whole("investLockDays", "Days locked")
     ?? whole("giveMatchPct", "The Give match")
     ?? whole("starsEvery", "Stars per payout");

@@ -1,10 +1,14 @@
 /**
  * The wallet buckets' background work (lib/walletBuckets.ts): Invest
- * interest at each lot's 30-day marks, the Give match of wall-screen splits
- * once their Undo window has passed, and stars turned into money at the
- * level a parent set. All are safe to run on two servers at once or after a
- * restart: interest is one entry per lot per mark (a unique index), and stars
- * are worked out with the kid's row locked from what's left.
+ * interest every day (migration 0137; credited after each midnight UTC, one
+ * wallet row per kid), the Give match of wall-screen splits once their Undo
+ * window has passed, and stars turned into money at the level a parent set.
+ * All are safe to run on two servers at once or after a restart: each lot's
+ * paid days move on with the lot locked (and (lot, day) is a unique index),
+ * and stars are worked out with the kid's row locked from what's left.
+ *
+ * Daily interest isn't an Activity item: a few cents a kid every day would
+ * fill parents' Home. It shows in the kid's history, a line a week.
  *
  * Logs counts only: never a kid, an amount or a name.
  */
@@ -14,31 +18,20 @@ import { SCREEN_MATCH_DELAY_MS, bucketsMissing, convertStarsAuto, payInterestDue
 
 type Log = { info: (data: object, message: string) => void; warn: (data: object, message: string) => void };
 
-/** How often the job runs. Marks are days apart, so this is about stars more than interest. */
+/** How often the job runs. Interest is a day at a time, so this is about the match and stars. */
 export const WALLET_JOB_EVERY_MS = 10 * 60_000;
-
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export async function runWalletJob(log: Log, now = new Date()): Promise<void> {
   try {
     const paid = await payInterestDue(db, now, log);
-    for (const item of paid) {
-      await recordActivity({
-        householdId: item.householdId,
-        kind: "money.interest",
-        actor: { memberId: null, label: "Invest" },
-        subjectMemberId: item.memberId,
-        count: item.cents,
-        groupKey: `${item.memberId}:${today()}`,
-      });
-    }
     const matched = await settleScreenMatches(db, now, undefined, log);
     const converted = await convertStarsAuto(db, undefined, now, log);
     for (const item of converted) await recordStars(item);
     if (paid.length || matched.length || converted.length) {
-      log.info({ interestLots: paid.length, matchedSplits: matched.length, starsKids: converted.length }, "Wallet buckets job");
+      log.info({
+        interestKids: paid.length, interestLots: paid.reduce((sum, item) => sum + item.lots, 0),
+        matchedSplits: matched.length, starsKids: converted.length,
+      }, "Wallet buckets job");
     }
   } catch (err) {
     if (bucketsMissing(err)) return;

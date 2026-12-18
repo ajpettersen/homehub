@@ -3,29 +3,58 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getGetWalletsQueryKey } from "@workspace/api-client-react";
 import { AlertTriangle, Check, Coins, Heart, Lock, Monitor, Plus, Settings2, ShoppingBag, Sprout, X } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
-import { BUCKETS, dollarsExact, matchOf, shortDate, type MoneyBucket } from "@/lib/moneySplit";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { BUCKETS, dailyRate, dollarsExact, matchOf, openDate, opensAfter, shortDate, thirtyDayPercent, type MoneyBucket } from "@/lib/moneySplit";
 
 // Kids → Wallet with Spend, Invest and Give (server: routes/walletBuckets.ts,
 // lib/walletBuckets.ts). Money that comes in waits in To split until a kid
-// (here or at the wall screen) or a parent splits it. Invest is locked for a
-// while and earns interest; Give is matched by the parents and only leaves as
-// a donation a parent records. Money is a record only: nothing pays anyone.
-// Before migration 0131 the server says it isn't available and the old
-// wallet list (`fallback`) shows instead.
+// (here or at the wall screen) or a parent splits it. Invest is locked for
+// a while after each deposit and earns interest every day (compounding);
+// each locked deposit is listed with the day it opens. Give is matched by
+// the parents (a match still on its way from the wall screen shows at once)
+// and only leaves as a donation a parent records. Money is a record only:
+// nothing pays anyone. Before migration 0131 the server says it isn't
+// available and the old wallet list (`fallback`) shows instead.
 
-interface History { id: string; at: string; cents: number; bucket: "split" | MoneyBucket; text: string }
+/** A history line; a week of daily interest is one line, `from` its first day. */
+interface History { id: string; at: string; cents: number; bucket: "split" | MoneyBucket; text: string; from?: string }
 interface Kid {
   memberId: string; name: string; color: string;
   total: number; toSplit: number; spend: number; give: number;
-  invest: { invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null; nextInterestAt: string | null };
+  invest: {
+    invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null;
+    /** Each locked deposit (interest included), soonest first. */
+    locked?: Array<{ at: string; cents: number }>; lockedCount?: number;
+  };
   askedCents: number;
+  /** Give money put in at the wall screen and its match, still waiting out the Undo there. */
+  giveComing?: { put: number; match: number } | null;
   history: History[];
 }
-interface Settings { investRatePct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null }
+/** Invest's interest is a rate a day (0.75 = 0.75% a day), compounding daily. */
+interface Settings { investDailyPct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null }
 interface Ask { id: string; memberId: string; memberName: string; amountCents: number; source: string; createdAt: string }
 /** The wall screen's limit on moves out of Spend (the app is never limited). */
 interface WallMoves { rule: "none" | "cap" | "pin"; limitCents: number | null; hasExitPin: boolean }
-interface Data { available: boolean; canManage?: boolean; canMoveFromSpend?: boolean; wallMoves?: WallMoves; settings?: Settings; centsPerPoint?: number | null; kids: Kid[]; asks: Ask[] }
+interface Data {
+  available: boolean; canManage?: boolean; canMoveFromSpend?: boolean; wallMoves?: WallMoves; settings?: Settings;
+  /** Daily interest is switched on (migration 0137): until then the rate can't be changed. */
+  dailyInterest?: boolean;
+  centsPerPoint?: number | null; kids: Kid[]; asks: Ask[];
+}
+
+/** "Jan 5", or "Jan 5 – 11" / "Jan 29 – Feb 4" for a week of interest folded into one line. */
+function historyDate(line: History): string {
+  const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (!line.from || day(line.from) === day(line.at)) return day(line.at);
+  const from = new Date(line.from);
+  const to = new Date(line.at);
+  const sameMonth = from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear();
+  return `${day(line.from)} – ${sameMonth ? to.getDate() : day(line.at)}`;
+}
+
+/** How many locked deposits a card lists before "Show all". */
+const LOCKED_SHOWN = 4;
 
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
@@ -91,7 +120,8 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/wallet-buckets", { cache: "no-store" });
+      // The page's own clock folds daily interest into weeks.
+      const response = await fetch(`/api/wallet-buckets?timezone=${encodeURIComponent(getResolvedTimeZone())}`, { cache: "no-store" });
       if (!response.ok) throw new Error();
       setData(await response.json() as Data);
       setFailed(false);
@@ -160,7 +190,9 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
         <section className="rounded-3xl border-2 border-border bg-card p-4 flex flex-wrap items-center gap-3">
           <Settings2 className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden="true" />
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-            Invest earns <span className="font-bold text-foreground">{settings.investRatePct}%</span> every 30 days, locked {settings.investLockDays} days.
+            Invest earns <span className="font-bold text-foreground">{dailyRate(settings.investDailyPct)}</span>
+            {thirtyDayPercent(settings.investDailyPct) ? <> (about {thirtyDayPercent(settings.investDailyPct)}% every 30 days)</> : null}, added every day.
+            {" "}Locked for {settings.investLockDays} {settings.investLockDays === 1 ? "day" : "days"} after it goes in.
             {" "}Give is matched <span className="font-bold text-foreground">{settings.giveMatchPct}%</span>.
             {" "}{settings.starsEvery && data.centsPerPoint
               ? <>Every <span className="font-bold text-foreground">{settings.starsEvery} stars</span> become {dollarsExact(settings.starsEvery * data.centsPerPoint)}.</>
@@ -186,7 +218,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
       {modal?.kind === "donate" && <DonateModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "manual" && <ManualModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "wallMoves" && data.wallMoves && <WallMovesModal current={data.wallMoves} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.kind === "settings" && <SettingsModal settings={settings} centsPerPoint={data.centsPerPoint ?? null} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "settings" && <SettingsModal settings={settings} dailyReady={data.dailyInterest !== false} centsPerPoint={data.centsPerPoint ?? null} onClose={() => setModal(null)} onDone={done} />}
     </div>
   );
 }
@@ -195,9 +227,14 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
   kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean; canMoveFromSpend: boolean;
   onOpen: (kind: "split" | "move" | "fromSpend" | "donate" | "manual") => void;
 }) {
-  const investLine = kid.invest.nextUnlock
-    ? `${kid.invest.unlocked > 0 ? `${dollarsExact(kid.invest.unlocked)} unlocked · ` : ""}${dollarsExact(kid.invest.nextUnlock.cents)} unlocks ${shortDate(kid.invest.nextUnlock.at)}`
-    : kid.invest.invested > 0 ? "All unlocked" : "Nothing invested yet";
+  const [allLocked, setAllLocked] = useState(false);
+  // What's ready now; each locked deposit is listed under the buckets with the day it opens.
+  const investLine = kid.invest.unlocked > 0 ? `${dollarsExact(kid.invest.unlocked)} ready now`
+    : kid.invest.nextUnlock ? `Opens ${shortDate(kid.invest.nextUnlock.at)}` : kid.invest.invested > 0 ? "Ready now" : "Nothing invested yet";
+  const locked = kid.invest.locked ?? (kid.invest.nextUnlock ? [kid.invest.nextUnlock] : []);
+  const lockedCount = kid.invest.lockedCount ?? locked.length;
+  const shownLocked = allLocked ? locked : locked.slice(0, LOCKED_SHOWN);
+  const coming = kid.giveComing && kid.giveComing.match > 0 ? kid.giveComing : null;
   return (
     <section className="@container bg-card border-2 border-border p-3 lg:p-4 rounded-3xl shadow-sm min-w-0" aria-label={`${kid.name}'s wallet`}>
       <div className="flex items-center gap-2.5">
@@ -209,7 +246,8 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
       <div className="mt-3 grid grid-cols-2 gap-2">
         {(["split", ...BUCKETS] as const).map(bucket => {
           const { name, Icon, tile } = LOOK[bucket];
-          const cents = bucket === "split" ? kid.toSplit : bucket === "invest" ? kid.invest.invested : kid[bucket];
+          // A match on its way from the wall screen shows in Give at once.
+          const cents = bucket === "split" ? kid.toSplit : bucket === "invest" ? kid.invest.invested : bucket === "give" ? kid.give + (coming?.match ?? 0) : kid[bucket];
           return (
             <div key={bucket} className={`min-w-0 rounded-2xl p-2.5 ${bucket === "split" && kid.toSplit > 0 ? "bg-amber-400/15" : "bg-muted/40"}`}>
               <div className="flex items-center gap-2">
@@ -219,8 +257,11 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
               <p className="mt-1 truncate font-serif text-xl font-bold tabular-nums">{dollarsExact(cents)}</p>
               {bucket === "invest" && (
                 <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                  {kid.invest.nextUnlock && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{investLine}</span>
+                  {kid.invest.unlocked <= 0 && kid.invest.nextUnlock && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{investLine}</span>
                 </p>
+              )}
+              {bucket === "give" && coming && (
+                <p className="text-xs font-semibold text-rose-700 dark:text-rose-300 break-words">{dollarsExact(coming.put)} + {dollarsExact(coming.match)} from Mom &amp; Dad</p>
               )}
               {bucket === "invest" && kid.askedCents > 0 && <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">Asked to move {dollarsExact(kid.askedCents)}</p>}
               {bucket === "split" && kid.toSplit > 0 && canSplit && (
@@ -240,6 +281,28 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
         })}
       </div>
 
+      {locked.length > 0 && (
+        <div className="mt-3 rounded-2xl bg-sky-500/5 p-2.5" aria-label={`${kid.name}'s locked Invest money`}>
+          <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            <Lock className="h-3 w-3 shrink-0" aria-hidden="true" /> Locked in Invest
+          </p>
+          <ul className="mt-1 space-y-0.5">
+            {shownLocked.map((lot, index) => (
+              <li key={`${lot.at}:${index}`} className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="font-bold tabular-nums">{dollarsExact(lot.cents)}</span>
+                <span className="min-w-0 text-right text-muted-foreground">opens {openDate(lot.at)}</span>
+              </li>
+            ))}
+          </ul>
+          {!allLocked && locked.length > LOCKED_SHOWN && (
+            <button className="mt-1 min-h-11 text-sm font-bold text-primary" onClick={() => setAllLocked(true)}>Show all {lockedCount}</button>
+          )}
+          {allLocked && lockedCount > locked.length && (
+            <p className="mt-1 text-xs text-muted-foreground">and {lockedCount - locked.length} more opening later</p>
+          )}
+        </div>
+      )}
+
       {manage && (
         <button className={`${quietButton} mt-2 w-full`} onClick={() => onOpen("manual")} aria-label={`Add or take money for ${kid.name}`}>
           <Plus className="h-4 w-4" /> Add or take money
@@ -252,7 +315,7 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
             <li key={line.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-foreground truncate" title={line.text}>{line.text}</p>
-                <p className="text-xs text-muted-foreground">{LOOK[line.bucket].name} · {new Date(line.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p>
+                <p className="text-xs text-muted-foreground">{LOOK[line.bucket].name} · {historyDate(line)}</p>
               </div>
               <span className={`shrink-0 text-sm font-bold tabular-nums ${line.cents < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
                 {line.cents < 0 ? "" : "+"}{dollarsExact(line.cents)}
@@ -290,7 +353,7 @@ function SplitModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid; ma
           <div key={bucket}>
             <label className={label} htmlFor={`split-${bucket}`}>{LOOK[bucket].name}</label>
             <MoneyInput id={`split-${bucket}`} autoFocus={index === 0} value={values[bucket]} onChange={value => setValues(current => ({ ...current, [bucket]: value }))} />
-            {bucket === "invest" && <p className="mt-1 text-xs text-muted-foreground">Locked {lockDays} days, then it can move to Spend.</p>}
+            {bucket === "invest" && <p className="mt-1 text-xs text-muted-foreground">Locked for {lockDays} {lockDays === 1 ? "day" : "days"} after it goes in (opens {openDate(opensAfter(lockDays))}). It grows every day.</p>}
             {bucket === "give" && match > 0 && <p className="mt-1 text-xs font-semibold text-rose-700 dark:text-rose-300">+{dollarsExact(match)} matched by Mom &amp; Dad</p>}
           </div>
         ))}
@@ -329,7 +392,7 @@ function FromSpendModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid
         <div>
           <label className={label} htmlFor="from-spend-invest">Into Invest</label>
           <MoneyInput id="from-spend-invest" autoFocus value={values.invest} onChange={value => setValues(current => ({ ...current, invest: value }))} />
-          <p className="mt-1 text-xs text-muted-foreground">A new deposit, locked {lockDays} days.</p>
+          <p className="mt-1 text-xs text-muted-foreground">A new deposit, locked for {lockDays} {lockDays === 1 ? "day" : "days"} after it goes in (opens {openDate(opensAfter(lockDays))}).</p>
         </div>
         <div>
           <label className={label} htmlFor="from-spend-give">Into Give</label>
@@ -460,8 +523,12 @@ function ManualModal({ kid, onClose, onDone }: { kid: Kid; onClose: () => void; 
   );
 }
 
-function SettingsModal({ settings, centsPerPoint, onClose, onDone }: { settings: Settings; centsPerPoint: number | null; onClose: () => void; onDone: () => void }) {
-  const [rate, setRate] = useState(String(settings.investRatePct));
+function SettingsModal({ settings, dailyReady, centsPerPoint, onClose, onDone }: { settings: Settings; dailyReady: boolean; centsPerPoint: number | null; onClose: () => void; onDone: () => void }) {
+  const [rate, setRate] = useState(String(settings.investDailyPct));
+  // What the daily rate typed comes to over 30 days, compounding.
+  const rateNumber = rate.trim() === "" ? Number.NaN : Number(rate);
+  const rateOk = Number.isFinite(rateNumber) && rateNumber >= 0 && rateNumber <= 2 && /^\d*(\.\d{0,2})?$/.test(rate.trim());
+  const thirty = rateOk ? thirtyDayPercent(rateNumber) : null;
   const [lock, setLock] = useState(String(settings.investLockDays));
   const [match, setMatch] = useState(String(settings.giveMatchPct));
   const [every, setEvery] = useState(settings.starsEvery ? String(settings.starsEvery) : "");
@@ -478,15 +545,26 @@ function SettingsModal({ settings, centsPerPoint, onClose, onDone }: { settings:
     <Modal title="Spend, Invest and Give" onClose={onClose}>
       <form className="space-y-4" onSubmit={async e => {
         e.preventDefault();
+        if (!rateOk) { setError("Interest must be from 0 to 2 (% a day), with at most two decimals."); return; }
         setSaving(true);
         const failed = await send("PUT", "/api/wallet-buckets/settings", {
-          investRatePct: Number(rate), investLockDays: Number(lock), giveMatchPct: Number(match), starsEvery: every.trim() === "" ? null : Number(every),
+          ...(dailyReady ? { investDailyPct: rate.trim() } : {}),
+          investLockDays: Number(lock), giveMatchPct: Number(match), starsEvery: every.trim() === "" ? null : Number(every),
         });
         setSaving(false);
         if (failed) setError(failed); else onDone();
       }}>
-        {field("rate", "Invest interest (% every 30 days)", rate, setRate, "0 to 50. Paid on what's in Invest, interest included.")}
-        {field("lock", "Days Invest money is locked", lock, setLock, "1 to 365. After that a kid can ask to move it to Spend.")}
+        <div>
+          <label className={label} htmlFor="rate">Invest interest (% a day)</label>
+          <input id="rate" type="number" inputMode="decimal" step="0.01" min="0" max="2" value={rate} disabled={!dailyReady}
+            onChange={e => setRate(e.target.value)} className={`${inputClass} tabular-nums disabled:opacity-60`} aria-describedby="rate-hint" />
+          <p id="rate-hint" className={`mt-1 text-xs ${rateOk ? "text-muted-foreground" : "text-destructive"}`}>
+            {!dailyReady ? "Daily interest isn't switched on yet."
+              : rateOk ? <>About <span className="font-bold text-foreground">{thirty}%</span> every 30 days. 0 to 2, added every day on what's in Invest, interest included.</>
+                : "0 to 2, with at most two decimals (like 0.75)."}
+          </p>
+        </div>
+        {field("lock", "Locked for how many days after it goes in", lock, setLock, "1 to 365. Each deposit opens that many days after it goes in; then a kid can ask to move it to Spend.")}
         {field("match", "Give match (%)", match, setMatch, "100 means you add a dollar for every dollar a kid puts in Give.")}
         {field("every", "Turn stars into money every … stars", every, setEvery,
           centsPerPoint ? `Empty = never by itself. At ${centsPerPoint}¢ a star; stars held by waiting reward asks are left alone.` : "Give stars a dollar value first (Stars → Stars to allowance).")}
