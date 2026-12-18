@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BellOff, Minus, Plus, Timer, Trash2, Volume2, X } from "lucide-react";
 import { kioskAudioLocked, speak, startAlarm, stopAlarm, stopSpeaking } from "@/lib/kioskAudio";
@@ -128,7 +129,7 @@ export function TimerGrid({ timers, onRemove, onOpen, cols, size, shown, glass }
             <div className="min-w-0 flex-1">
               <p className={`flex items-center gap-2 font-semibold uppercase tracking-[0.12em] text-muted-foreground ${big ? "text-sm" : "text-xs"}`}>
                 <Timer className={`shrink-0 text-primary ${big ? "h-5 w-5" : "h-4 w-4"}`} />
-                <span className="truncate">{timerTitle(timer)}</span>
+                <FitText min={0.8}>{timerTitle(timer)}</FitText>
               </p>
               {/* As big as the card's width allows beside the cancel button, so "1:05:00" fits too. */}
               <p
@@ -186,7 +187,7 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
               (the tap opens the timer big, with Cancel), rather than spilling into the next chip. */}
           <div className={`flex h-14 items-center gap-2 rounded-full pl-4 pr-1 @max-[11rem]:justify-center @max-[11rem]:px-3 ${glass}`}>
             <Timer className="h-5 w-5 shrink-0 text-primary" />
-            <span className="min-w-0 flex-1 truncate text-base @max-[14rem]:hidden">{timerTitle(timer)}</span>
+            <FitText className="min-w-0 flex-1 text-base @max-[14rem]:hidden" min={0.75}>{timerTitle(timer)}</FitText>
             <span className="kiosk-clock shrink-0 text-xl @max-[14rem]:flex-1 @max-[11rem]:flex-none">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
             <button type="button" onClick={event => { event.stopPropagation(); onRemove(timer.id); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted @max-[11rem]:hidden" aria-label={`Cancel ${timerAriaName(timer)}`}>
               <X className="h-6 w-6" />
@@ -287,10 +288,10 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
         {/* Two or three: one name each (wrapping to two lines at most), so every name shows (joined, a long first name clamped the others away). */}
         {ringing.length === 2 || ringing.length === 3 ? (
           <ul className={`mx-auto max-w-[min(90vw,64rem)] font-serif font-semibold leading-tight ${compact ? "space-y-1 text-3xl" : "space-y-2 text-5xl"}`}>
-            {ringing.map(timer => <li key={timer.id} className="line-clamp-2 text-balance break-words">{timerTitle(timer)}</li>)}
+            {ringing.map(timer => <li key={timer.id} className="text-balance break-words">{timerTitle(timer)}</li>)}
           </ul>
         ) : (
-          <p className={`mx-auto line-clamp-2 max-w-[min(90vw,64rem)] break-words font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
+          <p className={`mx-auto max-w-[min(90vw,64rem)] break-words font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
             {ringingTitle(ringing)}
           </p>
         )}
@@ -375,7 +376,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
     <div className={`fixed inset-0 z-40 flex flex-col bg-background/95 text-foreground backdrop-blur-xl ${compact ? "gap-3 p-4" : "gap-5 p-6"}`} role="dialog" aria-modal="true" aria-label={timerAriaName(timer)}>
       <header className="flex shrink-0 items-center gap-3">
         <Timer className="h-8 w-8 shrink-0 text-primary" aria-hidden="true" />
-        <p className={`min-w-0 flex-1 truncate font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>{timerTitle(timer)}</p>
+        <FitText className={`min-w-0 flex-1 font-semibold ${compact ? "text-2xl" : "text-3xl"}`} min={0.7}>{timerTitle(timer)}</FitText>
         <button type="button" onClick={onClose} className={`flex shrink-0 items-center gap-2 rounded-full bg-muted/80 px-6 font-semibold active:bg-muted ${compact ? "min-h-14 text-xl" : "min-h-16 text-2xl"}`}>
           <X className="h-7 w-7" /> Close
         </button>
@@ -392,7 +393,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
                 className={`flex h-14 w-full items-center justify-center gap-2 rounded-full px-4 text-lg @max-[8rem]:px-2 ${item.id === id ? "bg-primary text-primary-foreground" : "bg-muted/70 active:bg-muted"}`}
               >
                 {/* A chip too narrow for a readable name (six timers on a portrait screen) shows just the time. */}
-                <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{timerTitle(item)}</span>
+                <FitText className="min-w-0 flex-1 text-left @max-[8rem]:hidden" min={0.75}>{timerTitle(item)}</FitText>
                 <span className="kiosk-clock shrink-0 text-xl @max-[8rem]:text-lg">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
               </button>
             </li>

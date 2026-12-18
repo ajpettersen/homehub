@@ -5,6 +5,7 @@
 // the PIN (KioskThermostatPin.tsx) and the server checks everything again.
 // Inspired by a thermostat's own screen; no maker's logo, name or artwork.
 
+import { FitText } from "./KioskFitText";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Droplets, Flame, Minus, Plus, RotateCcw, Snowflake, WifiOff } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -85,7 +86,7 @@ function RunningIcon({ running, className = "h-5 w-5" }: { running: KioskThermos
 /** "Heat · Heating" with the mode as a small chip; "Not reporting" when offline. */
 function StatusLine({ t, className = "" }: { t: KioskThermostat; className?: string }) {
   if (!t.online) {
-    return <span className={`flex min-w-0 items-center gap-1.5 ${QUIET} ${className}`}><WifiOff className="h-4 w-4 shrink-0" /><span className="truncate">Not reporting</span></span>;
+    return <span className={`flex min-w-0 items-center gap-1.5 ${QUIET} ${className}`}><WifiOff className="h-4 w-4 shrink-0" /><span>Not reporting</span></span>;
   }
   const running = runningWord(t.running);
   return (
@@ -93,7 +94,7 @@ function StatusLine({ t, className = "" }: { t: KioskThermostat; className?: str
       <span className="shrink-0 rounded-full bg-white/12 px-2.5 py-0.5 text-sm font-medium text-white/85">{modeWord(t.mode)}</span>
       {running && (
         <span className={`flex min-w-0 items-center gap-1 text-base font-medium ${t.running === "heating" ? "text-orange-300" : "text-sky-300"}`}>
-          <RunningIcon running={t.running} className="h-4 w-4" /><span className="truncate">{running}</span>
+          <RunningIcon running={t.running} className="h-4 w-4" /><FitText min={0.75}>{running}</FitText>
         </span>
       )}
     </span>
@@ -112,7 +113,7 @@ function SetpointText({ t }: { t: KioskThermostat }) {
   return (
     <span className="flex min-w-0 items-center gap-3 text-lg">
       {kinds.map(kind => (
-        <span key={kind} className={`truncate ${kind === "heat" ? HEAT_TEXT : COOL_TEXT}`}>{setpointLabel(kind, kind === "heat" ? t.heatSetpoint : t.coolSetpoint, t.unit)}</span>
+        <span key={kind} className={`whitespace-nowrap ${kind === "heat" ? HEAT_TEXT : COOL_TEXT}`}>{setpointLabel(kind, kind === "heat" ? t.heatSetpoint : t.coolSetpoint, t.unit)}</span>
       ))}
     </span>
   );
@@ -132,7 +133,7 @@ function Stepper({ t, kind, pending, onStep }: { t: KioskThermostat; kind: Setpo
         onClick={() => down && onStep(down)} aria-label={`${kind === "heat" ? "Heat" : "Cool"} down`}>
         <Minus className="h-6 w-6" />
       </button>
-      <span className={`min-w-0 flex-1 truncate text-center text-xl tabular-nums ${kind === "heat" ? HEAT_TEXT : COOL_TEXT} ${changed ? "font-semibold" : "font-normal"}`}
+      <span className={`min-w-0 flex-1 break-words text-center text-xl tabular-nums ${kind === "heat" ? HEAT_TEXT : COOL_TEXT} ${changed ? "font-semibold" : "font-normal"}`}
         aria-live="polite">
         {label}
       </span>
@@ -190,18 +191,18 @@ function Controls({ t, kinds, across = false }: { t: KioskThermostat; kinds: Set
             <button type="button" onClick={() => setAsk({ key: t.key!, where, kind: change.kind, value: change.value, unit: t.unit, both: kinds.length > 1 })}
               className={`${pill} min-w-0 flex-1 bg-white text-neutral-900 active:bg-white/80`} style={{ height: KIOSK_TAP }}>
               {/* "Set 75°": the − / + being changed is the bold one, and the PIN pad names it ("Set Upstairs cooling to 75°"). */}
-              <span className="truncate">Set {kioskDegrees(change.value, t.unit)}</span>
+              <span className="whitespace-nowrap">Set {kioskDegrees(change.value, t.unit)}</span>
             </button>
             <button type="button" onClick={() => setPending(null)} className={`${pill} shrink-0 bg-white/12 text-white active:bg-white/25`} style={{ height: KIOSK_TAP }}>
               Cancel
             </button>
           </>
         ) : note ? (
-          <p role="status" className={`line-clamp-2 min-w-0 text-center text-base leading-snug ${note.tone === "ok" ? "text-emerald-300" : "text-amber-300"}`}>{note.text}</p>
+          <p role="status" className={`min-w-0 break-words text-center text-base leading-snug ${note.tone === "ok" ? "text-emerald-300" : "text-amber-300"}`}>{note.text}</p>
         ) : t.control?.held ? (
           <button type="button" onClick={() => setAsk({ key: t.key!, where, resume: true, unit: t.unit })}
             className={`${pill} min-w-0 bg-white/12 text-white active:bg-white/25`} style={{ height: KIOSK_TAP }}>
-            <RotateCcw className="h-5 w-5 shrink-0" /><span className="truncate">Back to schedule</span>
+            <RotateCcw className="h-5 w-5 shrink-0" /><FitText min={0.75}>Back to schedule</FitText>
           </button>
         ) : null}
       </div>
@@ -234,7 +235,7 @@ export function ThermostatPanel({ t, layout, place }: { t: KioskThermostat; layo
       <div className={`${shell} items-center gap-3 px-4`} style={place} aria-label={label} data-testid="kiosk-thermostat">
         <span className={`w-[2.4em] shrink-0 text-center text-4xl font-extralight leading-none tabular-nums ${tempTone}`}>{temp}</span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-lg">{where}</span>
+          <FitText className="text-lg" min={0.7}>{where}</FitText>
           <StatusLine t={t} className="text-sm" />
         </span>
         <Humidity value={t.humidity} />
@@ -249,7 +250,7 @@ export function ThermostatPanel({ t, layout, place }: { t: KioskThermostat; layo
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2 text-lg">
             {alert && <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" aria-hidden />}
-            <span className="truncate">{where}</span>
+            <FitText min={0.7}>{where}</FitText>
           </span>
           <span className="flex min-w-0 items-center gap-3"><StatusLine t={t} className="text-sm" /><Humidity value={t.humidity} /></span>
         </span>
@@ -267,7 +268,7 @@ export function ThermostatPanel({ t, layout, place }: { t: KioskThermostat; layo
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-center gap-2 text-lg">
             {alert && <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" aria-hidden />}
-            <span className="truncate">{where}</span>
+            <FitText min={0.7}>{where}</FitText>
           </span>
           <StatusLine t={t} />
           <span className="flex min-w-0 items-center gap-3">{kinds.length === 0 && <SetpointText t={t} />}<Humidity value={t.humidity} /></span>
@@ -282,7 +283,7 @@ export function ThermostatPanel({ t, layout, place }: { t: KioskThermostat; layo
     <div className={`${shell} flex-col`} style={{ ...place, padding: PAD, gap: SECTION_GAP }} aria-label={label} data-testid="kiosk-thermostat">
       <div className="flex min-w-0 shrink-0 items-center gap-2" style={{ height: LINE }}>
         {alert && <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate text-lg text-white/85">{where}</span>
+        <FitText className="min-w-0 flex-1 text-lg text-white/85" min={0.7}>{where}</FitText>
         <Humidity value={t.humidity} />
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center" style={{ minHeight: TEMP_MIN.tall, containerType: "size" }}>

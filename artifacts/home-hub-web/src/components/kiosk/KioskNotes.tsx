@@ -1,3 +1,4 @@
+import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Loader2, PenLine, StickyNote, X } from "lucide-react";
 import { TileShell, type TileSize } from "./KioskHomeTiles";
@@ -42,11 +43,11 @@ function Dot({ name, initials, color, size }: { name: string | null; initials: s
   return <KioskAvatar name={name} initials={initials} color={color} className={`shrink-0 font-semibold ${size}`} />;
 }
 
-/** "Emily · 12 min ago": a long name is cut short, never the age. */
+/** "Emily · 12 min ago": a long name gets smaller (then wraps), never the age. */
 function NoteByline({ name, age }: { name: string | null; age: string }) {
   return (
     <span className="flex min-w-0 text-base text-muted-foreground">
-      <span className="min-w-0 truncate">{name ?? "Someone"}</span>
+      <span className="min-w-0"><FitText min={0.8}>{name ?? "Someone"}</FitText></span>
       <span className="shrink-0 whitespace-pre">{` · ${age}`}</span>
     </span>
   );
@@ -63,10 +64,13 @@ export function NotesTile({ size, glass, tone, board, now, onOpen, compact }: {
       size={size} glass={glass} tone={tone} icon={<StickyNote />} label={board.notes.length > 1 ? `Notes · ${board.notes.length}` : "Notes"} onClick={onOpen}
       ariaLabel={newest ? `Notes, ${board.notes.length}. Newest: ${newest.text}` : "Notes. Leave one for everyone"}
     >
-      <span className={`${size === "row" && !compact ? "line-clamp-2 break-words" : "block truncate"} ${value} ${newest ? "" : "text-muted-foreground"}`}>{newest ? newest.text : "Leave a note"}</span>
+      {/* The whole note (80 letters at most: three lines in the narrowest row tile), else one line that gets smaller. */}
+      {size === "row" && !compact
+        ? <span className={`block break-words leading-snug ${value} ${newest ? "" : "text-muted-foreground"}`}>{newest ? newest.text : "Leave a note"}</span>
+        : <FitText className={`${value} ${newest ? "" : "text-muted-foreground"}`} min={0.7}>{newest ? newest.text : "Leave a note"}</FitText>}
       {size === "row" && !compact && (newest
         ? <NoteByline name={newest.authorName} age={noteAge(newest.createdAt, now)} />
-        : <span className="block truncate text-base text-muted-foreground">Everyone sees it here</span>)}
+        : <FitText className="text-base text-muted-foreground">Everyone sees it here</FitText>)}
     </TileShell>
   );
 }
@@ -123,7 +127,7 @@ export function NotesSheet({ board, now, compact, onClose, onPosted, startWritin
           )}
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <StickyNote className="h-9 w-9 shrink-0 text-amber-500" />
-            <span className="truncate">{title}</span>
+            <FitText className="min-w-0 flex-1">{title}</FitText>
           </h2>
           {step.kind === "board" && (
             <button type="button" onClick={() => setStep({ kind: "who" })} className="flex min-h-14 shrink-0 items-center gap-2 rounded-full bg-primary px-5 text-lg font-semibold text-primary-foreground">
@@ -148,7 +152,7 @@ export function NotesSheet({ board, now, compact, onClose, onPosted, startWritin
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
             <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
-            <p className="line-clamp-2 max-w-2xl text-xl">{step.text}</p>
+            <p className="max-w-2xl break-words text-xl">{step.text}</p>
             <button type="button" onClick={() => setStep({ kind: "board" })} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">See the board</button>
           </div>
         )}
@@ -192,7 +196,8 @@ function BoardPages({ notes, now, compact }: { notes: KioskNote[]; now: Date; co
               <li key={note.id} style={{ height: rowHeight }} className="flex items-center gap-4 border-b border-border/60 last:border-b-0">
                 <Dot name={note.authorName} initials={note.authorInitials} color={note.authorColor} size="h-11 w-11 text-base" />
                 <span className="min-w-0 flex-1">
-                  <span className={`line-clamp-2 break-words ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} leading-tight`}>{note.text}</span>
+                  {/* The whole note in the row's fixed height: it wraps and gets smaller until it fits, never "…". */}
+                  <FitBlock className={compact ? "max-h-[3.25rem]" : "max-h-[3.75rem]"} max={compact ? 18 : 20} min={14} lineHeight={1.25}>{note.text}</FitBlock>
                   <NoteByline name={note.authorName} age={noteAge(note.createdAt, now)} />
                 </span>
               </li>
@@ -219,7 +224,7 @@ function WhoStep({ people, onPick }: { people: KioskNotePerson[]; onPick: (perso
       {choices.map(person => (
         <button key={person?.id ?? "someone"} type="button" onClick={() => onPick(person)} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
           <Dot name={person?.name ?? null} initials={person?.initials ?? null} color={person?.color ?? null} size="h-14 w-14 text-xl" />
-          <span className="max-w-full truncate text-xl font-semibold">{person?.name ?? "Someone"}</span>
+          <span className="w-full text-center"><FitText className="mx-auto text-xl font-semibold" min={0.7}>{person?.name ?? "Someone"}</FitText></span>
         </button>
       ))}
     </div>
@@ -262,7 +267,7 @@ function WriteStep({ person, onPosted }: { person: KioskNotePerson | null; onPos
         className="h-[5.5rem] min-w-0 resize-none overflow-hidden rounded-2xl border-2 border-border bg-background px-5 py-3 text-xl leading-7 focus:border-primary focus:outline-none"
       />
       <div className="flex min-h-14 items-center gap-3">
-        <span className={`line-clamp-2 min-w-0 flex-1 text-base ${state.kind === "error" ? "font-semibold text-red-700 dark:text-red-300" : "text-muted-foreground"}`} role={state.kind === "error" ? "alert" : undefined}>
+        <span className={`min-w-0 flex-1 text-base ${state.kind === "error" ? "font-semibold text-red-700 dark:text-red-300" : "text-muted-foreground"}`} role={state.kind === "error" ? "alert" : undefined}>
           {state.kind === "error" ? state.message : state.kind === "sending" ? "Checking it…" : `${NOTE_MAX - text.length} letters left · everyone sees it`}
         </span>
         <button type="submit" disabled={!trimmed || state.kind === "sending"} className="flex min-h-14 shrink-0 items-center gap-2 rounded-full bg-primary px-8 text-lg font-semibold text-primary-foreground disabled:opacity-50">

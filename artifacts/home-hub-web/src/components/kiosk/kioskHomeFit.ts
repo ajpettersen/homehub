@@ -45,7 +45,7 @@ export const FORECAST_MIN_WIDTH = 400;
  * date, so "+N more" can open the Calendar page that has them.
  */
 /** `extra`: later in the week, only to fill space left over; never counted in "+N more". */
-export interface HomeRow { key: string; height: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; day?: string; extra?: boolean; node: React.ReactNode }
+export interface HomeRow { key: string; height: number; /** A title that wraps: its height is worked out from the column's width; `aside`: px beside it for this row only (people dots, the work mark, a reminder's person). */ text?: string; aside?: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; day?: string; extra?: boolean; node: React.ReactNode }
 interface HomeFit { shown: HomeRow[]; hidden: number; hiddenWork: number; height: number; firstHiddenDay: string | null }
 
 const isHomeItem = (row: HomeRow) => !row.heading && !row.note;
@@ -87,3 +87,10 @@ export function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): H
   const left = rows.filter(row => isHomeItem(row) && !row.extra && !shownKeys.has(row.key));
   return { ...fit, hidden: left.filter(row => !row.work).length, hiddenWork: left.filter(row => row.work).length, firstHiddenDay: left.find(row => row.day)?.day ?? null };
 }
+
+/** A Coming up row's height by how many lines its title wraps to (owner, 2026-12-17: nothing cut off). */
+export const HOME_ROW_LINES = { normal: [56, 80, 108], compact: [48, 70, 96] } as const;
+/** The title's size in px (KIOSK_TEXT.row / rowCompact), for measuring. */
+export const HOME_ROW_PX = { normal: 20, compact: 18 } as const;
+/** What every Coming up row's title doesn't get of the card's width: padding, the colour bar, the time and their gaps. */
+export const HOME_ROW_ASIDE = { normal: 40 + 6 + 96 + 2 * 16, compact: 32 + 6 + 84 + 2 * 12 } as const;

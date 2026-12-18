@@ -50,6 +50,8 @@
     "test:kiosk-school-morning-view": "node ./test/kiosk-school-morning-view.test.mjs",
     "test:kiosk-reminder-speech": "node ./test/kiosk-reminder-speech.test.mjs",
     "test:kiosk-calendar-fit": "node ./test/kiosk-calendar-fit.test.mjs",
+    "test:kiosk-text-fit": "node ./test/kiosk-text-fit.test.mjs",
+    "test:kiosk-no-cutoff": "node ./test/kiosk-no-cutoff.test.mjs",
     "test:kiosk-tab-reset": "node ./test/kiosk-tab-reset.test.mjs",
     "test:kiosk-thermostat-control": "node ./test/kiosk-thermostat-control.test.mjs",
     "test:kiosk-music-now": "node ./test/kiosk-music-now.test.mjs",

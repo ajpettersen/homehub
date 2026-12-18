@@ -1,3 +1,4 @@
+import { FitBlock, FitText } from "./KioskFitText";
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cctv, Loader2, Music, Pause, Play, ShoppingCart } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
@@ -11,7 +12,8 @@ import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
 //
 // Two sizes: "row", the landscape row across the bottom (a label line and two
 // lines of content), and "slim", one line, for portrait and short windows.
-// Heights are fixed (nothing on the wall screen scrolls); text truncates.
+// Heights are fixed (nothing on the wall screen scrolls); text that doesn't fit gets smaller, then wraps
+// (FitText), never "…" (owner, 2026-12-17).
 
 export type TileSize = "row" | "slim";
 /** The landscape row's height, and the slim tile's. */
@@ -29,7 +31,7 @@ export function TileShell({ size, glass, label, icon, tone, onClick, children, a
     <>
       <span className={`flex h-7 min-w-0 shrink-0 items-center gap-2.5 text-muted-foreground ${KIOSK_TEXT.label}`}>
         <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg [&_svg]:h-4 [&_svg]:w-4 ${tone}`}>{icon}</span>
-        <span className="min-w-0 truncate">{label}</span>
+        <FitText min={0.85}>{label}</FitText>
       </span>
       <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center">{children}</span>
     </>
@@ -37,7 +39,7 @@ export function TileShell({ size, glass, label, icon, tone, onClick, children, a
     <>
       <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl [&_svg]:h-5 [&_svg]:w-5 ${tone}`}>{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col justify-center">
-        <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.label}`}>{label}</span>
+        <FitText className={`text-muted-foreground ${KIOSK_TEXT.label}`} min={0.85}>{label}</FitText>
         {children}
       </span>
     </>
@@ -80,11 +82,11 @@ export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk
     <TileShell size={size} glass={glass} tone={tone} icon={<ShoppingCart />} label="Grocery ask" onClick={onAsk} ariaLabel={count ? `Grocery ask, ${count} waiting for a parent` : "Grocery ask"}>
       <span className="flex min-w-0 items-center gap-3">
         <span className="min-w-0 flex-1">
-          <span className={`block truncate ${KIOSK_TEXT.value}`}>{size === "row" ? "Ask for something" : count ? `${count} waiting` : "Ask for something"}</span>
+          <FitText className={KIOSK_TEXT.value}>{size === "row" ? "Ask for something" : count ? `${count} waiting` : "Ask for something"}</FitText>
           {size === "row" && (
-            <span className="block truncate text-base text-muted-foreground">
+            <FitText className="text-base text-muted-foreground">
               {count ? `${count} waiting for a parent${words ? ` · ${words}` : ""}` : "A parent says yes in the app"}
-            </span>
+            </FitText>
           )}
         </span>
         {size === "row" && !narrow && (
@@ -211,6 +213,7 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
   chipRoom: number;
 }) {
   const playing = music.nowPlaying;
+  const artHidden = (music.status?.text ?? playing?.title ?? "").length > 40 ? "hidden" : "@max-[15rem]:hidden";
   const play = async (playlist: QuickPlaylist) => { if (!(await music.play(playlist))) onOpenMusic(); };
   const toggle = (
     <button
@@ -224,17 +227,20 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
     </button>
   );
   const nowLine = (
-    <button type="button" onClick={onOpenMusic} className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
+    <button type="button" onClick={onOpenMusic} className="@container flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
+      {/* The art gives its room to the words in a narrow tile, or to a long title. */}
       {narrow ? null : playing?.imageUrl
-        ? <img src={playing.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
-        : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Music className="h-5 w-5" /></span>}
-      {/* Two 24 px lines, as tall as the art, so the playlist buttons fit under it. */}
-      <span className="min-w-0 flex-1 leading-6">
-        <span className={`block truncate ${music.status ? "text-base" : KIOSK_TEXT.value} leading-6 ${music.status && !music.status.ok ? "text-destructive" : ""}`}>
+        ? <img src={playing.imageUrl} alt="" className={`h-12 w-12 shrink-0 rounded-lg object-cover ${artHidden}`} />
+        : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground ${artHidden}`}><Music className="h-5 w-5" /></span>}
+      {/* The whole title and the line under it, about as tall as the art (so the playlist buttons fit under
+          it): they wrap and get smaller together until both fit, never "…". */}
+      <FitBlock className="max-h-14 min-w-0 flex-1" max={music.status ? 16 : 18} min={11} lineHeight={1.25}
+        contentKey={`${music.status?.text ?? (playing ? playing.title : "")}|${playing?.subtitle ?? music.placeName ?? ""}`}>
+        <span className={`block ${music.status && !music.status.ok ? "text-destructive" : ""}`}>
           {music.status?.text ?? (playing ? playing.title : "Nothing playing")}
         </span>
-        {!music.status && <span className="block truncate text-base leading-6 text-muted-foreground">{playing ? playing.subtitle : music.placeName ? `Plays on ${music.placeName}` : "Pick a place on the Music tab"}</span>}
-      </span>
+        {!music.status && <span className="block text-[0.875em] text-muted-foreground">{playing ? playing.subtitle : music.placeName ? `Plays on ${music.placeName}` : "Pick a place on the Music tab"}</span>}
+      </FitBlock>
     </button>
   );
   // One button per person (their first tagged playlist); the Music tab has the rest.
@@ -244,7 +250,7 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
     return (
       <TileShell size={size} glass={glass} tone={tone} icon={<Music />} label={label}>
         <span className="flex min-w-0 items-center gap-2">
-          <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.value}`}>{music.status?.text ?? (playing ? playing.title : "Nothing playing")}</span>
+          <span className="min-w-0 flex-1"><FitText className={KIOSK_TEXT.value} min={0.7}>{music.status?.text ?? (playing ? playing.title : "Nothing playing")}</FitText></span>
           {toggle}
         </span>
       </TileShell>
@@ -267,7 +273,7 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
             >
               {music.busy === "play" ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Play className="h-4 w-4 shrink-0" />}
               {/* The kid's name: they look for their own (the playlist's name is in the label and tooltip). */}
-              <span className="min-w-0 truncate">{playlist.person}</span>
+              <FitText min={0.75}>{playlist.person}</FitText>
             </button>
           ))}
         </span>

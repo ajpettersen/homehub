@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, Palette, Pencil, Printer, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
@@ -148,12 +149,12 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
 
   const trimmed = text.trim();
   const status = problem
-    ? <p role="alert" className={`flex min-w-0 items-center gap-2 text-destructive ${KIOSK_TEXT.body}`}><AlertCircle className="h-6 w-6 shrink-0" aria-hidden="true" /><span className="truncate">{problem}</span></p>
+    ? <p role="alert" className={`flex min-w-0 items-center gap-2 text-destructive ${KIOSK_TEXT.body}`}><AlertCircle className="h-6 w-6 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{problem}</span></p>
     : speak.state === "recording"
-      ? <p className={`truncate text-muted-foreground ${KIOSK_TEXT.body}`}>Listening… tap the square when you're done.</p>
+      ? <FitText className={`text-muted-foreground ${KIOSK_TEXT.body}`} min={0.75}>Listening… tap the square when you're done.</FitText>
       : speak.error
-        ? <p role="alert" className={`truncate text-destructive ${KIOSK_TEXT.body}`}>{speak.error}</p>
-        : <p className={`truncate text-muted-foreground ${KIOSK_TEXT.body}`}>Say or type what to draw. It comes out black and white, ready to color.</p>;
+        ? <p role="alert" className={`break-words text-destructive ${KIOSK_TEXT.body}`}>{speak.error}</p>
+        : <FitText className={`text-muted-foreground ${KIOSK_TEXT.body}`} min={0.75}>Say or type what to draw. It comes out black and white, ready to color.</FitText>;
 
   return (
     <>
@@ -220,7 +221,7 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
               <div className="flex max-w-full flex-wrap justify-center gap-3">
                 {IDEAS.map(idea => (
                   <button key={idea} type="button" onClick={() => { setText(idea); setProblem(null); }}
-                    className="min-h-12 max-w-full truncate rounded-full border-2 border-border bg-background px-5 text-lg active:border-primary">
+                    className="min-h-12 max-w-full break-words rounded-full border-2 border-border bg-background px-5 text-lg active:border-primary">
                     {idea}
                   </button>
                 ))}
@@ -296,7 +297,7 @@ function ColoringPageView({ id, wide, compact, onClose, onAnother }: {
           <button type="button" onClick={onClose} className={`${button} bg-muted text-foreground active:bg-muted-foreground/20`}>
             <X className="h-6 w-6" aria-hidden="true" /> Close
           </button>
-          <p role="status" className={`line-clamp-2 h-14 text-center text-muted-foreground ${KIOSK_TEXT.body} ${wide ? "" : "w-full"}`}>{note}</p>
+          <p role="status" className={`min-h-14 text-center text-muted-foreground ${KIOSK_TEXT.body} ${wide ? "" : "w-full"}`}>{note}</p>
         </div>
       </div>
     </div>

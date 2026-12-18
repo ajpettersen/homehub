@@ -506,7 +506,7 @@ export function WakeIndicator({ status, compact = false, onNoteSpace }: {
           data-kiosk-wake-note=""
           className={`pointer-events-none absolute bottom-full right-0 z-10 mb-2 flex w-max max-w-[min(22rem,80vw)] items-center gap-2 rounded-2xl bg-amber-50/95 py-1.5 pl-3 pr-1.5 text-sm leading-snug text-amber-950 shadow-md ring-1 ring-amber-300/70 backdrop-blur transition-opacity duration-500 dark:bg-amber-950/90 dark:text-amber-50 dark:ring-amber-700/60 ${noteShown ? "opacity-100" : "opacity-0"}`}
         >
-          <span className="line-clamp-2 min-w-0 py-1">{note}</span>
+          <span className="min-w-0 break-words py-1">{note}</span>
           {status.kind === "error" && status.retry && (
             <button
               type="button"

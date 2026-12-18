@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { RotateCw } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
@@ -35,7 +36,7 @@ export class KioskTabBoundary extends Component<{ children: ReactNode; glass: st
         style={{ minHeight: KIOSK_TAP }}
       >
         <RotateCw className="h-6 w-6 shrink-0 text-foreground/75" aria-hidden />
-        <span className={`truncate ${KIOSK_TEXT.body}`}>This didn't load. Tap to try again</span>
+        <FitText className={KIOSK_TEXT.body} min={0.75}>This didn't load. Tap to try again</FitText>
       </button>
     );
   }

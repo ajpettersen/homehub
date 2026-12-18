@@ -87,7 +87,7 @@ function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
     return (
       <li className={`flex min-w-0 items-center gap-4 rounded-2xl border-l-8 bg-card pl-4 pr-2 ${slim ? "py-1.5" : "py-2"} shadow-md shadow-black/5 dark:ring-1 dark:ring-white/15`} style={{ borderLeftColor: color }}>
         <span className="w-24 shrink-0 text-base font-medium tabular-nums text-muted-foreground">{reminderTimeLabel(reminder.time)}</span>
-        <span className="min-w-0 flex-1 truncate text-xl">
+        <span className="min-w-0 flex-1 break-words text-xl leading-snug">
           {reminder.title}{reminder.personName && <span className="text-lg text-muted-foreground"> · {reminder.personName}</span>}
         </span>
         {error && <span role="alert" className="text-base font-medium text-destructive dark:text-red-200">{error}</span>}
@@ -130,7 +130,7 @@ function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
         <p className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">
           {reminderTimeLabel(reminder.time)}{reminder.personName ? ` · ${reminder.personName}` : ""}
         </p>
-        <p className={`font-semibold leading-tight ${slim ? "line-clamp-1 text-xl" : "line-clamp-2 text-2xl"}`}>{reminder.title}</p>
+        <p className={`break-words font-semibold leading-tight ${slim ? "text-xl" : "text-2xl"}`}>{reminder.title}</p>
         {error && <p role="alert" className="mt-2 rounded-xl bg-destructive/10 px-3 py-1.5 text-lg font-medium text-destructive dark:bg-destructive/25 dark:text-red-200">{error}</p>}
       </div>
       <button
@@ -195,7 +195,7 @@ function ReminderGroupCard({ group, onDone, compact = false, slim = false }: {
     return (
       <li className={`flex min-w-0 items-center gap-4 rounded-2xl border-l-8 border-l-primary bg-card pl-4 pr-2 ${slim ? "py-1.5" : "py-2"} shadow-md shadow-black/5 dark:ring-1 dark:ring-white/15`}>
         <span className="w-24 shrink-0 text-base font-medium tabular-nums text-muted-foreground">{reminderTimeLabel(first.time)}</span>
-        <span className="min-w-0 flex-1 truncate text-xl">{first.title}</span>
+        <span className="min-w-0 flex-1 break-words text-xl leading-snug">{first.title}</span>
         {dones}
       </li>
     );
@@ -212,8 +212,8 @@ function ReminderGroupCard({ group, onDone, compact = false, slim = false }: {
         ))}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">{reminderTimeLabel(first.time)} · {names}</p>
-        <p className={`font-semibold leading-tight ${slim ? "line-clamp-1 text-xl" : "line-clamp-2 text-2xl"}`}>{first.title}</p>
+        <p className="break-words text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">{reminderTimeLabel(first.time)} · {names}</p>
+        <p className={`break-words font-semibold leading-tight ${slim ? "text-xl" : "text-2xl"}`}>{first.title}</p>
       </div>
       {dones}
     </li>

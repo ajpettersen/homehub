@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Cctv, X } from "lucide-react";
@@ -233,13 +234,13 @@ function CameraOverlay() {
           </div>
         </div>
       )}
-      {/* One row, so the name, "Other camera" and the X can never overlap: a long name truncates. */}
+      {/* One row, so the name, "Other camera" and the X can never overlap: a long name gets smaller. */}
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
         {/* The name takes the left; "Other camera" and the X keep to the right, in the same place with or without it. */}
         <div className="flex min-w-0 flex-1">
           {camera && (
             <p className={`flex min-h-12 min-w-0 items-center rounded-full bg-black/55 px-5 text-xl font-semibold text-white backdrop-blur-md transition-opacity duration-300 ${showing ? "" : "opacity-0"}`}>
-              <span className="truncate">{camera.name}</span>
+              <FitText min={0.7}>{camera.name}</FitText>
             </p>
           )}
         </div>

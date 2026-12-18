@@ -7,7 +7,10 @@ import { PeopleDots, WORK_TITLE, WorkMark, colorOf, isWorkEvent, type CalendarCo
 import type { KioskChore, KioskMaintenance, KioskSummary, Tab } from "./kioskTypes";
 import { shortDay, GLASS, TONES, Avatar, byKidOrder } from "./kioskLayout";
 import { CHORE_ROW, ChoreRow } from "./KioskChoreRow";
-import { TODAY_HEAD, todayCardHeight } from "./kioskHomeFit";
+import { fitCount, ROW_TYPE } from "./kioskTextFit";
+import { MEASURER, useBoxSize, useMeasured, useStepNeed } from "./useTextFit";
+import { useEffect, useRef, useState } from "react";
+import { TODAY_HEAD } from "./kioskHomeFit";
 import { morningRoutines } from "./schoolMorningView";
 
 /** "HH:MM" on the screen's clock, for putting events and reminders in one list. */
@@ -32,7 +35,7 @@ export function TodayRow({ item, now, today, day = today, colors, compact = fals
         <span className={`h-8 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
         <span className={`shrink-0 ${KIOSK_TEXT.meta} ${compact ? "w-[5.25rem]" : "w-24"} ${color.text}`}>{eventWhen(item.event, day, now)}</span>
         {work && <WorkMark className="h-5 w-5" />}
-        <span className={`min-w-0 flex-1 truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${work ? WORK_TITLE : ""}`}>{item.event.title}</span>
+        <span className={`min-w-0 flex-1 break-words leading-snug ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${work ? WORK_TITLE : ""}`}>{item.event.title}</span>
         <PeopleDots event={item.event} className="h-3.5 w-3.5" />
       </div>
     );
@@ -45,7 +48,7 @@ export function TodayRow({ item, now, today, day = today, colors, compact = fals
         {/* Takes the event bar's 6px, so the time and title line up with the events' (overhanging into the gap, not out of the list). */}
         <BellRing className={`-mr-[10px] h-4 w-4 shrink-0 ${due ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground"}`} />
         <span className={`${compact ? "w-[5.25rem]" : "w-24"} shrink-0 ${KIOSK_TEXT.meta} text-violet-600 dark:text-violet-400`}>{reminderTimeLabel(reminder.time)}</span>
-        <span className={`min-w-0 flex-1 truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
+        <span className={`min-w-0 flex-1 break-words leading-snug ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
         {reminder.personName && <Avatar name={reminder.personName} initials={reminder.personInitials} color={reminder.personColor} size="h-9 w-9 text-sm" />}
         {reminder.doneToday && <Check className="h-6 w-6 shrink-0 text-emerald-600" aria-label="Done" />}
       </div>
@@ -58,7 +61,7 @@ export function TodayRow({ item, now, today, day = today, colors, compact = fals
       <span className={`w-24 shrink-0 ${KIOSK_TEXT.meta} ${task.isOverdue ? "text-destructive" : "text-muted-foreground"}`}>
         {task.isOverdue ? "Overdue" : shortDay(task.nextDueDate, today)}
       </span>
-      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{task.title}</span>
+      <span className={`min-w-0 flex-1 break-words leading-snug ${KIOSK_TEXT.row}`}>{task.title}</span>
     </div>
   );
 }
@@ -93,11 +96,25 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
   const chores: KioskChore[] = [];
   for (let i = 0; chores.length < summary.chores.length; i++) for (const list of lists) if (list[i]) chores.push(list[i]);
   const rowHeight = KIOSK_ROW[compact ? "compact" : "normal"];
-  const fits = Math.max(0, Math.floor((height - todayCardHeight(compact, 0)) / CHORE_ROW));
-  // "+N more" needs a hidden chore to point at, so a list one row too long shows one row fewer.
-  const shown = chores.slice(0, fits);
+  // Whole rows in the list's own measured room (dinner may take two lines).
+  const [listRef, listSize] = useBoxSize<HTMLDivElement>();
+  const room = listSize.height;
+  const fits = Math.max(0, Math.floor(room / CHORE_ROW));
+  // Chore names wrap rather than lose their end (owner, 2026-12-17): the card measures every chore at its type
+  // step and steps down (ROW_TYPE, 20px to 16px) before leaving chores to "+N more".
+  const measurer = useRef<HTMLDivElement>(null);
+  const content = JSON.stringify([chores.map(chore => [chore.id, chore.title, chore.awaitingApproval, chore.isOverdue, chore.points]), listSize.width, room]);
+  const [level, setLevel] = useState(compact ? 1 : 0);
+  const measured = useMeasured(measurer, `${content}|${level}`);
+  const need = useStepNeed(content, level, measured, room);
+  const start = compact ? 1 : 0;
+  useEffect(() => { setLevel(Math.max(start, need)); }, [start, need]);
+  const shownCount = choresAfter ? 0 : measured ? fitCount(measured.heights, room) : Math.min(chores.length, fits);
+  // A list whose first chore alone is taller than the room still shows it (fitCount keeps one), never just a title.
+  const shown = chores.slice(0, shownCount);
   const hidden = chores.length - shown.length;
   const text = compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row;
+  const choreType = ROW_TYPE[level];
   // Before the bus: each kid's morning routine, oldest first.
   const routineRows = choresAfter
     ? morningRoutines(((summary as { routines?: unknown[] }).routines ?? []) as RoutineSummary[])
@@ -114,57 +131,59 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
   const routineUsed = routineRows.length === 0 || fits === 0 ? 0 : routineRows.length <= fits - 1 ? routineRows.length : 1;
   return (
     <section className={`flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${GLASS}`} style={{ height }} aria-label="Today">
-      <button type="button" onClick={() => onOpen("meals")} className="flex w-full min-w-0 shrink-0 items-center gap-4 border-b border-border/60 text-left active:opacity-70" style={{ height: rowHeight }}>
+      <button type="button" onClick={() => onOpen("meals")} className="flex w-full min-w-0 shrink-0 items-center gap-4 border-b border-border/60 text-left active:opacity-70" style={{ minHeight: rowHeight }}>
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.accent}`}><UtensilsCrossed className="h-5 w-5" /></span>
         <span className={`w-[4.5rem] shrink-0 text-muted-foreground ${KIOSK_TEXT.meta}`}>Dinner</span>
-        <span className={`min-w-0 flex-1 truncate ${text} ${dinner ? "" : "text-muted-foreground"}`}>{dinner ? dinner.meal : "Not planned yet"}</span>
+        <span className={`min-w-0 flex-1 break-words py-1 leading-snug ${text} ${dinner ? "" : "text-muted-foreground"}`}>{dinner ? dinner.meal : "Not planned yet"}</span>
       </button>
       {choresAfter ? (
         <>
           {/* Before the bus the morning routine is the list: each kid's progress, chores after the bus. */}
           <h2 className={`flex shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`} style={{ height: TODAY_HEAD }}>
             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><Sunrise className="h-[1.1rem] w-[1.1rem]" /></span>
-            <span className="flex-1 truncate">Morning routines</span>
+            <span className="flex-1">Morning routines</span>
           </h2>
-          <ul className="min-h-0">
-            {routineRows.length > 0 && routineRows.length <= fits - 1 ? (routineRows.map(row => (
-              <li key={row.key} style={{ height: CHORE_ROW }} className="flex items-center">
-                <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-4 text-left active:opacity-70">
-                  <Avatar name={row.name} initials={row.initials} color={row.color} />
-                  <span className={`min-w-0 flex-1 truncate ${text}`}>{row.name}</span>
-                  {row.done
-                    ? <span className={`flex shrink-0 items-center gap-1.5 text-emerald-700 dark:text-emerald-400 ${KIOSK_TEXT.meta}`}><Check className="h-5 w-5" /> Done</span>
-                    : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{row.doneSteps} of {row.steps}</span>}
-                </button>
-              </li>
-            ))) : routineUsed === 1 ? (
-              // More kids than rows: side by side on one row.
-              <li style={{ height: CHORE_ROW }} className="flex items-center">
-                <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-5 text-left active:opacity-70">
-                  {routineRows.slice(0, 4).map(row => (
-                    <span key={row.key} className="flex min-w-0 items-center gap-2">
-                      <Avatar name={row.name} initials={row.initials} color={row.color} size="h-9 w-9 text-sm" />
-                      {row.done
-                        ? <Check className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label={`${row.name} done`} />
-                        : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`} aria-label={`${row.name} ${row.doneSteps} of ${row.steps}`}>{row.doneSteps}/{row.steps}</span>}
-                    </span>
-                  ))}
-                </button>
-              </li>
-            ) : null}
-            {fits > routineUsed && (
-              <li style={{ height: CHORE_ROW }} className={`flex items-center gap-4 text-muted-foreground ${KIOSK_TEXT.meta}`}>
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center"><ListChecks className="h-5 w-5" /></span>
-                <span className="min-w-0 flex-1 truncate">{waiting > 0 ? `Chores after the bus · ${waiting} waiting` : "No chores after the bus"}</span>
-              </li>
-            )}
-          </ul>
+          <div ref={listRef} className="min-h-0 flex-1">
+            <ul className="min-h-0">
+              {routineRows.length > 0 && routineRows.length <= fits - 1 ? (routineRows.map(row => (
+                <li key={row.key} style={{ minHeight: CHORE_ROW }} className="flex items-center">
+                  <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-4 text-left active:opacity-70">
+                    <Avatar name={row.name} initials={row.initials} color={row.color} />
+                    <span className={`min-w-0 flex-1 break-words ${text}`}>{row.name}</span>
+                    {row.done
+                      ? <span className={`flex shrink-0 items-center gap-1.5 text-emerald-700 dark:text-emerald-400 ${KIOSK_TEXT.meta}`}><Check className="h-5 w-5" /> Done</span>
+                      : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{row.doneSteps} of {row.steps}</span>}
+                  </button>
+                </li>
+              ))) : routineUsed === 1 ? (
+                // More kids than rows: side by side on one row.
+                <li style={{ minHeight: CHORE_ROW }} className="flex items-center">
+                  <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-5 text-left active:opacity-70">
+                    {routineRows.slice(0, 4).map(row => (
+                      <span key={row.key} className="flex min-w-0 items-center gap-2">
+                        <Avatar name={row.name} initials={row.initials} color={row.color} size="h-9 w-9 text-sm" />
+                        {row.done
+                          ? <Check className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label={`${row.name} done`} />
+                          : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`} aria-label={`${row.name} ${row.doneSteps} of ${row.steps}`}>{row.doneSteps}/{row.steps}</span>}
+                      </span>
+                    ))}
+                  </button>
+                </li>
+              ) : null}
+              {fits > routineUsed && (
+                <li style={{ minHeight: CHORE_ROW }} className={`flex items-center gap-4 text-muted-foreground ${KIOSK_TEXT.meta}`}>
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center"><ListChecks className="h-5 w-5" /></span>
+                  <span className="min-w-0 flex-1">{waiting > 0 ? `Chores after the bus · ${waiting} waiting` : "No chores after the bus"}</span>
+                </li>
+              )}
+            </ul>
+          </div>
         </>
       ) : (
         <>
           <h2 className={`flex shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`} style={{ height: TODAY_HEAD }}>
             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><ListChecks className="h-[1.1rem] w-[1.1rem]" /></span>
-            <span className="flex-1 truncate">Chores today</span>
+            <span className="flex-1">Chores today</span>
             {chores.length === 0 ? (
               <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
             ) : hidden > 0 ? (
@@ -175,13 +194,20 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
               <span className={`normal-case tracking-normal tabular-nums ${KIOSK_TEXT.meta}`}>{chores.length} left</span>
             )}
           </h2>
-          <ul className="min-h-0">
-            {shown.map(chore => <li key={chore.id} style={{ height: CHORE_ROW }} className="flex items-center"><ChoreRow chore={chore} /></li>)}
-            {/* Nothing to do: one calm line, and the card keeps its height (level with "Coming up"). */}
-            {chores.length === 0 && fits > 0 && (
-              <li style={{ height: CHORE_ROW }} className={`flex items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else to do today.</li>
-            )}
-          </ul>
+          <div ref={listRef} className="relative min-h-0 flex-1">
+            <div className={MEASURER} aria-hidden="true">
+              <div ref={measurer} className="flex flex-col">
+                {chores.map(chore => <div key={chore.id} className="flex"><ChoreRow chore={chore} type={choreType} still /></div>)}
+              </div>
+            </div>
+            <ul className="min-h-0">
+              {shown.map(chore => <li key={chore.id} className="flex items-center"><ChoreRow chore={chore} type={choreType} /></li>)}
+              {/* Nothing to do: one calm line, and the card keeps its height (level with "Coming up"). */}
+              {chores.length === 0 && fits > 0 && (
+                <li style={{ height: CHORE_ROW }} className={`flex items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else to do today.</li>
+              )}
+            </ul>
+          </div>
         </>
       )}
     </section>

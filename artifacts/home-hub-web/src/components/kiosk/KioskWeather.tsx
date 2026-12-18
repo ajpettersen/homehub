@@ -4,6 +4,7 @@
  * it now, and for the morning, midday and evening (folded away unless it
  * matters, forecastPlan.ts). No percentages.
  */
+import { FitText } from "./KioskFitText";
 import type { DayPart } from "./forecastPlan";
 export type { DayPart } from "./forecastPlan";
 
@@ -223,12 +224,12 @@ export function TodayWeather({ parts, glass, height, fill = false, days = [] }: 
           // Recess stands out a little (a sky tint): it's what the kids look for.
           <li key={part.key} className="flex min-w-0 flex-col items-center justify-center rounded-2xl">
             {/* Plain case, not spaced capitals: "Tomorrow morning" has to fit a third of a landscape column. */}
-            <p className={`w-full truncate px-1 font-medium leading-tight text-muted-foreground ${big ? "text-[clamp(1rem,3.2cqh,1.375rem)]" : "text-base"}`}>{part.label}</p>
+            <span className="w-full px-1"><FitText className={`mx-auto font-medium leading-tight text-muted-foreground ${big ? "text-[clamp(1rem,3.2cqh,1.375rem)]" : "text-base"}`} min={0.75}>{part.label}</FitText></span>
             <WeatherPicture code={part.code} isDay={part.isDay} className={big ? "my-1 h-[clamp(4rem,20cqh,7rem)] w-[clamp(4rem,20cqh,7rem)]" : "my-0.5 h-11 w-11"} />
             <p className={`font-serif font-medium leading-none tabular-nums ${big ? "text-[clamp(2.25rem,10cqh,4rem)]" : "text-2xl"}`}>{part.tempF}°</p>
-            <p className={`mt-1 w-full truncate px-1 ${big ? "text-[clamp(1.125rem,3.4cqh,1.5rem)]" : "text-base"}`}>
+            <span className="mt-1 w-full px-1"><FitText className={`mx-auto ${big ? "text-[clamp(1.125rem,3.4cqh,1.5rem)]" : "text-base"}`} min={0.75}>
               {weatherWord(part.code, part.isDay)}
-            </p>
+            </FitText></span>
           </li>
         ))}
       </ul>
@@ -236,7 +237,7 @@ export function TodayWeather({ parts, glass, height, fill = false, days = [] }: 
         <ul className="grid w-full gap-2 border-t border-border/60 pt-2 text-center" style={{ flex: "2 1 0", minHeight: NEXT_DAYS_HEIGHT, gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }} aria-label="Next days">
           {days.map(day => (
             <li key={day.date} className="flex min-w-0 flex-col items-center justify-center">
-              <p className="w-full truncate text-[clamp(1rem,3cqh,1.375rem)] font-medium leading-tight text-muted-foreground">{new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
+              <p className="w-full whitespace-nowrap text-[clamp(1rem,3cqh,1.375rem)] font-medium leading-tight text-muted-foreground">{new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
               <WeatherPicture code={day.code} className="my-0.5 h-[clamp(3rem,14cqh,5.5rem)] w-[clamp(3rem,14cqh,5.5rem)]" />
               <p className="whitespace-nowrap leading-none tabular-nums"><span className="font-serif text-[clamp(1.5rem,7cqh,3rem)] font-medium">{day.highF}°</span> <span className="text-[clamp(1rem,4cqh,1.75rem)] text-muted-foreground">{day.lowF}°</span></p>
             </li>

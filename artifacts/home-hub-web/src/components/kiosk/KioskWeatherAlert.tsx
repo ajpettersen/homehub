@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -56,12 +57,12 @@ export function WeatherAlertBanner({ alerts, now, compact }: { alerts: KioskWeat
         </span>
         {narrow ? (
           <span className="flex min-w-0 flex-col leading-tight">
-            <span className={`truncate font-bold ${compact ? "text-xl" : "text-2xl"}`}>{top.event}</span>
-            {until && <span className="truncate text-base font-medium opacity-90">{until}</span>}
+            <FitText className={`font-bold ${compact ? "text-xl" : "text-2xl"}`} min={0.7}>{top.event}</FitText>
+            {until && <FitText className="text-base font-medium opacity-90" min={0.75}>{until}</FitText>}
           </span>
         ) : (
           <>
-            <span className={`min-w-0 truncate font-bold ${compact ? "text-2xl" : "text-3xl"}`}>{top.event}</span>
+            <FitText className={`font-bold ${compact ? "text-2xl" : "text-3xl"}`} min={0.7}>{top.event}</FitText>
             {until && <span className={`shrink-0 whitespace-nowrap font-medium opacity-90 ${compact ? "text-lg" : "text-xl"}`}>{until}</span>}
           </>
         )}
@@ -140,8 +141,8 @@ export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeath
         <div className={`flex shrink-0 items-center gap-4 px-6 py-4 ${look.bar}`}>
           <AlertTriangle className="h-8 w-8 shrink-0" aria-hidden />
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-3xl font-bold">{alert.event}</h2>
-            {until && <p className="truncate text-lg font-medium opacity-90">{until}</p>}
+            <h2 className="break-words text-3xl font-bold leading-tight">{alert.event}</h2>
+            {until && <p className="break-words text-lg font-medium opacity-90">{until}</p>}
           </div>
           <button type="button" onClick={onClose} aria-label="Close" style={{ minHeight: KIOSK_TAP, minWidth: KIOSK_TAP }}
             className={`flex shrink-0 items-center justify-center gap-1 rounded-2xl bg-black/15 px-4 ${KIOSK_TEXT.button}`}>
@@ -169,7 +170,7 @@ export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeath
           )}
         </div>
         <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-6 py-3 text-base text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">From the National Weather Service</span>
+          <FitText className="min-w-0 flex-1" min={0.75}>From the National Weather Service</FitText>
           {active.length > 1 && (
             <>
               <button type="button" disabled={index === 0} onClick={() => setIndex(index - 1)} style={{ minHeight: KIOSK_TAP }}

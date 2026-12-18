@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, ChevronRight, Moon, Phone, ShieldAlert, X } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
@@ -116,11 +117,11 @@ function ContactRow({ contact, height }: { contact: KioskBabysitterContact; heig
         {urgent ? <ShieldAlert className="h-6 w-6" /> : <Phone className="h-5 w-5" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xl font-semibold leading-tight">{contact.name}</span>
-        {contact.label && <span className={`block truncate text-base leading-tight ${urgent ? "text-white/85" : "text-muted-foreground"}`}>{contact.label}</span>}
+        <FitText className="text-xl font-semibold leading-tight" min={0.75}>{contact.name}</FitText>
+        {contact.label && <FitText className={`text-base leading-tight ${urgent ? "text-white/85" : "text-muted-foreground"}`} min={0.8}>{contact.label}</FitText>}
       </span>
       {/* The number is the point (the tablet can't call), so it never gives way to the name; only an absurdly long one shrinks. */}
-      <span className={`max-w-[62%] shrink-0 truncate text-right font-medium tabular-nums tracking-tight ${phoneSize(contact.phone)} ${urgent ? "" : "text-foreground"}`}>{contact.phone}</span>
+      <span className={`max-w-[62%] shrink-0 break-all text-right font-medium tabular-nums tracking-tight ${phoneSize(contact.phone)} ${urgent ? "" : "text-foreground"}`}>{contact.phone}</span>
     </a>
   );
 }
@@ -130,7 +131,7 @@ function SectionRow({ section, height, onOpen }: { section: KioskBabysitter["sec
   return (
     <button type="button" onClick={onOpen} style={{ height: height - 8 }} className="flex w-full min-w-0 items-center gap-4 rounded-2xl bg-white/55 px-4 text-left active:bg-primary/10 dark:bg-white/5">
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xl font-semibold leading-tight">{section.title}</span>
+        <FitText className="text-xl font-semibold leading-tight" min={0.75}>{section.title}</FitText>
         <span className="block truncate text-base leading-tight text-muted-foreground">{preview}</span>
       </span>
       <ChevronRight className="h-6 w-6 shrink-0 text-primary" />
@@ -165,7 +166,7 @@ function SectionReader({ section, onClose }: { section: KioskBabysitter["section
       <div className="flex w-full max-w-6xl flex-col rounded-[2rem] border border-white/40 bg-white p-6 text-foreground shadow-2xl dark:border-white/10 dark:bg-neutral-900" onClick={event => event.stopPropagation()}>
         <div className="mb-4 flex shrink-0 items-center gap-3">
           <BookOpen className="h-7 w-7 shrink-0 text-primary" />
-          <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-3xl font-semibold leading-tight">{section.title}</h2>
+          <h2 className="min-w-0 flex-1 break-words text-3xl font-semibold leading-tight">{section.title}</h2>
           <button type="button" onClick={onClose} className="flex h-14 items-center gap-2 rounded-2xl bg-primary px-6 text-xl font-semibold text-primary-foreground active:opacity-90">
             <X className="h-6 w-6" /> Close
           </button>
@@ -243,7 +244,7 @@ function TonightTile({ tile, span, onOpen }: { tile: TonightTileData; span: numb
             <ul className="space-y-1">
               {tile.rows.map((row, index) => (
                 <li key={`${index}:${row.name}`} className="flex min-w-0 items-baseline gap-3">
-                  <span className={`${KIOSK_TEXT.body} min-w-0 flex-1 truncate`}>{row.name}</span>
+                  <FitText className={`${KIOSK_TEXT.body} min-w-0 flex-1`} min={0.75}>{row.name}</FitText>
                   <span className="shrink-0 text-xl font-medium tabular-nums">{row.time}</span>
                 </li>
               ))}
@@ -370,7 +371,7 @@ function TonightCard({ tonight, until, GLASS, wide, maxHeight, onRead }: {
     <section style={{ height }} className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-4 pb-4 pt-4 ${GLASS}`} aria-label="Tonight">
       <h2 className="mb-2 flex min-h-7 shrink-0 items-center gap-2">
         <Moon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-        <span className={`${KIOSK_TEXT.label} truncate text-muted-foreground`}>Tonight</span>
+        <span className={`${KIOSK_TEXT.label} text-muted-foreground`}>Tonight</span>
         {until && <span className="ml-auto shrink-0 text-base font-medium text-foreground/80">{until}</span>}
       </h2>
       <div ref={gridRef} className="grid min-h-0 flex-1 gap-2" style={{
@@ -488,7 +489,7 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
 
   const heading = (title: string, extra?: string | null) => (
     <h2 className="mb-2 flex min-h-7 shrink-0 items-center gap-3">
-      <span className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{title}</span>
+      <FitText className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground" min={0.85}>{title}</FitText>
       {extra && <span className="ml-auto shrink-0 text-base font-medium text-foreground/80">{extra}</span>}
     </h2>
   );

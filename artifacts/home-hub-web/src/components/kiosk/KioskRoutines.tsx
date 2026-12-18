@@ -1,3 +1,4 @@
+import { FitBlock, FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { celebrateStars } from "@/lib/kioskCelebrate";
 import { cheer } from "@/lib/kioskCheers";
@@ -214,9 +215,9 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   return (
     <div ref={box} className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
       {next && (
-        <p className={`flex shrink-0 items-center gap-2 self-start rounded-full px-5 ${glass} ${KIOSK_TEXT.body}`} style={{ height: NEXT_ROW }}>
+        <p className={`flex min-w-0 max-w-full shrink-0 items-center gap-2 self-start rounded-full px-5 ${glass} ${KIOSK_TEXT.body}`} style={{ height: NEXT_ROW }}>
           <span className="text-muted-foreground">Next:</span>
-          <span className="min-w-0 truncate font-medium">{next.name}</span>
+          <FitText className="font-medium" min={0.8}>{next.name}</FitText>
           <span className={`shrink-0 ${KIOSK_TEXT.meta}`}>{timeLabel(next.startsAt)}</span>
         </p>
       )}
@@ -277,9 +278,9 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
       <button type="button" onClick={onOpen} className="flex min-w-0 shrink-0 items-center gap-3 text-left active:opacity-70">
         <KidDot name={routine.kidName} color={routine.kidColor} size={compact ? 36 : 44} />
         <span className="min-w-0 flex-1">
-          <span className={`block truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`}>{routine.kidName}</span>
+          <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.kidName}</FitText>
           <span className={`flex min-w-0 whitespace-nowrap ${KIOSK_TEXT.meta} text-muted-foreground`}>
-            <span className="truncate">{routine.name}</span>
+            <FitText min={0.8}>{routine.name}</FitText>
             <span className="shrink-0">&nbsp;· {done} of {routine.steps.length}</span>
           </span>
         </span>
@@ -299,7 +300,8 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
                 aria-label={`${step.text}${step.done ? ", done" : ""}`}
                 className={`relative flex w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1 active:scale-95 ${step.done ? "border-emerald-500/60 bg-emerald-500/10" : "border-border/70 bg-background/50"}`}>
                 <Icon className={`${compact ? "h-9 w-9" : "h-11 w-11"} ${step.done ? "text-emerald-600 dark:text-emerald-400" : "text-primary"}`} aria-hidden="true" />
-                <span className={`${compact ? "line-clamp-2" : "line-clamp-3"} w-full break-words text-center text-base leading-tight ${step.done ? "text-muted-foreground line-through" : ""}`}>{step.text}</span>
+                {/* The whole step, wrapping and getting smaller until it fits the tile (16px down to 12px), never "…". */}
+                <FitBlock className={`min-h-0 w-full shrink text-center ${step.done ? "text-muted-foreground line-through" : ""}`} max={16} min={12} lineHeight={1.2}>{step.text}</FitBlock>
                 {step.done && <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white"><Check className="h-4 w-4" aria-hidden="true" /></span>}
               </button>
             </li>
@@ -328,10 +330,10 @@ function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskR
       <div className="flex min-w-0 items-center gap-3">
         <KidDot name={routine.kidName} color={routine.kidColor} size={compact ? 36 : 44} />
         <div className="min-w-0 flex-1">
-          <p className={`truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`}>{routine.kidName}</p>
-          {/* A long routine name truncates; the window after it always shows. */}
+          <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.kidName}</FitText>
+          {/* A long routine name gets smaller (then wraps); the window after it always shows. */}
           <p className={`flex min-w-0 whitespace-nowrap ${KIOSK_TEXT.meta} text-muted-foreground`}>
-            <span className="truncate">{routine.name}</span>
+            <FitText min={0.8}>{routine.name}</FitText>
             <span className="shrink-0">&nbsp;· {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)}</span>
           </p>
         </div>
@@ -396,7 +398,7 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
       <div className="flex shrink-0 items-center gap-3">
         <KidDot name={routine.kidName} color={routine.kidColor} size={48} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-2xl font-semibold">{routine.kidName} · {routine.name}</p>
+          <FitText className="text-2xl font-semibold" min={0.7}>{routine.kidName} · {routine.name}</FitText>
           <p className={`${KIOSK_TEXT.meta} text-muted-foreground`}>{finishedView ? "All done" : `Step ${index + 1} of ${routine.steps.length}`}</p>
         </div>
         <StarBadge stars={routine.points} />
@@ -415,15 +417,16 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
       {finishedView ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
           <PartyPopper className={`${iconSize} animate-bounce text-amber-500`} aria-hidden="true" />
-          <p className="line-clamp-2 px-6 text-5xl font-bold leading-tight">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
+          <p className="break-words px-6 text-5xl font-bold leading-tight">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
           {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} ★</p>}
           {routine.streak > 1 && <p className="flex items-center gap-2 text-2xl text-muted-foreground"><Flame className="h-7 w-7 text-orange-500" aria-hidden="true" /> {routine.streak} days in a row</p>}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 text-center">
           <Icon className={`${iconSize} shrink-0 text-primary`} aria-hidden="true" />
-          {/* Up to three lines: a long step ("Brush your teeth for two whole minutes, top and bottom") needs three on a portrait screen. */}
-          <p className={`line-clamp-3 max-w-4xl font-bold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>{current!.text}</p>
+          {/* The whole step: a long one ("Brush your teeth for two whole minutes, top and bottom") wraps and gets
+              smaller until it fits, never "…". */}
+          <FitBlock className="max-h-[34vh] w-full max-w-4xl font-bold" max={compact ? 36 : 60} min={28} lineHeight={1.15}>{current!.text}</FitBlock>
           <button type="button" onClick={() => void done()} disabled={busy}
             className={`flex items-center gap-3 rounded-full bg-emerald-600 px-12 font-bold text-white shadow-lg active:scale-95 disabled:opacity-60 ${compact ? "h-16 text-2xl" : "h-20 text-3xl"}`}>
             <Check className="h-9 w-9" aria-hidden="true" /> Done

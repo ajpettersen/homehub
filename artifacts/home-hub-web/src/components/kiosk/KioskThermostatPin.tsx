@@ -86,17 +86,17 @@ export function ThermostatPinSheet({ ask, onClose, onDone, onProblem }: {
         className="flex max-h-full w-[23rem] max-w-full flex-col rounded-[2rem] bg-card p-6 text-card-foreground shadow-2xl" data-testid="kiosk-thermostat-pin">
         <div className="mb-1 flex shrink-0 items-center gap-3">
           <h2 className="flex min-w-0 flex-1 items-center gap-3 font-serif text-3xl font-semibold">
-            <Lock className="h-7 w-7 shrink-0 text-muted-foreground" /><span className="truncate">Parent PIN</span>
+            <Lock className="h-7 w-7 shrink-0 text-muted-foreground" /><span>Parent PIN</span>
           </h2>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted"><X className="h-6 w-6" /></button>
         </div>
-        <p className="mb-2 line-clamp-2 min-h-[3.5rem] text-lg leading-7 text-muted-foreground">{askLine(ask)}</p>
+        <p className="mb-2 min-h-[3.5rem] break-words text-lg leading-7 text-muted-foreground">{askLine(ask)}</p>
         <div className="mb-2 flex h-10 items-center justify-center gap-3" aria-label={`${pin.length} digits entered`}>
           {Array.from({ length: Math.max(4, pin.length) }, (_, index) => (
             <span key={index} className={`h-4 w-4 rounded-full ${index < pin.length ? "bg-foreground" : "bg-muted-foreground/30"}`} />
           ))}
         </div>
-        <p role="alert" className="mb-3 line-clamp-2 h-12 text-center text-base font-medium leading-6 text-destructive">{message}</p>
+        <p role="alert" className="mb-3 min-h-12 text-center text-base font-medium leading-6 text-destructive">{message}</p>
         <div className="grid grid-cols-3 gap-3">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(digit => (
             <button key={digit} type="button" className={key} onClick={() => press(digit)}>{digit}</button>

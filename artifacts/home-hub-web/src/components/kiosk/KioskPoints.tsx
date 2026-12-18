@@ -1,3 +1,4 @@
+import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { starsChipName } from "@/lib/kioskCelebrate";
 import { KioskAvatar } from "./KioskAvatar";
@@ -27,7 +28,7 @@ export interface KioskPoints { kids: KioskPointsKid[]; rewards: KioskReward[] }
 
 export const POINTS_BAR_HEIGHT = 64;
 /** A reward tile (big picture, name, cost, Ask) and the gap under it; the sheet's height is counted in these. */
-const TILE = 196;
+const TILE = 204;
 const TILE_GAP = 12;
 const ROW = TILE + TILE_GAP;
 /** A tile's narrowest: four across on the landscape tablet's sheet. */
@@ -252,7 +253,7 @@ export function RewardsSheet({ points, compact, onClose, onRequested, kidId }: {
             </button>
           )}
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
-            <Gift className="h-9 w-9 shrink-0 text-amber-500" /> <span className="truncate">{title}</span>
+            <Gift className="h-9 w-9 shrink-0 text-amber-500" /> <FitText className="min-w-0 flex-1">{title}</FitText>
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
             <X className="h-6 w-6" />
@@ -271,7 +272,7 @@ export function RewardsSheet({ points, compact, onClose, onRequested, kidId }: {
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
             <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-14 w-14" /></span>
-            <p className="line-clamp-2 max-w-2xl text-xl">{step.title}</p>
+            <p className="max-w-2xl break-words text-xl">{step.title}</p>
             <p className="max-w-2xl text-xl text-muted-foreground">
               {step.already ? "Already asked. " : ""}A parent will say yes or no in the HomeHub app. No stars are spent until then.
             </p>
@@ -295,7 +296,7 @@ function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: Kiosk
       {shown.map(kid => (
         <button key={kid.memberId} type="button" onClick={() => onPick(kid)} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
           <KidDot kid={kid} size="h-14 w-14 text-xl" />
-          <span className="max-w-full truncate text-xl font-semibold">{kid.name}</span>
+          <span className="w-full text-center"><FitText className="mx-auto text-xl font-semibold" min={0.7}>{kid.name}</FitText></span>
           <span className="flex items-center gap-1.5 text-xl font-semibold tabular-nums text-muted-foreground">
             <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" /> {pts(kid.balance)}
           </span>
@@ -352,10 +353,10 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
 
   return (
     <>
-      <p className="mb-3 flex shrink-0 items-center gap-2 text-xl text-muted-foreground">
+      <p className="mb-3 flex shrink-0 flex-wrap items-center gap-x-2 text-xl text-muted-foreground">
         <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
         <span className="font-medium tabular-nums text-foreground">{pts(kid.available)}</span> to spend
-        {kid.waiting ? <span className="truncate">· some already asked for</span> : null}
+        {kid.waiting ? <span>· some already asked for</span> : null}
       </p>
       {kid.goal && (() => {
         const goal = kid.goal;
@@ -366,7 +367,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
           <div className="mb-3 flex shrink-0 items-center gap-4 rounded-3xl bg-amber-50 px-5 dark:bg-amber-500/10" style={{ height: GOAL_CARD - 12 }}>
             <KidPicture icon={reward.icon ?? "gift"} tone="amber" size="lg" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xl"><span className="text-muted-foreground">Saving for </span><span className="font-semibold">{goal.title}</span></p>
+              <FitText className="text-xl" min={0.75}><span className="text-muted-foreground">Saving for </span><span className="font-semibold">{goal.title}</span></FitText>
               <div className="mt-1.5 flex items-center gap-3">
                 <GoalBar kid={kid} className="h-3 min-w-0 flex-1" />
                 <span className="shrink-0 text-lg tabular-nums text-muted-foreground">{Math.min(kid.available, goal.cost).toLocaleString()} of {goal.cost.toLocaleString()}</span>
@@ -383,7 +384,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
           </div>
         );
       })()}
-      {error && <p role="alert" className="mb-2 shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
+      {error && <p role="alert" className="mb-2 shrink-0 text-lg font-semibold text-destructive">{error}</p>}
       <div ref={ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <ul className="grid min-h-0 flex-1 content-start overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: TILE, gap: TILE_GAP }}>
           {visible.map(reward => {
@@ -394,10 +395,9 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
             return (
               <li key={reward.id} className={`flex min-w-0 flex-col items-center gap-2 rounded-3xl border-2 px-3 py-3 ${canAsk ? "border-amber-400/60 bg-amber-50/70 dark:bg-amber-500/10" : "border-border/60 bg-background/50"}`}>
                 <KidPicture icon={reward.icon ?? "gift"} tone="amber" size="xl" />
-                {/* Two lines kept for every title, so a long one wraps rather than ending in "…" and the tiles stay one height. */}
-                <div className="flex h-10 w-full shrink-0 items-center justify-center">
-                  <p className="line-clamp-2 break-words text-center text-base font-semibold leading-5">{reward.title}</p>
-                </div>
+                {/* Every title keeps the same room, so the tiles stay one height: a long one wraps and gets smaller
+                    until it's whole (16px down to 13px), never "…". */}
+                <FitBlock className="h-12 w-full shrink-0 text-center font-semibold" max={16} min={13}>{reward.title}</FitBlock>
                 <div className="flex w-full min-w-0 items-center gap-2">
                   <span className="flex shrink-0 items-center gap-1 text-lg font-semibold tabular-nums" aria-label={pts(reward.cost)}>
                     <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />{reward.cost.toLocaleString()}
@@ -413,11 +413,11 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
                         : "border-2 border-amber-500/50 text-amber-800 active:bg-amber-500/10 dark:text-amber-300"}`}
                     >
                       {saving && isConfirming ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Gift className="h-5 w-5 shrink-0" />}
-                      <span className="truncate">{isConfirming ? "Tap to ask" : "Ask"}</span>
+                      <FitText min={0.8}>{isConfirming ? "Tap to ask" : "Ask"}</FitText>
                     </button>
                   ) : (
                     <span className="flex h-12 min-w-0 flex-1 items-center justify-center rounded-full bg-muted px-3 text-base font-semibold tabular-nums text-muted-foreground" aria-label={`${pts(short)} to go`}>
-                      <span className="truncate">{short.toLocaleString()} to go</span>
+                      <FitText min={0.8}>{short.toLocaleString()} to go</FitText>
                     </span>
                   )}
                 </div>

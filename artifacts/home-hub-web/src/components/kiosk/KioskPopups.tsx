@@ -1,3 +1,4 @@
+import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
@@ -124,12 +125,12 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
       {open.slice(0, 2).map(item => {
         const Icon = iconFor(item);
         return (
-          <li key={item.key} className={`flex h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
+          <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
             <button type="button" onClick={() => { closePopup(item.key); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xl font-semibold leading-tight">{item.title}</span>
-                {item.detail && <span className="block truncate text-base text-muted-foreground">{item.detail}</span>}
+                <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
+                {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
               </span>
             </button>
             {item.kind === "rain" && <KioskRadarButton show />}
@@ -152,9 +153,11 @@ export function HomePillButton({ pill, now, glass, onTap }: { pill: HomePill; no
   const Icon = PILL_ICON[pill.kind];
   const tone = pill.tone === "red" ? "bg-red-600 text-white border-transparent" : pill.tone === "amber" ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`;
   return (
-    <button type="button" onClick={onTap} aria-label={pill.label} className={`flex h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
+    <button type="button" onClick={onTap} aria-label={pill.label} className={`flex min-h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
       <Icon className="h-5 w-5 shrink-0" aria-hidden />
-      <span className="min-w-0 truncate tabular-nums">{pill.text}</span>
+      {/* Smaller and on two lines rather than "…" ("Morning · Holden & Daphne" names who's still going), never
+          taller than the pill, so the clock's row keeps its height. */}
+      <FitBlock className="max-h-12 min-w-0 tabular-nums" max={18} min={11} lineHeight={1.2}>{pill.text}</FitBlock>
     </button>
   );
 }

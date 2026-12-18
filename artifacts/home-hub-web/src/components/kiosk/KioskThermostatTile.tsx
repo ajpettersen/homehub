@@ -2,6 +2,7 @@
 // (a big thin temperature, humidity clearly under it, what it's doing small). A tap opens every thermostat (KioskThermostatsView), where
 // a parent can change one with the PIN. Nothing on the tile changes anything.
 
+import { FitText } from "./KioskFitText";
 import { Droplets, Flame, Snowflake } from "lucide-react";
 import type { TileSize } from "./KioskHomeTiles";
 import { formatMainTemp, mainThermostat, type KioskThermostat, type KioskThermostatsData } from "./KioskThermostats";
@@ -24,7 +25,7 @@ function StatusLine({ t, className = "" }: { t: KioskThermostat; className?: str
   return (
     <span className={`flex min-w-0 max-w-full items-center justify-center gap-1 ${running ? (heating ? "text-orange-300" : "text-sky-300") : "text-white/75"} ${className}`}>
       {running && (heating ? <Flame className="h-4 w-4 shrink-0" aria-hidden /> : <Snowflake className="h-4 w-4 shrink-0" aria-hidden />)}
-      <span className="truncate">{[running, held ? "Hold" : null, tileSetpoints(t)].filter(Boolean).join(" · ")}</span>
+      <FitText min={0.75}>{[running, held ? "Hold" : null, tileSetpoints(t)].filter(Boolean).join(" · ")}</FitText>
     </span>
   );
 }
@@ -63,7 +64,7 @@ export function TemperatureTile({ size, data, onOpen }: {
     // One line: the name, the temperature with humidity beside it, then what it's doing.
     return (
       <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} @container items-center gap-3 px-4`} data-testid="kiosk-thermostat-tile">
-        <span className="hidden min-w-0 flex-1 basis-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-white/65 @[30rem]:block">{label}</span>
+        <span className="hidden min-w-0 flex-1 basis-0 break-words text-xs font-semibold uppercase tracking-[0.14em] text-white/65 @[30rem]:block">{label}</span>
         <span className={`shrink-0 text-4xl @[22rem]:text-5xl ${tempClass}`}>{temp}</span>
         <HumidityLine t={main} className="text-xl" />
         <StatusLine t={main} className="min-w-0 flex-1 basis-0 justify-end text-sm @[30rem]:justify-end" />
@@ -76,7 +77,7 @@ export function TemperatureTile({ size, data, onOpen }: {
   // doing beside the temperature, so neither shrinks below a readable size; the view names every thermostat.
   return (
     <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} flex-col items-center justify-center px-4 py-2`} style={{ containerType: "size" }} data-testid="kiosk-thermostat-tile">
-      <span className={`w-full shrink-0 truncate text-center font-semibold uppercase leading-tight tracking-[0.14em] text-white/65 [@container(max-height:120px)]:hidden`} style={{ fontSize: "min(9cqh, 0.8rem)" }}>{label}</span>
+      <span className={`w-full shrink-0 break-words text-center font-semibold uppercase leading-tight tracking-[0.14em] text-white/65 [@container(max-height:120px)]:hidden`} style={{ fontSize: "min(9cqh, 0.8rem)" }}>{label}</span>
       <span className={`flex min-w-0 max-w-full shrink-0 flex-col items-center [@container(max-height:120px)]:flex-row [@container(max-height:120px)]:gap-4`}>
         <span className={`shrink-0 [--tile-temp:min(44cqh,24cqw,5rem)] [@container(max-height:120px)]:[--tile-temp:min(68cqh,22cqw,5rem)] ${tempClass}`} style={{ fontSize: "var(--tile-temp)" }}>{temp}</span>
         <span className={`flex min-w-0 max-w-full flex-col items-center [@container(max-height:120px)]:items-start`}>

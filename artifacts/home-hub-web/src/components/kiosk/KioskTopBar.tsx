@@ -1,5 +1,6 @@
 // The slim clock and date at the top of every tab but Home (Home draws its own, HomeHero).
 
+import { FitText } from "./KioskFitText";
 import { ON_PHOTO } from "./kioskLayout";
 import { HoldToExit } from "./KioskHoldToExit";
 
@@ -17,9 +18,9 @@ export function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "com
         <p className={`kiosk-clock leading-[0.9] ${big ? "text-[5rem]" : compact ? "text-4xl" : "text-5xl"}`}>
           {time}<span className={`ml-2 font-normal tracking-normal text-white/80 ${big ? "text-3xl" : "text-xl"}`}>{meridiem}</span>
         </p>
-        <p className={`truncate font-medium text-white/90 ${big ? "mt-2 text-xl" : compact ? "text-lg" : "mt-1 text-lg"}`}>
+        <FitText className={`font-medium text-white/90 ${big ? "mt-2 text-xl" : compact ? "text-lg" : "mt-1 text-lg"}`} min={0.8}>
           {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
-        </p>
+        </FitText>
       </HoldToExit>
       {/* Weather lives on Home only. */}
     </header>

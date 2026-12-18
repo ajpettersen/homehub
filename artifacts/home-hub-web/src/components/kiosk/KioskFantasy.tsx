@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Trophy } from "lucide-react";
 
@@ -169,10 +170,10 @@ function PlayerRow({ player, daily, showPoints }: { player: FantasyPlayer; daily
   return (
     <div className="flex w-full items-center gap-3 border-b border-border/40 px-1">
       <span className="w-14 shrink-0 rounded-lg bg-muted/70 py-1 text-center text-sm font-medium text-muted-foreground">{player.slot}</span>
-      <span className="min-w-0 flex-1 truncate text-xl">
+      <FitText className="min-w-0 flex-1 text-xl" min={0.75} oneLine>
         {player.name}
         {player.injury && <span className="ml-2 rounded bg-red-500/15 px-1.5 text-sm font-medium text-red-700 dark:text-red-400">{player.injury}</span>}
-      </span>
+      </FitText>
       <GameBadge player={player} daily={daily} />
       {showPoints && (
         <span className={`w-16 shrink-0 text-right text-xl font-medium tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
@@ -198,18 +199,20 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
               : `${matchup.leftToPlay} still to play${today}${matchup.playingNow ? ` · ${matchup.playingNow} playing now` : ""}`;
   return (
     <section className={`shrink-0 rounded-[1.75rem] px-6 py-4 ${glass}`} aria-label={`${entry.memberName}'s matchup`}>
-      <p className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+      <p className="flex min-w-0 items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
         <Trophy className="h-4 w-4 shrink-0" />
-        <span className="min-w-0 truncate">{entry.leagueName}</span>
-        {/* The matchup label is what changes week to week, so a long league name gives way first. */}
-        {matchup && <span className="max-w-[60%] shrink-0 truncate">· {matchup.label}</span>}
-        {!matchup && entry.seasonOver && entry.season && <span className="max-w-[60%] shrink-0 truncate">· {entry.season} season</span>}
+        {/* The whole line gets smaller (then wraps) rather than cutting the league's name. */}
+        <FitText className="min-w-0 flex-1" min={0.85}>
+          {entry.leagueName}
+          {matchup && <> · {matchup.label}</>}
+          {!matchup && entry.seasonOver && entry.season && <> · {entry.season} season</>}
+        </FitText>
       </p>
       <div className="mt-2 flex items-center gap-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xl font-semibold">{team.name}</p>
+          <FitText className="text-xl font-semibold" min={0.7}>{team.name}</FitText>
           {/* Rotisserie has no won-lost record, and the status line below already gives its standing. */}
-          {entry.scoring !== "roto" && <p className="truncate text-base text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>}
+          {entry.scoring !== "roto" && <p className="break-words text-base text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>}
           {matchup && (
             <p className={`text-5xl font-medium tabular-nums leading-tight ${matchup.opponent && leading > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
               {matchup.myCategories ?? pts(matchup.myPoints)}
@@ -221,7 +224,7 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
           <>
             <span className="shrink-0 text-xl font-medium text-muted-foreground">vs</span>
             <div className="min-w-0 flex-1 text-right">
-              <p className="truncate text-xl font-semibold">{matchup.opponent.name}</p>
+              <FitText className="text-xl font-semibold" min={0.7}>{matchup.opponent.name}</FitText>
               <p className="text-base text-muted-foreground">{matchup.opponent.record}</p>
               <p className={`text-5xl font-medium tabular-nums leading-tight ${leading < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{matchup.opponent.categories ?? pts(matchup.opponent.points)}</p>
               {matchup.opponent.projected != null && <p className="text-base text-muted-foreground">Projected {pts(matchup.opponent.projected)}</p>}
@@ -229,7 +232,7 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
           </>
         )}
       </div>
-      <p className="mt-2 truncate text-lg font-medium">
+      <p className="mt-2 break-words text-lg font-medium">
         {status ?? (entry.seasonOver
           ? (entry.sport === "flb" ? `Baseball starts in spring · finished ${ordinal(team.standing)} of ${team.teamCount} last season`
             : `Season over: finished ${ordinal(team.standing)} of ${team.teamCount}`)
@@ -246,8 +249,8 @@ function Notice({ entry, glass }: { entry: KioskFantasyEntry; glass: string }) {
     <section className={`flex shrink-0 items-start gap-3 rounded-[1.75rem] px-6 py-5 ${glass}`}>
       <AlertTriangle className="mt-1 h-6 w-6 shrink-0 text-amber-600" />
       <div className="min-w-0">
-        <p className="truncate text-xl font-semibold">{entry.memberName}'s team</p>
-        <p className="line-clamp-3 text-lg text-muted-foreground">{entry.problem ?? "No scores yet."}</p>
+        <FitText className="text-xl font-semibold" min={0.75}>{entry.memberName}'s team</FitText>
+        <p className="break-words text-lg text-muted-foreground">{entry.problem ?? "No scores yet."}</p>
       </div>
     </section>
   );
@@ -308,8 +311,8 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
                     {candidate.matchup && candidate.matchup.playingNow > 0 && <span className="absolute -left-1.5 -top-1.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white dark:ring-black/60" aria-label="playing now" />}
                   </span>
                   <span className="min-w-0 text-left">
-                    <span className={`block truncate font-semibold leading-tight ${entries.length > 4 ? "text-base" : entries.length === 4 ? "text-lg landscape:max-[1400px]:text-base" : "text-lg"}`}>{candidate.memberName}</span>
-                    {twice && <span className={`block truncate text-sm leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{subtitle(candidate)}</span>}
+                    <FitText min={0.75} className={`font-semibold leading-tight ${entries.length > 4 ? "text-base" : entries.length === 4 ? "text-lg landscape:max-[1400px]:text-base" : "text-lg"}`}>{candidate.memberName}</FitText>
+                    {twice && <FitText min={0.8} className={`text-sm leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{subtitle(candidate)}</FitText>}
                   </span>
                 </button>
               );
@@ -318,7 +321,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
         )}
         {entry.team ? <Scoreboard entry={entry} glass={GLASS} /> : <Notice entry={entry} glass={GLASS} />}
         {entry.team && entry.problem && (
-          <p className={`shrink-0 truncate rounded-2xl px-4 py-2 text-base font-medium text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
+          <p className={`shrink-0 break-words rounded-2xl px-4 py-2 text-base font-medium text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
         )}
       </div>
       {/* Always rendered (empty without starters) so its height is known before the rows are laid out. */}
@@ -329,7 +332,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
             style={{ maxHeight: STARTERS_CHROME + rows.length * rowHeight }}
             aria-label="Starters"
           >
-            <h2 className="mb-1 shrink-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
+            <h2 className="mb-1 shrink-0 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground"><FitText min={0.85}>{entry.memberName}'s starters</FitText></h2>
             <PagedList rows={rows} resetKey={entry.key} />
           </section>
         )}
