@@ -191,8 +191,8 @@ function roomsAction(spoken: string, vacuums: VoiceVacuum[], named: VoiceVacuum 
   if (vacuums.length === 0) return { type: "vacuum.command", command: "rooms", rooms: [], vacuum: null };
   const known = (named ? named.rooms : vacuums.flatMap(vacuum => vacuum.rooms)).slice(0, 8);
   // The next turn needs "vacuum" in it again (a bare room isn't about the vacuum), so say so.
-  if (match.kind === "ambiguous") return { type: "refused", reply: `Which room? Say "vacuum" and the room: ${orList(match.options)}.` };
-  return { type: "refused", reply: known.length ? `The vacuum doesn't know that room. It knows ${roomList(known)}.` : "The vacuum hasn't told me its rooms yet." };
+  if (match.kind === "ambiguous") return { type: "refused", reply: `${WHICH_ROOM_START}: ${orList(match.options)}.` };
+  return { type: "refused", reply: known.length ? `${VACUUM_UNKNOWN_ROOM_REPLY} It knows ${roomList(known)}.` : "The vacuum hasn't told me its rooms yet." };
 }
 
 function orList(rooms: string[]): string {
@@ -288,6 +288,24 @@ export function vacuumNight(localTime: string | null | undefined): boolean {
 // What Homie says. Lines that say only "the vacuum" are fixed wording
 // (lib/voiceOwnLines.ts); a vacuum's name or a room makes them moderated.
 
+/** What's kept for follow-ups after "how's the vacuum doing": never its words (they hold its name and rooms). */
+export const VACUUM_STATUS_MEMORY = "(I said how the vacuum is doing.)";
+export const VACUUM_UNKNOWN_ROOM_REPLY = "The vacuum doesn't know that room.";
+const WHICH_ROOM_START = 'Which room? Say "vacuum" and the room';
+const WHICH_VACUUM_START = "Which vacuum? Say its name too";
+
+/**
+ * A vacuum reply as it's kept for follow-ups: the lists of rooms or vacuum
+ * names left off ("The vacuum doesn't know that room."). Null for anything
+ * else, which is kept as it was said.
+ */
+export function vacuumReplyForMemory(reply: string): string | null {
+  if (reply.startsWith(VACUUM_UNKNOWN_ROOM_REPLY)) return VACUUM_UNKNOWN_ROOM_REPLY;
+  if (reply.startsWith(WHICH_ROOM_START)) return `${WHICH_ROOM_START}.`;
+  if (reply.startsWith(WHICH_VACUUM_START)) return `${WHICH_VACUUM_START}.`;
+  return null;
+}
+
 export const VACUUM_NOT_CONNECTED_REPLY = "There's no vacuum connected. A parent can connect one in the HomeHub app.";
 export const VACUUM_RECONNECT_REPLY = "The vacuum needs a parent to reconnect it in HomeHub.";
 export const VACUUM_UNAVAILABLE_REPLY = "I can't reach the vacuum right now. Try again in a little while.";
@@ -307,8 +325,8 @@ export function vacuumCommandReply(result: VacuumCommandResult): string {
     case "not_connected": return VACUUM_NOT_CONNECTED_REPLY;
     case "reconnect": return VACUUM_RECONNECT_REPLY;
     case "no_vacuum": return "I can't find that vacuum.";
-    case "which_vacuum": return `Which vacuum? Say its name too: ${(result.names ?? []).slice(0, 4).join(" or ")}.`;
-    case "unknown_room": return result.rooms?.length ? `The vacuum doesn't know that room. It knows ${roomList(result.rooms.slice(0, 8))}.` : "The vacuum hasn't told me its rooms yet.";
+    case "which_vacuum": return `${WHICH_VACUUM_START}: ${(result.names ?? []).slice(0, 4).join(" or ")}.`;
+    case "unknown_room": return result.rooms?.length ? `${VACUUM_UNKNOWN_ROOM_REPLY} It knows ${roomList(result.rooms.slice(0, 8))}.` : "The vacuum hasn't told me its rooms yet.";
     case "not_supported": return "I can't control that vacuum yet.";
     case "no_answer": return VACUUM_NO_ANSWER_REPLY;
     case "vacuum_refused": return VACUUM_REFUSED_REPLY;

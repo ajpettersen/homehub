@@ -11,12 +11,14 @@ import {
   VACUUM_NO_ANSWER_REPLY,
   VACUUM_RECONNECT_REPLY,
   VACUUM_REFUSED_REPLY,
+  VACUUM_STATUS_MEMORY,
   VACUUM_UNAVAILABLE_REPLY,
   formatVacuums,
   mightBeAboutVacuum,
   parseVacuumPhrase,
   vacuumCommandReply,
   vacuumNight,
+  vacuumReplyForMemory,
   vacuumStatusReply,
   type VoiceVacuum,
 } from "../src/lib/voiceVacuum";
@@ -165,6 +167,19 @@ assert.equal(vacuumCommandReply({ ok: true, action: "pause", name: "Rosie", room
 assert.equal(vacuumCommandReply({ ok: true, action: "home", name: "Rosie", rooms: [], onlyOne: true }), "Okay, sending the vacuum home.");
 assert.equal(vacuumCommandReply({ ok: false, problem: "reconnect" }), VACUUM_RECONNECT_REPLY);
 assert.equal(vacuumCommandReply({ ok: false, problem: "which_vacuum", names: ["Rosie", "Max"] }), "Which vacuum? Say its name too: Rosie or Max.");
+
+// Follow-up memory keeps no lists of rooms or vacuum names, and no status words.
+assert.equal(vacuumReplyForMemory("The vacuum doesn't know that room. It knows the Kitchen and Office."), "The vacuum doesn't know that room.");
+assert.equal(vacuumReplyForMemory(vacuumCommandReply({ ok: false, problem: "unknown_room", rooms: ["Kitchen", "Office"] })), "The vacuum doesn't know that room.");
+assert.equal(vacuumReplyForMemory(vacuumCommandReply({ ok: false, problem: "which_vacuum", names: ["Rosie", "Max"] })), "Which vacuum? Say its name too.");
+assert.equal(vacuumReplyForMemory('Which room? Say "vacuum" and the room: the Kids Bathroom or the Master Bathroom.'), 'Which room? Say "vacuum" and the room.');
+assert.equal(vacuumReplyForMemory("Okay, starting the vacuum."), null);
+{
+  const route = kioskVoice;
+  assert.match(route, /matched\.type === "vacuum\.status" \? VACUUM_STATUS_MEMORY/, "the status is remembered as a placeholder");
+  assert.match(route, /vacuumReplyForMemory\(kept\) \?\? kept/, "refusals are remembered without their lists");
+  assert.doesNotMatch(VACUUM_STATUS_MEMORY, /Rosie|Kitchen/);
+}
 
 const card = (over: Partial<VacuumCard> = {}): VacuumCard => ({
   key: "k", name: "Rosie", model: "roborock.vacuum.a51", supported: true, phase: "docked", text: "Docked", needsHelp: false,

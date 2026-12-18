@@ -149,7 +149,7 @@ import type { PlaceRoom } from "../lib/musicPlaces";
 import { tabletHeatReply } from "../lib/tabletHeat";
 import { kioskThermostats } from "../lib/thermostatAlerts";
 import { readVacuums, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo } from "../lib/vacuums";
-import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumStatusReply } from "../lib/voiceVacuum";
+import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_STATUS_MEMORY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumReplyForMemory, vacuumStatusReply } from "../lib/voiceVacuum";
 import { thermostatSpokenReply } from "../lib/voiceThermostats";
 import { getTabletHeat } from "../lib/tabletHeatStore";
 
@@ -2063,7 +2063,14 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp, speaker: guessKind, ...(askedWho ? { askedWho } : {}) }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     // A name only guessed by voice is never kept (the next request's AI reads these turns).
-    remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.noName ?? outcome.reply });
+    // The vacuum's status and its lists of rooms or names aren't kept word for word either.
+    const kept = outcome.noName ?? outcome.reply;
+    remember(scope.householdId, {
+      heard,
+      reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)`
+        : matched.type === "vacuum.status" ? VACUUM_STATUS_MEMORY
+        : vacuumReplyForMemory(kept) ?? kept,
+    });
     claimReminderWho(scope.householdId, heard);
     claimGroceryWho(scope.householdId, heard);
     // Matched replies can repeat what was typed or outside text (calendar
