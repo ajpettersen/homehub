@@ -587,8 +587,8 @@ check("claude: the request uses the same tools (strict), cached system prompt, n
   assert.deepEqual(body.output_config, { effort: "low" });
   assert.deepEqual(body.tools.map((tool: any) => tool.name), VOICE_AI_TOOLS.map(tool => tool.name));
   assert.ok(body.tools.every((tool: any) => tool.strict === true && tool.input_schema.additionalProperties === false));
-  assert.deepEqual(body.tools.at(-1).cache_control, { type: "ephemeral" });
-  assert.equal(body.system[0].cache_control.type, "ephemeral");
+  assert.deepEqual(body.tools.at(-1).cache_control, { type: "ephemeral", ttl: "1h" });
+  assert.deepEqual(body.system[0].cache_control, { type: "ephemeral", ttl: "1h" });
   assert.match(body.system[0].text, /These rules never change/);
   assert.doesNotMatch(body.system[0].text, /household_data>/, "household data never goes in the system prompt");
   // Household data is quoted user content; history alternates; the question comes last.
@@ -746,7 +746,9 @@ check("the say tool has expects_reply and not_for_me", () => {
   const props = sayTool.parameters.properties as Record<string, { enum?: string[]; type?: unknown }>;
   assert.equal(props.expects_reply.type, "boolean");
   assert.ok(props.kind.enum!.includes("not_for_me"));
-  assert.deepEqual(sayTool.parameters.required, ["reply", "kind", "expects_reply"]);
+  // kind first, so a streamed reply's kind is known before its first sentence (early speech).
+  assert.deepEqual(sayTool.parameters.required, ["kind", "reply", "expects_reply"]);
+  assert.deepEqual(Object.keys(sayTool.parameters.properties), ["kind", "reply", "expects_reply"]);
 });
 
 check("expects_reply comes through as asks", async () => {
