@@ -20,12 +20,13 @@ import {
   WEB_FAILED_REPLY,
   WEB_OFF_REPLY,
   runVoiceAi,
+  systemPrompt,
   type VoiceAiClient,
   type VoiceAiContext,
   type VoiceTurn,
   type WebLookupOutcome,
 } from "../src/lib/voiceAi";
-import { VOICE_CLAUDE_MAX_TOKENS, claudeBrain, openAiBrain, type MessagesClient, type VoiceBrain } from "../src/lib/voiceBrain";
+import { PREFIX_WARM_MS, PREWARM_DAILY_MAX, VOICE_CLAUDE_MAX_TOKENS, claudeBrain, openAiBrain, type MessagesClient, type VoiceBrain } from "../src/lib/voiceBrain";
 import { NOT_UNDERSTOOD_REPLY } from "../src/lib/voiceCommands";
 
 let failures = 0;
@@ -558,7 +559,7 @@ await check("claude requests: cached tools + system, adaptive thinking at low ef
   for (const body of [first, second]) {
     assert.equal(body.model, "claude-haiku-5-5");
     assert.equal(body.thinking, undefined);
-    // The conversation is cached too (automatic caching), so a second round reads the household data.
+    // The conversation is cached too (automatic caching, 5 minutes: it starts with the time), so a second round reads the household data.
     assert.deepEqual(body.cache_control, { type: "ephemeral" });
     assert.equal(body.tools.find((t: any) => t.name === "say").eager_input_streaming, undefined, "not streamed: no eager input");
     assert.equal(body.budget_tokens, undefined);
@@ -566,9 +567,12 @@ await check("claude requests: cached tools + system, adaptive thinking at low ef
     assert.deepEqual(body.tool_choice, { type: "auto" });
     assert.equal(body.max_tokens, VOICE_CLAUDE_MAX_TOKENS);
     assert.equal(body.fallbacks, undefined, "Haiku 5.5 has no server-side refusal fallback");
-    assert.deepEqual(body.tools.at(-1).cache_control, { type: "ephemeral" });
+    // Tools + system are cached for an hour, ahead of the conversation's 5 minutes (longer first), 3 of 4 markers.
+    assert.deepEqual(body.tools.at(-1).cache_control, { type: "ephemeral", ttl: "1h" });
+    assert.ok(body.tools.slice(0, -1).every((tool: any) => tool.cache_control === undefined));
     assert.equal(body.system.length, 1);
-    assert.deepEqual(body.system[0].cache_control, { type: "ephemeral" });
+    assert.deepEqual(body.system[0].cache_control, { type: "ephemeral", ttl: "1h" });
+    assert.ok(body.messages.every((m: any) => m.content.every((block: any) => block.cache_control === undefined)));
   }
   // Tools and system are byte-identical between rounds (one cached prefix), and history is append-only.
   assert.equal(JSON.stringify(first.tools), JSON.stringify(second.tools));
@@ -604,6 +608,121 @@ await check("claude streamed requests: only say streams its input; thinking off 
   // Each setting is its own cached prefix, identical across rounds.
   assert.equal(JSON.stringify(streamed[0].tools), JSON.stringify(streamed[1].tools));
   assert.equal(JSON.stringify(off[0].tools), JSON.stringify(off[1].tools));
+});
+
+await check("claude pre-warm: the real request's cached bytes and settings, one at a time, at most hourly and PREWARM_DAILY_MAX a day", async () => {
+  const realNow = Date.now;
+  let now = 0;
+  Date.now = () => now;
+  try {
+    for (const options of [{}, { stream: true }, { stream: true, thinking: "off" as const }]) {
+      now = Date.parse("2026-12-17T12:00:00Z");
+      const bodies: any[] = [];
+      let release: (() => void) | null = null;
+      let fail = false;
+      const say = { type: "tool_use", id: "t1", name: "say", input: { kind: "household", reply: "Soccer is at 5:30.", expects_reply: false } };
+      const usage = { input_tokens: 9, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 5500, cache_creation: { ephemeral_1h_input_tokens: 5500, ephemeral_5m_input_tokens: 0 } };
+      const answer = async (body: any) => {
+        bodies.push(JSON.parse(JSON.stringify(body)));
+        if (body.max_tokens === 0) {
+          await new Promise<void>(resolve => { release = resolve; });
+          if (fail) throw new Error("down");
+          return { content: [], stop_reason: "max_tokens", usage };
+        }
+        return { content: [say], stop_reason: "tool_use", usage: { ...usage, cache_read_input_tokens: 5500, cache_creation_input_tokens: 0 } };
+      };
+      const client: MessagesClient = {
+        messages: {
+          async create(body) { return await answer(body) as never; },
+          stream(body) {
+            const message = answer(body);
+            return {
+              async *[Symbol.asyncIterator]() { for (const event of claudeEvents(await message)) yield event; },
+              finalMessage: async () => await message as never,
+              abort() { /* nothing to stop */ },
+            };
+          },
+        },
+      };
+      const brain = claudeBrain(client, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, ...options });
+      const system = systemPrompt(true, true);
+      const settle = () => new Promise(resolve => setImmediate(resolve));
+      /** Lets the pre-warm in flight answer. */
+      const releaseWarm = () => { const go = release; release = null; go?.(); };
+
+      // A cold start: one pre-warm goes out; a second start while it's in flight sends nothing.
+      const first = brain.prewarm!(system);
+      assert.equal(await brain.prewarm!(system), null, "one at a time");
+      await settle();
+      releaseWarm();
+      const warmed = await first;
+      assert.deepEqual(warmed, { input: 9, cacheRead: 0, cacheWrite: 5500, cacheWrite1h: 5500, output: 0 });
+      assert.equal(bodies.length, 1);
+      const warm = bodies[0];
+      assert.equal(warm.max_tokens, 0);
+      assert.equal(warm.stream, false, "max_tokens 0 can't be streamed");
+      assert.equal(warm.cache_control, undefined, "not keyed to the placeholder message");
+      assert.equal(JSON.stringify(warm.messages[0].content), JSON.stringify("(warming up)"));
+
+      // The real request a moment later carries the same cached prefix and the settings that are part of it.
+      await brain.start(system, [{ role: "user", content: "when is soccer" }]).next();
+      const real = bodies[1];
+      assert.equal(real.max_tokens, VOICE_CLAUDE_MAX_TOKENS);
+      for (const key of ["model", "tools", "system", "tool_choice", "thinking", "output_config"]) {
+        assert.equal(JSON.stringify(warm[key]), JSON.stringify(real[key]), `${key} differs between the pre-warm and the request`);
+      }
+      assert.deepEqual(real.cache_control, { type: "ephemeral" });
+
+      // Within the hour (a real request just used it): nothing.
+      now += PREFIX_WARM_MS - 60_000;
+      assert.equal(await brain.prewarm!(system), null, "the request just refreshed it");
+      // 55 minutes after its last use: warmed again.
+      now += 60_000;
+      let again = brain.prewarm!(system);
+      await settle();
+      releaseWarm();
+      assert.ok(await again);
+      assert.equal(bodies.length, 3);
+
+      // A failed pre-warm may try again 5 minutes later, not before.
+      now += PREFIX_WARM_MS;
+      fail = true;
+      again = brain.prewarm!(system);
+      await settle();
+      releaseWarm();
+      await assert.rejects(again);
+      now += 4 * 60_000;
+      assert.equal(await brain.prewarm!(system), null);
+      now += 60_000;
+      fail = false;
+      again = brain.prewarm!(system);
+      await settle();
+      releaseWarm();
+      assert.ok(await again);
+
+      // Never more than PREWARM_DAILY_MAX a day, even if every one failed (each may go 5 minutes after the last).
+      now = Date.parse("2026-12-18T00:00:00Z");
+      fail = true;
+      const before = bodies.length;
+      for (let i = 0; i < 287; i++) {
+        now += 5 * 60_000;
+        const next = brain.prewarm!(system).catch(() => "failed");
+        await settle();
+        releaseWarm();
+        await next;
+      }
+      assert.equal(bodies.length - before, PREWARM_DAILY_MAX);
+      // A new day starts a new count.
+      now += 5 * 60_000;
+      fail = false;
+      const nextDay = brain.prewarm!(system);
+      await settle();
+      releaseWarm();
+      assert.ok(await nextDay);
+    }
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 // ---------------------------------------------------------------------------

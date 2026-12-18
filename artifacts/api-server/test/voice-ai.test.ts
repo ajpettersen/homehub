@@ -587,8 +587,8 @@ check("claude: the request uses the same tools (strict), cached system prompt, n
   assert.deepEqual(body.output_config, { effort: "low" });
   assert.deepEqual(body.tools.map((tool: any) => tool.name), VOICE_AI_TOOLS.map(tool => tool.name));
   assert.ok(body.tools.every((tool: any) => tool.strict === true && tool.input_schema.additionalProperties === false));
-  assert.deepEqual(body.tools.at(-1).cache_control, { type: "ephemeral" });
-  assert.equal(body.system[0].cache_control.type, "ephemeral");
+  assert.deepEqual(body.tools.at(-1).cache_control, { type: "ephemeral", ttl: "1h" });
+  assert.deepEqual(body.system[0].cache_control, { type: "ephemeral", ttl: "1h" });
   assert.match(body.system[0].text, /These rules never change/);
   assert.doesNotMatch(body.system[0].text, /household_data>/, "household data never goes in the system prompt");
   // Household data is quoted user content; history alternates; the question comes last.

@@ -164,7 +164,10 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
     if (request.max_tokens === 0) {
       // The cache warm-up: the prompt is read and cached, nothing is written.
       await sleep(300);
-      return json(res, 200, { id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "max_tokens", stop_sequence: null, content: [], usage: { ...usage, cache_read_input_tokens: 0, cache_creation_input_tokens: 4200 } });
+      // An hour's marker on the tools or system prompt is reported the way Anthropic splits writes.
+      const hour = [...(request.tools ?? []), ...(Array.isArray(request.system) ? request.system : [])].some(block => block.cache_control?.ttl === "1h");
+      const cache_creation = { ephemeral_1h_input_tokens: hour ? 4200 : 0, ephemeral_5m_input_tokens: hour ? 0 : 4200 };
+      return json(res, 200, { id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "max_tokens", stop_sequence: null, content: [], usage: { ...usage, cache_read_input_tokens: 0, cache_creation_input_tokens: 4200, cache_creation } });
     }
     const input = { kind: answeredTools ? "done" : "household", reply: answeredTools ? "Done." : CLAUDE_REPLY, expects_reply: false };
     const json_ = JSON.stringify(input);

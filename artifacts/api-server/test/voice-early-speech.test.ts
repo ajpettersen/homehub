@@ -2,12 +2,14 @@
 // (lib/voiceAi.ts onEarly, lib/voiceBrain.ts streaming). What must hold:
 // only answers with nothing done start early; the part is moderated before
 // anything of it can be heard; the rest is moderated with the whole, and if
-// it fails nothing more is said; partial text never acts; and the say tool's
-// streamed input is read strictly.
+// it fails nothing more is said; partial text never acts; the say tool's
+// streamed input is read strictly; and a part whose check hasn't passed yet
+// is withdrawn when the round is refused, cut short or broken, or asks for
+// more than say (the request then goes on as if nothing had started early).
 
 import assert from "node:assert/strict";
 import { AI_UNAVAILABLE_REPLY, UNSUITABLE_REPLY, VOICE_AI_TOOLS, earlyPart, restAfter, runVoiceAi, speaksEarly, type VoiceAiClient, type VoiceAiContext } from "../src/lib/voiceAi";
-import { VOICE_CLAUDE_MAX_TOKENS, claudeBrain, claudeStreamFrom, claudeThinkingFrom, parseSayPrefix, type ClaudeStream, type MessagesClient } from "../src/lib/voiceBrain";
+import { VOICE_CLAUDE_MAX_TOKENS, claudeBrain, claudeStreamFrom, claudeThinkingFrom, parseSayPrefix, stoppedNormally, type ClaudeStream, type MessagesClient } from "../src/lib/voiceBrain";
 import { speechParts } from "../src/lib/voiceSpeech";
 
 let failures = 0;
@@ -98,8 +100,8 @@ await check("thinking and streaming switches", () => {
 
 type Block = { type: "tool_use"; name: string; input: Record<string, unknown> } | { type: "text"; text: string };
 interface Script {
-  /** One entry per round: the blocks the model writes. */
-  rounds: Array<Block[] | { failAfter: number; blocks: Block[] }>;
+  /** One entry per round: the blocks the model writes (optionally breaking after N pieces, or stopping another way). */
+  rounds: Array<Block[] | { failAfter?: number; stop?: string; blocks: Block[] }>;
   /** The JSON for a say written in another order (the model's mistake). */
   rawSay?: string;
 }
@@ -129,17 +131,31 @@ interface Run {
   earlyBeforeEnd: boolean[];
 }
 
-async function run(script: Script, options: { flag?: (text: string) => boolean; moderationDown?: boolean; followUp?: boolean; heard?: string } = {}) {
+async function run(script: Script, options: {
+  flag?: (text: string) => boolean; moderationDown?: boolean; followUp?: boolean; heard?: string;
+  /** Holds the first moderation call (the part's check) until the request has finished. */
+  holdPartCheck?: boolean;
+  /** ...or until this tool's call starts streaming, letting the check pass before the round ends. */
+  releaseCheckAt?: string;
+  context?: Partial<VoiceAiContext>;
+} = {}) {
   let round = 0;
   let ended = false;
   const record: Run = { early: [], earlyPasses: [], moderated: [], drafts: [], ran: [], earlyBeforeEnd: [] };
+  let releaseCheck = () => { /* set below */ };
+  // (Or after half a second, so code that waited on it fails an assertion instead of hanging.)
+  const held = new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, 500);
+    releaseCheck = () => { clearTimeout(timer); resolve(); };
+  });
   const messages: MessagesClient = {
     messages: {
       async create() { throw new Error("streaming only"); },
       stream(): ClaudeStream {
         const step = script.rounds[round++];
         const blocks = Array.isArray(step) ? step : step.blocks;
-        const failAfter = Array.isArray(step) ? Infinity : step.failAfter;
+        const failAfter = Array.isArray(step) ? Infinity : step.failAfter ?? Infinity;
+        const stop = Array.isArray(step) ? "tool_use" : step.stop ?? "tool_use";
         ended = false;
         const content = blocks.map((block, i) => (block.type === "tool_use" ? { ...block, id: `toolu_${round}_${i}` } : block));
         let sent = 0;
@@ -152,6 +168,10 @@ async function run(script: Script, options: { flag?: (text: string) => boolean; 
                 yield { type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } } as never;
               } else {
                 yield { type: "content_block_start", index, content_block: { ...block, input: {} } } as never;
+                if (block.name === options.releaseCheckAt) {
+                  releaseCheck();
+                  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+                }
                 const json = block.name === "say" && script.rawSay ? script.rawSay : JSON.stringify(block.input);
                 for (let at = 0; at < json.length; at += 3) {
                   if (sent++ >= failAfter) throw new Error("stream broke");
@@ -163,7 +183,7 @@ async function run(script: Script, options: { flag?: (text: string) => boolean; 
             }
             ended = true;
           },
-          finalMessage: async () => ({ content: content as never, stop_reason: "tool_use", usage: { input_tokens: 10, output_tokens: 5 } }),
+          finalMessage: async () => ({ content: content as never, stop_reason: stop as never, usage: { input_tokens: 10, output_tokens: 5 } }),
           abort() { /* nothing to stop */ },
         };
       },
@@ -174,6 +194,7 @@ async function run(script: Script, options: { flag?: (text: string) => boolean; 
     moderations: {
       async create(body) {
         record.moderated.push(body.input);
+        if (options.holdPartCheck && record.moderated.length === 1) await held;
         if (options.moderationDown) throw new Error("down");
         return { results: body.input.map(text => ({ flagged: options.flag?.(text) ?? false })) };
       },
@@ -181,19 +202,27 @@ async function run(script: Script, options: { flag?: (text: string) => boolean; 
   };
   const brain = claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, stream: true });
   const heard = options.heard ?? "when is soccer";
-  const result = await runVoiceAi(client, heard, { ...context, followUp: options.followUp }, [], async action => {
-    record.ran.push(action.type);
-    return { ok: true, result: `Done: ${action.type}.` };
-  }, {
-    brain,
-    onDraft: draft => { record.drafts.push(draft); },
-    onEarly: (part, passes) => {
-      record.early.push(part);
-      record.earlyBeforeEnd.push(!ended);
-      void passes.then(ok => record.earlyPasses.push(ok));
-    },
-  });
-  await new Promise(resolve => setImmediate(resolve));
+  let result: Awaited<ReturnType<typeof runVoiceAi>>;
+  try {
+    result = await runVoiceAi(client, heard, { ...context, followUp: options.followUp, ...options.context }, [], async action => {
+      record.ran.push(action.type);
+      return { ok: true, result: `Done: ${action.type}.` };
+    }, {
+      brain,
+      onDraft: draft => { record.drafts.push(draft); },
+      onEarly: (part, passes) => {
+        record.early.push(part);
+        record.earlyBeforeEnd.push(!ended);
+        void passes.then(ok => record.earlyPasses.push(ok));
+      },
+      readHousehold: async () => "Grocery list: milk, eggs.",
+      lookUpOnline: async () => ({ kind: "answer", answer: "Target closes at ten tonight." }),
+    });
+  } finally {
+    // A held check answers (passing) only now, after the request is over.
+    releaseCheck();
+    for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+  }
   return { result, record };
 }
 
@@ -278,6 +307,131 @@ await check("the stream breaks after the part went out: the part is the answer",
 
 await check("the stream breaks before any part: the request fails as before", async () => {
   await assert.rejects(run({ rounds: [{ failAfter: 3, blocks: [sayBlock(TWO)] }] }));
+});
+
+// ---------------------------------------------------------------------------
+// Withdrawing a part whose check hasn't passed yet (it passes, but too late)
+
+const PART = "Soccer practice is at five thirty today.";
+
+await check("a refusal before the part's check passed: never heard, the fixed refusal is said", async () => {
+  const { result, record } = await run({ rounds: [{ stop: "refusal", blocks: [sayBlock(TWO)] }] }, { holdPartCheck: true });
+  assert.deepEqual(record.early, [PART]);
+  assert.deepEqual(record.earlyPasses, [false], "the check passed only after the refusal: withdrawn");
+  assert.equal(result.reply, UNSUITABLE_REPLY);
+  assert.equal(result.type, "refused");
+  assert.equal(result.firstPart, undefined);
+});
+
+await check("a refusal after the part went out: the part is the answer, nothing more", async () => {
+  const { result, record } = await run({ rounds: [{ stop: "refusal", blocks: [sayBlock(TWO)] }] });
+  assert.deepEqual(record.earlyPasses, [true]);
+  assert.equal(result.reply, PART);
+  assert.equal(result.firstPart, PART);
+});
+
+await check("cut off at max_tokens before the check passed: withdrawn, answered as without early", async () => {
+  const { result, record } = await run({ rounds: [{ stop: "max_tokens", blocks: [sayBlock(TWO)] }] }, { holdPartCheck: true });
+  assert.deepEqual(record.earlyPasses, [false]);
+  assert.equal(result.type, "not_understood");
+  assert.equal(result.firstPart, undefined);
+  for (const stop of ["pause_turn", "model_context_window_exceeded", "something_new"]) {
+    const other = await run({ rounds: [{ stop, blocks: [sayBlock(TWO)] }] }, { holdPartCheck: true });
+    assert.deepEqual(other.record.earlyPasses, [false], stop);
+  }
+});
+
+await check("cut off after the part went out: the part is the answer", async () => {
+  const { result, record } = await run({ rounds: [{ stop: "max_tokens", blocks: [sayBlock(TWO)] }] });
+  assert.deepEqual(record.earlyPasses, [true]);
+  assert.equal(result.reply, PART);
+});
+
+await check("the stream breaks before the part's check passed: withdrawn, the request fails as before", async () => {
+  const early: boolean[] = [];
+  await assert.rejects(run({ rounds: [{ failAfter: 26, blocks: [sayBlock(TWO)] }] }, { holdPartCheck: true }).catch(err => {
+    early.push(true);
+    throw err;
+  }));
+  assert.deepEqual(early, [true]);
+});
+
+await check("say then a read, before the part's check passed: withdrawn, the read runs and the next round answers", async () => {
+  const after = "The grocery list has milk and eggs on it. That's everything.";
+  const { result, record } = await run({ rounds: [[sayBlock(TWO), tool("household_info", { topic: "grocery_list", name: null })], [sayBlock(after)]] }, { holdPartCheck: true });
+  assert.deepEqual(record.early, [PART], "nothing else starts early once one was withdrawn");
+  assert.deepEqual(record.earlyPasses, [false]);
+  assert.equal(result.reads, 1);
+  assert.equal(result.rounds, 2);
+  assert.equal(result.reply, after);
+  assert.equal(result.firstPart, undefined);
+});
+
+await check("withdrawn the moment another tool starts, even if the check then passes before the round ends", async () => {
+  const after = "The grocery list has milk and eggs on it. That's everything.";
+  const { result, record } = await run({ rounds: [[sayBlock(TWO), tool("household_info", { topic: "grocery_list", name: null })], [sayBlock(after)]] }, { holdPartCheck: true, releaseCheckAt: "household_info" });
+  assert.deepEqual(record.earlyPasses, [false]);
+  assert.equal(result.reads, 1);
+  assert.equal(result.reply, after);
+});
+
+await check("say then a lookup, before the part's check passed: withdrawn, the lookup answers", async () => {
+  const { result, record } = await run({ rounds: [[sayBlock("I think it closes at nine tonight. Let me check that.", "general"), tool("look_up_online", { question: "when does Target close tonight" })]] }, {
+    holdPartCheck: true, heard: "when does Target close tonight", context: { webLookups: true },
+  });
+  assert.deepEqual(record.earlyPasses, [false]);
+  assert.equal(result.web, true);
+  assert.equal(result.reply, "Target closes at ten tonight.");
+});
+
+await check("say then an action, before the part's check passed: withdrawn, handled as without early", async () => {
+  const { result, record } = await run({ rounds: [[sayBlock(TWO), tool("start_timer", { seconds: 600, label: null })]] }, { holdPartCheck: true, heard: "when is soccer, and set a timer for ten minutes" });
+  assert.deepEqual(record.earlyPasses, [false]);
+  assert.deepEqual(record.ran, ["timer.start"]);
+  assert.equal(result.firstPart, undefined);
+});
+
+await check("a refused action call counts as tried: nothing starts early after it", async () => {
+  // No "timer" in what was said, so the timer call is refused; the next round's answer isn't early.
+  const { result, record } = await run({ rounds: [[tool("start_timer", { seconds: 600, label: null })], [sayBlock(TWO)]] });
+  assert.deepEqual(record.ran, []);
+  assert.deepEqual(record.early, []);
+  assert.equal(result.reply, TWO);
+});
+
+await check("the brain says when another tool starts after say, and which stops are normal", async () => {
+  const seen: string[] = [];
+  const blocks = [sayBlock(TWO), tool("household_info", { topic: "grocery_list", name: null })];
+  const content = blocks.map((block, i) => ({ ...block, id: `toolu_${i}` }));
+  const messages: MessagesClient = {
+    messages: {
+      async create() { throw new Error("streaming only"); },
+      stream(): ClaudeStream {
+        return {
+          async *[Symbol.asyncIterator]() {
+            for (const [index, block] of content.entries()) {
+              seen.push(`start ${(block as { name: string }).name}`);
+              yield { type: "content_block_start", index, content_block: { ...block, input: {} } } as never;
+              const json = JSON.stringify((block as { input: unknown }).input);
+              yield { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: json } } as never;
+              yield { type: "content_block_stop", index } as never;
+            }
+          },
+          finalMessage: async () => ({ content: content as never, stop_reason: "tool_use" as never }),
+          abort() { /* nothing to stop */ },
+        };
+      },
+    },
+  };
+  const brain = claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, stream: true });
+  const step = await brain.start("rules", [{ role: "user", content: "hi" }]).next({ say: say => seen.push(`say ${say.complete}`), otherTool: () => seen.push("other tool") });
+  assert.deepEqual(seen, ["start say", "say true", "start household_info", "other tool"]);
+  assert.equal(step.stop, "tool_use");
+  assert.equal(stoppedNormally(step), true);
+  assert.equal(stoppedNormally({ refused: true, stop: "refusal" }), false);
+  assert.equal(stoppedNormally({ refused: false, stop: "max_tokens" }), false);
+  assert.equal(stoppedNormally({ refused: false, stop: "end_turn" }), true);
+  assert.equal(stoppedNormally({ refused: false }), true, "OpenAI's brain gives no stop");
 });
 
 if (failures > 0) {

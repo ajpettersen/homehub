@@ -30,11 +30,15 @@
 // - Speaking early (`onEarly`): a streaming brain reports say's reply as it's
 //   written, and an answer's first sentence may be handed out (to be
 //   moderated, then said) before the rest is written. Only when say is the
-//   round's first tool call, nothing was tried before it, and its kind is an
-//   answer (never "done", and never what a follow-up keeps quiet). From then
-//   on the request is answer-only: nothing else in that round runs and there
-//   is no later round. The rest is moderated with the whole before any of it
-//   is said; if it fails, nothing more is said.
+//   round's first tool call, no action call was tried before it (one that
+//   was refused counts), and its kind is an answer (never "done", and never
+//   what a follow-up keeps quiet). Until the part's check passes it can be
+//   withdrawn: a refused, cut-short or broken round, or any tool call after
+//   say, and the request goes on exactly as if nothing had started early
+//   (the read or lookup runs, a refusal gets the fixed reply). Once it's out,
+//   the request is answer-only: nothing else in that round runs and there is
+//   no later round. The rest is moderated with the whole before any of it is
+//   said; if it fails, nothing more is said.
 
 import { REMINDER_TITLE_MAX } from "./reminders";
 import {
@@ -50,7 +54,7 @@ import {
 } from "./voiceCommands";
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
 import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
-import { openAiBrain, type BrainTurn, type BrainUsage, type SaySoFar, type VoiceBrain } from "./voiceBrain";
+import { openAiBrain, stoppedNormally, type BrainTurn, type BrainUsage, type BrainWatch, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
 import { speechParts } from "./voiceSpeech";
 
@@ -756,19 +760,50 @@ export async function runVoiceAi(
    */
   let webAsked = false;
   let webOutcome: WebLookupOutcome | null = null;
+  /** Action calls tried, whether they ran or were refused: early speech only when there were none. */
+  let attempted = 0;
   /** An answer's first part, handed out while the rest was being written (onEarly). */
-  type Early = { part: string; kind: string; check: Promise<"ok" | "flagged" | "failed"> };
+  type Early = { part: string; kind: string; check: Promise<"ok" | "flagged" | "failed">; passes: Promise<boolean> };
   // (Set from the brain's callback, so the type is spelled out for TypeScript's flow analysis.)
   let early = null as Early | null;
+  /**
+   * The part went out: its check passed before anything withdrew it. From
+   * then on it's the answer (or the start of it), whatever the round does.
+   */
+  let released = false;
+  /**
+   * The part may never go out: the round was refused, cut short or broke,
+   * or asked for more than say, before the part's check passed. The request
+   * then goes on as if nothing had started early, and nothing else starts
+   * early in it.
+   */
+  let withdrawn = false;
+  const withdraw = () => {
+    if (released) return;
+    withdrawn = true;
+    early = null;
+  };
   // Watches a streaming round's say: only before anything was tried, and only for answers.
-  const watch = options.onEarly ? (say: SaySoFar) => {
-    if (early || actions.length > 0 || outcomes.length > 0 || webAsked || !speaksEarly(say.kind, context)) return;
-    const part = earlyPart(say.reply, say.complete);
-    if (!part) return;
-    const check = isFlagged(client, [heard, part]).then((flagged): "ok" | "flagged" => (flagged ? "flagged" : "ok"), (): "failed" => "failed");
-    early = { part, kind: say.kind, check };
-    timings.firstPart = Date.now() - requestStarted;
-    options.onEarly!(part, check.then(result => result === "ok"), say.kind);
+  const watch: BrainWatch | undefined = options.onEarly ? {
+    say(say) {
+      if (early || withdrawn || attempted > 0 || actions.length > 0 || outcomes.length > 0 || webAsked || !speaksEarly(say.kind, context)) return;
+      const part = earlyPart(say.reply, say.complete);
+      if (!part) return;
+      const check = isFlagged(client, [heard, part]).then((flagged): "ok" | "flagged" => (flagged ? "flagged" : "ok"), (): "failed" => "failed");
+      // Decided once, when the check answers: out only if nothing withdrew it meanwhile.
+      const passes = check.then(result => {
+        const ok = result === "ok" && !withdrawn;
+        released = ok;
+        return ok;
+      });
+      early = { part, kind: say.kind, check, passes };
+      timings.firstPart = Date.now() - requestStarted;
+      options.onEarly!(part, passes, say.kind);
+    },
+    // A read, lookup or action after say: what say wrote isn't the whole story yet.
+    otherTool() {
+      if (early) withdraw();
+    },
   } : undefined;
 
   while (rounds < VOICE_AI_MAX_ROUNDS && !final) {
@@ -780,7 +815,8 @@ export async function runVoiceAi(
       timings.model.push(Date.now() - modelStarted);
     } catch (err) {
       timings.model.push(Date.now() - modelStarted);
-      // The first part may already be being said: it's the answer, and nothing more is.
+      // A part that hasn't gone out never will; one that has is the answer, and nothing more is said.
+      if (early) withdraw();
       if (early) {
         final = { reply: early.part, kind: early.kind };
         break;
@@ -789,6 +825,9 @@ export async function runVoiceAi(
       break;
     }
     if (step.usage) timings.usage.push(step.usage);
+    // Refused, cut short, or more than say in the round: a part not yet out is
+    // withdrawn, and the round is handled as if nothing had started early.
+    if (early && (!stoppedNormally(step) || step.calls.some(call => call.name !== "say"))) withdraw();
     if (early) {
       // Answer-only from here: say is the answer (checked strictly; else just
       // the part already out). Nothing else in this round runs (a tool call
@@ -866,12 +905,15 @@ export async function runVoiceAi(
         result = "Said.";
       } else if (webAsked) {
         // Never reached (a lookup ends the request), and kept so it stays that way.
+        attempted++;
         result = "Not done: nothing runs after a lookup.";
         failedThisRound = true;
       } else if (actions.length >= VOICE_AI_MAX_ACTIONS) {
+        attempted++;
         result = "Not done: that's the most actions for one request.";
         failedThisRound = true;
       } else {
+        attempted++;
         let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms) });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
@@ -995,8 +1037,9 @@ export async function runVoiceAi(
   async function finishEarly(started: Early): Promise<VoiceAiResult> {
     const checkStarted = Date.now();
     const first = await started.check;
+    const out = await started.passes;
     timings.moderation += Date.now() - checkStarted;
-    if (first !== "ok") return fixed("refused", first === "failed" ? AI_UNAVAILABLE_REPLY : UNSUITABLE_REPLY);
+    if (first !== "ok" || !out) return fixed("refused", first === "failed" ? AI_UNAVAILABLE_REPLY : UNSUITABLE_REPLY);
     const whole = spoken ?? "";
     const followsOn = whole === started.part || whole.startsWith(`${started.part} `);
     let reply = followsOn ? whole : started.part;

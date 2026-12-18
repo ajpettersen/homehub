@@ -25,9 +25,12 @@
 //   thinking disabled at effort low (Haiku 5.5 only; Sonnet 5.5 refuses it).
 //   Anthropic warns thinking off can make a model skip a tool call, so it
 //   stays opt-in until test:voice-brain-live shows it does the same.
-// - The conversation is cached as well as the tools + system prompt, and
-//   prewarm() writes the tools + system prompt when they've likely gone cold
-//   (POST /kiosk/voice/warm, as someone starts talking).
+// - The tools + system prompt (the same bytes for every household) are
+//   cached for an hour, since the family's requests are often 5–60 minutes
+//   apart; the conversation, which starts with the time, for 5 minutes (a
+//   second round reads it). prewarm() writes the tools + system prompt when
+//   nothing has used them for most of an hour (POST /kiosk/voice/warm, as
+//   someone starts talking).
 //
 // Claude-only differences, all on the side of doing less: plain words
 // (no say call) get the strictest kind that fits (voiceAi.ts), a refusal or
@@ -48,6 +51,8 @@ export interface BrainUsage {
   input: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The part of cacheWrite kept for an hour (the tools + system prompt). */
+  cacheWrite1h: number;
   output: number;
 }
 
@@ -57,12 +62,26 @@ export interface BrainStep {
   text: string | null;
   /** The model's own safety refusal. */
   refused: boolean;
+  /**
+   * Why the round stopped (Claude's stop_reason; absent from OpenAI's brain,
+   * whose rounds aren't streamed). Anything but tool_use, end_turn or
+   * stop_sequence is a cut-short round: see stoppedNormally.
+   */
+  stop?: string;
   usage?: BrainUsage;
 }
 
 export interface BrainTurn {
   role: "user" | "assistant";
   content: string;
+}
+
+/** What a streaming round reports while it's written. Nothing it reports ever acts. */
+export interface BrainWatch {
+  /** The say tool's reply so far, only when say is the round's first tool call. */
+  say(sofar: SaySoFar): void;
+  /** Another tool call started after say: say may not be the round's whole answer. */
+  otherTool(): void;
 }
 
 /** One request's conversation with the model. */
@@ -72,7 +91,7 @@ export interface BrainSession {
    * brain tells `watch` the say tool's reply as it's written, but only when
    * say is the round's first tool call; what it reports never acts.
    */
-  next(watch?: (say: SaySoFar) => void): Promise<BrainStep>;
+  next(watch?: BrainWatch): Promise<BrainStep>;
   /** The results of the last round's calls, in the same order. */
   answer(results: Array<{ id: string; output: string }>): void;
 }
@@ -210,6 +229,15 @@ export function claudeSchema(schema: unknown): unknown {
 }
 
 /**
+ * The tools + system prompt's cache marker: an hour, not the default 5
+ * minutes. Writing it costs 2x input instead of 1.25x (about $0.001 for the
+ * ~5.5k tokens on Haiku 5.5), but every read within the hour refreshes it, so
+ * a family asking every 20 minutes pays one write instead of one per request.
+ * It must come before the conversation's 5-minute marker (longer first).
+ */
+export const PREFIX_CACHE = { type: "ephemeral" as const, ttl: "1h" as const };
+
+/**
  * The tools as Claude takes them. With `streamSay`, only the say tool streams
  * its input as it's written (eager_input_streaming), so its reply can start
  * being spoken at the first sentence. Every other tool keeps the API's
@@ -225,7 +253,7 @@ export function claudeTools(tools: FunctionTool[], streamSay = false): Anthropic
     strict: true,
     ...(streamSay && tool.name === "say" ? { eager_input_streaming: true } : {}),
     // The tools and the system prompt never change, so they're cached together (the last tool marks the end).
-    ...(index === tools.length - 1 ? { cache_control: { type: "ephemeral" as const } } : {}),
+    ...(index === tools.length - 1 ? { cache_control: PREFIX_CACHE } : {}),
   }));
 }
 
@@ -279,6 +307,11 @@ export const CLAUDE_SAY_RULE = "Always answer by calling the say tool, never in 
  * max_tokens, pause_turn, a reason added later) never acts.
  */
 const ACTING_STOPS = new Set(["tool_use", "end_turn", "stop_sequence"]);
+
+/** The round ended the ordinary way: not refused, not cut off (max_tokens, pause_turn, anything new). */
+export function stoppedNormally(step: Pick<BrainStep, "refused" | "stop">): boolean {
+  return !step.refused && (step.stop === undefined || ACTING_STOPS.has(step.stop));
+}
 
 /** The say tool's input so far, as it streams: its kind, then its reply, in that order or not at all. */
 export interface SaySoFar {
@@ -342,12 +375,22 @@ function usageOf(message: ClaudeMessage): BrainUsage | undefined {
     input: usage.input_tokens ?? 0,
     cacheRead: usage.cache_read_input_tokens ?? 0,
     cacheWrite: usage.cache_creation_input_tokens ?? 0,
+    cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
     output: usage.output_tokens ?? 0,
   };
 }
 
-/** How long a cached prefix is likely still there (the cache lasts 5 minutes from its last use). */
-const PREFIX_WARM_MS = 4 * 60_000;
+/** How long the cached tools + system prompt are likely still there (an hour from their last use). */
+export const PREFIX_WARM_MS = 55 * 60_000;
+/** After a pre-warm that failed, the next one may go this much later. */
+const PREWARM_AFTER_FAILURE_MS = 5 * 60_000;
+/** Pre-warms a day, for the whole server (an hour apart, it needs at most 24). */
+export const PREWARM_DAILY_MAX = 30;
+/**
+ * Nobody waits on a pre-warm, and writing a cold prefix has taken over 5 s,
+ * so it gets longer than a round before it counts as failed.
+ */
+const PREWARM_TIMEOUT_MS = 15_000;
 
 export function claudeBrain(client: MessagesClient, settings: {
   model: ClaudeBrainModel; tools: FunctionTool[]; maxOutputTokens: number; timeoutMs: number;
@@ -357,7 +400,7 @@ export function claudeBrain(client: MessagesClient, settings: {
   const streaming = settings.stream === true && typeof client.messages.stream === "function";
   const tools = claudeTools(settings.tools, streaming);
   // The same bytes every request, so tools + system stay one cached prefix.
-  const cachedSystem = (system: string): Anthropic.Messages.TextBlockParam[] => [{ type: "text", text: `${system}\n${CLAUDE_SAY_RULE}`, cache_control: { type: "ephemeral" } }];
+  const cachedSystem = (system: string): Anthropic.Messages.TextBlockParam[] => [{ type: "text", text: `${system}\n${CLAUDE_SAY_RULE}`, cache_control: PREFIX_CACHE }];
   // The settings that are part of the cached prefix: a pre-warm must send exactly these.
   const fixed = {
     model: settings.model,
@@ -373,6 +416,9 @@ export function claudeBrain(client: MessagesClient, settings: {
   };
   /** When this brain last sent anything, for pre-warming only a cold cache. */
   let lastSent = 0;
+  let prewarming = false;
+  let prewarmDay = "";
+  let prewarmsToday = 0;
   return {
     name: "claude",
     model: settings.model,
@@ -386,12 +432,13 @@ export function claudeBrain(client: MessagesClient, settings: {
         system: systemBlocks,
         // The conversation so far is cached too, so a second round (after a
         // read or a failed action) reads the household data instead of
-        // sending it again. One more of the four cache breakpoints.
+        // sending it again. 5 minutes: it starts with the time, so it's never
+        // the same for long. One more of the four cache breakpoints (3 used).
         cache_control: { type: "ephemeral" },
         messages,
       });
       /** One round, streamed: tells `watch` the say tool's reply as it's written. */
-      const streamRound = async (watch?: (say: SaySoFar) => void) => {
+      const streamRound = async (watch?: BrainWatch) => {
         const stream = client.messages.stream!(body(), { timeout: settings.timeoutMs, maxRetries: 0 });
         // The SDK's timeout ends at the first byte; this one covers the whole round.
         const deadline = setTimeout(() => stream.abort(), settings.timeoutMs);
@@ -404,6 +451,12 @@ export function claudeBrain(client: MessagesClient, settings: {
               json.set(event.index, "");
               // Only a say that comes before any other tool call is spoken early.
               if (firstTool && event.content_block.name === "say") sayIndex = event.index;
+              // Anything after that say: what it said may not be the whole answer.
+              else if (watch && sayIndex !== null) {
+                try {
+                  watch.otherTool();
+                } catch { /* the round goes on */ }
+              }
               firstTool = false;
             } else if (event.type === "content_block_delta" && event.delta.type === "input_json_delta" && json.has(event.index)) {
               const sofar = json.get(event.index)! + event.delta.partial_json;
@@ -412,7 +465,7 @@ export function claudeBrain(client: MessagesClient, settings: {
                 const said = parseSayPrefix(sofar);
                 if (said) {
                   try {
-                    watch(said);
+                    watch.say(said);
                   } catch { /* the round goes on */ }
                 }
               }
@@ -431,12 +484,13 @@ export function claudeBrain(client: MessagesClient, settings: {
           if (streaming) ({ message, json } = await streamRound(watch));
           else message = await client.messages.create({ ...body(), stream: false }, { timeout: settings.timeoutMs, maxRetries: 0 });
           const usage = usageOf(message);
+          const stop = String(message.stop_reason);
           // A refusal can cut a tool call off part-way: never run that turn's tools.
-          if (message.stop_reason === "refusal") return { calls: [], text: null, refused: true, usage };
+          if (stop === "refusal") return { calls: [], text: null, refused: true, stop, usage };
           // Passed back whole (thinking blocks included, unchanged) so the next round's history stays append-only.
           messages.push({ role: "assistant", content: message.content as Anthropic.Messages.ContentBlockParam[] });
           // A tool call cut off at max_tokens may parse as a partial object: don't run it. Same for any other stop.
-          if (!ACTING_STOPS.has(String(message.stop_reason))) return { calls: [], text: null, refused: false, usage };
+          if (!ACTING_STOPS.has(stop)) return { calls: [], text: null, refused: false, stop, usage };
           const calls = message.content
             .map((block, index) => ({ block, index }))
             .filter((item): item is { block: Anthropic.Messages.ToolUseBlock; index: number } => item.block.type === "tool_use")
@@ -447,7 +501,7 @@ export function claudeBrain(client: MessagesClient, settings: {
             .map(block => block.text)
             .join(" ")
             .trim();
-          return { calls, text: text || null, refused: false, usage };
+          return { calls, text: text || null, refused: false, stop, usage };
         },
         answer(results) {
           messages.push({
@@ -459,18 +513,33 @@ export function claudeBrain(client: MessagesClient, settings: {
     },
     async prewarm(system) {
       // Someone started talking: if nothing has used the cached tools + system
-      // in the last few minutes, write them now (a max_tokens 0 request:
-      // reads the prompt, writes nothing), so the real request reads them.
-      if (Date.now() - lastSent < PREFIX_WARM_MS) return null;
-      lastSent = Date.now();
-      const message = await client.messages.create({
-        ...fixed,
-        max_tokens: 0,
-        system: cachedSystem(system),
-        messages: [{ role: "user", content: "(warming up)" }],
-        stream: false,
-      }, { timeout: settings.timeoutMs, maxRetries: 0 });
-      return usageOf(message) ?? null;
+      // for most of an hour, write them now (a max_tokens 0 request: reads the
+      // prompt, answers nothing), so the real request reads them. One at a
+      // time for the whole server (the prefix is every household's), at most
+      // PREWARM_DAILY_MAX a day, never retried.
+      const now = Date.now();
+      const day = new Date(now).toISOString().slice(0, 10);
+      if (day !== prewarmDay) { prewarmDay = day; prewarmsToday = 0; }
+      if (prewarming || now - lastSent < PREFIX_WARM_MS || prewarmsToday >= PREWARM_DAILY_MAX) return null;
+      prewarming = true;
+      prewarmsToday += 1;
+      lastSent = now;
+      try {
+        const message = await client.messages.create({
+          ...fixed,
+          max_tokens: 0,
+          system: cachedSystem(system),
+          messages: [{ role: "user", content: "(warming up)" }],
+          stream: false,
+        }, { timeout: Math.max(settings.timeoutMs, PREWARM_TIMEOUT_MS), maxRetries: 0 });
+        return usageOf(message) ?? null;
+      } catch (err) {
+        // Nothing was likely written: the next start of talking may try again a little later.
+        if (lastSent === now) lastSent = now - PREFIX_WARM_MS + PREWARM_AFTER_FAILURE_MS;
+        throw err;
+      } finally {
+        prewarming = false;
+      }
     },
   };
 }

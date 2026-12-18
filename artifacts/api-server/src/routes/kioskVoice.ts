@@ -1513,8 +1513,10 @@ const lastWarm = new Map<number, number>();
 
 /**
  * POST /api/kiosk/voice/warm {timezone} — someone started talking: fetch the
- * household data the AI step may need, so it's ready. Reads only; nothing
- * paid (no OpenAI call), and repeat calls within 30 s reuse the same lookup.
+ * household data the AI step may need, so it's ready (reads only; repeat
+ * calls within 30 s reuse the same lookup), open speech connections (free
+ * until used) and, when it has likely gone cold, Claude's cached prompt
+ * (prewarmBrain: the one paid part, about $0.001, capped in the brain).
  */
 router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
   const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
@@ -1537,18 +1539,19 @@ router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
 
 /**
  * Claude's cached prompt (tools + system, the same for every household) lasts
- * five minutes from its last use, and the family's requests are often further
- * apart. When someone starts talking and it has likely gone cold, it's
- * written again now (a max_tokens 0 request: reads the prompt, writes no
- * answer), so the request a moment later reads it instead. The brain sends
- * one at most every four minutes; numbers only in the log.
+ * an hour from its last use. When someone starts talking (a tap or the wake
+ * name) and nothing has used it for most of that hour, it's written again now
+ * (a max_tokens 0 request: reads the prompt, writes no answer, about $0.001),
+ * so the request a moment later reads it instead. The brain sends one at a
+ * time for the whole server, at most PREWARM_DAILY_MAX a day; numbers only
+ * in the log.
  */
 function prewarmBrain(): void {
   if (!voiceBrain?.prewarm) return;
   const started = Date.now();
   const system = systemPrompt(FIXED_VOICE.generalQuestions, FIXED_VOICE.generalQuestions && FIXED_VOICE.webLookups);
   voiceBrain.prewarm(system).then(usage => {
-    if (usage) logger.info({ ms: Date.now() - started, cacheWriteTok: usage.cacheWrite, cacheReadTok: usage.cacheRead, inTok: usage.input, brain: brainName, brainMode }, "Wall screen voice AI prewarm");
+    if (usage) logger.info({ ms: Date.now() - started, cacheWriteTok: usage.cacheWrite, cacheWrite1hTok: usage.cacheWrite1h, cacheReadTok: usage.cacheRead, inTok: usage.input, brain: brainName, brainMode }, "Wall screen voice AI prewarm");
   }, err => {
     logger.warn({ ms: Date.now() - started, errName: (err as Error)?.name, errStatus: (err as { status?: number })?.status }, "Wall screen voice AI prewarm failed");
   });
@@ -1751,7 +1754,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
             ...(usage.length ? {
               inTok: usage.map(round => round.input), cacheReadTok: usage.map(round => round.cacheRead),
-              cacheWriteTok: usage.map(round => round.cacheWrite), outTok: usage.map(round => round.output),
+              cacheWriteTok: usage.map(round => round.cacheWrite), cacheWrite1hTok: usage.map(round => round.cacheWrite1h), outTok: usage.map(round => round.output),
             } : {}),
           }, "Wall screen voice AI");
           if (done.some(item => item.ok)) forgetAiData(scope.householdId);

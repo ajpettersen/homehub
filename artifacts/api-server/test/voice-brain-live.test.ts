@@ -7,14 +7,17 @@
 // (default "adaptive,adaptive+stream,off+stream": production before this
 // change, streamed with adaptive thinking, streamed with thinking off), one
 // case at a time across the settings so they share the same moment's API
-// speed, then compares a cold prompt cache with a pre-warmed one. Prints
+// speed, then compares a cold prompt cache with a pre-warmed one (the tools
+// + system prompt are cached for an hour; VOICE_BRAIN_LIVE_PAUSE_MIN=6 waits
+// that long after the pre-warm and asks again, past where a 5-minute cache
+// would have gone; it adds only the wait and a few requests). Prints
 // per-round ms, time to the first token and to the first spoken part,
 // tokens and cache reads, and any tool-call mistakes (plain text instead of
 // say, say not written kind first, say's input not valid JSON, a tool after
 // say, an early part the final reply didn't carry on from).
 //
 // Optional: VOICE_CLAUDE_MODEL=claude-sonnet-5-5 (it ignores "off").
-// Costs about 3 cents on Haiku (about 40 requests). Never prints the key.
+// Costs about 2 cents on Haiku (about 40 requests). Never prints the key.
 // Moderation, actions, reads and lookups are fakes: only the model rounds
 // are real.
 //
@@ -83,7 +86,7 @@ const cases: LiveCase[] = [
 ];
 
 interface Round {
-  ms: number; stop: string; input: number; cacheRead: number; cacheWrite: number; output: number;
+  ms: number; stop: string; input: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number; output: number;
   /** Streamed only: to the first content block, and to say's first reply character. */
   firstTokenMs?: number; firstSayMs?: number;
   mistakes: string[];
@@ -97,16 +100,20 @@ const variants: Variant[] = (process.env.VOICE_BRAIN_LIVE_VARIANTS ?? "adaptive,
 });
 
 let rounds: Round[] = [];
-/** Added to the system prompt when set, so the cached prefix is new (cold-cache runs). */
+/**
+ * Added to the first tool's description when set, so the whole cached prefix
+ * (tools, then the system prompt) is new: cold, as after an hour of quiet.
+ */
 let nonce: string | null = null;
 const real = anthropicClient();
-const withNonce = <T extends { system?: unknown }>(body: T): T => {
-  if (!nonce || !Array.isArray(body.system)) return body;
-  const [first, ...others] = body.system as Array<{ text: string }>;
-  return { ...body, system: [{ ...first, text: `${first.text}\n(live check ${nonce})` }, ...others] };
+const withNonce = <T extends { tools?: unknown }>(body: T): T => {
+  if (!nonce || !Array.isArray(body.tools)) return body;
+  const [first, ...others] = body.tools as Array<{ description: string }>;
+  return { ...body, tools: [{ ...first, description: `${first.description} (live check ${nonce})` }, ...others] };
 };
-const usageOf = (usage: Record<string, number | null> | undefined) => ({
-  input: usage?.input_tokens ?? 0, cacheRead: usage?.cache_read_input_tokens ?? 0, cacheWrite: usage?.cache_creation_input_tokens ?? 0, output: usage?.output_tokens ?? 0,
+const usageOf = (usage: Record<string, unknown> | undefined) => ({
+  input: Number(usage?.input_tokens ?? 0), cacheRead: Number(usage?.cache_read_input_tokens ?? 0), cacheWrite: Number(usage?.cache_creation_input_tokens ?? 0),
+  cacheWrite1h: Number((usage?.cache_creation as Record<string, number> | null | undefined)?.ephemeral_1h_input_tokens ?? 0), output: Number(usage?.output_tokens ?? 0),
 });
 /** What went wrong with the tool calls in one finished message. */
 function mistakesIn(content: Array<{ type: string; name?: string; input?: unknown }>, stop: string, sayJson: string | null): string[] {
@@ -126,7 +133,7 @@ const timed: MessagesClient = {
   messages: {
     async create(body, options) {
       const started = performance.now();
-      const message = await real.messages.create(withNonce(body), options) as Awaited<ReturnType<MessagesClient["messages"]["create"]>> & { usage?: Record<string, number | null> };
+      const message = await real.messages.create(withNonce(body), options) as Awaited<ReturnType<MessagesClient["messages"]["create"]>> & { usage?: Record<string, unknown> };
       const content = message.content as Array<{ type: string; name?: string; input?: unknown }>;
       const say = content.find(block => block.type === "tool_use" && block.name === "say");
       if (body.max_tokens > 0) {
@@ -137,7 +144,7 @@ const timed: MessagesClient = {
     stream(body, options): ClaudeStream {
       const started = performance.now();
       const inner = real.messages.stream!(withNonce(body), options);
-      const round: Round = { ms: 0, stop: "", input: 0, cacheRead: 0, cacheWrite: 0, output: 0, mistakes: [] };
+      const round: Round = { ms: 0, stop: "", input: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0, mistakes: [] };
       rounds.push(round);
       const json = new Map<number, string>();
       let sayIndex: number | null = null;
@@ -162,7 +169,7 @@ const timed: MessagesClient = {
           const message = await inner.finalMessage();
           round.ms = Math.round(performance.now() - started);
           round.stop = String(message.stop_reason);
-          Object.assign(round, usageOf(message.usage as unknown as Record<string, number | null>));
+          Object.assign(round, usageOf(message.usage as unknown as Record<string, unknown>));
           round.mistakes = mistakesIn(message.content as Array<{ type: string; name?: string }>, round.stop, sayIndex !== null ? json.get(sayIndex) ?? "" : null);
           return message;
         },
@@ -181,7 +188,9 @@ const moderationOnly: VoiceAiClient = {
 
 let hardFailures = 0;
 let costUsd = 0;
-const cost = (r: { input: number; cacheRead: number; cacheWrite: number; output: number }) => (r.input * 0.1 + r.cacheRead * 0.01 + r.cacheWrite * 0.125 + r.output * 0.5) / 1_000_000;
+/** Haiku 5.5: $0.10/M input, $0.01/M cache reads, writes 1.25x for 5 minutes and 2x for an hour, $0.50/M output. */
+const cost = (r: { input: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number; output: number }) =>
+  (r.input * 0.1 + r.cacheRead * 0.01 + (r.cacheWrite - r.cacheWrite1h) * 0.125 + r.cacheWrite1h * 0.2 + r.output * 0.5) / 1_000_000;
 const stats = new Map<string, { firstRound: number[]; firstToken: number[]; firstPart: number[]; whole: number[]; mistakes: number; cacheMisses: number; rounds: number; output: number[] }>();
 const median = (list: number[]) => { const sorted = [...list].sort((a, b) => a - b); return sorted.length ? sorted[Math.floor(sorted.length / 2)] : NaN; };
 const p90 = (list: number[]) => { const sorted = [...list].sort((a, b) => a - b); return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))] : NaN; };
@@ -238,7 +247,7 @@ async function runCase(test: LiveCase, variant: Variant, brain: VoiceBrain): Pro
     if (r.cacheRead === 0) stat.cacheMisses++;
   }
   console.log(line);
-  console.log(`    rounds: ${rounds.map(r => `${r.ms} ms${r.firstTokenMs !== undefined ? ` (first token ${r.firstTokenMs}, say text ${r.firstSayMs ?? "-"})` : ""} [${r.stop}] in ${r.input}+cache ${r.cacheRead}r/${r.cacheWrite}w, out ${r.output}`).join(" | ") || "none"}`);
+  console.log(`    rounds: ${rounds.map(r => `${r.ms} ms${r.firstTokenMs !== undefined ? ` (first token ${r.firstTokenMs}, say text ${r.firstSayMs ?? "-"})` : ""} [${r.stop}] in ${r.input}+cache ${r.cacheRead}r/${r.cacheWrite}w (${r.cacheWrite1h} for 1h), out ${r.output}`).join(" | ") || "none"}`);
 }
 
 console.log(`Live check: ${model}, ${cases.length} cases × ${variants.map(v => v.name).join(", ")}\n`);
@@ -255,27 +264,48 @@ for (const variant of variants) {
 }
 
 // Cold cache against pre-warmed (POST /voice/warm sends the warm-up when someone starts talking).
-console.log("\nCold prompt cache against pre-warmed (a fresh system prompt each, so nothing is cached yet):");
+const pauseMin = Number(process.env.VOICE_BRAIN_LIVE_PAUSE_MIN ?? 0);
+const cacheOf = (r: Round | undefined) => `cache ${r?.cacheRead ?? 0}r/${r?.cacheWrite ?? 0}w, ${r?.cacheWrite1h ?? 0} of it for 1h`;
+const firstOf = (r: Round | undefined) => `${r?.ms ?? "-"} ms (first token ${r?.firstTokenMs ?? "-"}, ${cacheOf(r)})`;
+console.log("\nCold prompt cache against pre-warmed, tools + system cached for an hour (a fresh prefix each, so nothing is cached yet):");
+const warmed: Array<{ variant: Variant; brain: VoiceBrain; nonce: string }> = [];
 for (const variant of variants) {
   const test = cases[0];
   nonce = `cold-${Date.now()}-${variant.name}`;
   await runCase(test, variant, brainFor(variant));
   const cold = rounds[0];
-  nonce = `warm-${Date.now()}-${variant.name}`;
+  const warmNonce = `warm-${Date.now()}-${variant.name}`;
+  nonce = warmNonce;
   const warmBrain = brainFor(variant);
   const warmStarted = performance.now();
   let warmUp = "failed";
   try {
     const usage = await warmBrain.prewarm!(systemPrompt(true, true));
-    warmUp = usage ? `${Math.round(performance.now() - warmStarted)} ms, cache write ${usage.cacheWrite}, read ${usage.cacheRead}` : "skipped";
+    warmUp = usage
+      ? `${Math.round(performance.now() - warmStarted)} ms, cache write ${usage.cacheWrite} (${usage.cacheWrite1h} for 1h), read ${usage.cacheRead}, ≈ $${cost(usage).toFixed(5)}`
+      : "skipped";
     if (usage) costUsd += cost(usage);
   } catch (err) {
     warmUp = `failed (${(err as Error).name}: ${(err as Error).message.slice(0, 160)})`;
   }
   await runCase(test, variant, warmBrain);
   const warm = rounds[0];
-  console.log(`  ${variant.name}: warm-up ${warmUp}; cold first round ${cold?.ms ?? "-"} ms (first token ${cold?.firstTokenMs ?? "-"}, cache ${cold?.cacheRead ?? 0}r/${cold?.cacheWrite ?? 0}w) vs pre-warmed ${warm?.ms ?? "-"} ms (first token ${warm?.firstTokenMs ?? "-"}, cache ${warm?.cacheRead ?? 0}r/${warm?.cacheWrite ?? 0}w)`);
+  console.log(`  ${variant.name}: warm-up ${warmUp}; cold first round ${firstOf(cold)} vs pre-warmed ${firstOf(warm)}`);
+  warmed.push({ variant, brain: warmBrain, nonce: warmNonce });
   nonce = null;
+}
+if (pauseMin > 0) {
+  // Past a 5-minute cache's life: an hour's cache still answers from the pre-warm's entry.
+  console.log(`\nWaiting ${pauseMin} minutes, then asking again on each pre-warmed prefix (a 5-minute cache would be gone):`);
+  await new Promise(resolve => setTimeout(resolve, pauseMin * 60_000));
+  for (const item of warmed) {
+    nonce = item.nonce;
+    await runCase(cases[0], item.variant, item.brain);
+    console.log(`  ${item.variant.name}: ${pauseMin} min later, first round ${firstOf(rounds[0])}${(rounds[0]?.cacheRead ?? 0) > 0 ? "" : "  NO CACHE READ"}`);
+    nonce = null;
+  }
+} else {
+  console.log("  (VOICE_BRAIN_LIVE_PAUSE_MIN=6 also checks the hour-long cache is still read after 6 quiet minutes)");
 }
 
 console.log(`\nCost of this run ≈ $${costUsd.toFixed(4)} (Haiku 5.5 prices; Sonnet costs 20x).`);

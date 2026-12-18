@@ -930,16 +930,22 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     (`eager_input_streaming`). `say`'s properties are kind, reply,
     expects_reply in that order, so the kind is known first. An answer
     (`household`, `general`, `refuse`, `unclear` outside a follow-up; never
-    `done` or `not_for_me`, never once anything was tried, never after a
-    lookup was asked for, and only when `say` is the round's first tool
-    call) hands its first part to `onEarly` the moment it's certain:
+    `done` or `not_for_me`, never once an action call was tried, even a
+    refused one, never after a lookup was asked for, and only when `say` is
+    the round's first tool call) hands its first part to `onEarly` the
+    moment it's certain:
     exactly `speechParts`' first part (`earlyPart`), and only if
     `cleanAnswer` leaves it unchanged. The partial JSON is read strictly
     (`parseSayPrefix`: `{"kind":"…","reply":"…` and nothing else); every
     tool's finished input is parsed strictly from what arrived, never the
     SDK's tolerant guess; nothing acts before the round ends normally. The
     part is moderated on its own (`[heard, part]`) and the screen gets it
-    only once that passes; then the request is answer-only (any tool after
+    only once that passes. Until then it's withdrawn by a refusal, any
+    other cut-short stop (`stoppedNormally`), a broken stream, or another
+    tool call starting after `say` (`BrainWatch.otherTool`): the request
+    then goes on exactly as if nothing had started early (the read or
+    lookup runs, a refusal gets the fixed reply), and nothing else starts
+    early in it. Once it's out the request is answer-only (any tool after
     `say` is ignored, no later round). The rest is moderated with the whole
     before any of it is said; if that fails, or the reply doesn't carry on
     from the part, or the stream breaks, nothing more is said. A flagged
@@ -958,21 +964,32 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     at effort low (Haiku 5.5 only; ignored for Sonnet 5.5, which refuses
     it). Default stays adaptive until the live check shows off does the
     same: Anthropic warns it can make a model skip or mistype a tool call.
-  - **Caching.** The conversation is cached too (top-level `cache_control`),
-    so a second round reads the household data. `/voice/warm` pre-warms the
-    tools + system prompt with a `max_tokens: 0` request when nothing used
-    them for 4 minutes (the cache lasts 5): about $0.0005 to write, which
-    the request a moment later would otherwise pay itself. That the API
-    takes `max_tokens: 0` with adaptive thinking is unverified; the live
-    check says, and a refusal only logs "prewarm failed".
+  - **Caching.** The tools + system prompt (the same bytes for every
+    household) carry a 1-hour marker (`PREFIX_CACHE`, `ttl: "1h"`): the
+    family asks things more than 5 minutes apart, and a cold prefix cost
+    about 0.8 s a request (live check, 2026-12-17). An hour's write costs 2x
+    input instead of 1.25x (about $0.0011 for ~5.5k tokens on Haiku 5.5, vs
+    $0.0007), and every read refreshes it, so it's paid once per quiet hour
+    instead of once per request 5+ minutes apart. The conversation keeps the
+    default 5 minutes (top-level `cache_control`; it starts with the time,
+    so it's never the same for long), after the hour-long markers as the
+    API requires; 3 of 4 markers. `/voice/warm` (a tap or the wake name)
+    pre-warms the tools + system prompt with a `max_tokens: 0` request, the
+    same tools, system text, thinking and effort as a real request, when
+    nothing used them for 55 minutes (`PREFIX_WARM_MS`): one at a time for
+    the whole server, a failed one may go again after 5 minutes, at most 30
+    a day (`PREWARM_DAILY_MAX`, about 3 cents at worst).
   - **Measuring.** `test:voice-brain-live` runs every case through
     `VOICE_BRAIN_LIVE_VARIANTS` (default `adaptive,adaptive+stream,off+stream`)
-    and a cold against a pre-warmed cache, printing per-round ms, first
-    token, first part, tokens, cache reads and tool-call mistakes (about 3
-    cents). The "Wall screen voice AI" line adds `brainMode`, `firstPartMs`
-    / `firstPartChars` (from the request's start) and per-round `inTok`,
-    `cacheReadTok`, `cacheWriteTok`, `outTok`; "Wall screen voice AI
-    prewarm" logs its own tokens. Numbers only.
+    and a fully cold against a pre-warmed cache (with
+    `VOICE_BRAIN_LIVE_PAUSE_MIN=6`, it asks again after 6 quiet minutes to
+    show the hour-long entry is still read), printing per-round ms, first
+    token, first part, tokens, cache reads, hour-long writes and tool-call
+    mistakes (about 2 cents). The "Wall screen voice AI" line adds
+    `brainMode`, `firstPartMs` / `firstPartChars` (from the request's start)
+    and per-round `inTok`, `cacheReadTok`, `cacheWriteTok`,
+    `cacheWrite1hTok`, `outTok`; "Wall screen voice AI prewarm" logs its
+    own tokens. Numbers only.
   - **Not built: streaming the microphone to transcription.** Realtime
     transcription takes 24 kHz PCM (48 KB/s, more than the tablet's
     ~45 KB/s uplink) or 8 kHz G.711, not Opus, so it needs a server relay
