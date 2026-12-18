@@ -302,7 +302,7 @@ expectType(`coloring page of ${"a very ".repeat(10)}big dog`, "refused");
 expectType("draw a dragon", "not_understood");
 expectType("make a picture of a dragon", "not_understood");
 
-// --- Grocery asks: only the exact "… to the grocery list" shapes, never a list change ---
+// --- Grocery asks: never a list change, only an ask a parent approves ---
 expectAction("add milk to the grocery list", { type: "grocery.ask", item: "milk", person: null });
 expectAction("Put eggs on the shopping list", { type: "grocery.ask", item: "eggs", person: null });
 expectAction("Add Takis to the grocery list for Holden", { type: "grocery.ask", item: "takis", person: "holden" });
@@ -312,11 +312,185 @@ expectAction("add bread and milk to the shopping list for me", { type: "grocery.
 expectAction("add food for the dog to the grocery list", { type: "grocery.ask", item: "food for the dog", person: null });
 expectType("add it to the grocery list", "not_understood");
 expectType(`add ${"very ".repeat(15)}spicy chips to the grocery list`, "refused");
-// The list's name has to be said: these stay refused or go elsewhere.
-expectType("add milk", "refused");
-expectType("add milk to the list", "refused");
 expectType("remove milk from the grocery list", "refused");
-expectType("we need milk", "not_understood");
+
+// Kids say it loosely (2026-12-17). The sentence that was refused: Emily is
+// who'd add it, not who's asking, so it's filed as from the wall screen.
+const askFromScreen = (item: string) => ({ type: "grocery.ask" as const, item, person: null });
+expectAction("Add a reminder for Emily to add skinny popcorn to the list.", askFromScreen("skinny popcorn"));
+expectAction("add a reminder for Emily to add skinny popcorn to the list", askFromScreen("skinny popcorn"));
+expectAction("Remind Emily to add skinny popcorn to the list.", askFromScreen("skinny popcorn"));
+expectAction("Remind Emily to add skinny popcorn.", askFromScreen("skinny popcorn"));
+expectAction("Set a reminder for Mom to add skinny popcorn to the grocery list", askFromScreen("skinny popcorn"));
+expectAction("set a reminder to add popcorn to the list", askFromScreen("popcorn"));
+expectAction("remind me to add popcorn to the list", askFromScreen("popcorn"));
+expectAction("remind mom and dad to buy skinny popcorn", askFromScreen("skinny popcorn"));
+expectAction("remind dad to get more milk", askFromScreen("milk"));
+expectAction("remind Emily we need skinny popcorn", askFromScreen("skinny popcorn"));
+expectAction("remind me we're out of milk", askFromScreen("milk"));
+expectAction("Add skinny popcorn to the list.", askFromScreen("skinny popcorn"));
+expectAction("add some more skinny popcorn to the list please", askFromScreen("skinny popcorn"));
+expectAction("put popcorn on our list", askFromScreen("popcorn"));
+expectAction("add popcorn to Mom's shopping list", askFromScreen("popcorn"));
+expectAction("add milk and eggs to the list", askFromScreen("milk and eggs"));
+expectAction("buy skinny popcorn", askFromScreen("skinny popcorn"));
+expectAction("buy milk", askFromScreen("milk"));
+expectAction("pick up milk at the store", askFromScreen("milk"));
+expectAction("get popcorn from the grocery store", askFromScreen("popcorn"));
+expectAction("tell Emily to add skinny popcorn to the list", askFromScreen("skinny popcorn"));
+expectAction("tell mom we need milk", askFromScreen("milk"));
+expectAction("let dad know we're out of cereal", askFromScreen("cereal"));
+expectAction("ask dad to buy me some Takis", askFromScreen("takis"));
+expectAction("Mom says we need milk", askFromScreen("milk"));
+expectAction("we need milk", askFromScreen("milk"));
+expectAction("we need more paper towels", askFromScreen("paper towels"));
+expectAction("we're out of milk", askFromScreen("milk"));
+expectAction("we are almost out of toilet paper", askFromScreen("toilet paper"));
+expectAction("we ran out of eggs", askFromScreen("eggs"));
+expectAction("there's no more skinny popcorn left", askFromScreen("skinny popcorn"));
+expectAction("can we get Takis", askFromScreen("takis"));
+expectAction("I want Takis from the store", askFromScreen("takis"));
+expectAction("I want skinny popcorn on the list", askFromScreen("skinny popcorn"));
+expectAction("next time you go to the store can you get skinny popcorn", askFromScreen("skinny popcorn"));
+expectAction("get popcorn next time you go shopping", askFromScreen("popcorn"));
+expectAction("we need tacos for dinner", askFromScreen("tacos for dinner"));
+// A name in front is who's spoken to (the wake name heard another way, or a parent's).
+expectAction("Homey, remind Emily to add skinny popcorn to the list", askFromScreen("skinny popcorn"));
+expectAction("Emily, please add skinny popcorn to the list", askFromScreen("skinny popcorn"));
+expectAction("mom we need milk", askFromScreen("milk"));
+// Who's asking: only who wants it.
+expectAction("Daphne says to put popcorn on the shopping list", { type: "grocery.ask", item: "popcorn", person: "daphne" });
+expectAction("Holden said we need Takis", { type: "grocery.ask", item: "takis", person: "holden" });
+expectAction("Holden wants Takis from the store", { type: "grocery.ask", item: "takis", person: "holden" });
+expectAction("Daphne wants skinny popcorn on Mom's list", { type: "grocery.ask", item: "skinny popcorn", person: "daphne" });
+expectAction("we need Takis from the store for Holden", { type: "grocery.ask", item: "takis", person: "holden" });
+// Without a list or store named, "for …" is part of the item: never "Who's asking?" over "cupcakes".
+expectAction("we need sprinkles for cupcakes", askFromScreen("sprinkles for cupcakes"));
+expectAction("buy Takis for Holden", askFromScreen("takis for holden"));
+expectAction("add treats to the list for the dog", askFromScreen("treats for the dog"));
+expectAction("add milk to the list for everyone", askFromScreen("milk"));
+// "Who's asking?" answered after a name nobody has: the new name replaces it.
+expectAction("add Takis to the grocery list for Holdin for Holden", { type: "grocery.ask", item: "takis", person: "holden" });
+
+// Reminders stay reminders: a time said, or not grocery-shaped.
+expectAction("remind Emily to add skinny popcorn to the list at 5", { type: "reminder.add", title: "Add skinny popcorn to the list", time: "17:00" });
+expectAction("remind mom to call grandma at 5", { type: "reminder.add", title: "Call grandma", time: "17:00" });
+expectAction("remind mom to buy milk in 20 minutes", { type: "reminder.add", title: "Buy milk" });
+for (const text of [
+  "remind mom to call grandma",
+  "remind me to put the list away",
+  "remind me to buy a birthday present for Emily",
+  "remind me to buy milk",
+  "remind dad to pick up Holden",
+  "remind Holden to get his library book",
+  "remind mom to get milk",
+]) {
+  check(`"${text}" stays a reminder (What time?)`, () => assert.deepEqual(parse(text), { type: "not_understood", reply: REMINDER_TIME_REPLY }));
+}
+
+// With the family's names (the route always sends them): "get"/"pick up" is
+// shopping unless it fetches someone or something; a time keeps it a reminder.
+const withFamily: VoiceContext = { ...afternoon, familyNames: ["AJ Pettersen", "Emily", "Holden", "Daphne", "Biscuit"] };
+expectAction("remind Mom to get milk", askFromScreen("milk"), withFamily);
+expectAction("tell Dad to pick up eggs", askFromScreen("eggs"), withFamily);
+expectAction("remind dad to grab some bananas", askFromScreen("bananas"), withFamily);
+expectAction("ask Emily to pick up skinny popcorn", askFromScreen("skinny popcorn"), withFamily);
+expectAction("remind dad to pick up Daphne at 3", { type: "reminder.add", title: "Pick up daphne", time: "15:00" }, withFamily);
+expectAction("remind mom to get milk at 5", { type: "reminder.add", title: "Get milk", time: "17:00" }, withFamily);
+for (const text of [
+  "remind mom to get Holden from practice",
+  "remind dad to pick up Daphne",
+  "remind dad to pick up Biscuit",
+  "remind mom to pick up the kids",
+  "remind mom to get my brother",
+  "remind dad to get Holden's friend",
+  "remind Holden to get his library book",
+  "remind mom to pick up the mail",
+  "remind mom to get her from school",
+  // For yourself, a bare "buy"/"get" stays a reminder: it may be a parent's own errand.
+  "remind me to buy milk",
+  "remind me to get milk",
+]) {
+  check(`"${text}" stays a reminder with the family known`, () => assert.deepEqual(parse(text, withFamily), { type: "not_understood", reply: REMINDER_TIME_REPLY }));
+}
+for (const text of ["tell mom to get him", "ask dad to pick up Holden from hockey"]) {
+  check(`"${text}" isn't a grocery ask`, () => assert.notEqual(parse(text, withFamily).type, "grocery.ask"));
+}
+// "for <family member>" is who's asking, whatever the shape; anything else stays in the item.
+expectAction("buy Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
+expectAction("buy takis for holden please", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
+expectAction("we need milk for Holden", { type: "grocery.ask", item: "milk", person: "holden" }, withFamily);
+expectAction("tell mom to get Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
+expectAction("we need sprinkles for cupcakes", askFromScreen("sprinkles for cupcakes"), withFamily);
+expectAction("add treats to the list for the dog", askFromScreen("treats for the dog"), withFamily);
+// A pet is never who's asking: "for Biscuit" stays in the item, filed as from the wall screen.
+const withPets: VoiceContext = { ...withFamily, petNames: ["Biscuit"] };
+expectAction("buy food for Biscuit", askFromScreen("food for biscuit"), withPets);
+expectAction("add treats to the list for Biscuit", askFromScreen("treats for biscuit"), withPets);
+expectAction("we need dog food for biscuit", askFromScreen("dog food for biscuit"), withPets);
+expectAction("Biscuit wants treats on the grocery list", askFromScreen("treats for biscuit"), withPets);
+expectAction("buy Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withPets);
+check("a pet is still someone to pick up", () => assert.deepEqual(parse("remind dad to pick up Biscuit", withPets), { type: "not_understood", reply: REMINDER_TIME_REPLY }));
+
+// Not groceries, whatever the shape.
+expectAction("add 2 minutes to the pasta timer", { type: "timer.add", seconds: 120, label: "pasta" });
+expectAction("add the kitchen", { type: "rooms.add", rooms: ["Kitchen"] }, { ...afternoon, roomNames: ["Kitchen", "Patio"] });
+for (const text of [
+  "we need to leave",
+  "we're out of time",
+  "can we get going",
+  "we need a ride",
+  "can we get a dog",
+  "can we get pizza tonight",
+  "tell mom I want a hug",
+  "mom can I have a snack",
+  "don't add popcorn to the list",
+  "add this song to the list",
+  "add homework to my to do list",
+  "add milk",
+]) {
+  check(`"${text}" isn't a grocery ask`, () => assert.notEqual(parse(text).type, "grocery.ask"));
+}
+// In a follow-up (no name said), a plain "we need milk" may be kitchen talk: the AI decides.
+const inFollowUp: VoiceContext = { ...afternoon, followUp: true };
+for (const text of ["we need milk", "we're out of milk", "can we get Takis", "there's no more popcorn"]) {
+  check(`"${text}" in a follow-up goes to the AI`, () => {
+    const action = parse(text, inFollowUp);
+    assert.notEqual(action.type, "grocery.ask");
+    assert.equal(voiceNeedsAi(action, text), true);
+  });
+}
+expectAction("add milk to the list", askFromScreen("milk"), inFollowUp);
+expectAction("tell mom we need milk", askFromScreen("milk"), inFollowUp);
+// Grocery words nothing matched go to the AI (it reads the list or passes the ask on).
+for (const text of ["what's on the grocery list", "is popcorn on the list", "add popcorn", "homey remind Emily to add skinny popcorn to the list at 5"]) {
+  check(`"${text}" goes to the AI`, () => assert.equal(voiceNeedsAi(parse(text), text), true, JSON.stringify(parse(text))));
+}
+check("other refusals still don't need the AI", () => {
+  for (const text of ["delete the chores", "add a chore for Sam to clean his room", "unlock the front door"]) assert.equal(voiceNeedsAi(parse(text), text), false, text);
+});
+// Locks, doors, codes, passwords, settings and pairing stay refused by the pattern alone, even shaped like "add …"/"get …".
+for (const text of [
+  "get the wifi password",
+  "get the garage door code",
+  "add a new password",
+  "add a code for the garage",
+  "put the door code on the screen",
+  "get me into settings",
+  "add a new speaker and pair it",
+  "grab the garage door opener",
+]) {
+  check(`"${text}" stays refused without the AI`, () => {
+    const action = parse(text, withPets);
+    assert.equal(action.type, "refused", JSON.stringify(action));
+    assert.equal(voiceNeedsAi(action, text), false);
+  });
+}
+// Grocery shapes are matched before refusals, so these are still only asks a parent approves (no AI either),
+// and "a pair of" isn't pairing.
+expectAction("add code red mountain dew to the list", askFromScreen("code red mountain dew"));
+expectAction("buy a new lock for the front door", askFromScreen("new lock for the front door"));
+check("\"add a pair of socks\" can still go to the AI", () => assert.equal(voiceNeedsAi(parse("add a pair of socks"), "add a pair of socks"), true));
 
 check("a grocery ask with no name is filed as from the wall screen", () => {
   assert.equal(groceryAskReply("Milk", null), "Okay, I asked a parent to add Milk.");
@@ -335,13 +509,15 @@ check("a grocery ask is filed only under one of the household's own people", () 
   assert.equal(pickAsker(family, ""), null);
   assert.equal(pickAsker(family, null), null);
   assert.equal(pickAsker([], "holden"), null);
+  // Never a pet, even in a list that has one.
+  assert.equal(pickAsker([{ id: 9, name: "Biscuit", role: "pet" }, { id: 4, name: "Holden", role: "child" }], "biscuit"), null);
+  assert.equal(pickAsker([{ id: 9, name: "Biscuit", role: "pet" }, { id: 4, name: "Holden", role: "child" }], "holden")?.id, 4);
 });
 
 // --- Refused: what the signed-in app can do, but the wall screen can't ------------
 for (const text of [
   "clear the grocery list",
   "what's on the shopping list",
-  "buy milk",
   "delete the chores",
   "Delete all the chores",
   "remove the dishes chore",
@@ -743,6 +919,13 @@ console.log("voice command tests passed");
   assert.equal(strip("Homie, what's the weather?"), "what's the weather?");
   assert.equal(strip("Okay Homie. Pause the music."), "Pause the music.");
   assert.equal(strip("homies are great"), "homies are great");
+  // Transcription spells the name its own way: still the name.
+  assert.equal(strip("Homey, add popcorn to the list"), "add popcorn to the list");
+  assert.equal(strip("Hey Homy set a timer"), "set a timer");
+  assert.equal(strip("Hommie, stop"), "stop");
+  assert.equal(strip("Home, play jazz"), "Home, play jazz");
+  assert.equal(strip("Homeboy, stop"), "Homeboy, stop");
+  assert.equal(stripWakeName("Jarvis, play jazz", "Jarvis"), "play jazz");
   assert.equal(strip("Hey Homie"), "Hey Homie");
   assert.equal(stripWakeName("Hey Homie, stop", null), "Hey Homie, stop");
   assert.equal(stripWakeName("O'Malley, play jazz", "O'Malley"), "play jazz");

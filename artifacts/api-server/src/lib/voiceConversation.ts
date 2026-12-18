@@ -38,8 +38,10 @@ export function expectsReply(reply: string, heard: string, flagged = false): boo
  * is the name the grocery ask was missing. Returns the ask said again with
  * the name ("add Takis to the grocery list for Holden"), which then goes
  * through the ordinary grocery-ask pattern and its checks (a family member's
- * exact first name, moderation, limits). Null for anything else. Pattern
- * only: grocery asks have no AI tool.
+ * exact first name, moderation, limits); a name said before that nobody has
+ * ("…for Holdin") is replaced. Null for anything else. Pattern only, since
+ * "Who's asking?" is the screen's own fixed line (the AI's ask_for_grocery
+ * leaves a name it can't place out instead of asking).
  */
 export function answerToWhosAsking(last: { heard: string; reply: string } | undefined, said: string, whoReply: string): string | null {
   if (!last || last.reply !== whoReply) return null;
@@ -47,5 +49,5 @@ export function answerToWhosAsking(last: { heard: string; reply: string } | unde
     .replace(/^(?:it'?s|it is|i'?m|i am|this is|me,?|for)\s+/i, "")
     .replace(/(?:\s+(?:here|is asking|asking|wants it))?[\s.!,]*$/i, "");
   if (!/^[A-Za-z][A-Za-z'-]{1,29}$/.test(name)) return null;
-  return `${last.heard.trim().replace(/[.!?]+$/, "")} for ${name}`;
+  return `${last.heard.trim().replace(/[.!?]+$/, "").replace(/\s+for\s+[A-Za-z'-]+$/i, "")} for ${name}`;
 }

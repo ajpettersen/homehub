@@ -14,6 +14,7 @@ import {
   cueAllows,
   describeHousehold,
   runVoiceAi,
+  systemPrompt,
   type VoiceAiClient,
   type VoiceAiContext,
   type VoiceTurn,
@@ -174,7 +175,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
   assert.deepEqual(body.reasoning, { effort: "none" });
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   const names = (body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name).sort();
-  assert.deepEqual(names, ["add_reminder", "add_timer_time", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
+  assert.deepEqual(names, ["add_reminder", "add_timer_time", "ask_for_grocery", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
   for (const tool of VOICE_AI_TOOLS) {
     assert.equal(tool.strict, true, tool.name);
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
@@ -321,6 +322,73 @@ check("ordinary questions don't count as asking for an action", () => {
   assert.equal(aiCallToAction({ name: "play_playlist", args: { playlist: "Dinner Jazz", speaker: null } }, said("play something for dinner")).type, "music.playlist");
   assert.equal(aiCallToAction({ name: "music_control", args: { command: "next", speaker: null } }, said("skip this song")).type, "music.control");
   assert.equal(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: null } }, said("make it 15")).type, "timer.start");
+});
+
+check("ask_for_grocery: the item as said, a cue word, and only a family member who asked", () => {
+  const ask = (args: Record<string, unknown>, words: string) => aiCallToAction({ name: "ask_for_grocery", args }, { ...said(words), family: context.family });
+  const fromScreen = (item: string) => ({ type: "grocery.ask", item, person: null });
+  // The sentence the pattern once refused: Emily would buy it, so she isn't who's asking, even if the model says so.
+  assert.deepEqual(ask({ item: "skinny popcorn", asker: null }, "Add a reminder for Emmy to add skinny popcorn to the list."), fromScreen("skinny popcorn"));
+  assert.deepEqual(ask({ item: "Skinny popcorn", asker: "Emmy" }, "remind Emmy to add skinny popcorn to the list"), fromScreen("skinny popcorn"));
+  assert.deepEqual(ask({ item: "popcorn", asker: "Emmy" }, "tell Emmy we're out of popcorn"), fromScreen("popcorn"));
+  assert.deepEqual(ask({ item: "Takis", asker: "Sam" }, "Sam really really wants some Takis from the store"), { type: "grocery.ask", item: "takis", person: "sam" });
+  // A name the household doesn't have, or one nobody said, isn't kept: filed as from the wall screen.
+  assert.deepEqual(ask({ item: "Takis", asker: "Holden" }, "Holden wants Takis on the list"), fromScreen("takis"));
+  assert.deepEqual(ask({ item: "Takis", asker: "Sam" }, "can we get Takis"), fromScreen("takis"));
+  // A pet is never who's asking, even one that was said and is in the family.
+  const withPet = (args: Record<string, unknown>, words: string) => aiCallToAction({ name: "ask_for_grocery", args }, { ...said(words), family: [...context.family, "Biscuit"], pets: ["Biscuit"] });
+  assert.deepEqual(withPet({ item: "food for Biscuit", asker: "Biscuit" }, "buy food for Biscuit"), fromScreen("food for biscuit"));
+  assert.deepEqual(withPet({ item: "treats", asker: "Biscuit" }, "Biscuit wants treats from the store"), fromScreen("treats"));
+  assert.deepEqual(withPet({ item: "Takis", asker: "Sam" }, "Sam wants Takis from the store"), { type: "grocery.ask", item: "takis", person: "sam" });
+  // The same cleanup as a spoken ask.
+  assert.deepEqual(ask({ item: "some more skinny popcorn", asker: null }, "we really need some more skinny popcorn"), fromScreen("skinny popcorn"));
+  assert.deepEqual(ask({ item: "SkinnyPop popcorn", asker: null }, "add skinny pop to the list"), fromScreen("skinnypop popcorn"));
+  assert.deepEqual(ask({ item: "2 gallons of milk", asker: null }, "we need two gallons of milk"), fromScreen("2 gallons of milk"));
+  const nope = (args: Record<string, unknown>, words: string, why: string) => assert.equal(ask(args, words).type, "not_understood", why);
+  // A calendar title can't file an ask: a cue word and every word of the item must have been said.
+  nope({ item: "vodka", asker: null }, "what's on today", "no cue word");
+  nope({ item: "vodka", asker: null }, "what do we need to do today", "the item wasn't said");
+  nope({ item: "milk and cookies", asker: null }, "we need milk", "part of the item wasn't said");
+  nope({ item: "it", asker: null }, "add it to the list", "nothing to ask for");
+  nope({ item: "a ride", asker: null }, "we need a ride", "not something to buy");
+  nope({ item: "", asker: null }, "add to the list", "empty");
+  nope({ item: `${"very ".repeat(14)}spicy chips`, asker: null }, `add ${"very ".repeat(14)}spicy chips to the list`, "too long for one ask");
+  nope({ item: 42 }, "add 42 to the list", "wrong type");
+});
+
+check("a grocery ask through the AI runs like a spoken one", async () => {
+  const { client } = fakeClient({ rounds: [[{ name: "ask_for_grocery", args: { item: "skinny popcorn", asker: null } }, say("Okay, I asked a parent to add skinny popcorn.", "done")]] });
+  const run = runner({ "grocery.ask": { ok: true, result: "Okay, I asked a parent to add Skinny popcorn." } });
+  const result = await runVoiceAi(client, "um so like a reminder for Emmy to put skinny popcorn on there, the list", context, [], run.run);
+  assert.deepEqual(run.ran, [{ type: "grocery.ask", item: "skinny popcorn", person: null }]);
+  assert.equal(result.type, "done");
+  assert.equal(result.reply, "Okay, I asked a parent to add skinny popcorn.");
+});
+
+check("'what's on the grocery list' reaches the list read, not the old refusal", async () => {
+  // The pattern still has no answer for it, so the route hands it to the AI step...
+  const heard = "what's on the grocery list";
+  const matched = parseVoiceCommand(heard, { localTime: "16:50" });
+  assert.equal(matched.type, "refused");
+  assert.equal(voiceNeedsAi(matched, heard), true);
+  // ...which reads the list and answers from it, with no action.
+  const { client } = fakeClient({ rounds: [[{ name: "household_info", args: { topic: "grocery_list", name: null } }], [say("Milk, eggs and skinny popcorn.")]] });
+  const reads: Array<[unknown, unknown]> = [];
+  const run = runner();
+  const result = await runVoiceAi(client, heard, context, [], run.run, { readHousehold: async (topic, name) => { reads.push([topic, name]); return "Grocery list: milk; eggs; skinny popcorn."; } });
+  assert.deepEqual(reads, [["grocery_list", null]]);
+  assert.deepEqual(run.ran, []);
+  assert.equal(result.type, "answer");
+  assert.equal(result.reply, "Milk, eggs and skinny popcorn.");
+});
+
+check("the rules say kids' loose grocery asks are asks, and the buyer isn't the asker", () => {
+  const rules = systemPrompt(true, true);
+  assert.match(rules, /ask_for_grocery/);
+  assert.match(rules, /a reminder for Mom to add popcorn to the list/);
+  assert.match(rules, /not the asker/);
+  assert.ok(rules.includes('("remind Mom to call Grandma at 5") is a reminder'));
+  assert.ok(!rules.includes('"add milk to the grocery list for" and their name'), "the old 'say it this way' advice is gone");
 });
 
 check("only one exact running timer is cancelled, by its number", () => {
@@ -737,6 +805,9 @@ check("a name answering 'Who's asking?' finishes the grocery ask", () => {
   assert.equal(answerToWhosAsking(last, "Mom, can I have a snack?", GROCERY_WHO_REPLY), null);
   assert.equal(answerToWhosAsking({ heard: "x", reply: "Tacos tonight." }, "Holden", GROCERY_WHO_REPLY), null, "only after that question");
   assert.equal(answerToWhosAsking(undefined, "Holden", GROCERY_WHO_REPLY), null);
+  // A name nobody has ("for Holdin") is replaced, not added to.
+  assert.equal(answerToWhosAsking({ heard: "Add Takis to the list for Holdin.", reply: GROCERY_WHO_REPLY }, "Holden", GROCERY_WHO_REPLY), "Add Takis to the list for Holden");
+  assert.equal(answerToWhosAsking({ heard: "add treats to the list for the dog", reply: GROCERY_WHO_REPLY }, "Holden", GROCERY_WHO_REPLY), "add treats to the list for the dog for Holden");
   const action = parseVoiceCommand(answerToWhosAsking(last, "Holden", GROCERY_WHO_REPLY)!, { localTime: "16:00" });
   assert.equal(action.type, "grocery.ask");
 });
