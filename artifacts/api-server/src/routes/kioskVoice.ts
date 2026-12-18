@@ -20,7 +20,7 @@ import { readHouseholdTopic } from "../lib/voiceHouseholdData";
 import { formatSchoolAhead } from "../lib/voiceHouseholdReads";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { noteIssuedLine } from "../lib/voiceSpeech";
-import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
+import { speechAheadFor, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
@@ -1719,8 +1719,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     if (!takeVoiceSlot(COMMAND_LIMITS, scope.householdId)) return limitReached(res);
 
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
-    // Only start making the reply's audio when the screen says it can play it.
-    const speakAhead = req.body?.speakAhead === true;
+    // Only start making the reply's audio when the screen says it can play it
+    // (true); "check" is the tablet's own voice, which only needs the line moderated.
+    const speakAhead = req.body?.speakAhead === true || req.body?.speakAhead === "check";
+    const prepareSpeech = speechAheadFor(req.body?.speakAhead);
     // Where this screen last played music, for "play X" with no place.
     const lastPlace = cleanLastPlace(req.body?.lastPlace);
     // Heard in the seconds after the last reply, without the name: may be people talking, or the TV.
@@ -1918,11 +1920,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           aiResult = result;
           const usage = result.timings.usage;
           // Timing only: no transcript or reply in the log.
+          const askedWhoNow = pendingGroceryWho(scope.householdId)?.heard === "";
           req.log.info({
             ms: Date.now() - started, screen, speaker: guessKind, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
             actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
             reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
-            followUp, asks: result.asks, brainMode, ...(pendingGroceryWho(scope.householdId)?.heard === "" ? { askedWho: true } : {}),
+            followUp, asks: result.asks, brainMode, ...(askedWhoNow ? { askedWho: true } : {}),
             // Started early: when the first sentence was ready (from the request's start), and its length in characters.
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
             ...(usage.length ? {

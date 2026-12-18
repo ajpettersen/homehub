@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, Loader2, Play, Square } from "lucide-react";
+import { Check, Loader2, Play, Square, Tablet } from "lucide-react";
 import { WallScreenWakeSection } from "./WallScreenWakeSection";
 import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
 
-type VoiceSettings = { speechVoice: string; voices: string[] };
+/** `speechVoice` is the choice: one of `voices` (OpenAI's), or `tabletVoice` (the wall screen app's own). */
+type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: string };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
@@ -27,6 +28,8 @@ export function WallScreenVoiceSection() {
   const [wakeSaves, setWakeSaves] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
+  // "tablet" once the server offers it: the wall screen app (12 and later) speaks by itself.
+  const [tabletVoice, setTabletVoice] = useState<string | null>(null);
   const [speechVoice, setSpeechVoice] = useState<string | null>(null);
   const [voiceSaving, setVoiceSaving] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -58,6 +61,7 @@ export function WallScreenVoiceSection() {
         const body = await response.json() as VoiceSettings;
         if (cancelled) return;
         setVoices(Array.isArray(body.voices) ? body.voices : []);
+        setTabletVoice(typeof body.tabletVoice === "string" ? body.tabletVoice : null);
         setSpeechVoice(body.speechVoice ?? null);
         savedVoice.current = body.speechVoice ?? null;
       } catch {
@@ -141,15 +145,25 @@ export function WallScreenVoiceSection() {
     }
   };
 
+  // Every choice in order: the tablet's own voice first (when offered), then OpenAI's.
+  const choices = tabletVoice ? [tabletVoice, ...voices] : voices;
+  const recommended = voices[0];
+
   // Arrow keys move between voices (one tab stop for the whole list), like a radio group should.
   const onRadioKey = (event: KeyboardEvent, index: number) => {
     const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
     if (!step) return;
     event.preventDefault();
-    const next = (index + step + voices.length) % voices.length;
+    const next = (index + step + choices.length) % choices.length;
     radios.current[next]?.focus();
-    void chooseVoice(voices[next]);
+    void chooseVoice(choices[next]);
   };
+
+  const radioMark = (voice: string, chosen: boolean) => (
+    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
+      {voiceSaving === voice ? <Loader2 className="h-3 w-3 animate-spin" /> : chosen && <Check className="h-3 w-3" />}
+    </span>
+  );
 
   return (
     <div className="space-y-6">
@@ -157,19 +171,50 @@ export function WallScreenVoiceSection() {
         <div className="space-y-1">
           <h4 className="text-sm font-semibold">Speaking voice</h4>
           <p className="text-xs text-muted-foreground">
-            The voice the wall screen uses for answers, reminders and timers. It's an AI voice from OpenAI, spoken a little
-            quicker than its usual pace (a small cost per new line, with a daily limit). If it isn't available, the tablet's
-            own voice speaks instead. Press Sample to hear one.
+            The voice the wall screen uses for answers, reminders and timers. OpenAI's voices are AI voices, spoken a little
+            quicker than their usual pace (a small cost per new line, with a daily limit); press Sample to hear one. If one
+            isn't available, the tablet's own voice speaks instead.
           </p>
         </div>
         {speechVoice === null && !error && (
           <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
         )}
-        {speechVoice !== null && voices.length > 0 && (
+        {speechVoice !== null && choices.length > 0 && (
           <div role="radiogroup" aria-label="Speaking voice" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {voices.map((voice, index) => {
+            {choices.map((voice, index) => {
               const chosen = voice === speechVoice;
               const playing = sample?.voice === voice;
+              if (voice === tabletVoice) {
+                // Android's own voice, made on the tablet: no sample to fetch from the server.
+                return (
+                  <div
+                    key={voice}
+                    className={`flex items-center gap-2 rounded-xl border p-2 pl-3 sm:col-span-2 ${chosen ? "border-primary bg-primary/5" : "border-border"}`}
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      ref={element => { radios.current[index] = element; }}
+                      aria-checked={chosen}
+                      aria-label="Tablet's own voice"
+                      tabIndex={chosen ? 0 : -1}
+                      onKeyDown={event => onRadioKey(event, index)}
+                      onClick={() => void chooseVoice(voice)}
+                      className="flex min-h-10 flex-1 items-center gap-3 py-1 text-left text-sm disabled:opacity-70"
+                    >
+                      {radioMark(voice, chosen)}
+                      <span className="flex min-w-0 flex-col">
+                        <span className="font-medium">Tablet's own voice</span>
+                        <span className="text-xs text-muted-foreground">
+                          Made on the tablet, so it starts talking sooner and costs nothing, but sounds more robotic. Needs the
+                          wall screen app 12 or later; anywhere else {capitalize(recommended ?? "the first voice")} speaks.
+                        </span>
+                      </span>
+                    </button>
+                    <Tablet aria-hidden="true" className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+                  </div>
+                );
+              }
               return (
                 <div
                   key={voice}
@@ -180,19 +225,17 @@ export function WallScreenVoiceSection() {
                     role="radio"
                     ref={element => { radios.current[index] = element; }}
                     aria-checked={chosen}
-                    aria-label={index === 0 ? `${capitalize(voice)}, recommended` : capitalize(voice)}
+                    aria-label={voice === recommended ? `${capitalize(voice)}, recommended` : capitalize(voice)}
                     tabIndex={chosen ? 0 : -1}
                     onKeyDown={event => onRadioKey(event, index)}
                     onClick={() => void chooseVoice(voice)}
                     className="flex min-h-10 flex-1 items-center gap-3 text-left text-sm disabled:opacity-70"
                   >
-                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
-                      {voiceSaving === voice ? <Loader2 className="h-3 w-3 animate-spin" /> : chosen && <Check className="h-3 w-3" />}
-                    </span>
+                    {radioMark(voice, chosen)}
                     <span className="flex min-w-0 flex-col">
                       <span className="font-medium">
                         {capitalize(voice)}
-                        {index === 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">Recommended</span>}
+                        {voice === recommended && <span className="ml-2 text-xs font-normal text-muted-foreground">Recommended</span>}
                       </span>
                       {VOICE_NOTES[voice] && <span className="text-xs text-muted-foreground">{VOICE_NOTES[voice]}</span>}
                     </span>

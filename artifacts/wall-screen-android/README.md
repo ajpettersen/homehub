@@ -133,6 +133,29 @@ reboot Android; that takes device-owner powers, which need a factory reset.
 - **Fully's "Enable Microphone Access"** doesn't matter any more. This app
   asks Android for the microphone itself.
 
+## Homie's voice on the tablet (app 12)
+
+Android's built-in browser view (WebView, which this app and Fully Kiosk use)
+can't speak by itself: it has no `speechSynthesis`. So from app 12 the page
+asks the app instead, over the same private channel as the battery reading, and
+the app speaks with Android's own text-to-speech:
+
+- **What it's for.** Guided cooking's read-aloud, HomeHub's backup voice (when
+  the OpenAI voice can't be made), and, when a parent picks **Tablet's own
+  voice** in HomeHub Settings → Voice, every answer, reminder and timer.
+- **Which voice.** Google's engine when it's installed, else the tablet's
+  default, with the best English voice that works **without the internet**, so
+  the words never leave the tablet. If no such voice is installed, the page
+  keeps using the OpenAI voice. To add or change one: Android Settings →
+  System → Languages → Text-to-speech output (Speech Services by Google →
+  Install voice data → English).
+- **Loudness** follows the tablet sound slider on the status screen (it plays
+  as media, like the page's own sounds).
+- **Limits.** Only the page's private channel can make it speak, only while
+  the wall screen shows HomeHub, plain words of at most 500 characters, at
+  most 30 lines a minute and 3 waiting. A new page, leaving the wall screen,
+  or the page saying stop (the wake name, Talk) ends what it's saying.
+
 ## Printing coloring pages
 
 Kids → Coloring's **Print** button opens Android's print dialog with the page
@@ -205,6 +228,8 @@ key, and then the old app has to be uninstalled first.
   - `PairActivity`: the relay screen.
   - `RelayService`: the long-poll and the command allow-list.
   - `SonosLan`: SSDP and SOAP, the same requests SoCo's ShareLinkPlugin sends.
+  - `TabletVoice` / `TabletSpeech`: Homie's voice on the tablet (Android's
+    TextToSpeech) and its message rules (`TabletSpeechTest`).
   - `Updates` / `UpdateReceiver`: the update check, download, checks and
     Android's installer. `.github/workflows/wall-screen-android-update-check.yml`
     tests them on an emulator (accept/refuse cases, a real update, data kept).

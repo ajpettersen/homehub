@@ -3,7 +3,8 @@ import { openai, openRealtimeLink } from "@workspace/integrations-openai-ai-serv
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { isFlagged } from "../lib/voiceAi";
-import { SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { createSpeechChecker } from "../lib/voiceSpeechCheck";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { isCheerLine, mightBeCheer } from "../lib/voiceCheers";
 import { and, eq } from "drizzle-orm";
@@ -20,7 +21,9 @@ import {
   SPEECH_MODEL,
   SPEECH_SAMPLE_RATE,
   type RealtimeLink,
+  noteCheckedLine,
   wasIssuedLine,
+  TABLET_VOICE,
   type ConnectRealtime,
   type SpeechVoice,
 } from "../lib/voiceSpeech";
@@ -29,7 +32,9 @@ import {
 // /api/kiosk/* there's no sign-in, so this only turns a short line into audio
 // in the household's chosen voice: no other effect, capped per household and
 // server-wide, cached, never retried. If anything fails the screen speaks the
-// line with the tablet's own voice instead, as it always used to.
+// line with the device's own voice instead, but only a line this server
+// cleared (/kiosk/voice/speak-check below): a line moderation refused, or
+// couldn't check, isn't said by any voice.
 
 const router = Router();
 
@@ -103,7 +108,7 @@ const connectRealtime: ConnectRealtime = (model, timeoutMs) => {
 const moderation = { moderations: { create: (body: { model: string; input: string[] }, options: { timeout: number; maxRetries: number }) => openai.moderations.create(body, options) } };
 
 export type SpeakOutcome =
-  | { ok: true; audio: Buffer; cached: boolean; ms: number; outputTokens: number | null }
+  | { ok: true; audio: Buffer; cached: boolean; ms: number; outputTokens: number | null; heldMs?: number | null }
   | { ok: false; status: number; error: string; reason: string; ms: number };
 
 /**
@@ -203,6 +208,37 @@ export async function prepareSpeech(householdId: number, text: string, checked: 
   }
 }
 
+/**
+ * "Tablet's own voice" (lib/voiceSpeechCheck.ts): the tablet speaks, and the
+ * server only says whether a line may be said, moderating what it didn't
+ * write itself. A line that passes is remembered (that exact line only).
+ */
+const speechChecker = createSpeechChecker({
+  alreadyChecked,
+  flagged: line => isFlagged(moderation as never, [line]),
+  takeSlot: householdId => takeVoiceSlot(SPEECH_CHECK_LIMITS, householdId),
+  // Only the exact line: never its parts (see noteCheckedLine).
+  noteChecked: noteCheckedLine,
+});
+
+/**
+ * What /command does with a reply the screen is about to say, by what the
+ * screen asked for (`speakAhead`): true makes its OpenAI audio now
+ * (prepareSpeech); "check" (the tablet's own voice) only starts moderating a
+ * line the server hasn't checked, so the screen's /speak-check finds it
+ * done; anything else does nothing.
+ */
+export function speechAheadFor(mode: unknown): typeof prepareSpeech {
+  if (mode === true) return prepareSpeech;
+  if (mode === "check") {
+    return async (householdId, text, checked) => {
+      // A checked line (fixed wording, or the AI's reply, noted as issued once it passed) needs nothing.
+      if (!checked) speechChecker.checkAhead(householdId, text);
+    };
+  }
+  return async () => undefined;
+}
+
 export async function speakLine(
   householdId: number,
   text: string,
@@ -230,7 +266,7 @@ export async function speakLine(
     // Made alongside moderation: never kept or handed out unless it passed.
     if (options.gate && !(await options.gate.catch(() => false))) return fail(422, "That line can't be spoken in this voice.", "flagged");
     storeSpeech(line, voice, result.audio);
-    return { ok: true, audio: result.audio, cached: false, ms: Date.now() - started, outputTokens: result.outputTokens };
+    return { ok: true, audio: result.audio, cached: false, ms: Date.now() - started, outputTokens: result.outputTokens, heldMs: result.heldMs };
   } catch (err) {
     const reason = err instanceof SpeechError ? err.reason : "failed";
     return fail(502, "Couldn't make that voice just now.", reason);
@@ -276,6 +312,53 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to speak on the wall screen");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * GET /api/kiosk/voice/speech — whether Settings → Voice chose the tablet's
+ * own voice. Asked by the wall screen app (12 and later) only.
+ */
+router.get("/kiosk/voice/speech", requireKioskPairing, async (_req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const { speechChoice } = await getVoiceSettings(scope.householdId);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ tablet: speechChoice === TABLET_VOICE });
+  } catch {
+    // Unknown: the screen keeps the OpenAI voice.
+    res.json({ tablet: false });
+  }
+});
+
+/**
+ * POST /api/kiosk/voice/speak-check {text} — whether the tablet may say this
+ * line in its own voice: 200 {ok: true}, 422 (moderation refused it, or there
+ * was nothing to say), 429 (limit), 503 (moderation didn't answer). Nothing is
+ * made or kept but the "checked" mark; the line is never logged.
+ */
+router.post("/kiosk/voice/speak-check", requireKioskPairing, async (req, res) => {
+  const started = Date.now();
+  try {
+    const scope = getKioskScope(res);
+    const text = req.body?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > 2_000) {
+      res.status(400).json({ error: "Send { text } (a short line)." });
+      return;
+    }
+    const outcome = await speechChecker.check(scope.householdId, text);
+    res.setHeader("Cache-Control", "no-store");
+    if (outcome.ok) {
+      // Only a real moderation call is worth a log line; timing only, never the line.
+      if (outcome.how === "moderated") req.log.info({ ms: Date.now() - started }, "Wall screen speech check");
+      res.json({ ok: true });
+      return;
+    }
+    req.log.info({ ms: Date.now() - started, reason: outcome.reason }, "Wall screen speech check");
+    res.status(outcome.status).json({ ok: false });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to check a wall screen line");
+    res.status(500).json({ ok: false });
   }
 });
 
@@ -330,7 +413,8 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     // Timing and cost only: never the line itself.
     req.log.info(
       outcome.ok
-        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true }
+        // gateMs: how long the first audio waited for its words (lib/voiceSpeech.ts heldMs), on the line that made it.
+        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true, ...(outcome.heldMs != null && !outcome.cached ? { gateMs: outcome.heldMs } : {}) }
         : { ms: outcome.ms, firstAudioMs, reason: outcome.reason, streamed: true },
       "Wall screen speech",
     );

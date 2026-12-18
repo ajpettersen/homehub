@@ -19,6 +19,19 @@ export function isSpeechVoice(value: unknown): value is SpeechVoice {
   return typeof value === "string" && (SPEECH_VOICES as readonly string[]).includes(value);
 }
 
+/**
+ * "Tablet's own voice" (Settings → Voice): the wall screen app (12 and later)
+ * speaks with Android's text-to-speech and the server makes no audio for it.
+ * Stored in the same column as a voice name; anywhere without that app (a
+ * browser, an older app) the default OpenAI voice speaks instead.
+ */
+export const TABLET_VOICE = "tablet";
+export type SpeechChoice = SpeechVoice | typeof TABLET_VOICE;
+
+export function isSpeechChoice(value: unknown): value is SpeechChoice {
+  return value === TABLET_VOICE || isSpeechVoice(value);
+}
+
 /** Longest line spoken in one go (the voice step's answers are capped at 420). */
 export const SPEECH_MAX_CHARS = 450;
 export const SPEECH_TIMEOUT_MS = 10_000;
@@ -92,7 +105,8 @@ export function speechParts(text: string): string[] {
 }
 
 export function clipForSpeech(text: string): string {
-  const flat = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  // Zero-width and other invisible format characters go first, so they can't hide a word from moderation.
+  const flat = text.replace(/\p{Cf}/gu, "").replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
   if (flat.length <= SPEECH_MAX_CHARS) return flat;
   const cut = flat.slice(0, SPEECH_MAX_CHARS);
   const space = cut.lastIndexOf(" ");
@@ -225,6 +239,14 @@ export interface SpeechResult {
   transcript: string;
   /** Output tokens the model reported (for checking the cost estimate), if it said. */
   outputTokens: number | null;
+  /**
+   * Streaming only: how long the first audio waited for its words (first
+   * audio from the model to the first audio let out), for the log. On the
+   * fake (test/speech-gate.sim.ts) it's 0 ms when each word's text follows
+   * its audio, ~150 ms when the text comes first with leading spaces (a word
+   * counts once the next one starts), ~300 ms when the text lags a word.
+   */
+  heldMs: number | null;
 }
 
 /** Strips the 44-byte header pcmToWav adds. */
@@ -255,12 +277,15 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, v
       let soFar = "";
       let released = 0;
       let drifted = false;
+      let firstAudioAt: number | null = null;
+      let heldMs: number | null = null;
       const release = (all: boolean) => {
         if (!onAudio || drifted) return;
         const matched = matchingWords(line, soFar);
         const allowed = all ? bytes : matched === 0 ? 0 : Math.min(bytes, STREAM_LEAD_BYTES + matched * STREAM_BYTES_PER_WORD);
         if (allowed <= released) return;
         const pcm = Buffer.concat(chunks).subarray(released, allowed);
+        if (released === 0 && firstAudioAt !== null) heldMs = Date.now() - firstAudioAt;
         released = allowed;
         onAudio(pcm);
       };
@@ -286,6 +311,7 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, v
             const chunk = Buffer.from(String(event.delta ?? ""), "base64");
             bytes += chunk.length;
             if (bytes > MAX_AUDIO_BYTES) return finish(new SpeechError("too_long", "Speech ran too long"));
+            if (firstAudioAt === null && chunk.length > 0) firstAudioAt = Date.now();
             chunks.push(chunk);
             release(false);
             return;
@@ -310,7 +336,7 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, v
             }
             release(true);
             const outputTokens = typeof response?.usage?.output_tokens === "number" ? response.usage.output_tokens : null;
-            return finish(null, { audio: pcmToWav(Buffer.concat(chunks)), transcript, outputTokens });
+            return finish(null, { audio: pcmToWav(Buffer.concat(chunks)), transcript, outputTokens, heldMs });
           }
           case "error":
             return finish(new SpeechError("failed", "Realtime error"));
@@ -395,6 +421,17 @@ export function noteIssuedLine(householdId: number, text: string, now = Date.now
   issued.set(issuedKey(householdId, text), now);
   // The screen speaks long lines in parts (speechParts); those were checked with the whole.
   for (const part of speechParts(text)) issued.set(issuedKey(householdId, part), now);
+  for (const [key, at] of issued) if (now - at > ISSUED_MS) issued.delete(key);
+}
+
+/**
+ * A line moderation passed as a whole, for a screen that asked to say it
+ * (/api/kiosk/voice/speak-check). Only that exact line is remembered, never
+ * its speechParts: a harmless opening can carry a part that wouldn't pass on
+ * its own, so a part asked for alone is moderated alone.
+ */
+export function noteCheckedLine(householdId: number, text: string, now = Date.now()): void {
+  issued.set(issuedKey(householdId, text), now);
   for (const [key, at] of issued) if (now - at > ISSUED_MS) issued.delete(key);
 }
 

@@ -1,13 +1,15 @@
 import { db, kioskVoiceSettingsTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { FIXED_VOICE } from "./wallScreenFixed";
-import { DEFAULT_SPEECH_VOICE, isSpeechVoice, type SpeechVoice } from "./voiceSpeech";
+import { DEFAULT_SPEECH_VOICE, TABLET_VOICE, isSpeechVoice, type SpeechChoice, type SpeechVoice } from "./voiceSpeech";
 
 export interface VoiceSettings {
   /** Whether voice may answer general questions with AI. On unless a household admin turned it off. */
   generalQuestions: boolean;
-  /** The voice the screen speaks in. */
+  /** The OpenAI voice the server makes speech in (the default one when the tablet's own voice is chosen). */
   speechVoice: SpeechVoice;
+  /** What Settings → Voice has chosen: an OpenAI voice, or "tablet" (the wall screen app speaks by itself). */
+  speechChoice: SpeechChoice;
   /** Whether voice may look things up online (only with general questions on). On unless turned off. */
   webLookups: boolean;
   /** Whether voice may say when rental guests arrive. On unless turned off (AJ, 2026-12-15). */
@@ -40,9 +42,11 @@ export async function getVoiceSettings(householdId: number): Promise<VoiceSettin
     const code = errorCode(err) ?? (err as { cause?: { code?: string } })?.cause?.code;
     if (code !== "42P01" && code !== "42703") logReadError(err);
   }
+  const voice = isSpeechVoice(speechVoice) ? speechVoice : DEFAULT_SPEECH_VOICE;
   return {
     ...FIXED_VOICE,
-    speechVoice: isSpeechVoice(speechVoice) ? speechVoice : DEFAULT_SPEECH_VOICE,
+    speechVoice: voice,
+    speechChoice: speechVoice === TABLET_VOICE ? TABLET_VOICE : voice,
   };
 }
 
@@ -52,7 +56,7 @@ export async function getVoiceGeneralQuestions(_householdId: number): Promise<bo
 
 export class VoiceSettingsNeedMigration extends Error {}
 
-export async function saveVoiceSpeechVoice(householdId: number, speechVoice: SpeechVoice): Promise<void> {
+export async function saveVoiceSpeechVoice(householdId: number, speechVoice: SpeechChoice): Promise<void> {
   await db.execute(sql`
     INSERT INTO kiosk_voice_settings (household_id, speech_voice, updated_at)
     VALUES (${householdId}, ${speechVoice}, now())

@@ -21,6 +21,14 @@
     <!-- Updates: hands a checked APK to Android's own installer, which still asks a parent to approve it. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Homie's voice on the tablet (TabletVoice): Android 11 and later only let an app see the text-to-speech
+         engines it says it uses. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
