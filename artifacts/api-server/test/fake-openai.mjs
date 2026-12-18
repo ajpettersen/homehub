@@ -18,6 +18,13 @@
 // Realtime WebSocket handshake, default 200). Chat completions return a
 // made-up recipe (for the recipe photo reader), streamed or not:
 // FAKE_CHAT_FIRST_MS (default 1500) then FAKE_CHAT_TOKENS_PER_SECOND (120).
+// Messages (Claude) answer with a say call, streamed (server-sent events,
+// the tool input in small pieces, as eager_input_streaming sends it) or
+// whole: FAKE_CLAUDE_FIRST_MS (default 900) to the first token, plus
+// FAKE_CLAUDE_THINKING_MS (default 0) unless thinking is disabled, then
+// FAKE_CLAUDE_TOKENS_PER_SECOND (150, about 4 characters a token).
+// FAKE_CLAUDE_REPLY sets what it says; a request with max_tokens 0 (the
+// cache warm-up) answers at once with no content.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -38,6 +45,10 @@ const TRANSCRIBE_MS = ms("FAKE_TRANSCRIBE_MS", 700);
 const RESPONSES_MS = ms("FAKE_RESPONSES_MS", 1200);
 const MODERATION_MS = ms("FAKE_MODERATION_MS", 150);
 const CONNECT_MS = ms("FAKE_CONNECT_MS", 200);
+const CLAUDE_FIRST_MS = ms("FAKE_CLAUDE_FIRST_MS", 900);
+const CLAUDE_THINKING_MS = ms("FAKE_CLAUDE_THINKING_MS", 0);
+const CLAUDE_TOKENS_PER_SECOND = ms("FAKE_CLAUDE_TOKENS_PER_SECOND", 150);
+const CLAUDE_REPLY = process.env.FAKE_CLAUDE_REPLY ?? "Soccer practice is at four today. Leave by three thirty so you're not late, and bring the blue jersey.";
 // Chat completions (the recipe photo reader): wait before the first token, then tokens per second.
 const CHAT_FIRST_MS = ms("FAKE_CHAT_FIRST_MS", 1500);
 const CHAT_TOKENS_PER_SECOND = ms("FAKE_CHAT_TOKENS_PER_SECOND", 120);
@@ -143,16 +154,50 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
   }
   if (req.method === "POST" && url.pathname === "/v1/messages") {
     // Anthropic's Messages API, for VOICE_BRAIN=claude (ANTHROPIC_BASE_URL=https://127.0.0.1:5074).
-    await sleep(RESPONSES_MS);
     const request = JSON.parse(body.toString() || "{}");
     const last = request.messages?.at(-1);
     const answeredTools = Array.isArray(last?.content) && last.content.some(block => block.type === "tool_result");
-    console.log(`messages: ${request.model}, ${request.tools?.length ?? 0} tools, thinking ${request.thinking?.type ?? "adaptive"}, effort ${request.output_config?.effort ?? "default"}, ${request.messages?.length} messages`);
-    return json(res, 200, {
-      id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "tool_use", stop_sequence: null,
-      content: [{ type: "tool_use", id: "toolu_fake", name: "say", input: { reply: answeredTools ? "Done." : "Sure! Soccer practice is at four, so leave by three thirty.", kind: "household" } }],
-      usage: { input_tokens: 1200, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    });
+    const thinking = request.thinking?.type !== "disabled";
+    const eager = request.tools?.find(tool => tool.name === "say")?.eager_input_streaming === true;
+    console.log(`messages: ${request.model}, ${request.tools?.length ?? 0} tools, thinking ${request.thinking?.type ?? "adaptive"}, effort ${request.output_config?.effort ?? "default"}, ${request.messages?.length} messages, max_tokens ${request.max_tokens}, stream ${!!request.stream}${eager ? " (eager say)" : ""}`);
+    const usage = { input_tokens: 600, output_tokens: 0, cache_read_input_tokens: 4200, cache_creation_input_tokens: 0 };
+    if (request.max_tokens === 0) {
+      // The cache warm-up: the prompt is read and cached, nothing is written.
+      await sleep(300);
+      return json(res, 200, { id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "max_tokens", stop_sequence: null, content: [], usage: { ...usage, cache_read_input_tokens: 0, cache_creation_input_tokens: 4200 } });
+    }
+    const input = { kind: answeredTools ? "done" : "household", reply: answeredTools ? "Done." : CLAUDE_REPLY, expects_reply: false };
+    const json_ = JSON.stringify(input);
+    const pieces = json_.match(/.{1,4}/gs) ?? [];
+    const tokenMs = 1000 / CLAUDE_TOKENS_PER_SECOND;
+    const thinkingBlock = { type: "thinking", thinking: "", signature: "sig-fake" };
+    const toolBlock = { type: "tool_use", id: `toolu_fake_${Date.now()}`, name: "say", input };
+    const content = thinking ? [thinkingBlock, toolBlock] : [toolBlock];
+    await sleep(CLAUDE_FIRST_MS + (thinking ? CLAUDE_THINKING_MS : 0));
+    if (!request.stream) {
+      await sleep(pieces.length * tokenMs);
+      return json(res, 200, { id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "tool_use", stop_sequence: null, content, usage: { ...usage, output_tokens: pieces.length } });
+    }
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+    send("message_start", { message: { id: "msg_fake", type: "message", role: "assistant", model: request.model, content: [], stop_reason: null, stop_sequence: null, usage: { ...usage, output_tokens: 1 } } });
+    let index = 0;
+    if (thinking) {
+      send("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } });
+      send("content_block_delta", { index, delta: { type: "signature_delta", signature: thinkingBlock.signature } });
+      send("content_block_stop", { index });
+      index++;
+    }
+    send("content_block_start", { index, content_block: { ...toolBlock, input: {} } });
+    for (const piece of pieces) {
+      send("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: piece } });
+      await sleep(tokenMs);
+    }
+    send("content_block_stop", { index });
+    send("message_delta", { delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: pieces.length } });
+    send("message_stop", {});
+    res.end();
+    return;
   }
   json(res, 404, { error: { message: `fake-openai has no ${req.method} ${url.pathname}` } });
 });

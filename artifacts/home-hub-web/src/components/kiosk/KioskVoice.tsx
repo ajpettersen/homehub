@@ -8,7 +8,7 @@ import { pausedHereSince } from "@/components/kiosk/musicHold";
 import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
-import { closesConversation, notForScreen, replyExpectsAnswer } from "@/lib/kioskConversation";
+import { closesConversation, notForScreen, replyExpectsAnswer, restAfterSaid } from "@/lib/kioskConversation";
 import { wakeTurnWas } from "@/lib/kioskWakeBurst";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
@@ -112,6 +112,8 @@ interface CommandResponse {
   reply: string;
   /** The reply asks or offers something, or they trailed off: listen for the answer (absent from older servers). */
   expectsReply?: boolean;
+  /** The reply's first part, already said from /command's early answer: only the rest is still to say. */
+  said?: string;
 }
 
 type Phase =
@@ -328,7 +330,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     if (!handledMusic && !pausedHereSince(musicLoweredAt.current)) await postMusic("play");
   }, []);
 
-  const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
+  const finish = useCallback((next: Phase, actions: VoiceAction[], startedAnswer?: { text: string; said: Promise<void> }) => {
     setPhase(next);
     conversationActions.current.push(...actions);
     if (next.kind === "result" && next.ok) pendingTab.current = voiceTab(actions) ?? pendingTab.current;
@@ -338,9 +340,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     // Queued after anything already being said (a reminder, say), not over it.
     const endedAt = turnEndedAt.current;
     turnEndedAt.current = null;
-    const said = next.kind === "result" && next.reply
-      ? speak(next.reply, "voice", at => { if (endedAt !== null) lastFirstAudio.current = at - endedAt; })
-      : Promise.resolve();
+    // An answer whose first sentence is already being said: only the rest, fetched now so it follows on.
+    const rest = startedAnswer && next.kind === "result" ? restAfterSaid(next.reply, startedAnswer.text) : null;
+    const said = startedAnswer && next.kind === "result"
+      ? (rest ? speak(rest, "voice", undefined, { prefetch: true }) : startedAnswer.said)
+      : next.kind === "result" && next.reply
+        ? speak(next.reply, "voice", at => { if (endedAt !== null) lastFirstAudio.current = at - endedAt; })
+        : Promise.resolve();
     const shownAt = Date.now();
     void said.then(async () => {
       // Started over (the name again, a tap) or closed meanwhile: that takes over.
@@ -528,7 +534,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         // The running timers, so "how long is left" or "make it 15" can be answered.
         // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
         // followUp: heard without the name after a reply; words that aren't for the screen then end it quietly.
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp }),
+        // early: this screen can say an answer's first sentence while the rest is written (the rest comes from /voice/lookup).
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp, early: true }),
         signal: controller.signal,
       });
       let result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -552,10 +559,14 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       wakeTurn(result.action.type === "not_understood" ? "false" : "real");
       // Looking something up online: say "Let me look that up" now, then wait
       // for the answer, which is said after it (speak() queues), never over it.
-      if (result.action.type === "lookup" && typeof result.action.pending === "string") {
+      // The same for an answer's first sentence, sent while the rest was still
+      // being written: the rest comes the same way, and only it is said next.
+      let startedAnswer: { text: string; said: Promise<void> } | undefined;
+      if (typeof result.action.pending === "string") {
         const endedAt = turnEndedAt.current;
         turnEndedAt.current = null;
-        void speak(result.reply, "voice", at => { if (endedAt !== null) lastFirstAudio.current = at - endedAt; });
+        const first = speak(result.reply, "voice", at => { if (endedAt !== null) lastFirstAudio.current = at - endedAt; });
+        if (result.action.type !== "lookup") startedAnswer = { text: result.reply, said: first };
         const answered = await fetch("/api/kiosk/voice/lookup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -569,7 +580,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
           return;
         }
         if (!answered.ok || !result) {
-          finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
+          // Its first sentence is already being said: that's the answer, not an error.
+          if (startedAnswer) finish({ kind: "result", heard: text, reply: startedAnswer.text, ok: true, doing: false, expects: false }, [], startedAnswer);
+          else finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
           return;
         }
       }
@@ -609,7 +622,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const doing = actions.some(item => DOING.test(item.type)) || action.type === "done";
       // The screen's own timer wording never asks anything; otherwise the server says.
       const expects = reply === result.reply && replyExpectsAnswer(reply, result.expectsReply);
-      finish({ kind: "result", heard: result.heard || text, reply, ok, doing, expects }, actions);
+      // After an early first sentence, only what carries on from it is said (restAfterSaid).
+      finish({ kind: "result", heard: result.heard || text, reply, ok, doing, expects }, actions, startedAnswer);
     } catch {
       if (stale()) return;
       finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, actions);

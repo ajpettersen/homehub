@@ -49,6 +49,8 @@
     "test:voice-ai": "node ./test/run-test.mjs voice-ai.test.ts",
     "test:voice-brain-parity": "node ./test/run-test.mjs voice-brain-parity.test.ts",
     "test:voice-brain-live": "node ./test/run-test.mjs voice-brain-live.test.ts",
+    "test:voice-early-speech": "node ./test/run-test.mjs voice-early-speech.test.ts",
+    "sim:voice-first-sound": "node ./test/run-test.mjs voice-first-sound.sim.ts",
     "test:voice-lookups": "node ./test/run-test.mjs voice-lookups.test.ts",
     "test:voice-speech": "node ./test/run-test.mjs voice-speech.test.ts",
     "test:voice-own-lines": "node ./test/run-test.mjs voice-own-lines.test.ts",

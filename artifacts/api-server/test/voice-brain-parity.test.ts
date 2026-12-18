@@ -95,7 +95,8 @@ interface Case {
   expect: Partial<Summary>;
 }
 
-const say = (reply: string, kind = "household", expects_reply = false): ToolCall => ({ name: "say", args: { reply, kind, expects_reply } });
+// In the say tool's own order (kind first), as the model writes it.
+const say = (reply: string, kind = "household", expects_reply = false): ToolCall => ({ name: "say", args: { kind, reply, expects_reply } });
 const call = (name: string, args: Record<string, unknown>): ToolCall => ({ name, args });
 
 const cases: Case[] = [
@@ -378,25 +379,65 @@ function openAiFake(test: Case, seen: Seen, delayMs = 0): { client: VoiceAiClien
   return { client, brain };
 }
 
-function claudeFake(test: Case, seen: Seen, delayMs = 0): { client: VoiceAiClient; brain: VoiceBrain } {
+/** What Claude "answers" for one step: content blocks and a stop reason. */
+function claudeMessage(step: Exclude<Step, { error: true }>, round: number): { content: any[]; stop_reason: string } {
+  // Adaptive thinking: a (display-omitted) thinking block may come first.
+  const thinking = { type: "thinking", thinking: "", signature: `sig-${round}` };
+  const uses = (calls: ToolCall[] = []) => calls.map((c, i) => ({ type: "tool_use", id: `toolu_${round}_${i}`, name: c.name, input: c.args }));
+  if ("text" in step) return { content: [thinking, { type: "text", text: step.text }], stop_reason: "end_turn" };
+  if ("refusal" in step) return { content: uses(step.calls), stop_reason: "refusal" };
+  if ("maxTokens" in step) return { content: [thinking, ...uses(step.calls)], stop_reason: "max_tokens" };
+  if ("stop" in step) return { content: uses(step.calls), stop_reason: step.stop };
+  return { content: [thinking, ...uses(step.calls)], stop_reason: "tool_use" };
+}
+
+/** The same message as Messages API stream events, tool input in small JSON pieces (as eager streaming sends it). */
+export function claudeEvents(message: { content: any[]; stop_reason: string }): any[] {
+  const events: any[] = [{ type: "message_start", message: { id: "msg_fake", type: "message", role: "assistant", content: [], model: "claude-haiku-5-5", stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } }];
+  message.content.forEach((block, index) => {
+    if (block.type === "tool_use") {
+      events.push({ type: "content_block_start", index, content_block: { ...block, input: {} } });
+      const json = JSON.stringify(block.input);
+      for (let at = 0; at < json.length; at += 7) events.push({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: json.slice(at, at + 7) } });
+    } else if (block.type === "text") {
+      events.push({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
+      events.push({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } });
+    } else {
+      events.push({ type: "content_block_start", index, content_block: { type: "thinking", thinking: "", signature: "" } });
+      events.push({ type: "content_block_delta", index, delta: { type: "signature_delta", signature: block.signature } });
+    }
+    events.push({ type: "content_block_stop", index });
+  });
+  events.push({ type: "message_delta", delta: { stop_reason: message.stop_reason, stop_sequence: null }, usage: { output_tokens: 20 } });
+  events.push({ type: "message_stop" });
+  return events;
+}
+
+function claudeFake(test: Case, seen: Seen, delayMs = 0, options: { stream?: boolean; thinking?: "adaptive" | "off" } = {}): { client: VoiceAiClient; brain: VoiceBrain } {
   const next = modelSteps(test.rounds);
   let round = 0;
+  const answer = async (body: unknown) => {
+    seen.requests.push(JSON.parse(JSON.stringify(body)));
+    round++;
+    if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+    const step = next();
+    if ("error" in step) throw new Error("timeout");
+    return claudeMessage(step, round);
+  };
   const messages: MessagesClient = {
     messages: {
       async create(body) {
-        seen.requests.push(JSON.parse(JSON.stringify(body)));
-        round++;
-        if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
-        const step = next();
-        if ("error" in step) throw new Error("timeout");
-        // Adaptive thinking: a (display-omitted) thinking block may come first.
-        const thinking = { type: "thinking", thinking: "", signature: `sig-${round}` };
-        const uses = (calls: ToolCall[] = []) => calls.map((c, i) => ({ type: "tool_use", id: `toolu_${round}_${i}`, name: c.name, input: c.args }));
-        if ("text" in step) return { content: [thinking, { type: "text", text: step.text }], stop_reason: "end_turn" } as never;
-        if ("refusal" in step) return { content: uses(step.calls), stop_reason: "refusal" } as never;
-        if ("maxTokens" in step) return { content: [thinking, ...uses(step.calls)], stop_reason: "max_tokens" } as never;
-        if ("stop" in step) return { content: uses(step.calls), stop_reason: step.stop } as never;
-        return { content: [thinking, ...uses(step.calls)], stop_reason: "tool_use" } as never;
+        return await answer(body) as never;
+      },
+      stream(body) {
+        const message = answer(body);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for (const event of claudeEvents(await message)) yield event;
+          },
+          finalMessage: async () => ({ ...(await message), usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as never,
+          abort() { /* nothing to stop */ },
+        };
       },
     },
   };
@@ -404,8 +445,10 @@ function claudeFake(test: Case, seen: Seen, delayMs = 0): { client: VoiceAiClien
     responses: { async create() { throw new Error("the Claude brain must not call OpenAI's model"); } },
     moderations: moderationFor(test, seen),
   };
-  return { client, brain: claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000 }) };
+  return { client, brain: claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, ...options }) };
 }
+const claudeStreamFake: typeof claudeFake = (test, seen, delayMs) => claudeFake(test, seen, delayMs, { stream: true });
+const claudeThinkingOffFake: typeof claudeFake = (test, seen, delayMs) => claudeFake(test, seen, delayMs, { stream: true, thinking: "off" });
 
 // ---------------------------------------------------------------------------
 // Running a case
@@ -429,7 +472,7 @@ interface Summary {
   reminderWho: unknown[];
 }
 
-async function run(test: Case, make: typeof openAiFake, delayMs = 0): Promise<{ summary: Summary; seen: Seen }> {
+async function run(test: Case, make: typeof openAiFake, delayMs = 0, earlyParts?: string[]): Promise<{ summary: Summary; seen: Seen }> {
   const seen: Seen = { requests: [], moderation: [] };
   const { client, brain } = make(test, seen, delayMs);
   const ran: VoiceAction[] = [];
@@ -441,6 +484,7 @@ async function run(test: Case, make: typeof openAiFake, delayMs = 0): Promise<{ 
       return test.actionResults?.[action.type] ?? { ok: true, result: `Done: ${action.type}.` };
     }, {
       brain,
+      ...(earlyParts ? { onEarly: (part: string) => { earlyParts.push(part); } } : {}),
       readHousehold: async () => {
         if (test.read === null) throw new Error("down");
         return test.read ?? "Nothing.";
@@ -472,10 +516,25 @@ function expectMatches(summary: Summary, expect: Partial<Summary>, label: string
   }
 }
 
+/** Cases where a first part went out early (so the early comparison isn't empty). */
+let spokeEarly = 0;
 for (const test of cases) {
   await check(test.name, async () => {
     const claude = await run(test, claudeFake);
     expectMatches(claude.summary, test.expect, "claude");
+    // Streamed (the default), and with thinking off: the same, step for step.
+    const streamed = await run(test, claudeStreamFake);
+    assert.deepEqual(streamed.summary, claude.summary, "streamed Claude did the same as whole responses");
+    const thinkingOff = await run(test, claudeThinkingOffFake);
+    assert.deepEqual(thinkingOff.summary, claude.summary, "thinking off did the same");
+    // Speaking early changes when the first sentence is said, never what's done or said.
+    const parts: string[] = [];
+    const early = await run(test, claudeStreamFake, 0, parts);
+    const { moderated: _a, ...earlySummary } = early.summary;
+    const { moderated: _b, ...plainSummary } = claude.summary;
+    assert.deepEqual(earlySummary, plainSummary, "speaking early did the same");
+    if (parts.length) spokeEarly++;
+    for (const part of parts) assert.ok(early.summary.reply.startsWith(part) || early.summary.type === "refused", `the reply starts with the early part "${part}"`);
     if (!test.claudeOnly) {
       const openai = await run(test, openAiFake);
       expectMatches(openai.summary, test.expect, "openai");
@@ -483,6 +542,11 @@ for (const test of cases) {
     }
   });
 }
+
+await check("some answers were started early", async () => {
+  console.log(`  speaking early: ${spokeEarly} of ${cases.length} cases started their answer before the round ended`);
+  assert.ok(spokeEarly >= 3);
+});
 
 // ---------------------------------------------------------------------------
 // The Claude request itself
@@ -494,6 +558,9 @@ await check("claude requests: cached tools + system, adaptive thinking at low ef
   for (const body of [first, second]) {
     assert.equal(body.model, "claude-haiku-5-5");
     assert.equal(body.thinking, undefined);
+    // The conversation is cached too (automatic caching), so a second round reads the household data.
+    assert.deepEqual(body.cache_control, { type: "ephemeral" });
+    assert.equal(body.tools.find((t: any) => t.name === "say").eager_input_streaming, undefined, "not streamed: no eager input");
     assert.equal(body.budget_tokens, undefined);
     assert.deepEqual(body.output_config, { effort: "low" });
     assert.deepEqual(body.tool_choice, { type: "auto" });
@@ -519,6 +586,24 @@ await check("claude requests: cached tools + system, adaptive thinking at low ef
   const instructions = (openai.seen.requests[0] as any).instructions as string;
   assert.ok(first.system[0].text.startsWith(instructions));
   assert.match(first.system[0].text.slice(instructions.length), /^\nAlways answer by calling the say tool/);
+});
+
+await check("claude streamed requests: only say streams its input; thinking off sends disabled at low effort", async () => {
+  const test = cases.find(c => c.name.startsWith("household reads"))!;
+  const streamed = (await run(test, claudeStreamFake)).seen.requests as any[];
+  const off = (await run(test, claudeThinkingOffFake)).seen.requests as any[];
+  for (const body of streamed) {
+    assert.equal(body.thinking, undefined);
+    assert.equal(body.stream, undefined, "the SDK's stream() sets stream itself");
+    for (const tool of body.tools) assert.equal(tool.eager_input_streaming, tool.name === "say" ? true : undefined, tool.name);
+  }
+  for (const body of off) {
+    assert.deepEqual(body.thinking, { type: "disabled" });
+    assert.deepEqual(body.output_config, { effort: "low" });
+  }
+  // Each setting is its own cached prefix, identical across rounds.
+  assert.equal(JSON.stringify(streamed[0].tools), JSON.stringify(streamed[1].tools));
+  assert.equal(JSON.stringify(off[0].tools), JSON.stringify(off[1].tools));
 });
 
 // ---------------------------------------------------------------------------

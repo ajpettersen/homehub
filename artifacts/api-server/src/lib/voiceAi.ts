@@ -27,6 +27,14 @@
 //   answer-only: in a request where a lookup runs, no action runs from that
 //   round on, and the lookup's answer ends the request (no later round). A web
 //   page never reaches this model, and the search call has no function tools.
+// - Speaking early (`onEarly`): a streaming brain reports say's reply as it's
+//   written, and an answer's first sentence may be handed out (to be
+//   moderated, then said) before the rest is written. Only when say is the
+//   round's first tool call, nothing was tried before it, and its kind is an
+//   answer (never "done", and never what a follow-up keeps quiet). From then
+//   on the request is answer-only: nothing else in that round runs and there
+//   is no later round. The rest is moderated with the whole before any of it
+//   is said; if it fails, nothing more is said.
 
 import { REMINDER_TITLE_MAX } from "./reminders";
 import {
@@ -42,8 +50,9 @@ import {
 } from "./voiceCommands";
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
 import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
-import { openAiBrain, type BrainTurn, type VoiceBrain } from "./voiceBrain";
+import { openAiBrain, type BrainTurn, type BrainUsage, type SaySoFar, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
+import { speechParts } from "./voiceSpeech";
 
 /**
  * OpenAI's "fast responses" model (Responses API; tool calling on Chat
@@ -352,9 +361,11 @@ export const VOICE_AI_TOOLS = [
   tool("look_up_online", "Look up current or outside facts on the web. Answer-only: its answer is read out and ends the request. Call it alone.", {
     question: { type: "string", description: "The question in a few plain words, with no family names or household details." },
   }),
+  // kind comes before reply, so a streamed answer's first sentence can be
+  // spoken while the rest is written: its kind is already known then.
   tool("say", "What to say out loud. Call it last, once.", {
-    reply: { type: "string", description: "One or two short sentences (up to four for a summary). Empty for not_for_me." },
     kind: { type: "string", enum: ["household", "general", "refuse", "unclear", "done", "not_for_me"], description: "household: about the family's day; general: general knowledge; refuse; unclear; done: reporting actions; not_for_me: talk that isn't addressed to you." },
+    reply: { type: "string", description: "One or two short sentences (up to four for a summary). Empty for not_for_me." },
     expects_reply: { type: "boolean", description: "true only if the reply asks or offers something they'd answer, or they're mid-way through something; false for a complete answer or a finished action." },
   }),
 ];
@@ -590,6 +601,10 @@ export interface VoiceAiTimings {
   reads: number;
   /** The online lookup (0 when none ran). */
   web: number;
+  /** From the start to an answer's first part being ready to speak early (null when it wasn't). */
+  firstPart: number | null;
+  /** Tokens per round (Claude only): numbers only. */
+  usage: BrainUsage[];
 }
 
 export interface VoiceAiResult {
@@ -612,6 +627,55 @@ export interface VoiceAiResult {
   reads: number;
   /** Whether an online lookup was asked for (whatever came of it). */
   web: boolean;
+  /**
+   * The answer's first part when it was handed out early (onEarly) and passed
+   * moderation: `reply` then starts with it, and only the rest is still to say.
+   */
+  firstPart?: string | null;
+}
+
+/** What's left to say of a reply whose first part was already said ("" if nothing, or if it doesn't follow on). */
+export function restAfter(reply: string, said: string): string {
+  return reply.startsWith(`${said} `) ? reply.slice(said.length).trim() : "";
+}
+
+/** Answer kinds that may be spoken while the rest is written; everything else waits for the whole round. */
+export function speaksEarly(kind: string, context: Pick<VoiceAiContext, "generalQuestions" | "followUp">): boolean {
+  if (kind === "household" || kind === "refuse") return true;
+  if (kind === "general") return context.generalQuestions;
+  // In a follow-up, "unclear" with nothing done stays quiet (it may not have been for the screen).
+  if (kind === "unclear") return context.followUp !== true;
+  // "done" reports actions, which must finish first; "not_for_me" says nothing.
+  return false;
+}
+
+/**
+ * The part of a reply still being written that can be spoken now: exactly
+ * the first part speechParts (lib/voiceSpeech.ts) will give the finished
+ * reply (its first sentence, or a long first sentence's first clause), so its
+ * audio is the same either way. Needs the sentence's end to be certain (a
+ * space after it), unless the reply is complete. Null if there's no such part
+ * yet, or cleaning would change it (links, markup).
+ */
+export function earlyPart(replySoFar: string, complete: boolean): string | null {
+  if (complete) {
+    const whole = cleanAnswer(replySoFar);
+    const first = whole ? speechParts(whole)[0] : "";
+    return first && whole && whole.startsWith(first) ? first : null;
+  }
+  const line = replySoFar.replace(/\s+/g, " ").replace(/^ /, "");
+  const end = /[.!?](?=\s)/g;
+  let match: RegExpExecArray | null;
+  while ((match = end.exec(line))) {
+    const at = match.index + 1;
+    if (at < 15) continue;
+    // A first sentence over 200 characters is spoken whole: wait for all of it.
+    if (at > 200) return null;
+    const comma = at > 80 ? line.slice(20, 80).indexOf(", ") : -1;
+    const first = line.slice(0, comma >= 0 ? 20 + comma + 1 : at).trim();
+    return cleanAnswer(first) === first && speechParts(first)[0] === first ? first : null;
+  }
+  return null;
 }
 
 /**
@@ -634,6 +698,13 @@ export async function runVoiceAi(
      * unless the promise resolves true.
      */
     onDraft?: (spoken: string, passes: Promise<boolean>) => void;
+    /**
+     * An answer's first part while the rest is still being written (a
+     * streaming brain only), with whether it passes moderation. Nothing of
+     * it may be heard or shown unless that resolves true. Afterwards the
+     * request is answer-only, and onDraft gets only the rest.
+     */
+    onEarly?: (part: string, passes: Promise<boolean>, kind: string) => void;
     /** Which model runs the rounds (lib/voiceBrain.ts); OpenAI's by default. */
     brain?: VoiceBrain;
     /** Reads one household_info topic (lib/voiceHouseholdData.ts). Without it the tool reads nothing. */
@@ -647,6 +718,7 @@ export async function runVoiceAi(
   } = {},
 ): Promise<VoiceAiResult> {
   const { onDraft } = options;
+  const requestStarted = Date.now();
   const turns: BrainTurn[] = [
     {
       role: "user",
@@ -674,7 +746,7 @@ export async function runVoiceAi(
   let rounds = 0;
   /** Set when an action that was tried didn't work: the model's own confirmation is then not used. */
   let unsureFinal = false;
-  const timings: VoiceAiTimings = { model: [], moderation: 0, actions: 0, reads: 0, web: 0 };
+  const timings: VoiceAiTimings = { model: [], moderation: 0, actions: 0, reads: 0, web: 0, firstPart: null, usage: [] };
   let reads = 0;
   /**
    * Set the moment a round asks for an online lookup. From then on no action
@@ -684,17 +756,47 @@ export async function runVoiceAi(
    */
   let webAsked = false;
   let webOutcome: WebLookupOutcome | null = null;
+  /** An answer's first part, handed out while the rest was being written (onEarly). */
+  type Early = { part: string; kind: string; check: Promise<"ok" | "flagged" | "failed"> };
+  // (Set from the brain's callback, so the type is spelled out for TypeScript's flow analysis.)
+  let early = null as Early | null;
+  // Watches a streaming round's say: only before anything was tried, and only for answers.
+  const watch = options.onEarly ? (say: SaySoFar) => {
+    if (early || actions.length > 0 || outcomes.length > 0 || webAsked || !speaksEarly(say.kind, context)) return;
+    const part = earlyPart(say.reply, say.complete);
+    if (!part) return;
+    const check = isFlagged(client, [heard, part]).then((flagged): "ok" | "flagged" => (flagged ? "flagged" : "ok"), (): "failed" => "failed");
+    early = { part, kind: say.kind, check };
+    timings.firstPart = Date.now() - requestStarted;
+    options.onEarly!(part, check.then(result => result === "ok"), say.kind);
+  } : undefined;
 
   while (rounds < VOICE_AI_MAX_ROUNDS && !final) {
     rounds++;
     let step: Awaited<ReturnType<typeof session.next>>;
     const modelStarted = Date.now();
     try {
-      step = await session.next();
+      step = await session.next(watch);
       timings.model.push(Date.now() - modelStarted);
     } catch (err) {
       timings.model.push(Date.now() - modelStarted);
+      // The first part may already be being said: it's the answer, and nothing more is.
+      if (early) {
+        final = { reply: early.part, kind: early.kind };
+        break;
+      }
       if (rounds === 1) throw err;
+      break;
+    }
+    if (step.usage) timings.usage.push(step.usage);
+    if (early) {
+      // Answer-only from here: say is the answer (checked strictly; else just
+      // the part already out). Nothing else in this round runs (a tool call
+      // after say is the model's mistake), and there's no later round.
+      const said = step.refused ? null : step.calls.find(call => call.name === "say")?.args as Record<string, unknown> | null | undefined;
+      final = said && said.kind === early.kind && typeof said.reply === "string" && typeof said.expects_reply === "boolean"
+        ? { reply: cleanAnswer(said.reply) ?? early.part, kind: early.kind, asks: said.expects_reply }
+        : { reply: early.part, kind: early.kind };
       break;
     }
     if (step.refused) {
@@ -868,6 +970,7 @@ export async function runVoiceAi(
       spoken = cleanAnswer(outcomes.join(" "));
     }
   }
+  if (early) return finishEarly(early);
   if (!spoken) return actions.length ? fixed("done", "Done.") : didntGetIt();
   let flagged: boolean;
   const checkStarted = Date.now();
@@ -882,4 +985,29 @@ export async function runVoiceAi(
   }
   if (flagged) return fixed(actions.length ? "done" : "refused", actions.length ? "Done." : UNSUITABLE_REPLY);
   return { reply: spoken, type, general, asks: final?.asks === true, actions, rounds, timings, ...extra };
+
+  /**
+   * The answer whose first part went out early. That part had its own check;
+   * if it didn't pass, it was never shown or said, and this is the usual
+   * refusal. The rest is checked with the whole before any of it is said, and
+   * if it fails (or doesn't follow on from the part), nothing more is said.
+   */
+  async function finishEarly(started: Early): Promise<VoiceAiResult> {
+    const checkStarted = Date.now();
+    const first = await started.check;
+    timings.moderation += Date.now() - checkStarted;
+    if (first !== "ok") return fixed("refused", first === "failed" ? AI_UNAVAILABLE_REPLY : UNSUITABLE_REPLY);
+    const whole = spoken ?? "";
+    const followsOn = whole === started.part || whole.startsWith(`${started.part} `);
+    let reply = followsOn ? whole : started.part;
+    if (reply !== started.part) {
+      const restStarted = Date.now();
+      const check = isFlagged(client, [heard, reply]);
+      onDraft?.(reply.slice(started.part.length).trim(), check.then(result => !result, () => false));
+      const passed = await check.then(result => !result, () => false);
+      timings.moderation += Date.now() - restStarted;
+      if (!passed) reply = started.part;
+    }
+    return { reply, type, general, asks: reply === whole && final?.asks === true, actions, rounds, timings, ...extra, firstPart: started.part };
+  }
 }

@@ -1,6 +1,6 @@
 // How a wall-screen conversation ends (src/lib/kioskConversation.ts).
 import assert from "node:assert/strict";
-import { closesConversation, notForScreen, replyExpectsAnswer } from "../src/lib/kioskConversation.ts";
+import { closesConversation, notForScreen, replyExpectsAnswer, restAfterSaid } from "../src/lib/kioskConversation.ts";
 
 // The PM's list, plus the old one: always closing.
 for (const text of ["ok, thanks", "Got it.", "Thank you!", "Bye.", "Good night.", "That's it.", "Nope.", "No thanks.", "Never mind", "that's all",
@@ -32,4 +32,9 @@ assert.equal(replyExpectsAnswer("Which room?", undefined), true);
 assert.equal(replyExpectsAnswer("It's sunny.", undefined), false);
 assert.equal(replyExpectsAnswer("Which room?", false), false, "the server's word wins");
 assert.equal(replyExpectsAnswer("Okay.", true), true);
+// An answer whose first sentence was said early: only the rest, never a repeat.
+assert.equal(restAfterSaid("Soccer is at 5:30. Bring the blue jersey.", "Soccer is at 5:30."), "Bring the blue jersey.");
+assert.equal(restAfterSaid("Soccer is at 5:30.", "Soccer is at 5:30."), "");
+assert.equal(restAfterSaid("Something else entirely.", "Soccer is at 5:30."), "", "doesn't carry on: say nothing more");
+assert.equal(restAfterSaid("Soccer is at 5:30pm today.", "Soccer is at 5:30"), "", "only after a whole part");
 console.log("kiosk conversation checks passed");

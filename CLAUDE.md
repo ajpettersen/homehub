@@ -913,8 +913,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
 - **Switching to Claude** (owner + project manager): the owner adds
   `ANTHROPIC_API_KEY` in Railway directly (never pasted in chat), then
   `VOICE_BRAIN_LIVE=1 railway run --service homehub npx --yes pnpm@12.3.4
-  --filter @workspace/api-server run test:voice-brain-live` (about a dozen real
-  Haiku requests, well under a cent; prints each round's time, tokens and
+  --filter @workspace/api-server run test:voice-brain-live` (about 40 real
+  Haiku requests across the speed settings, about 3 cents; prints each round's time, tokens and
   cache reads, fails only on safety, and lists judgement calls as
   "differs"), then set `VOICE_BRAIN=claude`. Compare `modelMs` on the
   "Wall screen voice AI" log line before and after (OpenAI's AI round was
@@ -923,6 +923,65 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   those too. Worst case per request is 3 rounds of 2,000 output tokens
   (about a third of a cent on Haiku; the daily caps still bound the total).
   To undo, remove `VOICE_BRAIN`.
+- **Claude speed** (2026-12-17, the owner's "max out speed" but keep it
+  cheap on Haiku; `lib/voiceBrain.ts`, `lib/voiceAi.ts`):
+  - **Speaking early.** Rounds are streamed (`VOICE_CLAUDE_STREAM`, on
+    unless `off`), and only `say` streams its input as it's written
+    (`eager_input_streaming`). `say`'s properties are kind, reply,
+    expects_reply in that order, so the kind is known first. An answer
+    (`household`, `general`, `refuse`, `unclear` outside a follow-up; never
+    `done` or `not_for_me`, never once anything was tried, never after a
+    lookup was asked for, and only when `say` is the round's first tool
+    call) hands its first part to `onEarly` the moment it's certain:
+    exactly `speechParts`' first part (`earlyPart`), and only if
+    `cleanAnswer` leaves it unchanged. The partial JSON is read strictly
+    (`parseSayPrefix`: `{"kind":"…","reply":"…` and nothing else); every
+    tool's finished input is parsed strictly from what arrived, never the
+    SDK's tolerant guess; nothing acts before the round ends normally. The
+    part is moderated on its own (`[heard, part]`) and the screen gets it
+    only once that passes; then the request is answer-only (any tool after
+    `say` is ignored, no later round). The rest is moderated with the whole
+    before any of it is said; if that fails, or the reply doesn't carry on
+    from the part, or the stream breaks, nothing more is said. A flagged
+    part is the usual refusal, moderation down the usual "can't answer".
+    The route answers `/command` with the part and a `pending` id (the
+    lookup pattern); `/voice/lookup` then gives the whole reply plus
+    `said`, and the screen speaks only `restAfterSaid` (fetched as soon as
+    it arrives, `speak(…, { prefetch: true })`). Only screens that send
+    `early: true` get this. To measure it with the fake OpenAI:
+    `pnpm --filter @workspace/api-server run sim:voice-first-sound`
+    (`test/voice-first-sound.sim.ts`; production-like timings saved about
+    0.12 s on a two-short-sentence answer, 0.23 s on two sentences, 0.45 s
+    on three). Tests: `test:voice-early-speech`, and the parity test runs
+    every case streamed, with thinking off and with early speech too.
+  - **Thinking.** `VOICE_CLAUDE_THINKING=off` sends `thinking: disabled`
+    at effort low (Haiku 5.5 only; ignored for Sonnet 5.5, which refuses
+    it). Default stays adaptive until the live check shows off does the
+    same: Anthropic warns it can make a model skip or mistype a tool call.
+  - **Caching.** The conversation is cached too (top-level `cache_control`),
+    so a second round reads the household data. `/voice/warm` pre-warms the
+    tools + system prompt with a `max_tokens: 0` request when nothing used
+    them for 4 minutes (the cache lasts 5): about $0.0005 to write, which
+    the request a moment later would otherwise pay itself. That the API
+    takes `max_tokens: 0` with adaptive thinking is unverified; the live
+    check says, and a refusal only logs "prewarm failed".
+  - **Measuring.** `test:voice-brain-live` runs every case through
+    `VOICE_BRAIN_LIVE_VARIANTS` (default `adaptive,adaptive+stream,off+stream`)
+    and a cold against a pre-warmed cache, printing per-round ms, first
+    token, first part, tokens, cache reads and tool-call mistakes (about 3
+    cents). The "Wall screen voice AI" line adds `brainMode`, `firstPartMs`
+    / `firstPartChars` (from the request's start) and per-round `inTok`,
+    `cacheReadTok`, `cacheWriteTok`, `outTok`; "Wall screen voice AI
+    prewarm" logs its own tokens. Numbers only.
+  - **Not built: streaming the microphone to transcription.** Realtime
+    transcription takes 24 kHz PCM (48 KB/s, more than the tablet's
+    ~45 KB/s uplink) or 8 kHz G.711, not Opus, so it needs a server relay
+    that decodes Opus (a new long-lived audio connection under
+    `/api/kiosk`, for the security reviewer). With `gpt-transcribe` at the
+    same $0.0045/min it transcribes per committed turn, so it saves only
+    the Opus upload (about 0.1–0.3 s, already partly hidden by the early
+    try); `gpt-live-transcribe` streams words while talking but costs
+    $0.017/min (3.8×).
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,

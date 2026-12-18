@@ -746,7 +746,9 @@ check("the say tool has expects_reply and not_for_me", () => {
   const props = sayTool.parameters.properties as Record<string, { enum?: string[]; type?: unknown }>;
   assert.equal(props.expects_reply.type, "boolean");
   assert.ok(props.kind.enum!.includes("not_for_me"));
-  assert.deepEqual(sayTool.parameters.required, ["reply", "kind", "expects_reply"]);
+  // kind first, so a streamed reply's kind is known before its first sentence (early speech).
+  assert.deepEqual(sayTool.parameters.required, ["kind", "reply", "expects_reply"]);
+  assert.deepEqual(Object.keys(sayTool.parameters.properties), ["kind", "reply", "expects_reply"]);
 });
 
 check("expects_reply comes through as asks", async () => {

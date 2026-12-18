@@ -315,7 +315,11 @@ export function kioskKeptSpeechPlays(): number {
 }
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
-type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void };
+type Line = {
+  text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void;
+  /** Asked for when the line was queued (speak's `prefetch`), so it's ready the moment the line before it ends. */
+  streams?: StreamedPart[];
+};
 
 /** Tells whoever asked when the line's first sound plays (performance.now() time), once. */
 function firstSound(line: Line, at: number) {
@@ -510,7 +514,7 @@ async function speakNow(line: Line): Promise<void> {
     if (!ctx || ctx.state !== "running") return await speakWithDevice(line);
     // Ask for every part at once (the server makes them side by side); play
     // each as it streams in, once the ones before it have been said.
-    const streams = line.parts.map(part => streamPart(part));
+    const streams = line.streams ?? line.parts.map(part => streamPart(part));
     for (let i = 0; i < line.parts.length; i++) {
       if (line.cancelled) return;
       const outcome = await playStreamed(line, streams[i], ctx);
@@ -528,10 +532,12 @@ async function speakNow(line: Line): Promise<void> {
  * Says it after anything already being said. Resolves when it has been said
  * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
  */
-export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void): Promise<void> {
+export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void, options: { prefetch?: boolean } = {}): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
   const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound };
+  // The rest of an answer whose first sentence is being said: fetch it now, so it follows on without a gap.
+  if (options.prefetch && audioContext()?.state === "running") line.streams = line.parts.map(part => streamPart(part));
   pending.add(line);
   const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;

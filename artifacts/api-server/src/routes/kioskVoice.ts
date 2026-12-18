@@ -27,8 +27,9 @@ import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
-import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
+import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, restAfter, runVoiceAi, systemPrompt, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceAiResult, type VoiceTurn } from "../lib/voiceAi";
+import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, claudeStreamFrom, claudeThinkingFrom, type VoiceBrain } from "../lib/voiceBrain";
+import { FIXED_VOICE } from "../lib/wallScreenFixed";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, REMINDER_TITLE_MAX, parseReminderInput, reminderIsOn } from "../lib/reminders";
@@ -1231,10 +1232,15 @@ const WEB_LOOKUP_DEADLINE_MS = 20_000;
 // The AI step's model (VOICE_BRAIN, lib/voiceBrain.ts): OpenAI's unless set
 // to "claude" with an Anthropic key. Decided once at start.
 const brainChoice = chooseBrain(process.env);
+// VOICE_CLAUDE_THINKING (adaptive | off) and VOICE_CLAUDE_STREAM (on unless "off") tune it.
 const voiceBrain: VoiceBrain | undefined = brainChoice.name === "claude"
-  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
+  ? claudeBrain(anthropicClient(), {
+    model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS,
+    thinking: claudeThinkingFrom(process.env, brainChoice.model), stream: claudeStreamFrom(process.env),
+  })
   : undefined;
 const brainName = voiceBrain ? `claude:${voiceBrain.model}` : "openai";
+const brainMode = voiceBrain?.mode ?? "openai";
 if ("reason" in brainChoice && brainChoice.reason) logger.warn({ reason: brainChoice.reason }, "VOICE_BRAIN not used; the voice AI step uses OpenAI");
 
 // The last couple of exchanges per household, for follow-ups like "make it
@@ -1524,9 +1530,29 @@ router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
     aiDataFor(scope, dateInMaintenanceTimeZone(timeZone, new Date()), timeZone).catch(() => undefined);
     // Only when the screen's sound works: otherwise the tablet's own voice speaks and these would go unused.
     if (req.body?.speech === true) warmSpeechLinks();
+    prewarmBrain();
   }
   res.status(204).end();
 });
+
+/**
+ * Claude's cached prompt (tools + system, the same for every household) lasts
+ * five minutes from its last use, and the family's requests are often further
+ * apart. When someone starts talking and it has likely gone cold, it's
+ * written again now (a max_tokens 0 request: reads the prompt, writes no
+ * answer), so the request a moment later reads it instead. The brain sends
+ * one at most every four minutes; numbers only in the log.
+ */
+function prewarmBrain(): void {
+  if (!voiceBrain?.prewarm) return;
+  const started = Date.now();
+  const system = systemPrompt(FIXED_VOICE.generalQuestions, FIXED_VOICE.generalQuestions && FIXED_VOICE.webLookups);
+  voiceBrain.prewarm(system).then(usage => {
+    if (usage) logger.info({ ms: Date.now() - started, cacheWriteTok: usage.cacheWrite, cacheReadTok: usage.cacheRead, inTok: usage.input, brain: brainName, brainMode }, "Wall screen voice AI prewarm");
+  }, err => {
+    logger.warn({ ms: Date.now() - started, errName: (err as Error)?.name, errStatus: (err as { status?: number })?.status }, "Wall screen voice AI prewarm failed");
+  });
+}
 
 /**
  * POST /api/kiosk/voice/lookup {id} — the answer to a lookup /command started
@@ -1564,6 +1590,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const lastPlace = cleanLastPlace(req.body?.lastPlace);
     // Heard in the seconds after the last reply, without the name: may be people talking, or the TV.
     const followUp = req.body?.followUp === true;
+    // The screen can take an answer's first sentence now and the rest from /voice/lookup (newer screens only).
+    const takesEarly = req.body?.early === true;
     // The screen's own timings (numbers only), for tuning the wake and the answer speed on the tablet.
     const screen = screenTimings(req.body?.timing);
     const now = new Date();
@@ -1659,6 +1687,11 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         // Resolved the moment a search starts: the screen then gets the filler at once and the answer later.
         let lookupStarted: () => void = () => undefined;
         const lookingUp = new Promise<"lookup">(resolve => { lookupStarted = () => resolve("lookup"); });
+        // Resolved when an answer's first sentence has passed moderation while the rest is still being
+        // written: the screen then gets that sentence at once and the rest from /voice/lookup.
+        let earlyReady: (value: { part: string; kind: string }) => void = () => undefined;
+        const startedEarly = new Promise<{ part: string; kind: string }>(resolve => { earlyReady = resolve; });
+        let aiResult: VoiceAiResult | null = null;
         const aiRun = runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
@@ -1694,16 +1727,32 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           },
           onDraft: (draft, passes) => {
             // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
+            // (After an early first sentence, this is only the rest.)
             if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
           },
+          ...(takesEarly ? {
+            onEarly: (part: string, passes: Promise<boolean>, kind: string) => {
+              // Its audio starts now, held back by the gate until moderation passes; the screen gets it only then.
+              if (speakAhead) void prepareSpeech(scope.householdId, part, true, passes);
+              void passes.then(ok => { if (ok) earlyReady({ part, kind }); });
+            },
+          } : {}),
         });
         const finished = aiRun.then((result): CommandBody => {
+          aiResult = result;
+          const usage = result.timings.usage;
           // Timing only: no transcript or reply in the log.
           req.log.info({
             ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
             actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
             reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
-            followUp, asks: result.asks,
+            followUp, asks: result.asks, brainMode,
+            // Started early: when the first sentence was ready (from the request's start), and its length in characters.
+            ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
+            ...(usage.length ? {
+              inTok: usage.map(round => round.input), cacheReadTok: usage.map(round => round.cacheRead),
+              cacheWriteTok: usage.map(round => round.cacheWrite), outTok: usage.map(round => round.output),
+            } : {}),
           }, "Wall screen voice AI");
           if (done.some(item => item.ok)) forgetAiData(scope.householdId);
           // Talk that wasn't for the screen ends the conversation: nothing to answer, nothing to remember.
@@ -1716,8 +1765,18 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           claimReminderWho(scope.householdId, heard);
           // Already moderated by the AI step, so speaking it needn't check again.
           noteIssuedLine(scope.householdId, result.reply);
-          // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
-          if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
+          if (result.firstPart) {
+            // Started early: the screen says the first part, then asks for exactly the rest.
+            const rest = restAfter(result.reply, result.firstPart);
+            noteIssuedLine(scope.householdId, result.firstPart);
+            if (rest) {
+              noteIssuedLine(scope.householdId, rest);
+              if (speakAhead) void prepareSpeech(scope.householdId, rest, true);
+            }
+          } else if (speakAhead) {
+            // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
+            void prepareSpeech(scope.householdId, result.reply, true);
+          }
           return {
             heard,
             // done: true only when everything it tried worked (the screen shows a partial failure in amber).
@@ -1728,7 +1787,23 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             expectsReply: expectsReply(result.reply, heard, result.asks || asksWho) || (result.type === "not_understood" && !followUp),
           };
         });
-        const first = await Promise.race([finished, lookingUp]);
+        const first = await Promise.race([finished, lookingUp, startedEarly]);
+        if (typeof first === "object" && "part" in first) {
+          // The first sentence passed moderation while the rest was still being written: say it now.
+          // The rest comes from /voice/lookup with this id, as `said` + the whole reply (only the rest is new).
+          const { part, kind } = first;
+          noteIssuedLine(scope.householdId, part);
+          const rest = finished.then((body): CommandBody => {
+            // Whatever happened after, the reply starts with what's being said; nothing that doesn't follow on is said.
+            const reply = body.reply === part || body.reply.startsWith(`${part} `) ? body.reply : part;
+            return { ...body, reply, said: part };
+          }, (err): CommandBody => {
+            req.log.warn({ errName: (err as Error)?.name }, "Wall screen voice answer failed after its first sentence");
+            return { heard, action: { type: "answer", general: false }, actions: [], reply: part, said: part, expectsReply: false };
+          });
+          res.json({ heard, action: { type: kind === "refuse" ? "refused" : kind === "unclear" ? "not_understood" : "answer", pending: holdLookup(scope.householdId, rest) }, reply: part, expectsReply: false });
+          return;
+        }
         if (first === "lookup") {
           // Searching: answer now with the filler; the screen says it and collects the answer from /kiosk/voice/lookup.
           const answer = finished.catch(err => {
@@ -1745,6 +1820,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           res.json({ heard, action: { type: "lookup", pending: holdLookup(scope.householdId, answer) }, reply: LOOKUP_FILLER });
           return;
         }
+        // The whole answer won the race after all: make all of it (an early first part joins what's already being made).
+        const settled = aiResult as VoiceAiResult | null;
+        if (speakAhead && settled?.firstPart) void prepareSpeech(scope.householdId, first.reply, true);
         res.json(first);
         return;
       } catch (err) {
