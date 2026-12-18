@@ -85,6 +85,27 @@ assert.notDeepEqual(command("where's daphne", daphneBot)[0], "status");
 assert.deepEqual(command("stop the vacuum", daphneBot), ["pause", [], null]);
 assert.equal(mightBeAboutVacuum("stop daphne", ["Daphne"], ["Daphne"]), false);
 assert.equal(mightBeAboutVacuum("stop rosie", ["Rosie"], ["Daphne"]), true);
+// …or a room or speaker: "stop upstairs" stays music's, "stop the vacuum" still works.
+{
+  const upstairs: VoiceContext = { ...context, vacuums: [{ name: "Upstairs", rooms: ["Kitchen"] }], roomNames: ["Upstairs Hall", "Kitchen"] };
+  for (const said of ["stop upstairs", "pause upstairs", "where's upstairs", "upstairs stop"]) {
+    const found = parse(said, upstairs).type;
+    assert.ok(found !== "vacuum.command" && found !== "vacuum.status", `${said}: ${found}`);
+  }
+  assert.deepEqual(command("stop the vacuum", upstairs), ["pause", [], null]);
+  assert.deepEqual(command("stop upstairs", { ...upstairs, roomNames: [] }), ["pause", [], "Upstairs"], "no clash, so the name works");
+  const den: VoiceContext = { ...context, vacuums: [{ name: "Den", rooms: ["Kitchen"] }], placeNames: ["Den Echo"] };
+  assert.notDeepEqual(command("pause den", den), ["pause", [], "Den"], "a speaker's name too");
+  assert.deepEqual(command("pause the robot", den), ["pause", [], null]);
+  assert.equal(mightBeAboutVacuum("stop the music upstairs", ["Upstairs"], [], ["Upstairs Hall"]), false);
+  assert.equal(mightBeAboutVacuum("stop upstairs", ["Upstairs"], [], []), true);
+  const viaAi = aiCallToAction({ name: "vacuum", args: { action: "pause", rooms: [], vacuum: "Upstairs" } },
+    { localTime: "16:30", said: "stop the music upstairs", timers: [], roomNames: ["Upstairs Hall"], vacuums: [{ name: "Upstairs", rooms: [] }] });
+  assert.equal(viaAi.type, "not_understood", "the AI can't pause a vacuum named like a room on a music phrase");
+  const viaSpeaker = aiCallToAction({ name: "vacuum", args: { action: "pause", rooms: [], vacuum: "Den" } },
+    { localTime: "16:30", said: "pause den", timers: [], speakers: ["Den"], vacuums: [{ name: "Den", rooms: [] }] });
+  assert.equal(viaSpeaker.type, "not_understood");
+}
 // Two vacuums: the one that knows the room, else the server asks which.
 const two: VoiceContext = { ...context, vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Hallway"] }, { name: "Upstairs Bot", rooms: ["Bedroom", "Hallway"] }] };
 assert.deepEqual(command("vacuum the bedroom", two), ["rooms", ["Bedroom"], "Upstairs Bot"]);

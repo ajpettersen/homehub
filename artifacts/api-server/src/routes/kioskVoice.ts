@@ -39,7 +39,7 @@ import {
   type PendingGroceryWho,
 } from "../lib/voiceGroceryWho";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
-import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
+import { noteVoiceNames, transcriptionPrompt, voiceNamesOf } from "../lib/voiceVocabulary";
 import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, restAfter, runVoiceAi, systemPrompt, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceAiResult, type VoiceTurn } from "../lib/voiceAi";
 import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, claudeStreamFrom, claudeThinkingFrom, type VoiceBrain } from "../lib/voiceBrain";
 import { FIXED_VOICE } from "../lib/wallScreenFixed";
@@ -1860,6 +1860,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       familyNames: family?.names,
       petNames: family?.pets,
       vacuums,
+      // Speakers and rooms the Music tab last read, and where it last played: a vacuum named like one is only "the vacuum".
+      placeNames: vacuums.length ? [...voiceNamesOf(scope.householdId, ["rooms", "speakers"]), ...(lastPlace ? [lastPlace] : [])] : [],
     };
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;

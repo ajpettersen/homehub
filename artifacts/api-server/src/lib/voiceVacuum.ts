@@ -40,14 +40,24 @@ function namePattern(name: string): string | null {
   if (words.length < 2) return null;
   // A vacuum called "Rosie" when a family member or pet is too: only "the vacuum" counts then.
   if (sharedNames.has(words)) return null;
+  // …or called like a speaker or room ("Upstairs", "Kitchen"): "stop upstairs" stays music's.
+  if (placeNames.some(place => ` ${place} `.includes(` ${words} `))) return null;
   return escape(words).replace(/([a-z])(\d)/g, "$1 ?$2").replace(/(\d)([a-z])/g, "$1 ?$2").replace(/ /g, " ?");
 }
 
-/** Family members' and pets' first names (lowercase), set by parseVacuumPhrase for one sentence. */
+/** Family members' and pets' first names (lowercase), set for one sentence. */
 let sharedNames = new Set<string>();
+/** Sonos rooms, Spotify speakers and music places (lowercase words), set for one sentence. */
+let placeNames: string[] = [];
 
 function peopleNames(people: string[]): Set<string> {
   return new Set(people.flatMap(name => [plain(name), plain(name).split(" ")[0]]).filter(Boolean));
+}
+
+/** The names a vacuum's own name mustn't take over: family and pets, rooms and speakers. */
+function takeNames(people: string[], places: string[]): void {
+  sharedNames = peopleNames(people);
+  placeNames = places.map(place => plain(place.replace(/\s*\+\s*\d+\s*$/, ""))).filter(Boolean);
 }
 
 const GENERIC = String.raw`robot vacuum(?: cleaner)?|robot vac|robo ?vac|vacuum cleaner|robot cleaner|robo ?rock|roborock|robot|vacuum`;
@@ -69,9 +79,9 @@ function whichVacuum(said: string | undefined, vacuums: VoiceVacuum[]): VoiceVac
 }
 
 /** True when a sentence is about the vacuum at all (a cue for the AI's tool, and for loading its rooms). */
-export function mightBeAboutVacuum(text: string, names: string[] = [], people: string[] = []): boolean {
+export function mightBeAboutVacuum(text: string, names: string[] = [], people: string[] = [], places: string[] = []): boolean {
   const said = ` ${plain(text)} `;
-  sharedNames = peopleNames(people);
+  takeNames(people, places);
   if (/ (?:vacuum|vacuums|vacuuming|robot|robots|roborock|robo rock|robovac|robo vac) /.test(said)) return true;
   return names.some(name => {
     const pattern = namePattern(name);
@@ -80,8 +90,8 @@ export function mightBeAboutVacuum(text: string, names: string[] = [], people: s
 }
 
 /** True when this vacuum's own name was said (not just "the vacuum"). */
-export function vacuumNameSaid(text: string, name: string, people: string[] = []): boolean {
-  sharedNames = peopleNames(people);
+export function vacuumNameSaid(text: string, name: string, people: string[] = [], places: string[] = []): boolean {
+  takeNames(people, places);
   const pattern = namePattern(name);
   return pattern !== null && new RegExp(` ${pattern} `).test(` ${plain(text)} `);
 }
@@ -205,11 +215,13 @@ function orList(rooms: string[]): string {
  * vacuum", "send the vacuum home", "where's the vacuum", "is the vacuum
  * stuck". `text` is the normalized transcript; `raw` is what was heard
  * (so "I need to vacuum the kitchen", which normalizing shortens, stays
- * someone talking). Rooms must be ones the vacuum knows.
+ * someone talking). Rooms must be ones the vacuum knows. A vacuum's own name
+ * counts only when it isn't also a family member's, a pet's (`people`), a
+ * speaker's or a room's (`places`); "the vacuum" and "the robot" always do.
  */
-export function parseVacuumPhrase(text: string, raw: string, vacuums: VoiceVacuum[] = [], people: string[] = []): Parsed | null {
+export function parseVacuumPhrase(text: string, raw: string, vacuums: VoiceVacuum[] = [], people: string[] = [], places: string[] = []): Parsed | null {
   const said = plain(text);
-  sharedNames = peopleNames(people);
+  takeNames(people, places);
   if (!said || said.length > 160) return null;
   const NOUN = nounPattern(vacuums);
   const re = (body: string) => new RegExp(`^${body}$`);

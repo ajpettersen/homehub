@@ -121,6 +121,8 @@ export interface VoiceContext {
   petNames?: string[];
   /** The household's robot vacuums and their rooms, when one is connected: "vacuum the kitchen" only means something with these. */
   vacuums?: VoiceVacuum[];
+  /** Spotify speakers and other music places (Sonos rooms are `roomNames`): a vacuum named like one is only "the vacuum". */
+  placeNames?: string[];
 }
 
 export interface ContextTimer { label: string; number?: number; ringing: boolean }
@@ -1448,7 +1450,7 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (thermostat) return { type: "read", topic: "thermostats", mealType: null, place: thermostat.place };
 
   // The robot vacuum, before timers and music take "stop" and "pause" (lib/voiceVacuum.ts).
-  const vacuum = parseVacuumPhrase(text, raw, context.vacuums ?? [], [...(context.familyNames ?? []), ...(context.petNames ?? [])]);
+  const vacuum = parseVacuumPhrase(text, raw, context.vacuums ?? [], [...(context.familyNames ?? []), ...(context.petNames ?? [])], [...(context.roomNames ?? []), ...(context.placeNames ?? [])]);
   if (vacuum) return vacuum;
 
   // Before timers: "sleep timer for 30 minutes" turns the music off, it doesn't ring.

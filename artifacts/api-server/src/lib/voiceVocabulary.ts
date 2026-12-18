@@ -33,6 +33,16 @@ export function noteVoiceNames(householdId: number, kind: VocabularyKind, names:
   kinds.set(kind, { at: Date.now(), names: cleaned });
 }
 
+/** The names of these kinds remembered for a household (a day at most), e.g. rooms and speakers. Never logged. */
+export function voiceNamesOf(householdId: number, kinds: VocabularyKind[], now = Date.now()): string[] {
+  const remembers = remembered.get(householdId);
+  if (!remembers) return [];
+  return kinds.flatMap(kind => {
+    const entry = remembers.get(kind);
+    return entry && now - entry.at <= KEEP_MS ? entry.names : [];
+  });
+}
+
 export function forgetVoiceNames(householdId: number): void {
   remembered.delete(householdId);
 }
