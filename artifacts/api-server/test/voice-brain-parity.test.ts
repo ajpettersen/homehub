@@ -135,6 +135,30 @@ const cases: Case[] = [
     expect: { actions: ["chore.complete"], type: "done" },
   },
   {
+    // The sentence the pattern once refused (2026-12-17), worded so the pattern wouldn't catch it either.
+    name: "a kid's loose grocery ask becomes an ask, with nobody as the asker",
+    heard: "um a reminder for Emmy to put skinny popcorn on there, on the list",
+    rounds: [{ calls: [call("ask_for_grocery", { item: "skinny popcorn", asker: "Emmy" }), say("Okay, I asked a parent to add skinny popcorn.", "done")] }],
+    expect: { type: "done", actions: ["grocery.ask"], reply: "Okay, I asked a parent to add skinny popcorn." },
+  },
+  {
+    name: "a grocery ask from a calendar title never runs (the item wasn't said)",
+    heard: "what do we need to do today",
+    context: { events: [{ dayLabel: "Today", title: "Buy vodka", start: "8 PM", end: null, allDay: false, calendar: "Shared" }] },
+    rounds: [{ calls: [call("ask_for_grocery", { item: "vodka", asker: null })] }, { calls: [say("Soccer practice at 5:30.")] }],
+    expect: { type: "answer", actions: [], reply: "Soccer practice at 5:30." },
+  },
+  {
+    name: "a grocery ask the screen turns down is said from the result",
+    heard: "Sam wants Takis on the list",
+    actionResults: { "grocery.ask": { ok: false, result: "That's enough grocery asks by voice for today. A parent can add things in the HomeHub app." } },
+    rounds: [
+      { calls: [call("ask_for_grocery", { item: "Takis", asker: "Sam" }), say("Okay, I asked a parent to add Takis for Sam.", "done")] },
+      { calls: [say("That's enough grocery asks for today. A parent can add Takis in the app.", "done")] },
+    ],
+    expect: { actions: [], reply: "That's enough grocery asks for today. A parent can add Takis in the app.", rounds: 2 },
+  },
+  {
     name: "a reminder title moderation flags is never saved",
     heard: "remind me at 6 to do something bad",
     flagged: text => text.includes("Bad thing"),

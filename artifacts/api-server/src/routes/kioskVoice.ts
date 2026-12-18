@@ -618,7 +618,8 @@ async function answerReminderWho(pendingWho: PendingWho, who: ReminderWho, scope
 }
 
 /**
- * "Add Takis to the grocery list for Holden." Nothing joins a list here: it
+ * "Add Takis to the grocery list for Holden", "remind Mom to add popcorn to
+ * the list", or the AI's ask_for_grocery. Nothing joins a list here: it
  * files the same ask a kid types in Kids → Grocery, which a parent approves
  * or declines in the app. The person named must be one of the household's
  * family members; the words go through the same plain-text check and
@@ -1657,6 +1658,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const commandContext = {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
       cameras, lastCameraKey: lastCameraShown(scope.householdId), timers: contextTimers,
+      // Heard without the name: a bare "we need milk" may be talk in the kitchen (the AI decides).
+      followUp,
     };
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;

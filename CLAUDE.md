@@ -662,20 +662,42 @@ the same route and checks.
   the household's other waiting asks for the same item (`groceryItemKey`)
   onto the same list, with no second line; Kitchen shows them as one row.
 - **Grocery asks by voice** ("add Takis to the grocery list for Holden",
-  "Holden wants Takis on the grocery list"; `parseGroceryAsk` in
-  `lib/voiceCommands.ts`, `askForGrocery` in `routes/kioskVoice.ts`) file the
+  "remind Mom to add popcorn to the list", "we're out of milk";
+  `parseGroceryAsk` in `lib/voiceCommands.ts`, the AI's `ask_for_grocery`,
+  `askForGrocery` in `routes/kioskVoice.ts`) file the
   same `grocery_requests` row through `requestGroceryItem`: same plain-text
   check, moderation (fails closed), 15-a-day and 30-waiting caps, plus voice's
-  own 10 a day (`VOICE_GROCERY_LIMITS`). It never touches a list. The words
-  "grocery list" or "shopping list" must be said (that's its cue), matched
-  by pattern only: there is no AI tool for it, so don't add one. With no
+  own 10 a day (`VOICE_GROCERY_LIMITS`). It never touches a list.
+  **Kids say it loosely** (owner, 2026-12-17, after "add a reminder for Emily
+  to add skinny popcorn to the list" was refused: the pattern wanted the
+  words "grocery list" and the AI had no tool). Free patterns now take "add
+  X to the list" (any "the/our/Mom's (grocery/shopping) list"), "put X on the
+  list", "buy X", "get X at the store", "I want X from the store", "Holden
+  wants X on the list", and, outside a follow-up, "we need X", "we're out of
+  X", "there's no more X", "can we get X"; any of those after "remind
+  Mom to…", "a reminder for Emily to…", "tell Dad…", "ask Mom to…", "let Mom
+  know…", "Holden says…" or "next time you go to the store…", and after a
+  name in front ("Homey, …", "Emily, …"). A reminder with a time ("remind
+  Emily to add popcorn to the list at 5") stays a reminder, and so do
+  self-reminders without a list or store ("remind me to buy a present").
+  Not items: "we need to leave", "out of time", "a ride", "a dog" (`NOT_AN_ITEM`).
+  What the patterns miss goes to the AI (grocery words, "add …"/"buy …"
+  refusals, `voiceNeedsAi`), which may call `ask_for_grocery` {item, asker}:
+  it needs a grocery cue word and every word of the item said (first three
+  letters, `itemSaid`), so a calendar title can't file one, and its item gets
+  the same cleanup. Who's asking is only who wants it ("for Holden" after a
+  list or store, "Holden wants…", "Holden says…"); whoever is told or
+  reminded would buy it, so "remind Emily to…" is filed from "Wall screen"
+  (the AI's asker is dropped when it's the one told, not a family first
+  name, or not said). With no
   name it's filed as from "Wall screen" (`member_id` null, migration 0116;
   AJ's yes 2026-12-15): still an ask a parent approves, same checks and caps,
   answered "Okay, I asked a parent to add X." A name said must be one of the
   household's family members (exact first name, `pickAsker`; never a pet; by
   voice that may be a parent, `anyMember`, since adults talk to the screen
-  too), else it asks "Who's asking?".
-  Anything else about groceries is still refused.
+  too), else it asks "Who's asking?" (the answer replaces a misheard name).
+  Anything else about groceries is still refused (reading the list is
+  `household_info`).
 - **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second
   or two, so the screen says "Sent!" at once and finishes the request in the
   background (a grocery ask counts as waiting straight away). Only a
@@ -1006,7 +1028,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   asks for it (`POST /api/kiosk/voice/warm`, reads only, once per 10 s) the
   moment listening starts. A voice action that changed something clears it.
   The household's wake name is taken off the front of what was heard
-  (`stripWakeName`), so "Homie, set a timer" still matches for free; so do
+  (`stripWakeName`, also as transcription spells it: "Homey", "Homy",
+  "Hommie" for "Homie"), so "Homie, set a timer" still matches for free; so do
   the time, the date, and tomorrow's meals and calendar. Music phrases ("play X in
   the sport court", "put on some X", "X music", "… everywhere", stop/skip/
   volume) are matched for free and go straight to the play code. A Spotify

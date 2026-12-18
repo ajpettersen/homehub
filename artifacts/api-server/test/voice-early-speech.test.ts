@@ -391,6 +391,20 @@ await check("say then an action, before the part's check passed: withdrawn, hand
   assert.equal(result.firstPart, undefined);
 });
 
+await check("say then a grocery ask, before the part's check passed: withdrawn, the ask runs as without early", async () => {
+  const { result, record } = await run({ rounds: [[sayBlock(TWO), tool("ask_for_grocery", { item: "skinny popcorn", asker: null })]] }, { holdPartCheck: true, heard: "when is soccer, and add skinny popcorn to the list" });
+  assert.deepEqual(record.earlyPasses, [false]);
+  assert.deepEqual(record.ran, ["grocery.ask"]);
+  assert.equal(result.firstPart, undefined);
+});
+
+await check("a grocery ask after an early say never runs", async () => {
+  const { result, record } = await run({ rounds: [[sayBlock(TWO), tool("ask_for_grocery", { item: "skinny popcorn", asker: null })]] }, { heard: "when is soccer, and add skinny popcorn to the list" });
+  assert.deepEqual(record.early, ["Soccer practice is at five thirty today."]);
+  assert.deepEqual(record.ran, [], "the ask after say didn't run");
+  assert.equal(result.reply, TWO);
+});
+
 await check("a refused action call counts as tried: nothing starts early after it", async () => {
   // No "timer" in what was said, so the timer call is refused; the next round's answer isn't early.
   const { result, record } = await run({ rounds: [[tool("start_timer", { seconds: 600, label: null })], [sayBlock(TWO)]] });
