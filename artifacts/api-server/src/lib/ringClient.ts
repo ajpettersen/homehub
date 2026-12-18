@@ -487,10 +487,19 @@ export interface RingReading {
 }
 
 /** The account's devices and their recent dings and motion, newest first. */
+/**
+ * Remembers a device list on the server (lib/ringDeviceList.ts), so the
+ * background watches needn't ask again; not if Ring was reconnected or
+ * disconnected while it was being read (another account's list).
+ */
+function noteList(householdId: number, generation: number, devices: RingDeviceWithId[], at: number): void {
+  if ((generations.get(householdId) ?? 0) === generation) noteRingDeviceList(householdId, devices, at);
+}
+
 export async function fetchRing(householdId: number, store: RingTokenStore, now: () => number = Date.now): Promise<RingReading> {
+  const generation = generations.get(householdId) ?? 0;
   const withIds = parseDevicesWithIds(await ringGet(householdId, store, "/clients_api/ring_devices", now));
-  // Remembered on the server (lib/ringDeviceList.ts), so the background watches needn't ask again.
-  noteRingDeviceList(householdId, withIds, now());
+  noteList(householdId, generation, withIds, now());
   const watching = withIds.filter(device => device.kind !== "chime").slice(0, MAX_HISTORY_DEVICES);
   const histories = await Promise.allSettled(watching.map(async device =>
     parseRingHistory(await ringGet(householdId, store, `/clients_api/doorbots/${device.id}/history?limit=${HISTORY_PER_DEVICE}`, now), device)));
@@ -529,8 +538,9 @@ export interface RingCameraRef { id: string; name: string; kind: "doorbell" | "c
  * ids pick which camera a live view opens); never send these to a browser.
  */
 export async function fetchRingCameraRefs(householdId: number, store: RingTokenStore, now: () => number = Date.now): Promise<RingCameraRef[]> {
+  const generation = generations.get(householdId) ?? 0;
   const devices = parseDevicesWithIds(await ringGet(householdId, store, "/clients_api/ring_devices", now));
-  noteRingDeviceList(householdId, devices, now());
+  noteList(householdId, generation, devices, now());
   return devices.flatMap(device => (device.kind === "chime" ? [] : [{ id: device.id, name: device.name, kind: device.kind }]));
 }
 
