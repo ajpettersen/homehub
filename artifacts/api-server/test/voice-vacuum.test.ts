@@ -193,6 +193,18 @@ assert.equal(vacuumStatusReply(answer([card({ phase: "cleaning", text: "Cleaning
 assert.equal(vacuumStatusReply(answer([], { status: "not_connected" }), null), VACUUM_NOT_CONNECTED_REPLY);
 assert.equal(vacuumStatusReply(answer([], { status: "reconnect" }), null), VACUUM_RECONNECT_REPLY);
 assert.equal(vacuumStatusReply(answer([card(), card({ name: "Max", battery: 50 })]), "max"), "Max is on the dock, with 50% battery.");
+// The last reading, when Roborock was slow: said with its age, still the server's own wording.
+{
+  const read = Date.UTC(2026, 11, 18, 15);
+  const old = answer([card({ readAt: new Date(read).toISOString() })], { stale: true });
+  const late = vacuumStatusReply(old, null, read + 12 * 60_000);
+  assert.equal(late, "The vacuum is on the dock, with 100% battery. That was 12 minutes ago.");
+  assert.ok(isOwnLine(late), "an old reading is still fixed wording");
+  assert.ok(isOwnLine(vacuumStatusReply(answer([card({ phase: "charging", text: "Charging", battery: 45, readAt: new Date(read).toISOString() })], { stale: true }), null, read + 2 * 3_600_000)));
+  assert.equal(vacuumStatusReply(old, null, read + 20_000), "The vacuum is on the dock, with 100% battery.", "a reading under a minute old needs no note");
+  assert.equal(vacuumStatusReply({ ...old, stale: false }, null, read + 12 * 60_000), "The vacuum is on the dock, with 100% battery.");
+  assert.match(formatVacuums(old, read + 12 * 60_000), /\(Roborock didn't answer just now: this is the last reading, from 12 minutes ago\.\)/);
+}
 
 // household_info "vacuum": named fields only.
 {

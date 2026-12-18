@@ -356,15 +356,27 @@ function statusSentence(subject: string, card: VacuumCard): string {
   }
 }
 
-/** "The vacuum is on the dock, with 100% battery." For one vacuum, or each one. */
-export function vacuumStatusReply(answer: VacuumsAnswer, name: string | null): string {
+/** How old the oldest of these readings is, in ms, or null when none has a time. */
+function readingAge(cards: VacuumCard[], now: number): number | null {
+  const times = cards.map(card => (card.readAt ? Date.parse(card.readAt) : NaN)).filter(Number.isFinite);
+  return times.length ? Math.max(0, now - Math.min(...times)) : null;
+}
+
+/** Readings this old, when Roborock didn't answer just now, are said to be old. */
+const OLD_READING_MS = 60_000;
+
+/** "The vacuum is on the dock, with 100% battery." For one vacuum, or each one; an old reading says how old. */
+export function vacuumStatusReply(answer: VacuumsAnswer, name: string | null, now = Date.now()): string {
   if (answer.status === "not_connected") return VACUUM_NOT_CONNECTED_REPLY;
   if (answer.status === "reconnect") return VACUUM_RECONNECT_REPLY;
   if (answer.status === "unavailable" || answer.vacuums.length === 0) return VACUUM_UNAVAILABLE_REPLY;
   const picked = name ? answer.vacuums.filter(card => card.name.toLowerCase() === name.toLowerCase()) : [];
-  const cards = picked.length ? picked : answer.vacuums;
+  const cards = (picked.length ? picked : answer.vacuums).slice(0, 4);
   const onlyOne = answer.vacuums.length === 1;
-  return cards.slice(0, 4).map(card => statusSentence(onlyOne ? "The vacuum" : card.name, card)).join(" ");
+  const said = cards.map(card => statusSentence(onlyOne ? "The vacuum" : card.name, card)).join(" ");
+  const age = answer.stale ? readingAge(cards, now) : null;
+  // Short, so a one-vacuum line stays the server's own wording (isOwnLine's 80 characters).
+  return age !== null && age >= OLD_READING_MS ? `${said} That was ${ago(age)}.` : said;
 }
 
 /** For the AI's household_info "vacuum": names, state, battery, when it last cleaned and its rooms. Named fields only. */
@@ -380,7 +392,10 @@ export function formatVacuums(answer: VacuumsAnswer, now: number): string {
     if (card.rooms.length) parts.push(`rooms: ${card.rooms.slice(0, 24).join(", ")}`);
     lines.push(`- ${card.name}: ${parts.join("; ")}`);
   }
-  if (answer.stale || answer.status === "unavailable") lines.push("(Roborock didn't answer just now: this is the last reading.)");
+  if (answer.stale || answer.status === "unavailable") {
+    const age = readingAge(answer.vacuums.slice(0, 4), now);
+    lines.push(`(Roborock didn't answer just now: this is the last reading${age !== null ? `, from ${ago(age)}` : ""}.)`);
+  }
   return lines.join("\n");
 }
 

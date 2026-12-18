@@ -148,7 +148,7 @@ import { errorCode, personalSpeakerReply, placeForVoice, playsInHouse, playsInRo
 import type { PlaceRoom } from "../lib/musicPlaces";
 import { tabletHeatReply } from "../lib/tabletHeat";
 import { kioskThermostats } from "../lib/thermostatAlerts";
-import { readVacuums, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo } from "../lib/vacuums";
+import { readVacuumsWithin, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo } from "../lib/vacuums";
 import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_STATUS_MEMORY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumReplyForMemory, vacuumStatusReply } from "../lib/voiceVacuum";
 import { thermostatSpokenReply } from "../lib/voiceThermostats";
 import { getTabletHeat } from "../lib/tabletHeatStore";
@@ -1524,7 +1524,8 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     }
     case "vacuum.status": {
       // The same 30-second reading as Home's card: asking again soon doesn't reach the vacuum.
-      const answer = await readVacuums(scope.householdId).catch(() => null);
+      // Never more than 4 s: a slow Roborock gets the last reading, said with its age.
+      const answer = await readVacuumsWithin(scope.householdId).catch(() => null);
       return { action: { type: action.type }, reply: answer ? vacuumStatusReply(answer, action.vacuum) : VACUUM_UNAVAILABLE_REPLY, ok: answer?.status === "ok" };
     }
     case "coloring.make": {

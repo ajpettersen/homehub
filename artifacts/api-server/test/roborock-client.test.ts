@@ -19,7 +19,7 @@ import { VACUUM_COMMANDS, decodeV1Message, encodeV1Message, hawkHeader, mqttPara
 import { MiniMqtt, MqttError } from "../src/lib/roborockMqtt";
 import { createServer, type Socket as NetSocket } from "node:net";
 import { describeVacuum, parseLastCleaned, parseRoomMapping, parseVacuumStatus } from "../src/lib/vacuumState";
-import { forgetVacuums, readVacuums, resetVacuums, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo, type VacuumDeps } from "../src/lib/vacuums";
+import { forgetVacuums, readVacuums, readVacuumsWithin, resetVacuums, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo, type VacuumDeps } from "../src/lib/vacuums";
 import type { RoborockLoginStore, StoredRoborockLogin } from "../src/lib/roborockConnection";
 import { RING_TOKEN_PURPOSE, ROBOROCK_LOGIN_PURPOSE, decryptSecret, encryptSecret } from "../src/lib/hatchCrypto";
 import { connectionProblems, CONNECTION_CHECKS } from "../src/lib/connectionHealth";
@@ -347,6 +347,21 @@ try {
   clock += 31_000;
   await readVacuums(HOUSEHOLD, deps);
   assert.equal(fake.state.mqttConnects, connectsBeforeSilence + 1, "the same connection again within 5 minutes");
+
+  // Homie never waits on a slow Roborock: the last reading, marked old, within the deadline.
+  fake.state.mode = "silent";
+  clock += 31_000;
+  const askedAt = Date.now();
+  const quick = await readVacuumsWithin(HOUSEHOLD, 300, deps);
+  assert.ok(Date.now() - askedAt < 1_000, "answers within the deadline");
+  assert.equal(quick.stale, true);
+  assert.equal(quick.status, "ok");
+  assert.notEqual(quick.vacuums[0].battery, null, "the last good reading");
+  await wait(1_700); // the slow reading finishes in the background
+  fake.state.mode = "ok";
+  clock += 31_000;
+  const prompt = await readVacuumsWithin(HOUSEHOLD, 4_000, deps);
+  assert.equal(prompt.stale, false, "a reading that comes in time is used");
 
   // Wall-screen limits: 4 a minute, 20 a day.
   const wallNow = Date.now();

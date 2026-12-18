@@ -104,6 +104,10 @@ export interface VacuumDeps {
 
 const caches = new Map<number, HouseholdCache>();
 const reading = new Map<number, Promise<HouseholdCache>>();
+/** The last answer each household got, for voice when a fresh reading is slow (readVacuumsWithin). */
+const lastAnswers = new Map<number, VacuumsAnswer>();
+/** Homie waits at most this long for a fresh reading, then answers from the last one. */
+export const VOICE_READ_DEADLINE_MS = 4_000;
 const askedRooms = new Map<string, { at: number; rooms: string[] }>();
 
 const defaultDeps: VacuumDeps = {
@@ -122,6 +126,7 @@ function depsOr(deps?: VacuumDeps): VacuumDeps {
 /** Drops what's cached (disconnect, reconnect). */
 export function forgetVacuums(householdId: number): void {
   caches.delete(householdId);
+  lastAnswers.delete(householdId);
   voiceInfo.delete(householdId);
   reading.delete(householdId);
   for (const key of askedRooms.keys()) if (key.startsWith(`${householdId}:`)) askedRooms.delete(key);
@@ -176,12 +181,39 @@ export async function readVacuums(householdId: number, deps?: VacuumDeps): Promi
   if (stored.needsReconnect || !login) return { status: "reconnect", vacuums: login ? login.vacuums.slice(0, MAX_VACUUMS).map(v => cardOf(householdId, login, v, undefined, d.now())) : [], stale: false };
   const cache = await freshCache(householdId, login, stored.version, d);
   const now = d.now();
-  if (cache.status === "reconnect") return { status: "reconnect", vacuums: [], stale: false };
-  return {
+  if (cache.status === "reconnect") {
+    lastAnswers.delete(householdId);
+    return { status: "reconnect", vacuums: [], stale: false };
+  }
+  const answer: VacuumsAnswer = {
     status: cache.status,
     vacuums: login.vacuums.slice(0, MAX_VACUUMS).map(vacuum => cardOf(householdId, login, vacuum, cache.devices.get(vacuum.duid), now)),
     stale: cache.stale,
   };
+  if (answer.status === "ok") lastAnswers.set(householdId, answer);
+  return answer;
+}
+
+/**
+ * For Homie: a fresh reading if it comes within `ms`, else the last one,
+ * marked stale (each card's `readAt` says how old), so a slow Roborock never
+ * holds up an answer. The slow reading carries on and fills the cache.
+ */
+export async function readVacuumsWithin(householdId: number, ms = VOICE_READ_DEADLINE_MS, deps?: VacuumDeps): Promise<VacuumsAnswer> {
+  const fresh = readVacuums(householdId, deps);
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    const first = await Promise.race([fresh, late]);
+    if (first) return first;
+  } finally {
+    clearTimeout(timer);
+  }
+  fresh.catch(() => {});
+  const last = lastAnswers.get(householdId);
+  return last ? { ...last, stale: true } : { status: "unavailable", vacuums: [], stale: true };
 }
 
 async function freshCache(householdId: number, login: RoborockLogin, version: Date, d: VacuumDeps): Promise<HouseholdCache> {
@@ -446,6 +478,7 @@ export function takeAppVacuumCommand(householdId: number, now = Date.now()): boo
 /** Tests only. */
 export function resetVacuums(): void {
   caches.clear();
+  lastAnswers.clear();
   voiceInfo.clear();
   reading.clear();
   askedRooms.clear();

@@ -17,8 +17,9 @@ const OWN_LINES: RegExp[] = [
   /^Okay, (?:starting|pausing) the vacuum\.$/,
   /^Okay, sending the vacuum home\.$/,
   /^(?:I don't start the vacuum at night|The vacuum needs a parent to reconnect it in HomeHub|The vacuum can't do that right now|There's no vacuum connected\. A parent can connect one in the HomeHub app|I can't reach the vacuum right now\. Try again in a little while|The vacuum isn't answering\. It may be off or out of Wi-Fi)\.$/,
-  /^The vacuum is (?:on the dock|paused|cleaning|stopped, off the dock|going back to the dock|emptying its bin|washing its mop|locked|updating|shutting down|busy)(?:, with \d{1,3}% battery)?\.$/,
-  /^The vacuum is charging on the dock(?:, at \d{1,3}%)?\.$/,
+  // …plus, when Roborock didn't answer just now, how old that reading is.
+  /^The vacuum is (?:on the dock|paused|cleaning|stopped, off the dock|going back to the dock|emptying its bin|washing its mop|locked|updating|shutting down|busy)(?:, with \d{1,3}% battery)?\.(?: That was (?:a minute|\d{1,4} minutes|an hour|\d{1,3} hours|\d{1,4} days) ago\.)?$/,
+  /^The vacuum is charging on the dock(?:, at \d{1,3}%)?\.(?: That was (?:a minute|\d{1,4} minutes|an hour|\d{1,3} hours|\d{1,4} days) ago\.)?$/,
 ];
 
 /** True for a line the server wrote entirely itself (see above). */
