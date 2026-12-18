@@ -257,7 +257,7 @@ export function easter(year: number): string {
 }
 
 /** The nth (1-based) given weekday of a month. */
-function nthWeekday(year: number, month: number, weekday: number, n: number): string {
+export function nthWeekday(year: number, month: number, weekday: number, n: number): string {
   const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
   const day = 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;

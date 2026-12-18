@@ -152,7 +152,8 @@ export function WallScreenTickerSection() {
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
         One line across the top of the wall screen in the morning: a Bible verse for the day from the Berean Standard Bible
-        (public domain), a new one each day. It shows from {formatHour(NIGHT_CLOCK.endHour)}, when the night clock ends, until {formatHour(NIGHT_CLOCK.endHour + VERSE_HOURS)}{" "}
+        (public domain), a new one each day, following the seasons: Advent and Christmas, Lent and Easter,
+        Thanksgiving, and winter, spring, summer and fall in between. It shows from {formatHour(NIGHT_CLOCK.endHour)}, when the night clock ends, until {formatHour(NIGHT_CLOCK.endHour + VERSE_HOURS)}{" "}
         every day, on Home and the School morning screen, and steps aside while a weather alert is up.
       </p>
 
