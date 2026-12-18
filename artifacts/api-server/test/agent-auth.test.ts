@@ -265,6 +265,11 @@ for (const name of documentedRoutes()) {
 assert.equal(isPaidAiRequest("POST", "/ai/chat"), true);
 assert.equal(isPaidAiRequest("POST", "/ai/workout-week-plan"), true);
 assert.equal(isPaidAiRequest("GET", "/ai/chat/history"), false);
+// A home check's two model steps spend the same budget; its other routes don't.
+assert.equal(isPaidAiRequest("POST", "/home-checks/7/questions"), true);
+assert.equal(isPaidAiRequest("POST", "/home-checks/7/review"), true);
+assert.equal(isPaidAiRequest("POST", "/home-checks/7/photos"), false);
+assert.equal(isPaidAiRequest("GET", "/home-checks/7"), false);
 assert.equal(isPaidAiRequest("DELETE", "/ai/memories/3"), false);
 assert.equal(isPaidAiRequest("POST", "/aisles"), false);
 assert.equal(isPaidAiRequest("POST", "/workout-coach/conversations"), true, "the workout coach calls a model too");

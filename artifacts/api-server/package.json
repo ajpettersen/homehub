@@ -27,6 +27,8 @@
     "test:todo-bulk-validation": "node ./test/run-test.mjs todo-bulk-validation.test.ts",
     "test:house-projects": "node ./test/run-test.mjs house-projects.integration.ts",
     "test:maintenance-supplies": "node ./test/run-test.mjs maintenance-supplies.integration.ts",
+    "test:home-check-rules": "node ./test/run-test.mjs home-check-rules.test.ts",
+    "test:home-checks": "node ./test/run-test.mjs home-checks.integration.ts",
     "test:todo-cleaners": "node ./test/run-test.mjs todo-cleaners.integration.ts",
     "test:rental-cleaners": "node ./test/run-test.mjs rental-cleaners.integration.ts",
     "test:anniversary": "node ./test/run-test.mjs anniversary.integration.ts",

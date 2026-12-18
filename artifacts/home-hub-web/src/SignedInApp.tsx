@@ -30,8 +30,9 @@ const Settings = preloadablePage(() => import('@/pages/Settings'));
 const People = preloadablePage(() => import('@/pages/People'));
 const KitchenSetup = preloadablePage(() => import('@/pages/KitchenSetup'));
 const HomeSetup = preloadablePage(() => import('@/pages/HomeSetup'));
+const HomeCheck = preloadablePage(() => import('@/pages/HomeCheck'));
 const StartHere = preloadablePage(() => import('@/pages/StartHere'));
-const PREFETCHED = [Dashboard, ActivityHistory, Chores, Kitchen, CalendarPage, AssistantPage, Tasks, Workouts, Settings, People, KitchenSetup, HomeSetup, StartHere];
+const PREFETCHED = [Dashboard, ActivityHistory, Chores, Kitchen, CalendarPage, AssistantPage, Tasks, Workouts, Settings, People, KitchenSetup, HomeSetup, HomeCheck, StartHere];
 // Seen once per account, or by signed-out visitors: never prefetched.
 const Onboarding = lazyPage(() => import('@/pages/Onboarding'));
 const AccountSetup = lazyPage(() => import('@/pages/AccountSetup'));
@@ -121,6 +122,7 @@ function AppRoutes({ preview = false }: { preview?: boolean }) {
         <Route path="/setup" component={SetupRerun} />
         <Route path="/kitchen-setup" component={KitchenSetup} />
         <Route path="/home-setup" component={HomeSetup} />
+        <Route path="/home-check/:id" component={HomeCheck} />
         <Route path="/start" component={StartHere} />
         <Route path="/people" component={People} />
         <Route component={NotFound} />

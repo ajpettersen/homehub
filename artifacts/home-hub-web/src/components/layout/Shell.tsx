@@ -47,9 +47,10 @@ const SHARED = [HOME, CALENDAR, KIDS, MEALS];
 
 // Then what only the app has. Settings last.
 const TODOS: NavItem = { tabs: ["tasks"], href: "/tasks?view=todos", label: "Tasks", icon: CheckSquare, isActive: (path, view) => path === "/tasks" && view !== "maintenance" };
-const MAINTENANCE: NavItem = { tabs: ["properties"], href: "/tasks?view=maintenance", label: "Maintenance", icon: Wrench, isActive: (path, view) => path === "/tasks" && view === "maintenance" };
+// A home check (/home-check/:id) is started from Maintenance and goes back to it, so it keeps Maintenance lit.
+const MAINTENANCE: NavItem = { tabs: ["properties"], href: "/tasks?view=maintenance", label: "Maintenance", icon: Wrench, isActive: (path, view) => (path === "/tasks" && view === "maintenance") || path.startsWith("/home-check/") };
 // The phone has no room for both, so one entry opens whichever Tasks views are turned on.
-const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks", label: "Tasks", icon: CheckSquare, isActive: path => path === "/tasks" };
+const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks", label: "Tasks", icon: CheckSquare, isActive: path => path === "/tasks" || path.startsWith("/home-check/") };
 const WORKOUTS: NavItem = { tabs: ["workouts"], needs: "workouts", href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
 // People: the family, contacts and babysitter info (its own tab since Settings holds only setup).
 const PEOPLE: NavItem = { tabs: ["people"], href: "/people", label: "People", icon: Contact, isActive: path => path === "/people" };

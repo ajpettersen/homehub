@@ -2706,6 +2706,82 @@ never the wall screen or voice.
 - Before 0108 is applied the section is hidden and completing works as before.
   Test: `test:maintenance-supplies`.
 
+## Home check (Maintenance → a home → Home check, `/home-check/:id`)
+
+AJ's idea (2026-12-17): a few times a year a parent photographs set spots
+around a home, answers a few quick tap questions, and gets what the photos
+show is worth fixing, each finding addable to Maintenance. His bar: "It
+cannot just be canned stuff." (`routes/homeChecks.ts`, `lib/homeChecks.ts`,
+`lib/homeCheckRules.ts`, `lib/homeCheckPrompts.ts`, `lib/homeCheckModel.ts`,
+`lib/homeCheckShots.ts`; web `pages/HomeCheck.tsx`, `components/home-check/`,
+`lib/homeCheck.ts`, `lib/homeCheckRules.ts`; migration 0133.) **Signed-in
+app only, parents only** (`requireApprovedLinkedAdult` on every route):
+never the wall screen, voice, cleaners or kids.
+
+- **The flow** is a status on `home_checks`: `taking` (photos by shot, from
+  `HOME_CHECK_SHOTS`, cabin-only shots for a cabin, plus up to 12 "other")
+  → `asking` (one call on the small copies writes up to 8 questions, 2–4
+  tap answers each, "Not sure" always added) → `questions` → `reviewing`
+  (one call per photo, the first alone so the rest reuse the cached
+  instructions, then 4 at once; then one summary call) → `done`. One
+  unfinished visit per home. The work runs on the server after a 202; the
+  page polls. A restart mid-work leaves the status stale (`work_at` older
+  than 3 minutes, no job in memory): the page then asks again, and only
+  photos without a review are sent. A failure (or a job that crashed) goes
+  back a step with a short `problem` code, where "Try again" is a tap, never
+  automatic; it keeps the answers already given. Some photos failing still
+  ends `done` with "Try them again". Taking over stale work matches the row's
+  status and `work_at` as read, so two servers can't both start it.
+- **Photos** are shrunk in the browser to the largest size the model reads
+  whole (28 px patches, edge ≤ 2576, ≤ 4784 patches: an iPhone photo becomes
+  2212×1659; `modelSize`, the same numbers as the server's `fitsModel`) so
+  the model's pixel boxes line up, plus a small copy (long edge 1092; the
+  server takes up to 1120). Redrawing drops the phone's location, and the
+  server strips again, strictly (`stripPhotoMetadata(…, { strict: true })`:
+  of a JPEG's app segments only JFIF, the ICC profile and Adobe's stay),
+  since these bytes go on to Anthropic. JPEG only, 4 MB / 512 KB, 40 a visit, 3 a shot, 150 uploads an hour
+  per household; the upload route has its own 7 MB body limit in `app.ts`.
+  They live only in the database (`home_check_photos`, the repo is public),
+  served `private` with `Vary: Cookie`, `nosniff` and a `default-src 'none'`
+  CSP. The newest
+  8 visits per home are kept; deleting a visit deletes its photos (tasks
+  made from it stay).
+- **The model** is Claude through the official SDK (`ANTHROPIC_API_KEY`):
+  `claude-opus-5-5` unless `HOME_CHECK_MODEL=claude-fable-5-2`, effort high,
+  structured output (the three schemas in `homeCheckPrompts.ts`), the
+  refusal fallback on (`fallbacks: "default"`), one SDK retry, 150 s, the
+  SDK's log level pinned to `warn` (`debug` prints requests, photos
+  included). Only `end_turn` with parseable JSON counts. The system message
+  is fixed text; what the household wrote (`homeData`) goes in as the first
+  user block inside `<home_data>`, never as instructions, and the model has
+  no tools. It sees the photos, the home's
+  name, cabin or house, the **state** from the address (never the address),
+  Quick setup's answers, the home's maintenance task titles and dates (so
+  it doesn't repeat them), the answers just given and, for a shot also
+  taken last visit, that earlier photo and what was found then ("since last
+  time"). Everything it returns goes through `tidyQuestions` / `tidyReview`
+  / `tidySummary` (plain text, capped, boxes clamped to the photo and
+  stored as fractions, unknown values dropped) before it is saved or shown.
+  A photo's review reaches the page only once the visit is `done`.
+- **Cost is bounded** (in memory, per day): 160 photo reviews and 16
+  question/summary calls per household, 600 and 80 server-wide
+  (`HOME_CHECK_CALLS`); Harper's key also spends `AGENT_AI_LIMITS` on
+  `/questions` and `/review`. About 3–5 cents a photo on Opus 5.5. Keep
+  both caps if you change either.
+- **Findings into Maintenance**: "Add to Maintenance" makes one one-time
+  task on that home (category from the finding, due in 7 / 45 / 90 days by
+  severity, the finding's words as the description), exactly once per
+  finding (`home_check_marks`, under the property's advisory lock; a task
+  with the same title is linked, not doubled). "Already knew" / "Not right"
+  are stored marks, for judging quality later; nothing reads them yet.
+- Never log a photo, a prompt, an answer or a finding: the log line
+  ("Home check") has the event, counts, a problem code and milliseconds.
+- Before 0133 the card is hidden and the routes answer 503 `notReady`.
+  `HOME_CHECK_FAKE=1` (ignored in production; `HOME_CHECK_FAKE_MS`) answers
+  with made-up findings for local work. Tests: `test:home-check-rules`,
+  `test:home-checks` (the whole flow over HTTP on a throwaway schema; run it
+  with `NODE_ENV=production`), web `test:home-check`.
+
 ## Quick setup: maintenance and chores (`/home-setup`)
 
 A question-driven setup any household can run at any time (`pages/HomeSetup.tsx`,

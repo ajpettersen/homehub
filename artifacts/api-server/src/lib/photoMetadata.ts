@@ -5,9 +5,9 @@
 // Colour profiles and the image data itself are kept.
 
 /** The photo without metadata, or null if it isn't a well-formed JPEG, PNG or WebP. */
-export function stripPhotoMetadata(mimeType: string, bytes: Buffer): Buffer | null {
+export function stripPhotoMetadata(mimeType: string, bytes: Buffer, options: { strict?: boolean } = {}): Buffer | null {
   try {
-    if (mimeType === "image/jpeg") return stripJpeg(bytes);
+    if (mimeType === "image/jpeg") return stripJpeg(bytes, options.strict === true);
     if (mimeType === "image/png") return stripPng(bytes);
     if (mimeType === "image/webp") return stripWebp(bytes);
   } catch {
@@ -18,13 +18,27 @@ export function stripPhotoMetadata(mimeType: string, bytes: Buffer): Buffer | nu
 
 // JPEG: APP1 (EXIF, XMP), APP13 (IPTC/Photoshop) and comments go; APP2 (the ICC colour profile) stays.
 const JPEG_DROP = new Set([0xe1, 0xed, 0xfe]);
+const ICC = Buffer.from("ICC_PROFILE\0", "latin1");
+/**
+ * Strict (for a photo that is passed on to someone else): of the application
+ * segments only JFIF (APP0), the colour profile (APP2 "ICC_PROFILE") and
+ * Adobe's colour transform (APP14) stay. Everything else an app may have
+ * written goes, such as Content Credentials (APP11), which can hold where a
+ * photo was taken.
+ */
+function strictDrop(marker: number, segment: Buffer): boolean {
+  if (marker === 0xfe) return true;
+  if (marker < 0xe0 || marker > 0xef) return false;
+  if (marker === 0xe0 || marker === 0xee) return false;
+  return !(marker === 0xe2 && segment.subarray(4, 4 + ICC.length).equals(ICC));
+}
 
 /**
  * Walks the segments, and through each scan's image data, to the main
  * image's end marker. Anything after it (a phone's motion-photo video, a
  * second embedded JPEG with its own EXIF) is dropped too.
  */
-function stripJpeg(bytes: Buffer): Buffer | null {
+function stripJpeg(bytes: Buffer, strict = false): Buffer | null {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const parts: Buffer[] = [bytes.subarray(0, 2)];
   let at = 2;
@@ -51,7 +65,7 @@ function stripJpeg(bytes: Buffer): Buffer | null {
       at = data;
       continue;
     }
-    if (!JPEG_DROP.has(marker)) parts.push(bytes.subarray(at, end));
+    if (!(strict ? strictDrop(marker, bytes.subarray(at, end)) : JPEG_DROP.has(marker))) parts.push(bytes.subarray(at, end));
     at = end;
   }
   return null;
