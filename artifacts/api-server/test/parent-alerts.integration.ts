@@ -3,7 +3,9 @@
 // is planned twice once sent. Nothing is pushed: the test plans, then records
 // deliveries itself. Needs migrations 0087, 0103 and 0121 and the dev
 // DATABASE_URL; everything it makes is removed at the end. The get-ready
-// ideas part needs 0130 and is skipped (with a note) before it.
+// ideas part needs 0130 and the Ring batteries part 0138 (and 0088); each is
+// skipped (with a note) before it. Ring itself is never asked: its device
+// list is noted as if Home had just read it.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { db } from "@workspace/db";
@@ -12,17 +14,28 @@ import {
   familyMembersTable,
   groceryRequestsTable,
   householdNotificationPreferencesTable,
+  householdActivityTable,
   householdsTable,
   kioskTabletBatteryTable,
   parentAlertSettingsTable,
+  ringCamerasTable,
+  ringConnectionsTable,
   thermostatAlertsTable,
   userCredentialsTable,
   userProfilesTable,
   userSessionsTable,
   webPushSubscriptionsTable,
 } from "@workspace/db/schema";
-import { eq, inArray } from "drizzle-orm";
-import { planParentAlertRun } from "../src/lib/parentAlerts";
+import { and, eq, inArray } from "drizzle-orm";
+import { planParentAlertRun, readParentAlertPrefs, saveParentAlertPrefs } from "../src/lib/parentAlerts";
+import { DEFAULT_PARENT_ALERT_PREFS } from "../src/lib/parentAlertRules";
+import { noteRingDeviceList, type RingDeviceSeen } from "../src/lib/ringDeviceList";
+import { RING_BATTERY_KIND, clearRingBatteries, resetRingBatteryWatch, syncRingBatteries } from "../src/lib/ringBatteryWatch";
+import { activityText } from "../src/lib/householdActivity";
+
+// Should anything here ever reach for Ring, it finds nothing listening (never the real one).
+process.env.RING_OAUTH_URL = "http://127.0.0.1:9";
+process.env.RING_API_URL = "http://127.0.0.1:9";
 import { claimDelivery, markSent } from "../src/lib/notificationDelivery";
 
 const suffix = crypto.randomUUID().replaceAll("-", "");
@@ -120,6 +133,88 @@ try {
     await markSent(id!);
   }
 
+  // Ring camera batteries (migration 0138): a camera at 20% or less is one Home
+  // row and one push per low spell, until it reads 40% or more.
+  const batteriesReady = await db.select({ on: parentAlertSettingsTable.ringBattery }).from(parentAlertSettingsTable).limit(1).then(() => true, () => false);
+  if (!batteriesReady) {
+    console.log("(Ring batteries skipped: migration 0138 not applied)");
+  } else {
+    resetRingBatteryWatch();
+    await db.insert(ringConnectionsTable).values({ householdId: household.id, encryptedRefreshToken: "not-a-token", hardwareId: `test-${suffix}` });
+    let at = now.getTime();
+    const seeRing = async (front: Pick<RingDeviceSeen, "battery" | "online">) => {
+      at += 1000;
+      noteRingDeviceList(household.id, [
+        { id: "1001", name: "Front Door", kind: "doorbell", ...front },
+        { id: "2001", name: "Driveway Cam", kind: "camera", battery: 80, online: true },
+        { id: "3001", name: "Hall", kind: "chime", battery: null, online: true },
+        { id: "4001", name: "Garage", kind: "camera", battery: null, online: true },
+      ], at);
+      await syncRingBatteries(household.id, undefined, at);
+    };
+    const batteryRows = () => db.select().from(householdActivityTable)
+      .where(and(eq(householdActivityTable.householdId, household.id), eq(householdActivityTable.kind, RING_BATTERY_KIND)));
+    const batteryPlans = async () => (await plan()).filter(p => p.alert.deliveryKind === "parent.ring-battery");
+    const sendAll = async (list: Awaited<ReturnType<typeof plan>>) => {
+      for (const p of list) {
+        const id = await claimDelivery({ dedupeKey: p.dedupeKey, householdId: household.id, recipient: `web:${p.device.subscriptionId}`, channel: "web", kind: p.alert.deliveryKind, entityId: p.alert.entityId, localDate: now.toISOString().slice(0, 10) });
+        await markSent(id!);
+      }
+    };
+
+    await seeRing({ battery: 15, online: true });
+    let rows = await batteryRows();
+    assert.equal(rows.length, 1, "one row, for the low camera only (not a wired one, a full one or a chime)");
+    assert.equal(rows[0].audience, "adults");
+    assert.equal(rows[0].actorLabel, "Front Door");
+    assert.equal(`${rows[0].actorLabel} ${activityText({ ...rows[0], subjectName: null })}`, "Front Door camera battery 15%");
+    assert.ok(!JSON.stringify(rows).includes("1001"), "never Ring's id");
+    const firstRow = rows[0].id;
+    plans = await batteryPlans();
+    assert.deepEqual(plans.map(p => p.device.subscriptionId), [sub("adam")], "Adam (on by default); Sara is signed out");
+    assert.equal(plans[0].alert.body, "Front Door battery is low (15%). Charge it or swap the battery.");
+    assert.ok(!JSON.stringify(plans).includes("1001"));
+    await sendAll(plans);
+    assert.equal((await batteryPlans()).length, 0, "once per spell");
+
+    // Lower, then offline while low: the same spell, no second push, "may be dead" on Home.
+    await seeRing({ battery: 12, online: true });
+    await seeRing({ battery: null, online: false });
+    rows = await batteryRows();
+    assert.deepEqual(rows.map(r => [r.id, r.detail]), [[firstRow, "dead:12"]]);
+    assert.equal(activityText({ ...rows[0], subjectName: null }), "camera's battery may be dead");
+    assert.equal((await batteryPlans()).length, 0, "going dead is the same spell");
+    // Back at 30%: still low. Charged: the row goes.
+    await seeRing({ battery: 30, online: true });
+    assert.equal((await batteryRows()).length, 1);
+    await seeRing({ battery: 100, online: true });
+    assert.equal((await batteryRows()).length, 0, "charged: off Home");
+    // Low again: a new spell, a new push.
+    await seeRing({ battery: 18, online: true });
+    rows = await batteryRows();
+    assert.equal(rows.length, 1);
+    assert.notEqual(rows[0].id, firstRow);
+    assert.equal((await batteryPlans()).length, 1, "a new spell pushes again");
+    // What the family calls it (Settings → Ring, migration 0089) wins, on the same row: no second push.
+    await db.insert(ringCamerasTable).values({ householdId: household.id, ringDeviceId: "1001", cameraKey: `test-${suffix}`, name: "Front Door", kind: "doorbell", spokenName: "front porch" });
+    const spellRow = rows[0].id;
+    await seeRing({ battery: 17, online: true });
+    rows = await batteryRows();
+    assert.deepEqual(rows.map(r => [r.id, r.actorLabel, r.detail]), [[spellRow, "Front porch", "17"]]);
+    plans = await batteryPlans();
+    assert.equal(plans.length, 1);
+    assert.equal(plans[0].alert.body, "Front porch battery is low (17%). Charge it or swap the battery.");
+    // Switched off for Adam: nothing.
+    const before = await readParentAlertPrefs(household.id, adam.id);
+    assert.equal(before.prefs.ringBattery, true);
+    await saveParentAlertPrefs(household.id, adam.id, { ...DEFAULT_PARENT_ALERT_PREFS, ringBattery: false });
+    assert.equal((await readParentAlertPrefs(household.id, adam.id)).prefs.ringBattery, false);
+    assert.equal((await batteryPlans()).length, 0, "the switch is off");
+    assert.equal((await batteryRows()).length, 1, "Home's row stays: the switch is only the phone's");
+    await db.delete(parentAlertSettingsTable).where(eq(parentAlertSettingsTable.memberId, adam.id));
+    // The row is left as it is: below, Adam's quiet hours hold its push.
+  }
+
   // Quiet hours: Adam's window covers now. A thermostat alert still gets through; the rest waits.
   const hhmm = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString().slice(11, 16);
   await db.insert(parentAlertSettingsTable).values({ householdId: household.id, memberId: adam.id, quietStart: hhmm(-30), quietEnd: hhmm(30), timezone: "UTC" });
@@ -127,9 +222,13 @@ try {
     householdId: household.id, thermostatKey: `test2-${suffix}`, kind: "offline", name: "Upstairs", place: "Cabin", startedAt: now,
   }).returning();
   plans = (await plan()).filter(p => p.device.subscriptionId === sub("adam"));
-  assert.deepEqual(plans.map(p => p.alert.deliveryKind), ["parent.thermostat"], "quiet hours: only the thermostat");
+  assert.deepEqual(plans.map(p => p.alert.deliveryKind), ["parent.thermostat"], "quiet hours: only the thermostat (a low camera battery waits)");
   assert.equal(plans[0].alert.entityId, second.id);
   void askRow;
+
+  // Ring disconnected: no camera is low any more.
+  await clearRingBatteries(household.id);
+  assert.equal((await db.select().from(householdActivityTable).where(and(eq(householdActivityTable.householdId, household.id), eq(householdActivityTable.kind, RING_BATTERY_KIND)))).length, 0);
 
   // Get-ready ideas (migration 0130): one grouped push at 5 PM (8 PM if that's
   // near Adam's quiet window above), counts only, never twice.

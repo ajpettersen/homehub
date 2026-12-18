@@ -22,10 +22,13 @@
 //   evening goes the next morning (after quiet hours, before 10 AM) while the
 //   event is still ahead. Counts only, never an event title: the lock screen
 //   shows it, and "Cabin trip" there says the house will be empty.
+// - Ring camera batteries (lib/ringBatteryWatch.ts): one push per camera per
+//   low spell (20% or less until it's back to 40%), held by quiet hours.
 
 import { homeNameForAlert, REMIND_PUSH_FROM, REMIND_PUSH_UNTIL } from "./homeCheckReminderRules";
+import { batteryAlertWords } from "./ringBatteryRules";
 
-export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks"] as const;
+export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks", "ringBattery"] as const;
 export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
 
 export interface ParentAlertPrefs {
@@ -38,6 +41,8 @@ export interface ParentAlertPrefs {
   calendarIdeas: boolean;
   /** A home is due for its photo check-up (migration 0136's column; on by default). */
   homeChecks: boolean;
+  /** A Ring camera's battery is low (migration 0138's column; on by default). */
+  ringBattery: boolean;
   quietHours: boolean;
   /** "HH:MM", the parent's local clock. */
   quietStart: string;
@@ -54,6 +59,7 @@ export const DEFAULT_PARENT_ALERT_PREFS: Readonly<ParentAlertPrefs> = Object.fre
   kidsAsks: false,
   calendarIdeas: true,
   homeChecks: true,
+  ringBattery: true,
   quietHours: true,
   quietStart: "22:00",
   quietEnd: "06:30",
@@ -126,7 +132,8 @@ export type DeliveryKind =
   | "parent.doorbell"
   | "parent.kids-grocery" | "parent.kids-reward" | "parent.kids-money"
   | "parent.calendar-ideas"
-  | "parent.home-check";
+  | "parent.home-check"
+  | "parent.ring-battery";
 
 export interface ParentAlert {
   kind: ParentAlertKind;
@@ -575,6 +582,25 @@ export function homeCheckDueAlert(row: { householdId: number; propertyId: number
     url: `/home-check/start/${row.propertyId}`,
     tag: `home-check-${row.propertyId}`,
     between: [REMIND_PUSH_FROM, REMIND_PUSH_UNTIL],
+    ttlSeconds: 12 * 60 * 60,
+  };
+}
+
+/**
+ * A Ring camera's battery is low, from its Home → Activity row (one row per
+ * low spell, lib/ringBatteryWatch.ts), so one push per spell. Not urgent: it
+ * waits out quiet hours. The camera's name and the percent, nothing else.
+ */
+export function ringBatteryAlert(row: { id: number; householdId: number; name: string; detail: string | null }): ParentAlert {
+  return {
+    kind: "ringBattery",
+    householdId: row.householdId,
+    deliveryKind: "parent.ring-battery",
+    key: `ring-battery:${row.householdId}:${row.id}`,
+    entityId: row.id,
+    ...batteryAlertWords(row.name, row.detail),
+    url: "/",
+    tag: `ring-battery-${row.id}`,
     ttlSeconds: 12 * 60 * 60,
   };
 }

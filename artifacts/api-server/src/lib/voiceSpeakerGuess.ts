@@ -9,7 +9,7 @@
 //   - the answer to "who am I?" / "do you know who's talking?" (answerWhoIsTalking),
 //     which saves nothing.
 // A name said out loud always wins. Never stars, money, chores, rewards,
-// PINs, cameras, thermostats or anything that changes or unlocks something:
+// PINs, cameras, the heat or anything that changes or unlocks something:
 // siblings can sound alike, and anyone at the screen can say a name anyway.
 // test:voice-speaker-guess fails if any other file imports this module or
 // anything else calls its readers.

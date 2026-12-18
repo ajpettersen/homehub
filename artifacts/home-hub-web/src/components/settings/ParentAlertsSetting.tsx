@@ -6,7 +6,7 @@ import { getResolvedTimeZone } from "@/lib/dateOnly";
 // (api-server lib/parentAlerts.ts). Parents only: the server answers 403 to
 // everyone else and the section stays away.
 
-type Kind = "connections" | "tabletHeat" | "thermostats" | "doorbell" | "kidsAsks" | "calendarIdeas" | "homeChecks";
+type Kind = "connections" | "tabletHeat" | "thermostats" | "doorbell" | "kidsAsks" | "calendarIdeas" | "homeChecks" | "ringBattery";
 type ParentAlerts = Record<Kind, boolean> & {
   quietHours: boolean;
   quietStart: string;
@@ -29,6 +29,7 @@ const KINDS: { kind: Kind; label: string; help: string }[] = [
   { kind: "connections", label: "Something needs signing in again", help: "Spotify, Sonos, Ring, a thermostat or a calendar stops working." },
   { kind: "tabletHeat", label: "Wall tablet running hot", help: "When its battery gets too warm in the frame, and when it cools down." },
   { kind: "doorbell", label: "Doorbell rings", help: "Can take up to a minute or two to arrive. Not sent during quiet hours." },
+  { kind: "ringBattery", label: "Ring camera batteries", help: "When a Ring camera's battery gets down to 20%, once until it's charged. Ring is checked about once an hour. Not sent during quiet hours." },
   { kind: "kidsAsks", label: "Kids' asks", help: "A grocery or reward ask waiting for you. At most one of each every 30 minutes." },
   { kind: "calendarIdeas", label: "Get-ready ideas from the calendar", help: "The evening before a trip or a big day, when there's something to get ready. Says how many, never what; add them on Home." },
   { kind: "homeChecks", label: "Home checks", help: "When a home is due for its photo check-up. You pick how often on its Home check card in Maintenance. Daytime only." },
@@ -93,6 +94,7 @@ export function ParentAlertsSetting() {
         body: JSON.stringify({
           connections: next.connections, tabletHeat: next.tabletHeat, thermostats: next.thermostats,
           doorbell: next.doorbell, kidsAsks: next.kidsAsks, calendarIdeas: next.calendarIdeas, homeChecks: next.homeChecks,
+          ringBattery: next.ringBattery,
           quietHours: next.quietHours, quietStart: next.quietStart, quietEnd: next.quietEnd, timezone: next.timezone,
         }),
       });

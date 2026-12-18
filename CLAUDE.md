@@ -2603,8 +2603,13 @@ record) on every route; connecting and disconnecting need a household admin
 - Only names, kinds, battery, online and event time/kind leave the server:
   never Ring ids, MAC addresses, the street address, coordinates, the owner's
   name or email, or recording ids. Read at most every 2 minutes, and only
-  while a parent has Home or Settings open, plus the doorbell watch for
-  parents' phone alerts (see Phone alerts; AJ's yes 2026-12-15).
+  while a parent has Home or Settings open, plus the doorbell watch and the
+  battery watch for parents' phone alerts (see Phone alerts; AJ's yes
+  2026-12-15 and 2026-12-18). Every device list HomeHub reads is remembered
+  in server memory (`lib/ringDeviceList.ts`, Ring ids server-side only; a
+  list read across a reconnect is dropped), so the background watches reuse
+  it instead of asking again; that module also holds their shared cap of 300
+  background reads an hour.
 - Sign-in limits (in memory): 4 code requests and 8 code tries per household
   per 15 minutes, server-wide caps, and 8 wrong passwords or codes a day
   (a successful connect doesn't clear the day's count, on purpose).
@@ -3561,6 +3566,27 @@ name only, never what they typed. Log kinds and counts only.
   server-wide, through ringClient's session and its two GETs. Ring has no
   push for us, so a ring arrives up to about a minute late. The wall
   screen's "someone at the door" pop-up reads the same memory (see Pop-ups).
+- **Ring camera batteries** (`lib/ringBatteryRules.ts`,
+  `lib/ringBatteryWatch.ts`, migration 0138 `parent_alert_settings.ring_battery`,
+  on by default; AJ's ask 2026-12-18). A battery camera at 20% or less starts
+  a low spell that ends at 40% or more (or when Ring stops listing it); going
+  offline while low says "may be dead" in the same spell. Wired cameras and
+  chimes never alert. Each spell is one Home → Activity row
+  (`ring.battery-low`, adults only, never pruned while low, deleted on charge
+  or disconnect; the camera is a keyed hash, never Ring's id), shown in For
+  you → Needs a look ("Front Door camera battery 15%", Not today works), and
+  each phone gets one push per row ("Front Door battery is low (15%). Charge
+  it or swap the battery."), held by quiet hours. Names are Ring's or the
+  family's spoken name. Rows follow the newest device list any read brought
+  (Home, Settings, a live view, the doorbell watch); the battery watch reads
+  `clients_api/ring_devices` itself only when none came in the last hour,
+  only while Ring is connected and not needing a reconnect, only for
+  households where a parent has the switch on and isn't in quiet hours,
+  inside the 300-an-hour cap, backing off 15 minutes doubling to an hour.
+  Never `/api/kiosk`, voice or the AI. Logs: kinds, counts and reason codes,
+  never names. Before 0138 the switch reads as on and saving leaves it out.
+  Fake Ring modes `battery_low` / `battery_dead`. Test: `test:ring-battery`,
+  plus `test:parent-alerts`.
 
 ## Get-ready ideas from the calendar (Home → For you)
 

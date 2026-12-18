@@ -22,13 +22,21 @@ export const FAKE_RING_CODE = "246810";
 
 const minutesAgo = (now, minutes) => new Date(now - minutes * 60_000).toISOString();
 
-export function fakeRingDevices() {
+/**
+ * Ring's device list. `mode` "battery_low" runs the Front Door doorbell down
+ * to 15%, "battery_dead" also takes it offline (lib/ringBatteryWatch.ts);
+ * any other mode is the usual list.
+ */
+export function fakeRingDevices(mode = "ok") {
+  const front = mode === "battery_low" ? { battery_life: "15", connection: "online" }
+    : mode === "battery_dead" ? { battery_life: "15", connection: "offline" }
+    : { battery_life: "74", connection: "online" };
   return {
     doorbots: [{
-      id: 1001, description: " Front Door ", kind: "cocoa_doorbell", device_id: "aa:bb:cc:dd:ee:01", battery_life: "74",
+      id: 1001, description: " Front Door ", kind: "cocoa_doorbell", device_id: "aa:bb:cc:dd:ee:01", battery_life: front.battery_life,
       address: "12 Elm St, Edina, MN", latitude: 44.889, longitude: -93.349, location_id: "loc-secret-1",
       owner: { id: 9, first_name: "Pat", last_name: "Parent", email: "owner@example.com" },
-      alerts: { connection: "online" }, firmware_version: "Up to Date", settings: { chime_settings: { enable: true } },
+      alerts: { connection: front.connection }, firmware_version: "Up to Date", settings: { chime_settings: { enable: true } },
     }],
     authorized_doorbots: [],
     stickup_cams: [
@@ -256,7 +264,7 @@ export async function startFakeRing(options = {}) {
         return json(200, { profile: { id: 9, email: "owner@example.com" } });
       }
       if (req.method !== "GET") return json(405, { error: "this fake only reads" });
-      if (url.pathname === "/clients_api/ring_devices") return json(200, fakeRingDevices());
+      if (url.pathname === "/clients_api/ring_devices") return json(200, fakeRingDevices(current));
       const history = url.pathname.match(/^\/clients_api\/doorbots\/(\d+)\/history$/);
       if (history) {
         if (current === "history_down" && history[1] === "2001") return json(500, { error: "server_error" });

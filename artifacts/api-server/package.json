@@ -114,6 +114,7 @@
     "test:simplisafe-client": "node ./test/run-test.mjs simplisafe-client.test.ts",
     "test:ring-client": "node ./test/run-test.mjs ring-client.test.ts",
     "test:ring-live-view": "node ./test/run-test.mjs ring-live-view.test.ts",
+    "test:ring-battery": "node ./test/run-test.mjs ring-battery.test.ts",
     "test:kiosk-doorbell": "node ./test/run-test.mjs kiosk-doorbell.test.ts",
     "test:kiosk-tomorrow": "node ./test/run-test.mjs kiosk-tomorrow.test.ts",
     "test:voice-cameras": "node ./test/run-test.mjs voice-cameras.test.ts",
