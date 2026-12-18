@@ -10,6 +10,7 @@ import { startParentAlerts } from "./lib/parentAlerts";
 import { startCalendarSuggestions } from "./lib/calendarSuggestionsService";
 import { startWalletJob } from "./lib/walletBucketJob";
 import { startHomeCheckStillsTidy } from "./lib/homeCheckPlans";
+import { attachLiveTranscribe } from "./routes/kioskLiveTranscribe";
 
 const rawPort = process.env["PORT"];
 
@@ -27,7 +28,7 @@ if (Number.isNaN(port) || port <= 0) {
 
 await ensureWebPushSchema();
 
-app.listen(port, async (err) => {
+const server = app.listen(port, async (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
@@ -55,3 +56,6 @@ app.listen(port, async (err) => {
   // Home check: stills from a walk-through nobody finished are deleted after a day. Counts only in the log.
   startHomeCheckStillsTidy({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
 });
+
+// The wall screen's live transcription stream (a WebSocket, so not an Express route).
+attachLiveTranscribe(server);

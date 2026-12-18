@@ -1024,15 +1024,58 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     and per-round `inTok`, `cacheReadTok`, `cacheWriteTok`,
     `cacheWrite1hTok`, `outTok`; "Wall screen voice AI prewarm" logs its
     own tokens. Numbers only.
-  - **Not built: streaming the microphone to transcription.** Realtime
-    transcription takes 24 kHz PCM (48 KB/s, more than the tablet's
-    ~45 KB/s uplink) or 8 kHz G.711, not Opus, so it needs a server relay
-    that decodes Opus (a new long-lived audio connection under
-    `/api/kiosk`, for the security reviewer). With `gpt-transcribe` at the
-    same $0.0045/min it transcribes per committed turn, so it saves only
-    the Opus upload (about 0.1–0.3 s, already partly hidden by the early
-    try); `gpt-live-transcribe` streams words while talking but costs
-    $0.017/min (3.8×).
+  - **Live transcription** (`VOICE_LIVE_TRANSCRIBE=1`, off by default;
+    `lib/liveTranscribe.ts`, `routes/kioskLiveTranscribe.ts`,
+    `lib/kioskLiveTranscribe.ts` and `lib/kioskLiveTurn.ts` on the web).
+    While someone talks, the clip's own Opus packets go over a WebSocket
+    (`/api/kiosk/voice/live`, home screens only, `kioskScopeFor`, same-site
+    Origin in production) to the server, which decodes them
+    (`opus-decoder`, WASM) and streams 24 kHz PCM to OpenAI's
+    `gpt-live-transcribe` with the server's key. 24 kHz PCM (48 KB/s)
+    wouldn't fit the tablet's ~45 KB/s uplink; Opus is ~3 KB/s. **Not a
+    browser client secret**: a secret can open several sessions until it
+    expires, its session can be changed by whoever holds it (other
+    models, speech-to-speech), a session may outlive it, and HomeHub could
+    neither stop nor meter it; WebRTC also can't send the pre-roll. The
+    session is fixed on the server: transcription only, English, the
+    household's vocabulary as the prompt, `delay` low (`VOICE_LIVE_DELAY`),
+    no OpenAI turn detection. The screen commits a segment at each 0.35 s
+    pause and its own end-of-turn rules decide (no early tries while it
+    works); segments come back 0.45–0.75 s after a commit. Audio goes only
+    once someone is heard (a tap or wake turn from its start, the sound
+    after the name included; a follow-up from 0.5 s before its talking,
+    after the 0.25 s gate), OpenAI's side opens then (not at the tap), and
+    it closes at the end of the turn. Finished words never end a turn
+    sooner than the usual waits (`LIVE_FINISHED_QUIET_MS`: shorter cut
+    people off in `dev/voice-turn-sim.mjs SIM_LIVE=1`). Any failure falls
+    back to the clip in the same turn: not ready when the turn ends, the
+    stream failing, or the last words not back within 0.7 s (then the clip
+    is sent too and the first answer wins). The switch off, a failure or
+    no Opus backs off (10 minutes, 30 s doubling). Taps without the wake
+    listener (no shared microphone) stay on clips. Caps: 12 s a stream;
+    `LIVE_SECONDS` 15 minutes a day per household and 45 server-wide
+    (about $0.26 and $0.77); each stream also takes a `TRANSCRIBE_LIMITS`
+    slot; 20 sockets a minute per household (60 all), 2 at once (10 all);
+    30 s a socket. Cost: $0.017 a minute of audio streamed, about $0.001
+    for a typical turn (clips: about a third of that). Logs: "Wall screen
+    live transcription" (outcome, audioMs, commits, texts, readyMs,
+    sessionSecs, an error code) and `/command`'s `screen` (`live`,
+    `liveFallback` 1 off … 8 error, `liveWordsAfterEndMs`, `liveSecs`,
+    `liveReadyMs`, `liveSegments`, `liveCount`); never words.
+    Measured 2026-12-17 (sim with OpenAI's real commit times): words in
+    hand median 0.83–0.91 s after speech ends, against 1.13–1.37 s for
+    clips; same turns cut short. Partial words (deltas) arrive ~0.3 s
+    sooner and matched the final text 12 of 12 times, but nothing says the
+    last word is in, so they aren't used. `test:voice-live-transcribe`
+    (relay, limits), `test:kiosk-live-transcribe` (web), and
+    `VOICE_LIVE=1 railway run --service homehub npx --yes pnpm@12.3.4
+    --filter @workspace/api-server run test:voice-live-transcribe-live`
+    (real OpenAI, `say` asks streamed in real time, about a cent). The fake
+    OpenAI answers transcription sessions (`FAKE_LIVE_TRANSCRIPT`).
+    It is the only WebSocket under `/api/kiosk`: a new one goes in this
+    same upgrade handler, behind `kioskScopeFor` and the Origin check
+    (`test:kiosk-screens` fails on any other upgrade listener or
+    `WebSocketServer` in `src/`).
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,

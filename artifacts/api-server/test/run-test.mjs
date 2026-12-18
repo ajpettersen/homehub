@@ -65,6 +65,8 @@ const allowedTests = new Set([
     "voice-ai.test.ts",
     "voice-brain-parity.test.ts",
     "voice-brain-live.test.ts",
+    "voice-live-transcribe.test.ts",
+    "voice-live-transcribe-live.test.ts",
     "voice-early-speech.test.ts",
     "voice-first-sound.sim.ts",
     "voice-lookups.test.ts",

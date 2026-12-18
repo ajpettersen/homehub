@@ -17,7 +17,7 @@ const OGG_RATE = 48_000;
 /** libopus's look-ahead at 48 kHz; WebCodecs encoders use libopus. */
 const DEFAULT_PRE_SKIP = 312;
 
-type EncoderCtor = new (init: { output: (chunk: { byteLength: number; duration: number | null; copyTo(dest: Uint8Array): void }, meta?: { decoderConfig?: { description?: BufferSource } }) => void; error: (err: unknown) => void }) => {
+type EncoderCtor = new (init: { output: (chunk: { byteLength: number; duration: number | null; timestamp: number; copyTo(dest: Uint8Array): void }, meta?: { decoderConfig?: { description?: BufferSource } }) => void; error: (err: unknown) => void }) => {
   configure(config: Record<string, unknown>): void;
   encode(data: unknown): void;
   flush(): Promise<void>;
@@ -59,9 +59,11 @@ export interface OpusClip {
 
 /**
  * Starts encoding at `rate` (only after `opusSupported(rate)` said yes).
- * Returns null if the encoder can't be made here.
+ * Returns null if the encoder can't be made here. `onPacket` gets each Opus
+ * packet as it's made, with how far into the clip it starts (ms), for live
+ * transcription (lib/kioskLiveTranscribe.ts).
  */
-export function startOpusClip(rate: number): OpusClip | null {
+export function startOpusClip(rate: number, onPacket?: (data: Uint8Array, atMs: number) => void): OpusClip | null {
   const apis = encoderApis();
   if (!apis) return null;
   const packets: Array<{ data: Uint8Array; samples48: number }> = [];
@@ -76,6 +78,9 @@ export function startOpusClip(rate: number): OpusClip | null {
         chunk.copyTo(data);
         // Duration is in microseconds; Ogg counts 48 kHz samples. 20 ms frames by default.
         packets.push({ data, samples48: chunk.duration ? Math.round((chunk.duration * OGG_RATE) / 1_000_000) : 960 });
+        if (onPacket) {
+          try { onPacket(data, chunk.timestamp / 1000); } catch { /* the clip carries on regardless */ }
+        }
         const description = meta?.decoderConfig?.description;
         if (!head && description) head = new Uint8Array(description instanceof ArrayBuffer ? description : (description as ArrayBufferView).buffer.slice(0));
       },

@@ -52,21 +52,30 @@ export interface SharedRecording {
   peek(): Blob | null;
   /** Throws it away. */
   cancel(): void;
+  /** Whether it's being encoded as Opus (else WAV, and there are no packets for live transcription). */
+  readonly opus: boolean;
 }
 
 /**
  * Records from the shared microphone. `preRollMs` of sound from before now is
  * included (for a wake: the words right after the name). `onLevel` gets each
- * chunk's loudness and duration, for the end-of-speech check.
+ * chunk's loudness and duration, and how far into the recording it ends (ms),
+ * for the end-of-speech check. `onPacket` gets each Opus packet as it's made
+ * (live transcription); the recording's `opus` says whether there will be any.
  */
-export function recordSharedMic(options: { preRollMs: number; maxMs: number; onLevel: (level: number, ms: number) => void }): SharedRecording {
+export function recordSharedMic(options: {
+  preRollMs: number;
+  maxMs: number;
+  onLevel: (level: number, ms: number, atMs: number) => void;
+  onPacket?: (data: Uint8Array, atMs: number) => void;
+}): SharedRecording {
   const now = performance.now();
   const chunks: Chunk[] = ring.filter(chunk => chunk.at >= now - options.preRollMs);
   let total = chunks.reduce((ms, chunk) => ms + (chunk.samples.length / chunk.rate) * 1000, 0);
   let done = false;
   // Opus, encoded as the sound arrives (lib/kioskOpus.ts), when this browser can; WAV otherwise.
   const rate = chunks[0]?.rate ?? ring[ring.length - 1]?.rate ?? 0;
-  const opus: OpusClip | null = rate && opusReady.get(rate) === true ? startOpusClip(rate) : null;
+  const opus: OpusClip | null = rate && opusReady.get(rate) === true ? startOpusClip(rate, options.onPacket) : null;
   if (rate) void checkOpus(rate);
   for (const chunk of chunks) if (chunk.rate === rate) opus?.add(chunk.samples);
   const listener = (chunk: Chunk) => {
@@ -75,7 +84,7 @@ export function recordSharedMic(options: { preRollMs: number; maxMs: number; onL
     if (chunk.rate === rate) opus?.add(chunk.samples);
     const ms = (chunk.samples.length / chunk.rate) * 1000;
     total += ms;
-    options.onLevel(rms(chunk.samples), ms);
+    options.onLevel(rms(chunk.samples), ms, total);
   };
   listeners.add(listener);
   const finish = () => {
@@ -96,6 +105,7 @@ export function recordSharedMic(options: { preRollMs: number; maxMs: number; onL
       finish();
       opus?.cancel();
     },
+    opus: opus !== null,
   };
 }
 

@@ -69,6 +69,27 @@ for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) 
   }
 }
 assert.ok(seen > 40, `found only ${seen} kiosk routes`);
+// Sockets aren't Express routes, so the check above can't see them. Anything
+// anywhere in src/ that takes WebSocket upgrades is listed here, and the one
+// under /api/kiosk checks the screen with kioskScopeFor, home only, before
+// accepting.
+{
+  const srcDir = path.join(routesDir, "..");
+  const files = (readdirSync(srcDir, { recursive: true }) as string[]).filter(name => /\.(ts|tsx|mts|js|mjs)$/.test(name)).map(name => name.split(path.sep).join("/")).sort();
+  const read = (file: string) => readFileSync(path.join(srcDir, file), "utf8");
+  const upgradeListeners = files.filter(file => /\b(?:on|once|addListener|prependListener|prependOnceListener)\(\s*["'`]upgrade["'`]/.test(read(file)));
+  assert.deepEqual(upgradeListeners, ["routes/kioskLiveTranscribe.ts"], "a new socket needs its role check added here");
+  // A WebSocketServer given the HTTP server would take upgrades itself, past the check.
+  const socketServers = files.filter(file => /new\s+WebSocketServer\s*\(/.test(read(file)));
+  assert.deepEqual(socketServers, ["routes/kioskLiveTranscribe.ts"], "a new WebSocketServer needs checking here");
+  const live = read("routes/kioskLiveTranscribe.ts");
+  assert.match(live, /new\s+WebSocketServer\(\{\s*noServer:\s*true/, "upgrades come only through the checked handler");
+  assert.match(live, /LIVE_PATH = "\/api\/kiosk\/voice\/live"/);
+  assert.match(live, /kioskScopeFor\([^)]*,\s*HOME_SCREEN_ONLY\)/, "the live stream is for the home screen only");
+  // The role check comes before the socket is accepted.
+  assert.ok(live.indexOf("kioskScopeFor(") < live.indexOf("handleUpgrade("), "checked before the upgrade");
+}
+
 // No router mounts a whole /kiosk prefix without a gate.
 for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
   assert.ok(!/router\.use\(\s*"\/kiosk/.test(readFileSync(path.join(routesDir, file), "utf8")), file);

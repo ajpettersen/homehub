@@ -1,0 +1,108 @@
+import { EARLY_CHECK_MS, turnEnd, type TurnEnd } from "./kioskTurn.ts";
+
+// End of turn with live transcription (lib/kioskLiveTranscribe.ts): the words
+// are written while the person talks, so instead of sending the clip so far
+// for an early try, each pause commits what was said (a segment, written in
+// under a second, since the model has kept up), and the turn reads the
+// segments: words that trail off wait up to 1.6 s as before, and when the
+// turn ends the words are already in hand (or a moment away). Talking
+// again just carries on into the next segment (nothing is thrown away or
+// paid twice). Shared by the screen (KioskVoice), dev/voice-turn-sim.mjs and
+// the api-server's live check.
+
+/** Quiet this long after talking commits what was said so far (as the early try did). */
+export const LIVE_COMMIT_QUIET_MS = EARLY_CHECK_MS;
+/**
+ * With the words in hand and looking finished, the turn ends once it has
+ * been quiet this long. Not shorter than the usual waits (0.8 s, 1.2 s just
+ * after starting): a segment's words come back about 0.9 s into the quiet
+ * (commit at 0.35 s, then OpenAI's 0.45–0.75 s), after the 0.8 s wait
+ * anyway, and ending short asks sooner cut people off. dev/voice-turn-sim.mjs
+ * with SIM_LIVE=1 (2026-12-17), turns cut short of 80 with a 0.5 s / 0.9 s
+ * pause mid-sentence: 1200 ms 13 / 35 (today's clip path 12 / 34), 1000 ms
+ * 22 / 42, 600 ms 22 / 49.
+ */
+export const LIVE_FINISHED_QUIET_MS = 1_200;
+/**
+ * The turn is over but the last segment isn't back yet: after this long the
+ * clip is sent for transcription as well, and whichever answers first is
+ * used, so a slow or stuck stream costs at most this much over the old way.
+ */
+export const LIVE_HEDGE_MS = 700;
+/** Segments a turn (the server allows 20). */
+const MAX_COMMITS = 16;
+
+export class LiveTurn {
+  private commits = 0;
+  private readonly texts = new Map<number, string>();
+  private talkedSinceCommit = false;
+  private readonly commit: (n: number) => void;
+
+  /** `commit(n)` asks the stream to commit everything sent so far as segment n (1, 2, …). */
+  constructor(commit: (n: number) => void) {
+    this.commit = commit;
+  }
+
+  /**
+   * One sound reading, once someone has been heard: talking now, or how long
+   * it has been quiet. Commits at the first LIVE_COMMIT_QUIET_MS of each pause.
+   */
+  step(talking: boolean, quietMs: number): void {
+    if (talking) {
+      this.talkedSinceCommit = true;
+      return;
+    }
+    if (this.talkedSinceCommit && quietMs >= LIVE_COMMIT_QUIET_MS) this.commitNow();
+  }
+
+  /** The turn is ending: whatever was said since the last commit is committed now. */
+  finish(): void {
+    if (this.talkedSinceCommit || this.commits === 0) this.commitNow();
+  }
+
+  /** Segment n's words arrived. */
+  segment(n: number, text: string): void {
+    if (n >= 1 && n <= this.commits) this.texts.set(n, text);
+  }
+
+  /** How many segments have been asked for. */
+  get asked(): number {
+    return this.commits;
+  }
+
+  /**
+   * Everything said, once every segment is back and nothing has been said
+   * since the last commit; null otherwise.
+   */
+  words(): string | null {
+    if (this.talkedSinceCommit || this.commits === 0) return null;
+    const parts: string[] = [];
+    for (let n = 1; n <= this.commits; n++) {
+      const text = this.texts.get(n);
+      if (text === undefined) return null;
+      parts.push(text);
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * What the words say about the turn, `quietMs` into a pause: "end" (they
+   * look finished and it's been quiet long enough), "wait" (they trail off:
+   * use the longer quiet), or null (no words yet, or can't tell: the usual
+   * waits).
+   */
+  decision(quietMs: number, finishedQuietMs = LIVE_FINISHED_QUIET_MS): "end" | "wait" | null {
+    const words = this.words();
+    if (words === null) return null;
+    const end: TurnEnd = turnEnd(words);
+    if (end === "finished") return quietMs >= finishedQuietMs ? "end" : null;
+    return end === "unfinished" ? "wait" : null;
+  }
+
+  private commitNow(): void {
+    if (this.commits >= MAX_COMMITS) return;
+    this.commits += 1;
+    this.talkedSinceCommit = false;
+    this.commit(this.commits);
+  }
+}

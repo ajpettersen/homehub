@@ -145,8 +145,9 @@ const TRANSCRIBE_TIMEOUT_MS = 15_000;
 // replacement for finished clips ($0.0045 a minute against $0.003). Measured
 // 2026-12-14 on 12 short asks: median 600 ms (383–1,065), all 12 right, against
 // 578 ms (265–3,912) for the old model. Live transcription (gpt-live-transcribe
-// over Realtime, $0.017 a minute) was no faster from end of speech: median
-// 666 ms after commit, and 2 of 12 never finished.
+// over Realtime, $0.017 a minute) takes about as long after a commit (0.45–0.75 s,
+// 2026-12-17), but it has heard the words while they were said, so nothing is
+// left to upload at the end: see routes/kioskLiveTranscribe.ts.
 const TRANSCRIBE_MODEL = "gpt-transcribe";
 
 function limitReached(res: Response) {
@@ -179,7 +180,7 @@ function checkTranscribeLimit(_req: Request, res: Response, next: NextFunction) 
 const FAMILY_NAMES_FRESH_MS = 10 * 60_000;
 const familyNamesAt = new Map<number, number>();
 
-async function transcriptionPromptFor(householdId: number): Promise<string> {
+export async function transcriptionPromptFor(householdId: number): Promise<string> {
   if (Date.now() - (familyNamesAt.get(householdId) ?? 0) > FAMILY_NAMES_FRESH_MS) {
     familyNamesAt.set(householdId, Date.now());
     try {
@@ -1523,7 +1524,7 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
 function screenTimings(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const out: Record<string, number> = {};
-  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "earlyDropped", "clipKb", "opus", "load", "viaWake", "wakeCount", "voiceWakeCount", "taughtVoices", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs", "workerGapMs", "tab", "musicOn", "keptSpeech"] as const) {
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "earlyDropped", "clipKb", "opus", "load", "viaWake", "wakeCount", "voiceWakeCount", "taughtVoices", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs", "workerGapMs", "tab", "musicOn", "keptSpeech", "live", "liveFallback", "liveWordsAfterEndMs", "liveSecs", "liveCount", "liveReadyMs", "liveSegments"] as const) {
     const number = (value as Record<string, unknown>)[key];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
   }

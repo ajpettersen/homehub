@@ -71,6 +71,8 @@ export default defineConfig({
           '/api': {
             target: process.env.API_PROXY_TARGET,
             changeOrigin: true,
+            // The wall screen's live transcription is a WebSocket (/api/kiosk/voice/live).
+            ws: true,
           },
         }
       : undefined,

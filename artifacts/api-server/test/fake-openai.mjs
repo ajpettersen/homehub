@@ -25,6 +25,12 @@
 // FAKE_CLAUDE_TOKENS_PER_SECOND (150, about 4 characters a token).
 // FAKE_CLAUDE_REPLY sets what it says; a request with max_tokens 0 (the
 // cache warm-up) answers at once with no content.
+// Realtime transcription (/v1/realtime?intent=transcription, the wall
+// screen's live stream): each commit is answered after FAKE_LIVE_MS (default
+// 250) with the next "|"-separated part of FAKE_LIVE_TRANSCRIPT (default
+// FAKE_OPENAI_TRANSCRIPT, all in the first segment; later ones are empty).
+// FAKE_LIVE_MODE=refuse answers the session settings with an error,
+// silent never answers a commit.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -205,8 +211,10 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
   json(res, 404, { error: { message: `fake-openai has no ${req.method} ${url.pathname}` } });
 });
 
+const LIVE_MS = ms("FAKE_LIVE_MS", 250);
 const wss = new WebSocketServer({ server, path: "/v1/realtime", verifyClient: (_info, accept) => setTimeout(() => accept(true), CONNECT_MS) });
-wss.on("connection", socket => {
+wss.on("connection", (socket, request) => {
+  if (new URL(request.url ?? "/", "https://fake").searchParams.get("intent") === "transcription") return transcription(socket);
   let line = "";
   const send = event => socket.readyState === 1 && socket.send(JSON.stringify(event));
   send({ type: "session.created", session: {} });
@@ -238,5 +246,40 @@ wss.on("connection", socket => {
   });
   socket.on("error", () => undefined);
 });
+
+// A Realtime transcription session: counts the audio appended, answers each commit with a segment.
+function transcription(socket) {
+  const send = event => socket.readyState === 1 && socket.send(JSON.stringify(event));
+  const parts = (process.env.FAKE_LIVE_TRANSCRIPT ?? process.env.FAKE_OPENAI_TRANSCRIPT ?? "what time is it").split("|");
+  let bytes = 0, commits = 0, uncommitted = 0;
+  send({ type: "session.created", session: {} });
+  socket.on("message", raw => {
+    const event = JSON.parse(raw.toString());
+    if (event.type === "session.update") {
+      const input = event.session?.audio?.input;
+      if (process.env.FAKE_LIVE_MODE === "refuse" || event.session?.type !== "transcription" || input?.transcription?.model !== "gpt-live-transcribe") {
+        send({ type: "error", error: { code: "invalid_value", message: "fake refuses this session" } });
+        return;
+      }
+      send({ type: "session.updated", session: event.session });
+    }
+    if (event.type === "input_audio_buffer.append") {
+      const length = Buffer.from(event.audio ?? "", "base64").length;
+      bytes += length;
+      uncommitted += length;
+    }
+    if (event.type === "input_audio_buffer.commit") {
+      if (uncommitted < 4_800) return send({ type: "error", error: { code: "input_audio_buffer_commit_empty", message: "buffer too small" } });
+      uncommitted = 0;
+      const itemId = `item_${++commits}`;
+      send({ type: "input_audio_buffer.committed", item_id: itemId });
+      if (process.env.FAKE_LIVE_MODE === "silent") return;
+      const text = parts[commits - 1] ?? "";
+      setTimeout(() => send({ type: "conversation.item.input_audio_transcription.completed", item_id: itemId, content_index: 0, transcript: text }), LIVE_MS);
+    }
+  });
+  socket.on("close", () => console.log(`live transcription: ${(bytes / 48_000).toFixed(1)} s of audio, ${commits} commits`));
+  socket.on("error", () => undefined);
+}
 
 server.listen(PORT, "127.0.0.1", () => console.log(`fake OpenAI on https://127.0.0.1:${PORT}/v1`));

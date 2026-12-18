@@ -70,6 +70,51 @@ export const TRANSCRIBE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];
 
+/**
+ * Seconds of something (live audio) in a sliding window, per key: a budget
+ * spent as it's used, so several streams at once see what's left.
+ */
+export class SecondsBudget {
+  private spent = new Map<string, Array<{ at: number; seconds: number }>>();
+
+  constructor(private readonly seconds: number, private readonly windowMs: number) {}
+
+  /** Seconds still free in the window. */
+  left(key: string, now = Date.now()): number {
+    const kept = (this.spent.get(key) ?? []).filter(entry => now - entry.at < this.windowMs);
+    if (kept.length === 0) this.spent.delete(key);
+    else this.spent.set(key, kept);
+    return Math.max(0, this.seconds - kept.reduce((sum, entry) => sum + entry.seconds, 0));
+  }
+
+  spend(key: string, seconds: number, now = Date.now()): void {
+    if (!(seconds > 0)) return;
+    const kept = this.spent.get(key) ?? [];
+    kept.push({ at: now, seconds });
+    this.spent.set(key, kept);
+  }
+}
+
+// Live transcription (gpt-live-transcribe over the Realtime API, relayed by
+// routes/kioskLiveTranscribe.ts) bills by audio streamed: $0.017 a minute
+// (2026-12; check current pricing). Audio goes only while someone is
+// talking in a turn, at most 12 s a stream, never retried. Each stream also
+// takes one TRANSCRIBE_LIMITS slot, so those request caps cover both ways
+// of transcribing. On top, seconds streamed a day: 15 minutes per household
+// (about $0.26) and 45 minutes for the whole server (about $0.77). A usual
+// turn streams 2–5 s (about $0.001); 30 turns a day is about $1 a month.
+export const LIVE_STREAM_MAX_SECONDS = 12;
+export const LIVE_SECONDS = {
+  household: new SecondsBudget(15 * 60, DAY),
+  all: new SecondsBudget(45 * 60, DAY),
+};
+// Opening the stream's connection (free on its own, but each one is checked
+// against the database): per household and for the whole server.
+export const LIVE_OPEN_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(20, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
+];
+
 // Reminders added by voice (anyone at the screen can do it), so a kid can't
 // fill the household's reminder list.
 export const VOICE_REMINDER_LIMITS: LimitRule[] = [
