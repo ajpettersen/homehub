@@ -116,6 +116,8 @@ const allowedTests = new Set([
     "kiosk-clock-font.test.ts",
     "simplisafe-client.test.ts",
     "ring-client.test.ts",
+    "roborock-client.test.ts",
+    "voice-vacuum.test.ts",
   "ring-live-view.test.ts",
   "ring-battery.test.ts",
   "kiosk-doorbell.test.ts",

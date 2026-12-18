@@ -148,6 +148,8 @@ import { errorCode, personalSpeakerReply, placeForVoice, playsInHouse, playsInRo
 import type { PlaceRoom } from "../lib/musicPlaces";
 import { tabletHeatReply } from "../lib/tabletHeat";
 import { kioskThermostats } from "../lib/thermostatAlerts";
+import { readVacuums, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo } from "../lib/vacuums";
+import { VACUUM_LIMIT_REPLY, VACUUM_NIGHT_REPLY, VACUUM_UNAVAILABLE_REPLY, vacuumCommandReply, vacuumNight, vacuumStatusReply } from "../lib/voiceVacuum";
 import { thermostatSpokenReply } from "../lib/voiceThermostats";
 import { getTabletHeat } from "../lib/tabletHeatStore";
 
@@ -1511,6 +1513,20 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const result = await runVoiceMusic(action, scope, heard, lastPlace);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
+    case "vacuum.command": {
+      // Only start, clean rooms, pause and send home (lib/vacuums.ts); never at night, and the wall's own limits.
+      const shown = { type: action.type, command: action.command };
+      if ((action.command === "start" || action.command === "rooms") && vacuumNight(nowTime)) return { action: { ...shown, done: false }, reply: VACUUM_NIGHT_REPLY, ok: false };
+      if (!takeWallVacuumCommand(scope.householdId)) return { action: { ...shown, done: false }, reply: VACUUM_LIMIT_REPLY, ok: false };
+      const result = await runVacuumCommand(scope.householdId, { name: action.vacuum }, action.command, action.rooms, WALL_SCREEN);
+      // The screen gets what kind of command it was, never the vacuum's name or rooms.
+      return { action: { ...shown, done: result.ok }, reply: vacuumCommandReply(result), ok: result.ok };
+    }
+    case "vacuum.status": {
+      // The same 30-second reading as Home's card: asking again soon doesn't reach the vacuum.
+      const answer = await readVacuums(scope.householdId).catch(() => null);
+      return { action: { type: action.type }, reply: answer ? vacuumStatusReply(answer, action.vacuum) : VACUUM_UNAVAILABLE_REPLY, ok: answer?.status === "ok" };
+    }
     case "coloring.make": {
       // The screen draws it in Kids → Coloring (POST /api/kiosk/coloring), which checks the words,
       // moderation and the limits. Here only whether it's on, and never the words said back.
@@ -1824,6 +1840,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // The screen's timers: a ringing one is what "turn it off" means, and a name without "timer" counts only if one has it.
     const contextTimers: ContextTimer[] = timers.map(timer => ({ label: timer.label, number: timer.number, ringing: timer.secondsLeft <= 0 }));
     const family = await familyNamesFor(scope);
+    // The robot vacuum's name and rooms, from HomeHub's own copy (never a call to Roborock).
+    const vacuums = await vacuumVoiceInfo(scope.householdId).catch(() => []);
     const commandContext = {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
       cameras, lastCameraKey: lastCameraShown(scope.householdId), timers: contextTimers,
@@ -1831,6 +1849,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       followUp,
       familyNames: family?.names,
       petNames: family?.pets,
+      vacuums,
     };
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;
@@ -1857,6 +1876,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
         // Names only, and only when it sounds like a camera was asked about, so it can say how to ask; it has no tool that opens one.
         if (mightBeAboutCameras(normalizeTranscript(plain))) context.cameras = cameras.map(camera => camera.name);
+        // The vacuum's name and rooms, so the vacuum tool can name them (rooms must still have been said).
+        if (vacuums.length) context.vacuums = vacuums;
         context.followUp = followUp;
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
