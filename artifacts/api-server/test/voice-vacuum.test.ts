@@ -213,6 +213,28 @@ assert.equal(vacuumStatusReply(answer([card(), card({ name: "Max", battery: 50 }
   assert.equal(ai({ action: "pause", rooms: [], vacuum: "Daphne" }, "daphne hold on", [{ name: "Daphne", rooms: [] }]).type, "not_understood");
   // A vacuum the person didn't name is left for the server to pick.
   assert.deepEqual(ai({ action: "pause", rooms: [], vacuum: "Rosie" }, "pause the robot"), { type: "vacuum.command", command: "pause", rooms: [], vacuum: null });
+  // A word for the action, not just a vacuum word: a status question plus a calendar title can't start it.
+  for (const said of [
+    "is the robot vacuum done?", "is the robot vacuum done in the kitchen", "is the vacuum running", "is the vacuum going",
+    "when did the vacuum last clean", "did the vacuum start", "Homie, did the robot do the kitchen?", "what's the vacuum's battery",
+    "where's the robot", "do you know if the vacuum is done", "have you started the vacuum", "has the robot run today", "how's the vacuum doing", "rosie's vacuum is stuck",
+  ]) {
+    assert.equal(ai({ action: "start", rooms: [], vacuum: null }, said).type, "not_understood", said);
+    assert.equal(ai({ action: "start", rooms: ["Kitchen"], vacuum: null }, said).type, "not_understood", said);
+  }
+  assert.equal(ai({ action: "pause", rooms: [], vacuum: null }, "is the robot vacuum done?").type, "not_understood");
+  assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "is the robot vacuum done?").type, "not_understood");
+  // The model can't swap one action for another.
+  assert.equal(ai({ action: "pause", rooms: [], vacuum: null }, "start the robot").type, "not_understood");
+  assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "pause the robot").type, "not_understood");
+  assert.equal(ai({ action: "start", rooms: [], vacuum: null }, "send the robot home").type, "not_understood");
+  // Requests still work, polite or not.
+  for (const said of ["can you start the vacuum?", "why don't you run the robot", "turn the robot on", "Homie, could you vacuum the kitchen with the robot", "robot, resume", "the vacuum can continue now", "have the robot do the kitchen"]) {
+    assert.notEqual(ai({ action: "start", rooms: said.includes("kitchen") ? ["Kitchen"] : [], vacuum: null }, said).type, "not_understood", said);
+  }
+  assert.equal(ai({ action: "pause", rooms: [], vacuum: null }, "robot, freeze").type, "vacuum.command");
+  assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "the vacuum needs to recharge").type, "vacuum.command");
+  assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "put the robot back on its base").type, "vacuum.command");
   const prompt = systemPrompt(true);
   assert.match(prompt, /vacuum/);
 }

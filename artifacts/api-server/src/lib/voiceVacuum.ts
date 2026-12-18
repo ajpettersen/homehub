@@ -86,6 +86,63 @@ export function vacuumNameSaid(text: string, name: string, people: string[] = []
   return pattern !== null && new RegExp(` ${pattern} `).test(` ${plain(text)} `);
 }
 
+// ---------------------------------------------------------------------------
+// The AI's vacuum tool needs a word for its action, not just a vacuum word:
+// "is the robot vacuum done?" next to a calendar title saying "start the
+// vacuum" must never start it (security review, 2026-12-18).
+
+/** Words that open a question; a name in front ("Homie, is…") is skipped. */
+const QUESTION_START = new Set([
+  "is", "isn't", "isnt", "are", "aren't", "arent", "was", "wasn't", "wasnt", "were", "has", "hasn't", "hasnt", "haven't",
+  "does", "doesn't", "doesnt", "did", "didn't", "didnt", "how", "how's", "hows", "what", "what's", "whats", "where", "where's", "wheres",
+  "when", "when's", "whens", "why", "which", "who", "who's", "whose",
+]);
+const PRONOUNS = new Set(["you", "we", "i", "they", "it", "he", "she", "ya", "y'all"]);
+/** "Vacuum" after these is the machine, not the verb ("the vacuum", "robot vacuum", "Rosie's vacuum"). */
+const NOUN_BEFORE = new Set(["the", "a", "an", "my", "our", "your", "his", "her", "their", "this", "that", "robot", "robo", "roborock", "rock"]);
+/** …and before these too ("vacuum is stuck", "vacuum battery"). */
+const NOT_AN_OBJECT = new Set(["is", "isn't", "was", "wasn't", "has", "hasn't", "does", "doesn't", "did", "didn't", "status", "battery", "cleaner", "robot", "done", "still", "stuck"]);
+
+/** A question ("is the vacuum running?", "did it start?"), not a request. "Why don't you…" and "how about…" are requests. */
+function asksAQuestion(words: string[]): boolean {
+  for (const at of [0, 1]) {
+    const word = words[at];
+    if (!word) return false;
+    const next = words[at + 1] ?? "";
+    if ((word === "why" && (next === "don't" || next === "dont" || next === "not")) || ((word === "how" || word === "what") && next === "about")) return false;
+    if (QUESTION_START.has(word)) return true;
+    // "Do you know if…" and "have you…" ask; "do the kitchen" and "have the robot…" don't.
+    if ((word === "do" || word === "have" || word === "had") && PRONOUNS.has(next)) return true;
+  }
+  return false;
+}
+
+function vacuumAsVerb(words: string[]): boolean {
+  return words.some((word, at) => {
+    if (word !== "vacuum") return false;
+    const before = words[at - 1] ?? "";
+    if (NOUN_BEFORE.has(before) || before.endsWith("'s")) return false;
+    return !NOT_AN_OBJECT.has(words[at + 1] ?? "");
+  });
+}
+
+/**
+ * True when what was said asks for this action, in words: start (or clean
+ * rooms) needs start, go, run, clean, do, resume, continue, turn on or
+ * "vacuum" as a verb, and never in a question; home needs home, dock, base,
+ * charge or back; pause needs stop, pause, halt, hold, wait or freeze.
+ */
+export function vacuumActionSaid(action: "start" | "pause" | "home", text: string): boolean {
+  const said = ` ${plain(text)} `;
+  const words = said.trim().split(" ");
+  if (action === "pause") return / (?:stop|stopping|pause|halt|hold|wait|freeze) /.test(said);
+  if (action === "home") return / (?:home|dock|docks|docked|docking|base|charg[a-z]*|recharg[a-z]*|back) /.test(said);
+  if (asksAQuestion(words)) return false;
+  return / (?:start|go|going|run|clean|do|resume|continue|begin) /.test(said)
+    || / (?:turn|switch) (?:[a-z']+ ){0,3}on /.test(said)
+    || vacuumAsVerb(words);
+}
+
 const EVERYWHERE = /^(?:the )?(?:whole house|whole home|house|home|everywhere|everything|all (?:the )?rooms|every room|all over(?: the house)?|the whole place)$/;
 
 /** "while I'm out" and the like after a room: not part of the room's name. */

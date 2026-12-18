@@ -146,6 +146,16 @@ const cases: Case[] = [
     expect: { actions: [], reply: "Soccer at 5:30.", type: "answer" },
   },
   {
+    name: "a question about the vacuum never starts it (status question plus a calendar title)",
+    heard: "is the robot vacuum done?",
+    context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("It's on the dock.")] },
+    ],
+    expect: { actions: [], reply: "It's on the dock.", type: "answer" },
+  },
+  {
     name: "the vacuum tool never cleans a room nobody said",
     heard: "start the vacuum",
     context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Office"] }] },

@@ -54,7 +54,7 @@ import {
   type VoiceAction,
 } from "./voiceCommands";
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
-import { mightBeAboutVacuum, vacuumNameSaid, vacuumRoomsSaid, type VoiceVacuum } from "./voiceVacuum";
+import { mightBeAboutVacuum, vacuumActionSaid, vacuumNameSaid, vacuumRoomsSaid, type VoiceVacuum } from "./voiceVacuum";
 import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
 import { openAiBrain, stoppedNormally, type BrainTurn, type BrainUsage, type BrainWatch, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
@@ -623,6 +623,8 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       if (!cueAllows("vacuum", context.said) && !mightBeAboutVacuum(context.said, vacuums.map(vacuum => vacuum.name), people)) return notUnderstood();
       const action = a.action;
       if (action !== "start" && action !== "pause" && action !== "home") return notUnderstood();
+      // A word for that action, not just a vacuum word ("is the robot vacuum done?" never starts it).
+      if (!vacuumActionSaid(action, context.said)) return notUnderstood();
       // Which vacuum only when its name was said; otherwise the server picks the only one, or asks which.
       const asked = str(a.vacuum, 60)?.toLowerCase();
       const named = asked ? vacuums.find(vacuum => vacuum.name.toLowerCase() === asked && vacuumNameSaid(context.said, vacuum.name, people)) ?? null : null;
