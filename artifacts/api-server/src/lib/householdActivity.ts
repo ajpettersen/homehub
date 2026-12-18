@@ -10,8 +10,9 @@
  * The feed is read only through the signed-in /api/activity routes, never
  * from /api/kiosk (the wall screen has no sign-in).
  */
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, lt, notInArray, sql } from "drizzle-orm";
 import { db, householdActivityTable, userCredentialsTable, userProfilesTable } from "@workspace/db";
+import { batteryRowText } from "./ringBatteryRules";
 
 // Failures are reported by error name only, through the app's logger
 // (routes/activity.ts connects it); this module stays free of it so tests
@@ -44,6 +45,8 @@ export const ACTIVITY_KINDS = [
   "tablet.hot", "tablet.ok",
   // Written only by lib/connectionHealth.ts: one row per break, deleted on reconnect.
   "connection.broken",
+  // Written only by lib/ringBatteryWatch.ts: one row per Ring camera while its battery is low, deleted once it's charged.
+  "ring.battery-low",
   // Changes the owner's assistant made with the API key (lib/agentActivity.ts).
   "harper.workouts", "harper.maintenance", "harper.todos", "harper.other",
   // A parent changed a Hatch alarm in Kids → Alarms (routes/hatch.ts).
@@ -64,6 +67,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "tablet.hot", "tablet.ok",
   // Which services the house uses and that one is down: parents' business.
   "connection.broken",
+  // Which cameras the house has, and that one may be dead.
+  "ring.battery-low",
   // Workouts are adults' own; anything else the key changed could be too.
   "harper.workouts", "harper.other",
   // When the kids wake up and go to bed is for parents.
@@ -106,6 +111,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "tablet.ok": "/",
   // The real row links to that connection's Settings card (lib/connectionHealth.ts).
   "connection.broken": "/settings",
+  "ring.battery-low": "/",
   "harper.workouts": "/workouts",
   "harper.maintenance": "/tasks?view=maintenance",
   "harper.todos": "/tasks?view=todos",
@@ -125,6 +131,9 @@ export function activityLink(input: Pick<ActivityInput, "kind" | "groupKey">): s
   }
   return base;
 }
+
+/** Kept until what they're about is dealt with, however long that takes (never pruned, always on Home's scan). */
+export const LASTING_KINDS = ["connection.broken", "ring.battery-low"] as const satisfies readonly ActivityKind[];
 
 /** Repeats by the same person with the same key within this window become one item. */
 export const GROUP_WINDOW_MINUTES = 30;
@@ -308,6 +317,8 @@ export function activityText(item: {
     case "tablet.ok": return `has cooled down${item.detail ? ` (battery ${item.detail})` : ""}`;
     // The actor is the service ("Spotify"); detail is the problem.
     case "connection.broken": return CONNECTION_TEXT[item.detail ?? ""] ?? "needs a parent to look at it";
+    // The actor is the camera ("Front Door"); target is "camera" unless its name says so, detail "15" or "dead:15".
+    case "ring.battery-low": return batteryRowText(item.target, item.detail);
     // The actor is the owner; the change came through his assistant's API key.
     case "harper.workouts": return harperText(n, "workouts");
     case "harper.maintenance": return harperText(n, "maintenance");
@@ -343,8 +354,8 @@ export async function pruneActivity(householdId: number, now = Date.now()): Prom
   try {
     await db.delete(householdActivityTable).where(and(
       eq(householdActivityTable.householdId, householdId),
-      // A break stays listed until it's fixed, however long that takes.
-      sql`${householdActivityTable.kind} <> 'connection.broken'`,
+      // A break, or a low camera battery, stays listed until it's fixed, however long that takes.
+      notInArray(householdActivityTable.kind, [...LASTING_KINDS]),
       lt(householdActivityTable.updatedAt, new Date(now - KEEP_DAYS * 24 * 60 * 60 * 1000)),
     ));
   } catch (err) {

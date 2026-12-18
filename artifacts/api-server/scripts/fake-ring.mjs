@@ -7,7 +7,9 @@
 // address) and RING_SIGNAL_URL=ws://127.0.0.1:5075, and open
 // http://127.0.0.1:5075/camera in a browser tab: that page plays every
 // camera with a moving test picture, so real video reaches the screen.
-// More modes: "camera_asleep", "camera_refuses", "no_still".
+// More modes: "camera_asleep", "camera_refuses", "no_still", and
+// "battery_low" / "battery_dead" (the Front Door doorbell at 15%, then also
+// offline) for the Ring battery alerts.
 // FAKE_RING_MODE_FILE=/path/to/file: the file's text picks a failure mode
 // ("down", "rate", "too_many", "revoked", "history_down"…) on each request.
 import { readFileSync } from "node:fs";

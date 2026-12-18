@@ -15,7 +15,7 @@ import {
   kioskTabletBatteryTable, rewardRequestsTable, thermostatAlertsTable, userProfilesTable, walletInvestRequestsTable,
 } from "@workspace/db";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
-import { KEEP_DAYS, activityText, onActivityError, pruneActivity } from "../lib/householdActivity";
+import { KEEP_DAYS, LASTING_KINDS, activityText, onActivityError, pruneActivity } from "../lib/householdActivity";
 import {
   NOTHING_OPEN, decodeCursor, encodeCursor, isActionableKind, isNew, onHome, parseTime, stillNeedsAction,
   thermostatLabel, visitCutoff, type OpenThings,
@@ -51,7 +51,7 @@ function familyOnly(res: Response): Scope | null {
   return scope;
 }
 
-/** The rows this account may see: this household, the last 30 days (a break however old), adults-only for parents. */
+/** The rows this account may see: this household, the last 30 days (a break or a low camera battery however old), adults-only for parents. */
 function visibleRows(scope: Scope, extra?: SQL) {
   const since = new Date(Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000);
   return db.select({
@@ -64,8 +64,9 @@ function visibleRows(scope: Scope, extra?: SQL) {
     .leftJoin(subject, and(eq(subject.id, householdActivityTable.subjectMemberId), eq(subject.householdId, scope.householdId)))
     .where(and(
       eq(householdActivityTable.householdId, scope.householdId),
-      // A connection that's still broken stays listed, however old (lib/connectionHealth.ts).
-      or(gt(householdActivityTable.updatedAt, since), eq(householdActivityTable.kind, "connection.broken")),
+      // A connection that's still broken (lib/connectionHealth.ts) or a camera still low on battery
+      // (lib/ringBatteryWatch.ts) stays listed, however old.
+      or(gt(householdActivityTable.updatedAt, since), inArray(householdActivityTable.kind, [...LASTING_KINDS])),
       isApprovedLinkedAdultScope(scope) ? undefined : eq(householdActivityTable.audience, "everyone"),
       extra,
     ))
@@ -156,10 +157,15 @@ router.get("/activity", async (req, res) => {
     const scope = familyOnly(res);
     if (!scope) return;
     void pruneActivity(scope.householdId);
-    const [rows, { readAt, myMemberId }] = await Promise.all([
+    const [newest, lasting, { readAt, myMemberId }] = await Promise.all([
       visibleRows(scope).limit(SCAN_LIMIT),
+      // What's kept until it's dealt with is on Home however many newer items there are.
+      visibleRows(scope, inArray(householdActivityTable.kind, [...LASTING_KINDS])).limit(SCAN_LIMIT),
       readState(scope),
     ]);
+    // Both newest first; any lasting row not among the newest is older than all of them.
+    const scanned = new Set(newest.map(row => row.item.id));
+    const rows = [...newest, ...lasting.filter(row => !scanned.has(row.item.id))];
     const [open, reads] = await Promise.all([
       rows.some(row => isActionableKind(row.item.kind)) ? openThings(scope.householdId) : NOTHING_OPEN,
       itemReads(scope, rows.map(row => row.item.id)),
@@ -167,7 +173,9 @@ router.get("/activity", async (req, res) => {
     const readOf = (id: number) => reads?.get(id) ?? null;
     const cutoff = visitCutoff(readAt, parseTime(req.query.keepFrom));
     const home = rows.filter(row => onHome(row.item, cutoff, myMemberId, open, readOf(row.item.id)));
-    const items = home.slice(0, HOME_LIMIT).map(row =>
+    // What still needs a parent goes before the cut, so a long unread list can't push it off Home.
+    const needing = home.filter(row => stillNeedsAction(row.item, open));
+    const items = [...needing, ...home.filter(row => !stillNeedsAction(row.item, open))].slice(0, HOME_LIMIT).map(row =>
       shape(row, myMemberId, isNew(row.item, cutoff, myMemberId, readOf(row.item.id)), stillNeedsAction(row.item, open)));
     res.set("Cache-Control", "no-store");
     res.json({

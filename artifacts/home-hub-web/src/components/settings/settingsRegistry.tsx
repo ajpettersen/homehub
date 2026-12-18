@@ -259,7 +259,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "notifications", group: "account", title: "Notifications", description: "What reaches your phone, quiet hours and reminder times",
     keywords: ["push", "phone", "alerts", "notify"], icon: Bell, legacy: ["notifications"],
     items: [
-      { label: "What to tell me", keywords: ["thermostat", "doorbell", "ring", "tablet", "hot", "sign in", "connection", "grocery ask", "reward ask", "home check", "reminder"], find: "What to tell me" },
+      { label: "What to tell me", keywords: ["thermostat", "doorbell", "ring", "tablet", "hot", "sign in", "connection", "grocery ask", "reward ask", "home check", "reminder", "battery", "camera battery"], find: "What to tell me" },
       { label: "Quiet hours", keywords: ["night", "do not disturb", "sleep", "quiet"], find: "Quiet hours" },
       { label: "Notifications on this phone", keywords: ["push", "alerts", "turn on"], find: "This phone" },
       { label: "Household reminder schedule", keywords: ["schedule", "times", "quiet"] },

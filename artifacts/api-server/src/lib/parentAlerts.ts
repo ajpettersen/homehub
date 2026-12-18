@@ -2,7 +2,8 @@
 //
 // Once a minute: find the parents' devices with push on, see what's
 // happening (from HomeHub's own tables, plus a capped doorbell watch, see
-// lib/parentAlertsRing.ts), plan who gets what, and send it through the
+// lib/parentAlertsRing.ts, and an hourly Ring battery check, see
+// lib/ringBatteryWatch.ts), plan who gets what, and send it through the
 // existing web push. Everything is read here, at send time, rather than
 // hooked into where things happen, so an alert held back by quiet hours goes
 // out in the morning if it's still true, and nothing else had to change.
@@ -47,6 +48,7 @@ import {
   planParentAlerts,
   prefsOrDefaults,
   pushPayload,
+  ringBatteryAlert,
   tabletHotAlert,
   tabletOkAlert,
   thermostatClearedAlert,
@@ -59,6 +61,7 @@ import {
   type ParentAlertPrefs,
   type PlannedAlert,
 } from "./parentAlertRules";
+import { keepRingBatteriesInLine, lowRingBatteries, onRingBatteryError, watchRingBatteries } from "./ringBatteryWatch";
 import { guessedGroceryAsks } from "./voiceAskerMarks";
 import { dueHomeChecks } from "./homeCheckReminders";
 
@@ -75,8 +78,8 @@ export function needsMigration(err: unknown): boolean {
 const missingColumn = (err: unknown) => ((err as { code?: string } | null)?.code
   ?? (err as { cause?: { code?: string } } | null)?.cause?.code) === "42703";
 
-/** Every column but calendar_ideas (migration 0130): read that way until 0130 is applied. */
-const SETTINGS_BEFORE_0130 = {
+/** The columns from 0121, read and saved even before the later switches' migrations. */
+const BASE_COLUMNS = {
   householdId: parentAlertSettingsTable.householdId,
   memberId: parentAlertSettingsTable.memberId,
   connections: parentAlertSettingsTable.connections,
@@ -89,22 +92,33 @@ const SETTINGS_BEFORE_0130 = {
   quietEnd: parentAlertSettingsTable.quietEnd,
   timezone: parentAlertSettingsTable.timezone,
 };
-/** With calendar_ideas but not home_checks (migration 0136): read that way until 0136 is applied. */
-const SETTINGS_BEFORE_0136 = { ...SETTINGS_BEFORE_0130, calendarIdeas: parentAlertSettingsTable.calendarIdeas };
-type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, "calendarIdeas" | "homeChecks" | "updatedAt"> & { calendarIdeas?: boolean; homeChecks?: boolean };
+/**
+ * Switches added later, oldest first, each with its migration: calendar_ideas
+ * (0130), home_checks (0136), ring_battery (0138). Until one is applied it's
+ * left out of reads (so it reads as its default, on) and saves.
+ */
+const LATER_SWITCHES = [
+  { column: "calendar_ideas", key: "calendarIdeas", field: parentAlertSettingsTable.calendarIdeas },
+  { column: "home_checks", key: "homeChecks", field: parentAlertSettingsTable.homeChecks },
+  { column: "ring_battery", key: "ringBattery", field: parentAlertSettingsTable.ringBattery },
+] as const;
+type LaterKey = (typeof LATER_SWITCHES)[number]["key"];
+type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, LaterKey | "updatedAt"> & Partial<Record<LaterKey, boolean>>;
 
-/** Settings rows; a switch whose column isn't there yet (0136's, then 0130's) is left out, so it reads as its default, on. */
+/** Settings rows; a switch whose column isn't there yet (the newest first) is left out, so it reads as its default, on. */
 async function selectSettings(where: ReturnType<typeof eq>): Promise<SettingsRow[]> {
   try {
     return await db.select().from(parentAlertSettingsTable).where(where);
   } catch (err) {
     if (!missingColumn(err)) throw err;
   }
-  try {
-    return await db.select(SETTINGS_BEFORE_0136).from(parentAlertSettingsTable).where(where);
-  } catch (err) {
-    if (!missingColumn(err)) throw err;
-    return db.select(SETTINGS_BEFORE_0130).from(parentAlertSettingsTable).where(where);
+  for (let keep = LATER_SWITCHES.length - 1; ; keep -= 1) {
+    const columns = { ...BASE_COLUMNS, ...Object.fromEntries(LATER_SWITCHES.slice(0, keep).map(entry => [entry.key, entry.field])) };
+    try {
+      return await db.select(columns).from(parentAlertSettingsTable).where(where) as SettingsRow[];
+    } catch (err) {
+      if (!missingColumn(err) || keep === 0) throw err;
+    }
   }
 }
 
@@ -121,6 +135,11 @@ export async function readParentAlertPrefs(householdId: number, memberId: number
   }
 }
 
+const BASE_SAVED = [
+  ["connections", "connections"], ["tablet_heat", "tabletHeat"], ["thermostats", "thermostats"], ["doorbell", "doorbell"],
+  ["kids_asks", "kidsAsks"], ["quiet_hours", "quietHours"], ["quiet_start", "quietStart"], ["quiet_end", "quietEnd"], ["timezone", "timezone"],
+] as const;
+
 export async function saveParentAlertPrefs(householdId: number, memberId: number, prefs: ParentAlertPrefs): Promise<ParentAlertPrefs> {
   const values = {
     connections: prefs.connections,
@@ -130,6 +149,7 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
     kidsAsks: prefs.kidsAsks,
     calendarIdeas: prefs.calendarIdeas,
     homeChecks: prefs.homeChecks,
+    ringBattery: prefs.ringBattery,
     quietHours: prefs.quietHours,
     quietStart: prefs.quietStart,
     quietEnd: prefs.quietEnd,
@@ -145,31 +165,22 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
   } catch (err) {
     if (!missingColumn(err)) throw err;
   }
-  try {
-    // Before 0136: everything but the home checks switch, which stays on.
-    // By hand: Drizzle names every schema column in an insert, the new one too.
-    await db.execute(sql`
-      INSERT INTO parent_alert_settings (household_id, member_id, connections, tablet_heat, thermostats, doorbell, kids_asks, calendar_ideas, quiet_hours, quiet_start, quiet_end, timezone)
-      VALUES (${householdId}, ${memberId}, ${values.connections}, ${values.tabletHeat}, ${values.thermostats}, ${values.doorbell}, ${values.kidsAsks}, ${values.calendarIdeas}, ${values.quietHours}, ${values.quietStart}, ${values.quietEnd}, ${values.timezone})
-      ON CONFLICT (household_id, member_id) DO UPDATE SET
-        connections = EXCLUDED.connections, tablet_heat = EXCLUDED.tablet_heat, thermostats = EXCLUDED.thermostats,
-        doorbell = EXCLUDED.doorbell, kids_asks = EXCLUDED.kids_asks, calendar_ideas = EXCLUDED.calendar_ideas, quiet_hours = EXCLUDED.quiet_hours,
-        quiet_start = EXCLUDED.quiet_start, quiet_end = EXCLUDED.quiet_end, timezone = EXCLUDED.timezone, updated_at = now()`);
-    const { prefs } = await readParentAlertPrefs(householdId, memberId);
-    return prefs;
-  } catch (err) {
-    if (!missingColumn(err)) throw err;
-    // Before 0130: everything but the calendar ideas switch, which stays on.
-    // By hand: Drizzle names every schema column in an insert, the new one too.
-    await db.execute(sql`
-      INSERT INTO parent_alert_settings (household_id, member_id, connections, tablet_heat, thermostats, doorbell, kids_asks, quiet_hours, quiet_start, quiet_end, timezone)
-      VALUES (${householdId}, ${memberId}, ${values.connections}, ${values.tabletHeat}, ${values.thermostats}, ${values.doorbell}, ${values.kidsAsks}, ${values.quietHours}, ${values.quietStart}, ${values.quietEnd}, ${values.timezone})
-      ON CONFLICT (household_id, member_id) DO UPDATE SET
-        connections = EXCLUDED.connections, tablet_heat = EXCLUDED.tablet_heat, thermostats = EXCLUDED.thermostats,
-        doorbell = EXCLUDED.doorbell, kids_asks = EXCLUDED.kids_asks, quiet_hours = EXCLUDED.quiet_hours,
-        quiet_start = EXCLUDED.quiet_start, quiet_end = EXCLUDED.quiet_end, timezone = EXCLUDED.timezone, updated_at = now()`);
-    const { prefs } = await readParentAlertPrefs(householdId, memberId);
-    return prefs;
+  // Before a later switch's migration: everything but it (and any newer one), which stays on.
+  // By hand: Drizzle names every schema column in an insert, the new ones too. Column names are
+  // the fixed lists above; every value is a parameter.
+  for (let keep = LATER_SWITCHES.length - 1; ; keep -= 1) {
+    const columns: Array<readonly [string, keyof typeof values]> = [...BASE_SAVED, ...LATER_SWITCHES.slice(0, keep).map(entry => [entry.column, entry.key] as const)];
+    try {
+      await db.execute(sql`
+        INSERT INTO parent_alert_settings (household_id, member_id, ${sql.raw(columns.map(([column]) => column).join(", "))})
+        VALUES (${householdId}, ${memberId}, ${sql.join(columns.map(([, key]) => sql`${values[key]}`), sql`, `)})
+        ON CONFLICT (household_id, member_id) DO UPDATE SET
+          ${sql.raw(columns.map(([column]) => `${column} = EXCLUDED.${column}`).join(", "))}, updated_at = now()`);
+      const { prefs: saved } = await readParentAlertPrefs(householdId, memberId);
+      return saved;
+    } catch (err) {
+      if (!missingColumn(err) || keep === 0) throw err;
+    }
   }
 }
 
@@ -357,6 +368,21 @@ async function doorbellAlerts(devices: Device[], report: Reporter): Promise<Pare
   return alerts;
 }
 
+/**
+ * Low Ring camera batteries. Ring's device list is read (at most hourly, and
+ * not at all when Home or the doorbell watch read it lately) only for
+ * households where a parent wants these and could get one now; the rows
+ * themselves (one per low spell) are read for every household that wants them.
+ */
+async function ringBatteryAlerts(devices: Device[], report: Reporter): Promise<ParentAlert[]> {
+  const wanting = devices.filter(device => device.prefs.ringBattery);
+  const watching = new Set(wanting.filter(device => !device.quiet).map(device => device.householdId));
+  const { problems } = await watchRingBatteries(watching, { store: ringTokenStore });
+  for (const problem of new Set(problems)) if (problem !== "not_connected") report("ring batteries", problem);
+  const rows = await lowRingBatteries([...new Set(wanting.map(device => device.householdId))]);
+  return rows.map(ringBatteryAlert);
+}
+
 function stopWatchingRings(): ParentAlert[] {
   forgetRingWatchExcept(new Set());
   return [];
@@ -530,16 +556,19 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     }
   };
   const anyWants = (kind: keyof ParentAlertPrefs) => devices.some(device => device.prefs[kind] === true);
-  const [connections, tablet, thermostats, doorbell, asks, ideas, homeChecks] = await Promise.all([
+  const doorbellDone: Promise<ParentAlert[]> = anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : Promise.resolve(stopWatchingRings());
+  const [connections, tablet, thermostats, doorbell, asks, ideas, homeChecks, ringBatteries] = await Promise.all([
     anyWants("connections") ? guard("connections", () => connectionAlerts(householdIds, nowMs), []) : [],
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
-    anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : stopWatchingRings(),
+    doorbellDone,
     anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), { grocery: [], reward: [], money: [] }) : { grocery: [], reward: [], money: [] },
     anyWants("calendarIdeas") ? guard("calendar ideas", () => calendarIdeas(householdIds, nowMs), [] as CalendarIdeaRow[]) : [] as CalendarIdeaRow[],
     anyWants("homeChecks") ? guard("home checks", () => homeCheckAlerts(householdIds, found.zones, now), [] as ParentAlert[]) : [] as ParentAlert[],
+    // After the doorbell watch has had its turn, so a device list it just read is used, not read again.
+    anyWants("ringBattery") ? doorbellDone.then(() => guard("ring batteries", () => ringBatteryAlerts(devices, report), [] as ParentAlert[])) : [] as ParentAlert[],
   ]);
-  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks];
+  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks, ...ringBatteries];
   const keys = devices.flatMap(device => alerts.flatMap(alert => [
     `parent:${alert.key}:web:${device.subscriptionId}`,
     ...(alert.follows ? [`parent:${alert.follows}:web:${device.subscriptionId}`] : []),
@@ -588,6 +617,9 @@ export async function runParentAlerts(log: { info: (data: object, message: strin
 export const PARENT_ALERTS_EVERY_MS = 60_000;
 
 export function startParentAlerts(log: Parameters<typeof runParentAlerts>[0]): void {
+  // Keeping the battery rows in line after Home's own Ring reads: a short reason only, never a name.
+  onRingBatteryError((what, reason) => log.warn({ what: `ring batteries ${what}`, reason: reason ?? "unknown" }, "Parent alerts: a source failed"));
+  keepRingBatteriesInLine();
   const run = () => void runParentAlerts(log);
   const first = setTimeout(run, 45_000);
   first.unref();

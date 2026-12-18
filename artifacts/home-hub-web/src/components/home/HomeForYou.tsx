@@ -20,7 +20,8 @@ import {
  *
  * - **Needs a look**: what still waits on a parent (overdue maintenance from the
  *   dashboard, then activity items the server marks `needsAction`: kids' asks,
- *   the hot tablet, thermostat alerts, broken connections). They leave by
+ *   the hot tablet, thermostat alerts, broken connections, low Ring camera
+ *   batteries). They leave by
  *   themselves once dealt with, so the only button is "Not today", which hides
  *   one for this person until their midnight (routes/homeSnoozes.ts, migration
  *   0123; not offered before it's applied).

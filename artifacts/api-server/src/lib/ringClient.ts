@@ -17,6 +17,7 @@
 // that changes.
 
 import { createHmac } from "node:crypto";
+import { forgetRingDeviceList, noteRingDeviceList } from "./ringDeviceList";
 
 // RING_OAUTH_URL / RING_API_URL let local tests point at a pretend Ring; they are ignored in production.
 function oauthBase(env: NodeJS.ProcessEnv = process.env): string {
@@ -242,9 +243,10 @@ function sameVersion(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-/** Call after connecting or disconnecting: drops the cached access token and any back-off. */
+/** Call after connecting or disconnecting: drops the cached access token, any back-off and the last device list. */
 export function forgetRingSession(householdId: number): void {
   sessions.delete(householdId);
+  forgetRingDeviceList(householdId);
   // A refresh in flight is left to finish: its result is dropped by the generation and row-version checks.
   backoff.delete(householdId);
   unsaved.delete(householdId);
@@ -487,6 +489,8 @@ export interface RingReading {
 /** The account's devices and their recent dings and motion, newest first. */
 export async function fetchRing(householdId: number, store: RingTokenStore, now: () => number = Date.now): Promise<RingReading> {
   const withIds = parseDevicesWithIds(await ringGet(householdId, store, "/clients_api/ring_devices", now));
+  // Remembered on the server (lib/ringDeviceList.ts), so the background watches needn't ask again.
+  noteRingDeviceList(householdId, withIds, now());
   const watching = withIds.filter(device => device.kind !== "chime").slice(0, MAX_HISTORY_DEVICES);
   const histories = await Promise.allSettled(watching.map(async device =>
     parseRingHistory(await ringGet(householdId, store, `/clients_api/doorbots/${device.id}/history?limit=${HISTORY_PER_DEVICE}`, now), device)));
@@ -526,6 +530,7 @@ export interface RingCameraRef { id: string; name: string; kind: "doorbell" | "c
  */
 export async function fetchRingCameraRefs(householdId: number, store: RingTokenStore, now: () => number = Date.now): Promise<RingCameraRef[]> {
   const devices = parseDevicesWithIds(await ringGet(householdId, store, "/clients_api/ring_devices", now));
+  noteRingDeviceList(householdId, devices, now());
   return devices.flatMap(device => (device.kind === "chime" ? [] : [{ id: device.id, name: device.name, kind: device.kind }]));
 }
 

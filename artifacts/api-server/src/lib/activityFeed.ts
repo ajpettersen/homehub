@@ -4,7 +4,8 @@
  *
  * Home lists only what this account hasn't read yet, plus anything that
  * still needs a parent (a waiting request, a hot tablet, a thermostat alert,
- * a broken connection) until it's dealt with, read or not. Everything else
+ * a broken connection, a low Ring camera battery) until it's dealt with, read
+ * or not. Everything else
  * is archived: it's still in the full history (GET /api/activity/history).
  *
  * "Read" is the account's read-up-to time (household_activity_reads), so
@@ -23,6 +24,8 @@ export const ACTIONABLE_KINDS = [
   "thermostat.low", "thermostat.high", "thermostat.offline",
   "tablet.hot",
   "connection.broken",
+  // A Ring camera's battery is low (lib/ringBatteryWatch.ts).
+  "ring.battery-low",
 ] as const;
 const ACTIONABLE = new Set<string>(ACTIONABLE_KINDS);
 export const isActionableKind = (kind: string) => ACTIONABLE.has(kind);
@@ -70,6 +73,8 @@ export function stillNeedsAction(row: FeedRow, open: OpenThings): boolean {
   switch (row.kind) {
     // The row only exists while the connection is broken (lib/connectionHealth.ts).
     case "connection.broken": return true;
+    // Likewise: the row is deleted once the camera reads 40% or more (lib/ringBatteryWatch.ts).
+    case "ring.battery-low": return true;
     case "tablet.hot":
       // Only the row for the alert that's up now, not an older one that cleared.
       return open.tabletAlertStartedAt !== null && row.updatedAt.getTime() >= open.tabletAlertStartedAt.getTime() - 60_000;

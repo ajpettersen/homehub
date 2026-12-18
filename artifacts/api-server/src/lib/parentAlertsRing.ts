@@ -4,8 +4,10 @@
 // so a ring would never reach a phone. This adds the lightest watch that can:
 // only while some parent has the doorbell alert on and isn't in quiet hours,
 // one doorbell history read per doorbell a minute (at most 2 doorbells), the
-// device list at most every 15 minutes, and never more than READS_PER_HOUR
-// Ring reads an hour for the whole server. It uses only the two existing GETs
+// device list at most every 15 minutes (none at all when Home, Settings or the
+// battery watch read one in that time: lib/ringDeviceList.ts), and never more
+// than READS_PER_HOUR Ring reads an hour for the whole server, shared with the
+// battery watch (lib/ringBatteryWatch.ts). It uses only the two existing GETs
 // (`clients_api/ring_devices`, `clients_api/doorbots/{id}/history`) through
 // ringClient's session, so the token rules are the same: a login that needs
 // reconnecting is never sent, a refused refresh stops it. Failures back off
@@ -15,11 +17,13 @@
 import { createHmac } from "node:crypto";
 import { RingError, fetchRingCameraRefs, fetchRingDings, type RingCameraRef, type RingTokenStore } from "./ringClient";
 import { DOORBELL_MAX_AGE_MS } from "./parentAlertRules";
+import { BACKGROUND_READS_PER_HOUR, lastRingDeviceList, resetRingDeviceLists, takeBackgroundRingRead } from "./ringDeviceList";
 
 export const RING_WATCH_EVERY_MS = 60_000;
 export const RING_DEVICES_EVERY_MS = 15 * 60_000;
 export const MAX_WATCHED_DOORBELLS = 2;
-export const READS_PER_HOUR = 300;
+/** For the whole server, shared with the battery watch (lib/ringDeviceList.ts). */
+export const READS_PER_HOUR = BACKGROUND_READS_PER_HOUR;
 const BACKOFF_START_MS = 2 * 60_000;
 const BACKOFF_MAX_MS = 15 * 60_000;
 
@@ -35,25 +39,17 @@ interface Watch {
 }
 
 const watches = new Map<number, Watch>();
-let readTimes: number[] = [];
 
 /** For tests. */
 export function resetRingWatch(): void {
   watches.clear();
-  readTimes = [];
+  resetRingDeviceLists();
 }
 
 /** Keyed, so the stored dedupe key can't be turned back into Ring's (short, numeric) id. */
 export function deviceKey(id: string): string {
   const secret = process.env.SESSION_SECRET?.trim() || "homehub-doorbell-dev";
   return createHmac("sha256", secret).update(`homehub-doorbell:${id}`).digest("base64url").slice(0, 12);
-}
-
-function takeRead(now: number): boolean {
-  readTimes = readTimes.filter(at => now - at < 60 * 60_000);
-  if (readTimes.length >= READS_PER_HOUR) return false;
-  readTimes.push(now);
-  return true;
 }
 
 export interface RingWatchDeps {
@@ -80,13 +76,20 @@ export async function recentRings(householdId: number, deps: RingWatchDeps, now 
   watch.nextAt = now + RING_WATCH_EVERY_MS - 2_000;
   try {
     if (now - watch.devicesAt >= RING_DEVICES_EVERY_MS) {
-      if (!takeRead(now)) return watch.recent;
-      const refs = await listDoorbells(householdId, deps.store);
-      watch.doorbells = refs.filter(ref => ref.kind === "doorbell").slice(0, MAX_WATCHED_DOORBELLS);
-      watch.devicesAt = now;
+      // A list someone else read in the last 15 minutes will do.
+      const seen = lastRingDeviceList(householdId, RING_DEVICES_EVERY_MS, now);
+      if (seen) {
+        watch.doorbells = seen.devices.flatMap(device => (device.kind === "doorbell" ? [{ id: device.id, name: device.name, kind: device.kind }] : [])).slice(0, MAX_WATCHED_DOORBELLS);
+        watch.devicesAt = seen.at;
+      } else {
+        if (!takeBackgroundRingRead(now)) return watch.recent;
+        const refs = await listDoorbells(householdId, deps.store);
+        watch.doorbells = refs.filter(ref => ref.kind === "doorbell").slice(0, MAX_WATCHED_DOORBELLS);
+        watch.devicesAt = now;
+      }
     }
     for (const doorbell of watch.doorbells) {
-      if (!takeRead(now)) break;
+      if (!takeBackgroundRingRead(now)) break;
       const times = await readDings(householdId, deps.store, doorbell.id);
       const key = deviceKey(doorbell.id);
       for (const iso of times) {

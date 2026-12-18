@@ -8,6 +8,8 @@ import { householdZones, readParentAlertPrefs, saveParentAlertPrefs } from "../l
 import { PARENT_ALERT_KINDS, TIME_PATTERN, validTimezone, type ParentAlertPrefs } from "../lib/parentAlertRules";
 
 const router = Router();
+/** Switches added after the first ones: a page from before one leaves it out. */
+const LATER_KEYS = new Set<string>(["calendarIdeas", "homeChecks", "ringBattery"]);
 
 router.get("/parent-alerts", async (req, res): Promise<void> => {
   const scope = requireApprovedLinkedAdult(res);
@@ -29,8 +31,8 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
   if (!scope) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
   for (const key of [...PARENT_ALERT_KINDS, "quietHours"] as const) {
-    // Added later (migrations 0130 and 0136): a page from before them leaves each as it was.
-    if ((key === "calendarIdeas" || key === "homeChecks") && body[key] === undefined) continue;
+    // Added later (migrations 0130, 0136 and 0138): a page from before them leaves each as it was.
+    if (LATER_KEYS.has(key) && body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") {
       res.status(400).json({ error: `${key} must be true or false` });
       return;
@@ -45,7 +47,7 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
     res.status(400).json({ error: "timezone must be a valid time zone" });
     return;
   }
-  const leftOut = typeof body.calendarIdeas !== "boolean" || typeof body.homeChecks !== "boolean";
+  const leftOut = [...LATER_KEYS].some(key => typeof body[key] !== "boolean");
   // A page from before a switch existed leaves it out: keep what's stored. If that can't be read,
   // save nothing rather than switch it back on.
   const stored = leftOut ? await readParentAlertPrefs(scope.householdId, scope.linkedFamilyMemberId!).catch(() => null) : undefined;
@@ -62,6 +64,7 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
     kidsAsks: body.kidsAsks as boolean,
     calendarIdeas: typeof body.calendarIdeas === "boolean" ? body.calendarIdeas : before?.calendarIdeas ?? true,
     homeChecks: typeof body.homeChecks === "boolean" ? body.homeChecks : before?.homeChecks ?? true,
+    ringBattery: typeof body.ringBattery === "boolean" ? body.ringBattery : before?.ringBattery ?? true,
     quietHours: body.quietHours as boolean,
     quietStart: body.quietStart,
     quietEnd: body.quietEnd,

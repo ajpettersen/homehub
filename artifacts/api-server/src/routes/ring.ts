@@ -10,6 +10,7 @@ import { RING_VIEW_MS, RingViewError, checkViewOffer, ringViewProblemMessage, st
 import { APP_DAILY_VIEWS, allowView, viewLimitMessage } from "../lib/ringViewLimits";
 import { deleteRingConnection, getRingConnectionInfo, ringHardwareIdFor, ringTokenStore, saveRingConnection } from "../lib/ringConnection";
 import { forgetRingCache, getRingSnapshot } from "../lib/ringStatus";
+import { clearRingBatteries } from "../lib/ringBatteryWatch";
 
 // The household's Ring doorbells and cameras in the signed-in app: connect
 // with the Ring email, password and two-step code, then read the device list
@@ -175,6 +176,8 @@ router.delete("/ring/connection", async (req, res) => {
     stopAllRingViews(scope.householdId);
     await deleteRingConnection(scope.householdId);
     await deleteRingCameras(scope.householdId);
+    // No camera is low once Ring is gone: Home's "Needs a look" rows go too.
+    await clearRingBatteries(scope.householdId);
     forgetRingSession(scope.householdId);
     forgetRingCache(scope.householdId);
     forgetRingCameraList(scope.householdId);
