@@ -38,8 +38,8 @@ export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
 
 /**
  * One deposit into Invest: locked until unlocksAt, earning daily (0137). Its
- * interest_from, accrued_days and interest_carry (days paid and the fraction
- * of a cent carried) are raw SQL only, like 0132's columns: Drizzle names
+ * accrued_days and interest_carry (days paid since its last old 30-day mark
+ * or its deposit, and the fraction of a cent carried) are raw SQL only, like 0132's columns: Drizzle names
  * every column in inserts, so splits keep working before 0137.
  */
 export const walletInvestLotsTable = pgTable(

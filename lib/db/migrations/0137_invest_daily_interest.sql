@@ -8,15 +8,18 @@
 --      compounding equal each household's old "% per 30 days" (25% becomes
 --      75, the default 10% becomes 32). invest_rate_pct stays, unread.
 --   2. Each Invest lot keeps how many days it has been paid (accrued_days,
---      counted from interest_from, or its deposit when that's empty) and the
---      fraction of a cent it has earned but not yet been paid
+--      counted from its last paid 30-day mark, or its deposit when none was
+--      paid) and the fraction of a cent it has earned but not yet been paid
 --      (interest_carry, in millionths of a cent), so a small lot's
 --      under-a-cent days add up instead of rounding to nothing.
---      Lots already here switch over now: interest paid at past 30-day
---      marks stays, and daily interest starts from now (or from a 30-day
---      mark an older server pays after this, whichever is later). Once a
---      lot has been paid a day, the entry guard refuses an old 30-day mark
---      on it, so a deploy's overlap can't pay the same days twice.
+--      Lots already here lose nothing at the switch: interest paid at past
+--      30-day marks stays, and the days since the last paid mark (since the
+--      deposit, before a first mark) are paid daily. The old code only ever
+--      paid at marks, so those days were never paid; paid_marks counts every
+--      mark the old code passed, even ones worth 0 cents. Once a lot has been
+--      paid a day, the entry guard refuses an old 30-day mark on it; one an
+--      older server pays before that moves the lot's start to that mark. So
+--      a deploy's overlap can't pay the same days twice.
 --   3. A new entry kind, daily_interest: a lot's share of one day's (or a
 --      catch-up's) interest. One wallet 'interest' row per kid per day
 --      carries every lot's share, so the kid's history doesn't get a row per
@@ -50,12 +53,11 @@ DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'wallet_invest_lots' AND column_name = 'accrued_days') THEN
+    -- Every lot, old or new, starts at 0 days paid: its days count from its
+    -- last paid 30-day mark (or its deposit), so no partial month is lost.
     ALTER TABLE "wallet_invest_lots"
-      ADD COLUMN "interest_from" timestamp with time zone,
       ADD COLUMN "accrued_days" integer NOT NULL DEFAULT 0,
       ADD COLUMN "interest_carry" integer NOT NULL DEFAULT 0;
-    -- The switch-over: lots from before daily interest start now.
-    UPDATE "wallet_invest_lots" SET "interest_from" = now();
   END IF;
 END $$;
 ALTER TABLE "wallet_invest_lots" DROP CONSTRAINT IF EXISTS "wallet_invest_lots_accrued_nonnegative";

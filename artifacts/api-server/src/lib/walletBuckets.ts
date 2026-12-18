@@ -177,7 +177,7 @@ export async function movedAtWallRecently(ex: Executor, householdId: number, mem
 
 // --- Daily interest (migration 0137) ---------------------------------------
 // The daily rate (wallet_bucket_settings.invest_daily_bp), each lot's days
-// paid and carried fraction (wallet_invest_lots.interest_from, accrued_days,
+// paid and carried fraction (wallet_invest_lots.accrued_days,
 // interest_carry) and the 'daily_interest' entries are raw SQL only, like
 // 0132's columns, so everything else keeps working before 0137. Before it,
 // the rate reads as the default, saving a rate answers 503 and no interest
@@ -1004,7 +1004,7 @@ export const INTEREST_CEILING_CENTS = 100_000_000;
 const LOTS_PER_RUN = 2_000;
 
 /** A lot's daily-interest start in SQL: accrualStart (lib/walletBucketMath.ts), in whole hours like its JS twin. */
-const LOT_START = sql`greatest(coalesce(l.interest_from, l.deposited_at), l.deposited_at + make_interval(hours => l.paid_marks * 720))`;
+const LOT_START = sql`(l.deposited_at + make_interval(hours => l.paid_marks * 720))`;
 
 /**
  * Pays Invest interest for every lot day that ended by the last midnight
@@ -1064,14 +1064,14 @@ async function payKidInterest(
     )).for("update");
     const ids = sql.join(kid.lotIds.map(id => sql`${id}`), sql`, `);
     const lotRows = await tx.execute(sql`
-      SELECT id, deposited_at AS "depositedAt", interest_from AS "interestFrom", paid_marks AS "paidMarks",
+      SELECT id, deposited_at AS "depositedAt", paid_marks AS "paidMarks",
         accrued_days AS "accruedDays", interest_carry AS carry
       FROM wallet_invest_lots
       WHERE id IN (${ids}) AND household_id = ${kid.householdId} AND member_id = ${kid.memberId}
       ORDER BY id FOR UPDATE`);
-    const lots = (lotRows.rows as Array<{ id: number; depositedAt: unknown; interestFrom: unknown; paidMarks: number; accruedDays: number; carry: number }>)
+    const lots = (lotRows.rows as Array<{ id: number; depositedAt: unknown; paidMarks: number; accruedDays: number; carry: number }>)
       .map(row => ({
-        id: Number(row.id), depositedAt: toDate(row.depositedAt), interestFrom: row.interestFrom ? toDate(row.interestFrom) : null,
+        id: Number(row.id), depositedAt: toDate(row.depositedAt),
         paidMarks: Number(row.paidMarks), accruedDays: Number(row.accruedDays), carry: Number(row.carry),
       }));
     if (!lots.length) return { cents: 0, lots: 0 };

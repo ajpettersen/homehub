@@ -102,14 +102,23 @@ assert.ok(lotOf(100, 30).carry >= 0 && lotOf(100, 30).carry < CARRY_UNITS);
   assert.equal(accrueLot({ start: new Date(0), accruedDays: 0, carry: 0, bp: 75, changes: [{ cents: 500, at: new Date(0) }], interestCents: 0, until: new Date(10 * DAY), ceiling: 400 }).cents, 0);
 }
 
-// Where daily interest starts: the deposit; a lot from before 0137 at the
-// switch-over; never before the last 30-day mark the old interest paid.
+// Where daily interest starts: the last 30-day mark the old interest paid,
+// else the deposit. A lot from before 0137 loses no partial month.
 {
   const deposited = at(0);
-  assert.equal(accrualStart({ depositedAt: deposited, interestFrom: null, paidMarks: 0 }).getTime(), deposited.getTime(), "a new lot: its deposit");
-  assert.equal(accrualStart({ depositedAt: deposited, interestFrom: at(45), paidMarks: 1 }).getTime(), at(45).getTime(), "switched over after its first mark: the switch");
-  assert.equal(accrualStart({ depositedAt: deposited, interestFrom: at(45), paidMarks: 2 }).getTime(), at(60).getTime(), "an old server paid day 60 after the switch: from day 60");
-  assert.equal(accrualStart({ depositedAt: deposited, interestFrom: at(10), paidMarks: 0 }).getTime(), at(10).getTime(), "switched over before any mark: the switch");
+  assert.equal(accrualStart({ depositedAt: deposited, paidMarks: 0 }).getTime(), deposited.getTime(), "no mark paid: its deposit");
+  assert.equal(accrualStart({ depositedAt: deposited, paidMarks: 1 }).getTime(), at(30).getTime(), "past its first mark: from day 30");
+  assert.equal(accrualStart({ depositedAt: deposited, paidMarks: 2 }).getTime(), at(60).getTime(), "an old server paid day 60: from day 60");
+  // A deposit 10 days in at the switch gets those 10 days, compounding.
+  const ten = accrueLot({ start: accrualStart({ depositedAt: deposited, paidMarks: 0 }), accruedDays: 0, carry: 0, bp: 75,
+    changes: [{ cents: 10_000, at: deposited }], interestCents: 0, until: at(10) });
+  assert.equal(ten.days, 10, "10 days in: 10 days of interest");
+  assert.equal(ten.cents, compoundDaily(10_000, 75, 10) - 10_000);
+  // Past a paid mark (day 30, 10% paid as 1000 cents), only the 5 days since it.
+  const past = accrueLot({ start: accrualStart({ depositedAt: deposited, paidMarks: 1 }), accruedDays: 0, carry: 0, bp: 75,
+    changes: [{ cents: 10_000, at: deposited }], interestCents: 1_000, until: at(35) });
+  assert.equal(past.days, 5, "only the days since the mark");
+  assert.equal(past.cents, compoundDaily(11_000, 75, 5) - 11_000);
 }
 
 // One wallet row a kid a day: days are credited up to the last midnight (UTC).

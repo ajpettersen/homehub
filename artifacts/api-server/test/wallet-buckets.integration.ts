@@ -429,6 +429,32 @@ try {
     // ── Daily interest (migration 0137) ───────────────────────────────────
     // Another household was at 25% per 30 days; H was saved before 0137 (10%).
     await tx.execute(sql`INSERT INTO wallet_bucket_settings (household_id, invest_rate_pct, invest_lock_days, give_match_pct, updated_by) VALUES (2, 25, 30, 100, 'p')`);
+    // Lots already in Invest at the switch lose no partial month. Pip put $100
+    // in 10 days ago (no 30-day mark yet); Rue put $100 in 40 days ago and was
+    // paid her first mark (10%, $10) 10 days ago. Their dates are moved back by
+    // hand (test schema only: entries are otherwise immutable).
+    const PIP = 7;
+    const RUE = 8;
+    await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (${PIP}, ${H}, 'Pip', 'child'), (${RUE}, ${H}, 'Rue', 'child')`);
+    for (const kid of [PIP, RUE]) {
+      await recordManual(tx, { householdId: H, memberId: kid, amountCents: 10_000, type: "manual_credit", description: "Birthday", bucket: "split", createdBy: by });
+      await splitMoney(tx, { householdId: H, memberId: kid, split: { invest: 10_000 }, createdBy: by });
+    }
+    const backdate = async (memberId: number, days: number) => {
+      await tx.execute(sql`ALTER TABLE wallet_bucket_entries DISABLE TRIGGER wallet_bucket_entries_immutable`);
+      await tx.execute(sql`UPDATE wallet_bucket_entries SET created_at = created_at - make_interval(days => ${days}) WHERE member_id = ${memberId}`);
+      await tx.execute(sql`UPDATE wallet_invest_lots SET deposited_at = deposited_at - make_interval(days => ${days}),
+        unlocks_at = unlocks_at - make_interval(days => ${days}) WHERE member_id = ${memberId}`);
+      await tx.execute(sql`ALTER TABLE wallet_bucket_entries ENABLE TRIGGER wallet_bucket_entries_immutable`);
+    };
+    await backdate(PIP, 10);
+    await backdate(RUE, 40);
+    const [rueLot] = (await tx.execute(sql`SELECT id FROM wallet_invest_lots WHERE member_id = ${RUE}`)).rows as Array<{ id: number }>;
+    await tx.execute(sql`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by, created_at)
+        VALUES (${H}, ${RUE}, 1000, 'interest', 'Interest (10% for 30 days)', 'interest', now() - interval '10 days') RETURNING id)
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by, created_at)
+      SELECT ${H}, ${RUE}, 'invest', 1000, 'interest', ${rueLot.id}, 1, id, 'interest', now() - interval '10 days' FROM w`);
+    await tx.execute(sql`UPDATE wallet_invest_lots SET paid_marks = 1 WHERE id = ${rueLot.id}`);
     await tx.execute(sql.raw(dailyMigration));
     assert.equal(await dailyReady(tx), true);
     assert.equal((await bucketSettings(tx, 2)).investDailyBp, 75, "25% a month became 0.75% a day");
@@ -440,6 +466,24 @@ try {
     const T = new Date(String(((await tx.execute(sql`SELECT now() AS t`)).rows[0] as { t: unknown }).t));
     const at = (days: number) => new Date(T.getTime() + days * DAY);
     const daysBy = (from: Date, days: number) => Math.floor((creditCutoff(at(days)).getTime() - from.getTime()) / DAY);
+
+    // The switch-over: the first run after 0137, late on its first day (so
+    // exactly the 10 days since T − 10 have ended, whatever T's time of day).
+    const lotNow = async (memberId: number) => ((await tx.execute(sql`SELECT l.accrued_days AS days,
+        (SELECT sum(amount_cents)::int FROM wallet_bucket_entries WHERE lot_id = l.id) AS cents
+      FROM wallet_invest_lots l WHERE member_id = ${memberId}`)).rows as Array<{ days: number; cents: number }>)[0];
+    const switched = await payInterestDue(tx, new Date(T.getTime() + DAY - 1));
+    assert.deepEqual(await lotNow(PIP), { days: 10, cents: compoundDaily(10_000, 75, 10) }, "a deposit 10 days in gets its 10 days, from the deposit");
+    assert.deepEqual(await lotNow(RUE), { days: 10, cents: compoundDaily(11_000, 75, 10) }, "past a paid mark: only the 10 days since it, on the $110");
+    assert.equal(switched.find(item => item.memberId === PIP)?.cents, compoundDaily(10_000, 75, 10) - 10_000);
+    assert.equal(switched.find(item => item.memberId === RUE)?.cents, compoundDaily(11_000, 75, 10) - 11_000, "the $10 mark stays paid, never again");
+    await assert.rejects(tx.transaction(async inner => {
+      await inner.execute(sql`WITH w AS (INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (${H}, ${RUE}, 1100, 'interest', 'x', 'x') RETURNING id)
+        INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, mark, wallet_transaction_id, created_by)
+        SELECT ${H}, ${RUE}, 'invest', 1100, 'interest', ${rueLot.id}, 2, id, 'x' FROM w`);
+    }), (error: { message?: string; cause?: { message?: string } }) => /earns daily interest now/.test(`${error.cause?.message ?? ""} ${error.message ?? ""}`),
+    "an old server's next 30-day mark is refused once a day is paid");
+    assert.deepEqual(await lotNow(PIP), { days: 10, cents: compoundDaily(10_000, 75, 10) }, "and nothing changed");
 
     // Kit: one dollar into Invest, earning 0.75% a day.
     await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (5, ${H}, 'Kit', 'child')`);
@@ -528,7 +572,7 @@ try {
     // Sub-cent days of Ava's 5 cents add up too.
     const avaFive = ((await tx.execute(sql`SELECT l.accrued_days AS days, (SELECT sum(amount_cents)::int FROM wallet_bucket_entries WHERE lot_id = l.id) AS cents
       FROM wallet_invest_lots l WHERE member_id = ${AVA} AND principal_cents = 5`)).rows as Array<{ days: number; cents: number }>)[0];
-    assert.equal(avaFive.cents, compoundDaily(5, 75, avaFive.days), "5 cents grow (0.75% a day since the switch)");
+    assert.equal(avaFive.cents, compoundDaily(5, 75, avaFive.days), "5 cents grow (0.75% a day since their deposit)");
     assert.ok(avaFive.cents > 5, "where flooring each day would have paid nothing");
 
     // Every interest row in this test is exactly its shares (the commit check, run now).

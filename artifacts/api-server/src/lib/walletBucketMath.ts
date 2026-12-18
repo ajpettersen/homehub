@@ -55,15 +55,14 @@ export function markAt(depositedAt: Date, k: number): Date {
 }
 
 /**
- * When a lot's daily interest starts: its deposit, or for a lot from before
- * migration 0137 the switch-over (`interestFrom`), but never before the last
- * 30-day mark the old interest paid (an old server may pay one after the
- * switch). Nothing is paid twice.
+ * When a lot's daily interest starts: the last 30-day mark the old interest
+ * paid (before migration 0137), else its deposit. The old code only paid at
+ * marks and counted every mark it passed, even one worth 0 cents, so the
+ * days after the last one were never paid: a lot from before the switch
+ * loses no partial month, and nothing is paid twice.
  */
-export function accrualStart(lot: { depositedAt: Date; interestFrom: Date | null; paidMarks: number }): Date {
-  const from = lot.interestFrom ?? lot.depositedAt;
-  const lastMark = markAt(lot.depositedAt, lot.paidMarks);
-  return from.getTime() >= lastMark.getTime() ? from : lastMark;
+export function accrualStart(lot: { depositedAt: Date; paidMarks: number }): Date {
+  return markAt(lot.depositedAt, lot.paidMarks);
 }
 
 /**
