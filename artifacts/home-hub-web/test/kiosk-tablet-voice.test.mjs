@@ -42,7 +42,12 @@ globalThis.fetch = async (url, init = {}) => {
     await new Promise(resolve => setTimeout(resolve, 5));
     return /flagme/.test(body.text) ? json(422, { ok: false }) : json(200, { ok: true });
   }
-  if (url === "/api/kiosk/voice/speak-stream") return json(502, { error: "Couldn't make that voice just now." });
+  if (url === "/api/kiosk/voice/speak-stream") {
+    // Moderation said no (or couldn't check): 422. "refuseme" is refused here only, never by
+    // /speak-check, so a test can tell the part's own refusal from the device check.
+    if (/flagme|refuseme/.test(body.text)) return json(422, { error: "That line can't be spoken in this voice." });
+    return json(502, { error: "Couldn't make that voice just now." });
+  }
   return json(404, {});
 };
 
@@ -109,11 +114,30 @@ await audio.speak("please flagme now");
 assert.equal(said.length, before, "a refused line is never said");
 assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-check"]);
 
-// Recipe steps: read as shown (no check), unhurried.
+// Recipe steps: the household's (or an AI's) words, so checked like everything else, then read unhurried.
 asked.length = 0;
 await audio.speakOnDevice("Step 1. Preheat the oven to 350.", "cooking");
 assert.deepEqual(said.at(-1), { text: "Step 1. Preheat the oven to 350.", rate: "0.95" });
+assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-check"]);
+// Read again: the screen remembers the server cleared it, so no second check (or slot).
+asked.length = 0;
+await audio.speakOnDevice("Step 1. Preheat the oven to 350.", "cooking");
+assert.equal(said.at(-1).text, "Step 1. Preheat the oven to 350.");
 assert.deepEqual(asked, []);
+// A step the server refuses isn't read.
+let before2 = said.length;
+await audio.speakOnDevice("Step 2. flagme the onions.", "cooking");
+assert.equal(said.length, before2, "a refused step is never read");
+// A long step goes in pieces the server checks whole (at most 450 characters each), in order.
+const longStep = `Step 3. ${"Stir the sauce gently and keep the heat low. ".repeat(14)}Serve warm.`;
+asked.length = 0;
+before2 = said.length;
+await audio.speakOnDevice(longStep, "cooking");
+const pieces = said.slice(before2).map(item => item.text);
+assert.ok(pieces.length >= 2, "split into pieces");
+assert.ok(pieces.every(piece => piece.length <= 450));
+assert.equal(pieces.join(" "), longStep.replace(/\s+/g, " ").trim(), "every word read, once, in order");
+assert.deepEqual(asked.map(item => item.text), pieces, "each piece checked exactly as it's said");
 
 // While the app talks the screen is "making sound" (the wake listener ignores it), and
 // knows what it's saying (a line with the wake name can't wake it); stop reaches the app.
@@ -156,9 +180,21 @@ assert.equal(said.length, count, "refused: not by the OpenAI voice, not by the t
 await audio.speak("Soccer practice is at four.");
 assert.equal(said.at(-1).text, "Soccer practice is at four.");
 assert.deepEqual(asked.map(item => item.url), [
+  "/api/kiosk/voice/speak-stream",
   "/api/kiosk/voice/speak-stream", "/api/kiosk/voice/speak-check",
-  "/api/kiosk/voice/speak-stream", "/api/kiosk/voice/speak-check",
-]);
+], "a refused line isn't even offered to the device check; a failed one is");
+
+// One part refused by /speak-stream, the other failed: the device says only the failed
+// part (once that part itself is cleared), never the refused one, though /speak-check
+// would have passed it.
+asked.length = 0;
+count = said.length;
+const twoParts = "Here is the first sentence of it. And refuseme is in the second part here.";
+const [firstPart, secondPart] = audio.speechParts(twoParts);
+assert.ok(firstPart && secondPart && secondPart.includes("refuseme"));
+await audio.speak(twoParts);
+assert.deepEqual(said.slice(count).map(item => item.text), [firstPart]);
+assert.deepEqual(asked.filter(item => item.url === "/api/kiosk/voice/speak-check").map(item => item.text), [firstPart], "only the failed part is checked, on its own");
 
 app.port1.close();
 console.log("kiosk tablet voice tests passed");

@@ -64,6 +64,12 @@ public class TabletSpeechTest {
         assertEquals("one two three", TabletSpeech.cleanText("  one\n\ttwo\u0000\u2028three  "));
         assertNull(TabletSpeech.cleanText("\n \u0007 "));
         assertNull(TabletSpeech.cleanText(null));
+        // Zero-width and other invisible format characters are dropped, so they can't split a word.
+        assertEquals("flag this", TabletSpeech.cleanText("fl\u200Bag\u00AD th\u2060is\uFEFF"));
+        assertEquals("abc", TabletSpeech.cleanText("a\u202Eb\u200Dc"));
+        assertEquals("ok", TabletSpeech.cleanText("o\uDB40\uDC41k"));
+        assertNull(TabletSpeech.cleanText("\u200B\u200C"));
+        assertEquals("smile \uD83D\uDE00", TabletSpeech.cleanText("smile \uD83D\uDE00"));
         assertEquals("Homie's café — 72°F, ½ cup.", TabletSpeech.cleanText("Homie's café — 72°F, ½ cup."));
     }
 

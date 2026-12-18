@@ -43,7 +43,7 @@ export function speechRate(rate: number): string {
 
 /** Plain words for the app: control characters and angle brackets out, spaces collapsed. */
 export function tabletText(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f<>\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim();
+  return text.replace(/\p{Cf}/gu, "").replace(/[\u0000-\u001f\u007f<>\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim();
 }
 
 /** "tts:speak:ID:RATE:TEXT", or null when there's nothing to say or it's too long. */

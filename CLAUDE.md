@@ -1291,7 +1291,9 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   joins it. The shared call stops when every screen waiting on it gives up,
   or after 6 s if none asked. Lines the server didn't write are moderated
   before anything is made. On a failure the device's own voice says it, but
-  only a line the server cleared (below); a refused line is said by no voice.
+  only a line the server cleared (below), and a part of a line that only
+  failed (one `/speak-stream` refused with 422 is said by no voice; the
+  device checks that part on its own, never the whole line for it).
   **Fixed confirmations skip moderation** (`isOwnLine`, `lib/voiceOwnLines.ts`,
   test `test:voice-own-lines`): exact shapes of the server's own wording
   plus numbers ("Paused.", "Volume 4.", "Timer set for 10 minutes.", "It's
@@ -1347,12 +1349,23 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   kept identical by tests on both sides) or a line `POST
   /api/kiosk/voice/speak-check` cleared (`lib/voiceSpeechCheck.ts`: lines
   the server issued and cheers pass at once, anything else is moderated
-  once, then remembered as issued; flagged 422, moderation down 503, both
-  mean silence; `SPEECH_CHECK_LIMITS`; never logs the line). `/command`
-  takes `speakAhead: "check"` and starts that moderation as soon as a
-  matched reply is written (`speechAheadFor`), so the screen's ask finds it
-  done. Recipe steps and the alarm preview (`speakOnDevice`) are read as
-  shown, unchecked, as before. The screen counts as talking from the line
+  once, then remembered for 2 minutes as that exact line only
+  (`noteCheckedLine`: never its `speechParts`, so a harmless opening can't
+  let a part skip moderation on `/speak` or `/speak-stream`; the server's
+  own replies still mark their parts, `noteIssuedLine`); flagged 422,
+  moderation down 503, both mean silence; `SPEECH_CHECK_LIMITS`; never logs
+  the line). The screen remembers lines it was cleared for an hour
+  (`clearedText`, passes only), so saying one again costs no check.
+  `/command` takes `speakAhead: "check"` and starts that moderation as soon
+  as a matched reply is written (`speechAheadFor`), so the screen's ask
+  finds it done. **Recipe steps are checked too** (security review,
+  2026-12-17: nothing household- or AI-written is spoken unchecked):
+  `speakOnDevice` cuts a step into pieces of at most 450 characters, asks
+  for each as it's queued and reads it only once cleared; only the alarm
+  preview's fixed "Your timer is done." skips the ask. Every text cleaner
+  (`clipForSpeech` on both sides, `tabletText`, `TabletSpeech.cleanText`)
+  drops zero-width and other format characters (`\p{Cf}`) first, so they
+  can't hide a word from moderation. The screen counts as talking from the line
   being queued until the app's `done` (plus the 0.7 s echo tail), so
   follow-up listening, barge-in (`stopSpeaking` sends `tts:stop`) and the
   wake listener's pauses work as with the OpenAI voice; `lastFirstAudioMs`
@@ -2896,7 +2909,9 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 - Read aloud in guided cooking uses the device's own voice (speechSynthesis;
   `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen; in the wall
   screen app, 12 and later, Android's own text-to-speech, since WebView has
-  no speechSynthesis: see "Tablet's own voice"), never the paid speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
+  no speechSynthesis: see "Tablet's own voice"), never the paid speech. On
+  the wall screen each step is said only after the server's moderation
+  cleared it (`/api/kiosk/voice/speak-check`, remembered an hour). `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
 
 ## Grocery stores (Kitchen → Shopping)
 

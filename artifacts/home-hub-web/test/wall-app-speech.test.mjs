@@ -20,6 +20,8 @@ assert.equal(speakMessage("h5", 1, "x".repeat(501)), null, "the app takes 500 ch
 assert.equal(speakMessage("h6", 1, `${"x".repeat(499)}\n`), `tts:speak:h6:1:${"x".repeat(499)}`);
 // Markup can't reach the engine (some read SSML), nor control characters or line separators.
 assert.equal(tabletText("<speak>Hi</speak>\u0000\u2028there"), "speak Hi /speak there");
+// Zero-width and other format characters (Cf) are dropped, as the server's clipForSpeech and the app do.
+assert.equal(tabletText("fl\u200Bag\u00AD th\u2060is\uFEFF a\u202Eb\u200Dc o\u{E0041}k"), "flag this abc ok");
 // Rates the app accepts: 0.5 to 2, at most two decimals, never "1e-7" or "NaN".
 assert.equal(speechRate(1.1), "1.1");
 assert.equal(speechRate(0.95), "0.95");
@@ -61,14 +63,24 @@ for (const bad of [null, 42, "", "tts:", "tts:ready", "tts:ready:x:2", "tts:read
   assert.equal(count(audio, "sayOnTablet("), 1, "called once (in sayOnDevice)");
   const speakNow = audio.slice(audio.indexOf("async function speakNow("), audio.indexOf("\n}\n", audio.indexOf("async function speakNow(")));
   const calls = [...speakNow.matchAll(/sayOnDevice\(line/g)].map(match => match.index);
-  assert.ok(calls.length >= 3);
+  assert.ok(calls.length >= 4);
   for (const at of calls) {
     const statement = speakNow.slice(speakNow.lastIndexOf("\n", speakNow.lastIndexOf("\n", at) - 1), at);
-    const guarded = /clearedForDevice\(line\)/.test(statement) || /line\.deviceOnly/.test(statement);
+    const guarded = /clearedForDevice\(line\)|clearedText\(line\.parts\[i\]\)/.test(statement);
     assert.ok(guarded, `a device voice in speakNow must be cleared first: …${statement.trim().slice(-120)}`);
   }
+  // A part the server refused is never handed to a device voice.
+  assert.match(speakNow, /outcome === "failed" && !streams\[i\]\.refused &&/);
+  assert.match(audio, /part\.refused = response\.status === 422;/);
+  // Recipe steps are checked like everything else; only the alarm preview's fixed line isn't.
+  assert.match(audio, /if \(!fixed && deviceVoiceAvailable\(\)\) line\.pieceChecks = parts\.map\(clearedText\);/);
+  assert.match(audio, /export function speakOnDevice\(text: string, owner: string \| null = null\): Promise<void> \{\n  return queueOnDevice\(text, owner, false\);/);
+  assert.deepEqual([...audio.matchAll(/queueOnDevice\(([^)]*), true\)/g)].map(match => match[1]), ['"Your timer is done.", "alarm-preview"']);
   // Each line asks the server at most once, and only its own wording skips the ask.
-  assert.match(audio, /line\.cleared = isOwnLine\(line\.text\) \? Promise\.resolve\(true\) : askServerToClear\(clipForSpeech\(line\.text\)\)/);
+  assert.match(audio, /line\.cleared = clearedText\(clipForSpeech\(line\.text\)\)/);
+  const clearedText = audio.slice(audio.indexOf("function clearedText("), audio.indexOf("\n}\n", audio.indexOf("function clearedText(")));
+  assert.match(clearedText, /if \(isOwnLine\(text\)\) return Promise\.resolve\(true\);/);
+  assert.match(clearedText, /if \(ok\) \{/, "only a pass is remembered");
   // A refused or unanswered check is a no.
   assert.match(audio, /if \(!response\.ok\) return false;/);
   // Stopping the screen's speech stops the app's voice too.

@@ -191,6 +191,9 @@ check("if the screen gives up, the paid call stops", async () => {
 
 check("lines are flattened and capped before they're spoken", () => {
   assert.equal(clipForSpeech("  Hi<there>\nfriend  "), "Hi there friend");
+  // Zero-width and other format characters (Cf) are dropped, so they can't hide a word from moderation.
+  assert.equal(clipForSpeech("fl\u200Bag\u00AD th\u2060is\uFEFF a\u202Eb\u200Dc"), "flag this abc");
+  assert.equal(clipForSpeech("o\u{E0041}k"), "ok");
   const long = "word ".repeat(200);
   const clipped = clipForSpeech(long);
   assert.ok(clipped.length <= SPEECH_MAX_CHARS + 1);

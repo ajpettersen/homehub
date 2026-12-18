@@ -105,7 +105,8 @@ export function speechParts(text: string): string[] {
 }
 
 export function clipForSpeech(text: string): string {
-  const flat = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  // Zero-width and other invisible format characters go first, so they can't hide a word from moderation.
+  const flat = text.replace(/\p{Cf}/gu, "").replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
   if (flat.length <= SPEECH_MAX_CHARS) return flat;
   const cut = flat.slice(0, SPEECH_MAX_CHARS);
   const space = cut.lastIndexOf(" ");
@@ -420,6 +421,17 @@ export function noteIssuedLine(householdId: number, text: string, now = Date.now
   issued.set(issuedKey(householdId, text), now);
   // The screen speaks long lines in parts (speechParts); those were checked with the whole.
   for (const part of speechParts(text)) issued.set(issuedKey(householdId, part), now);
+  for (const [key, at] of issued) if (now - at > ISSUED_MS) issued.delete(key);
+}
+
+/**
+ * A line moderation passed as a whole, for a screen that asked to say it
+ * (/api/kiosk/voice/speak-check). Only that exact line is remembered, never
+ * its speechParts: a harmless opening can carry a part that wouldn't pass on
+ * its own, so a part asked for alone is moderated alone.
+ */
+export function noteCheckedLine(householdId: number, text: string, now = Date.now()): void {
+  issued.set(issuedKey(householdId, text), now);
   for (const [key, at] of issued) if (now - at > ISSUED_MS) issued.delete(key);
 }
 

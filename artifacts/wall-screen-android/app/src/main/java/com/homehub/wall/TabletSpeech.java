@@ -99,22 +99,26 @@ final class TabletSpeech {
 
     /**
      * Plain words only: control characters and angle brackets (an engine could read markup as SSML) become
-     * spaces, runs of space become one. Null when there's nothing to say or it's too long.
+     * spaces, invisible format characters (zero-width and the like) are dropped, runs of space become one.
+     * Null when there's nothing to say or it's too long.
      */
     static String cleanText(String raw) {
         if (raw == null || raw.length() > MAX_TEXT) return null;
         StringBuilder out = new StringBuilder(raw.length());
         boolean space = false;
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            boolean blank = c < 0x20 || c == 0x7f || c == '<' || c == '>' || c == '\u2028' || c == '\u2029' || Character.isWhitespace(c);
+        for (int i = 0; i < raw.length(); ) {
+            int c = raw.codePointAt(i);
+            i += Character.charCount(c);
+            // Zero-width and other invisible format characters (Cf) are dropped, as the page and server do.
+            if (Character.getType(c) == Character.FORMAT) continue;
+            boolean blank = c < 0x20 || c == 0x7f || c == '<' || c == '>' || c == 0x2028 || c == 0x2029 || Character.isWhitespace(c);
             if (blank) {
                 space = out.length() > 0;
                 continue;
             }
             if (space) out.append(' ');
             space = false;
-            out.append(c);
+            out.appendCodePoint(c);
         }
         return out.length() == 0 ? null : out.toString();
     }

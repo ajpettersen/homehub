@@ -21,7 +21,7 @@ import {
   SPEECH_MODEL,
   SPEECH_SAMPLE_RATE,
   type RealtimeLink,
-  noteIssuedLine,
+  noteCheckedLine,
   wasIssuedLine,
   TABLET_VOICE,
   type ConnectRealtime,
@@ -211,13 +211,14 @@ export async function prepareSpeech(householdId: number, text: string, checked: 
 /**
  * "Tablet's own voice" (lib/voiceSpeechCheck.ts): the tablet speaks, and the
  * server only says whether a line may be said, moderating what it didn't
- * write itself. Lines that pass are remembered like the server's own.
+ * write itself. A line that passes is remembered (that exact line only).
  */
 const speechChecker = createSpeechChecker({
   alreadyChecked,
   flagged: line => isFlagged(moderation as never, [line]),
   takeSlot: householdId => takeVoiceSlot(SPEECH_CHECK_LIMITS, householdId),
-  noteChecked: noteIssuedLine,
+  // Only the exact line: never its parts (see noteCheckedLine).
+  noteChecked: noteCheckedLine,
 });
 
 /**

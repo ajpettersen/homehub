@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSpeechChecker, type SpeechCheckDeps } from "../src/lib/voiceSpeechCheck";
-import { TABLET_VOICE, isSpeechChoice, isSpeechVoice } from "../src/lib/voiceSpeech";
+import {
+  TABLET_VOICE,
+  isSpeechChoice,
+  isSpeechVoice,
+  noteCheckedLine,
+  noteIssuedLine,
+  resetSpeechMemory,
+  speechParts,
+  wasIssuedLine,
+} from "../src/lib/voiceSpeech";
 
 // "Tablet's own voice": the tablet speaks, so the server only says whether a
 // line may be said. Nothing it didn't write passes without moderation, and
@@ -97,6 +106,38 @@ function harness(over: Partial<SpeechCheckDeps> = {}) {
   assert.equal((await checker.check(1, "Hello there.")).ok, true);
   assert.deepEqual(await checker.check(1, "Hello there."), { ok: true, how: "known" });
   assert.deepEqual(await checker.check(2, "Hello there."), { ok: true, how: "moderated" });
+}
+
+// A line that passed /speak-check is remembered whole, never as its parts: a
+// harmless opening must not let a part that wouldn't pass alone skip moderation
+// on /speak or /speak-stream (both decide with wasIssuedLine). Lines the server
+// wrote itself still mark their parts, since it checked them whole and the
+// screen streams them in parts.
+{
+  resetSpeechMemory();
+  const framed = "Here is a friendly reminder for everyone. Some words that would not pass on their own.";
+  const [opening, fragment] = speechParts(framed);
+  assert.ok(opening && fragment, "the test line splits into two parts");
+  noteCheckedLine(1, framed);
+  assert.equal(wasIssuedLine(1, framed), true);
+  assert.equal(wasIssuedLine(1, fragment), false, "the part is moderated on its own");
+  assert.equal(wasIssuedLine(1, opening), false);
+  assert.equal(wasIssuedLine(2, framed), false, "per household");
+  resetSpeechMemory();
+  noteIssuedLine(1, framed);
+  assert.equal(wasIssuedLine(1, fragment), true, "the server's own replies keep their parts");
+  resetSpeechMemory();
+
+  const route = readFileSync(new URL("../src/routes/kioskSpeech.ts", import.meta.url), "utf8");
+  assert.match(route, /noteChecked: noteCheckedLine,/, "the check route remembers only the exact line");
+  assert.doesNotMatch(route, /noteIssuedLine/, "nothing in the speech routes marks parts from a screen's line");
+  const alreadyChecked = route.slice(route.indexOf("async function alreadyChecked"), route.indexOf("\n}", route.indexOf("async function alreadyChecked")));
+  assert.match(alreadyChecked, /wasIssuedLine\(householdId, text\)/);
+  for (const path of ['"/kiosk/voice/speak"', '"/kiosk/voice/speak-stream"']) {
+    const at = route.indexOf(`router.post(${path}`);
+    assert.ok(at >= 0, path);
+    assert.match(route.slice(at, route.indexOf("\n});", at)), /checked: await alreadyChecked\(scope\.householdId, text\)/, `${path} skips moderation only for lines alreadyChecked knows`);
+  }
 }
 
 // The choice is stored where the voice name is: "tablet" or one of the OpenAI voices.

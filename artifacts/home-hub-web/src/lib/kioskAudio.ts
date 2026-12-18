@@ -280,7 +280,8 @@ export async function previewTimerAlarm(choice: AlarmSound & { sayDone: boolean 
   const run = previewRun;
   const ctx = audioContext();
   if (ctx && ctx.state !== "running") await ctx.resume().catch(() => undefined);
-  if (choice.sayDone) await speakOnDevice("Your timer is done.", "alarm-preview");
+  // A fixed line of ours, so it needs no check.
+  if (choice.sayDone) await queueOnDevice("Your timer is done.", "alarm-preview", true);
   if (run !== previewRun) return;
   startAlarm(ringMs, choice);
   const timer = alarmTimer;
@@ -331,6 +332,10 @@ type Line = {
   streams?: StreamedPart[];
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
+  /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
+  fixed?: boolean;
+  /** A device-only line's pieces, each asked to be cleared when it was queued. */
+  pieceChecks?: Promise<boolean>[];
   /** Being said by the wall screen app's voice (so stopping it tells the app). */
   onTablet?: boolean;
 };
@@ -355,7 +360,8 @@ const currentFetches = new Set<AbortController>();
 /** The server's clipForSpeech (lib/voiceSpeech.ts): what one request may speak, cut at a word. */
 const SPEECH_MAX_CHARS = 450;
 function clipForSpeech(text: string): string {
-  const flat = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  // Zero-width and other invisible format characters go first, so they can't hide a word from moderation.
+  const flat = text.replace(/\p{Cf}/gu, "").replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
   if (flat.length <= SPEECH_MAX_CHARS) return flat;
   const cut = flat.slice(0, SPEECH_MAX_CHARS);
   const space = cut.lastIndexOf(" ");
@@ -391,8 +397,57 @@ const READING_RATE = 0.95;
  * wrote and checked; anything else is moderated). No answer means no.
  */
 function clearedForDevice(line: Line): Promise<boolean> {
-  if (!line.cleared) line.cleared = isOwnLine(line.text) ? Promise.resolve(true) : askServerToClear(clipForSpeech(line.text));
+  if (!line.cleared) line.cleared = clearedText(clipForSpeech(line.text));
   return line.cleared;
+}
+
+// Exact lines the server cleared, kept an hour so saying one again (a reminder,
+// a recipe step read twice) needs no second check. Only passes are kept.
+const CLEARED_KEEP_MS = 60 * 60_000;
+const CLEARED_MAX = 200;
+const clearedLines = new Map<string, number>();
+const clearing = new Map<string, Promise<boolean>>();
+
+/** Whether a voice the server didn't make may say exactly this text (already clipped). */
+function clearedText(text: string): Promise<boolean> {
+  if (isOwnLine(text)) return Promise.resolve(true);
+  const at = clearedLines.get(text);
+  if (at !== undefined && Date.now() - at < CLEARED_KEEP_MS) return Promise.resolve(true);
+  const asking = clearing.get(text);
+  if (asking) return asking;
+  const asked = askServerToClear(text).then(ok => {
+    clearing.delete(text);
+    if (ok) {
+      clearedLines.delete(text);
+      clearedLines.set(text, Date.now());
+      for (const oldest of clearedLines.keys()) {
+        if (clearedLines.size <= CLEARED_MAX) break;
+        clearedLines.delete(oldest);
+      }
+    }
+    return ok;
+  });
+  clearing.set(text, asked);
+  return asked;
+}
+
+/**
+ * Words read aloud as written (a recipe step), in pieces the server checks
+ * whole: each at most SPEECH_MAX_CHARS, cut after a sentence, else at a space.
+ */
+function readingPieces(text: string): string[] {
+  const pieces: string[] = [];
+  let rest = text.trim();
+  while (rest.length > SPEECH_MAX_CHARS) {
+    const head = rest.slice(0, SPEECH_MAX_CHARS);
+    const sentence = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+    const space = head.lastIndexOf(" ");
+    const cut = sentence > SPEECH_MAX_CHARS / 3 ? sentence + 1 : space > 0 ? space : SPEECH_MAX_CHARS;
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut).trim();
+  }
+  pieces.push(rest);
+  return pieces.map(clipForSpeech).filter(Boolean);
 }
 
 async function askServerToClear(text: string): Promise<boolean> {
@@ -453,8 +508,10 @@ const STREAM_LEAD_S = 0.12;
 interface StreamedPart {
   pieces: Float32Array<ArrayBuffer>[];
   finished: boolean;
-  /** False when the server said no before any audio (the tablet's voice says that part). */
+  /** False when the server said no before any audio (the device's voice may then say that part). */
   ok: boolean;
+  /** The server refused this part (422: moderation said no, or couldn't check): no voice says it. */
+  refused?: boolean;
   wake: () => void;
 }
 
@@ -485,7 +542,10 @@ function streamPart(text: string): StreamedPart {
         cache: "no-store",
         signal: controller.signal,
       });
-      if (!response.ok || !response.body) return done(false);
+      if (!response.ok || !response.body) {
+        part.refused = response.status === 422;
+        return done(false);
+      }
       const voice = response.headers.get("X-Speech-Voice");
       noteSpeechVoice(voice);
       // Only a line the server sent whole (made and checked before) is kept: a
@@ -567,8 +627,17 @@ async function speakNow(line: Line): Promise<void> {
   if (line.cancelled) return;
   current = line;
   try {
-    // Recipe steps and the alarm preview: the screen's own words, read as shown.
-    if (line.deviceOnly) return void await sayOnDevice(line, line.text, READING_RATE);
+    // Recipe steps, read as written but only once the server cleared each piece (they're the
+    // household's or an AI's words); the alarm preview's fixed line needs no check.
+    if (line.deviceOnly) {
+      if (!deviceVoiceAvailable()) return;
+      for (let i = 0; i < line.parts.length; i++) {
+        if (line.cancelled) return;
+        if (!line.fixed && !(await (line.pieceChecks?.[i] ?? clearedText(line.parts[i])))) return;
+        if ((await sayOnDevice(line, line.parts[i], READING_RATE)) !== "said") return;
+      }
+      return;
+    }
     if (!line.streams && tabletVoiceInUse()) {
       // "Tablet's own voice": the whole line at once, once the server has cleared it. A
       // line it refused isn't said; only a tablet that couldn't speak falls back to the OpenAI voice.
@@ -587,8 +656,10 @@ async function speakNow(line: Line): Promise<void> {
     for (let i = 0; i < line.parts.length; i++) {
       if (line.cancelled) return;
       const outcome = await playStreamed(line, streams[i], ctx);
-      // That part failed before any audio: the device's own voice says it, if the server cleared the line.
-      if (outcome === "failed" && !line.cancelled && deviceVoiceAvailable() && (await clearedForDevice(line))) {
+      // That part failed before any audio: the device's own voice says it, unless the server
+      // refused that part, and only once the server cleared that part itself (a harmless
+      // opening mustn't carry a part that wouldn't pass on its own).
+      if (outcome === "failed" && !streams[i].refused && !line.cancelled && deviceVoiceAvailable() && (await clearedText(line.parts[i]))) {
         await sayOnDevice(line, line.parts[i], TABLET_RATE);
       }
     }
@@ -621,15 +692,23 @@ export function speak(text: string, owner: string | null = null, onFirstSound?: 
 }
 
 /**
- * Says it in the device's own voice only (free, nothing sent to the server):
- * the wall screen app's, else the browser's. In the same queue as everything
- * else, so the microphone knows the screen is talking. Used for reading recipe
- * steps aloud, which are on the screen as written.
+ * Says it in the device's own voice only (no audio from the server): the wall
+ * screen app's, else the browser's. In the same queue as everything else, so
+ * the microphone knows the screen is talking. Used for reading recipe steps
+ * aloud: the household's or an AI's words, so each piece is said only once
+ * the server cleared it, like every other line.
  */
 export function speakOnDevice(text: string, owner: string | null = null): Promise<void> {
+  return queueOnDevice(text, owner, false);
+}
+
+function queueOnDevice(text: string, owner: string | null, fixed: boolean): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, parts: [trimmed], owner, cancelled: false, deviceOnly: true };
+  const parts = fixed ? [trimmed] : readingPieces(trimmed);
+  const line: Line = { text: trimmed, parts, owner, cancelled: false, deviceOnly: true, fixed };
+  // Asked now, so the check runs while anything before it is said; no voice, nothing to ask.
+  if (!fixed && deviceVoiceAvailable()) line.pieceChecks = parts.map(clearedText);
   pending.add(line);
   const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;
