@@ -88,6 +88,8 @@ export class MiniMqtt {
   private nextId = 1;
   private pendingSubs = new Map<number, { resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout }>();
   private ping: NodeJS.Timeout | null = null;
+  /** Set while a PINGREQ waits for its PINGRESP: a broker that stays quiet this long is gone. */
+  private pong: NodeJS.Timeout | null = null;
   private onClose: ((err: MqttError) => void) | null = null;
   private connected: { resolve: () => void; reject: (err: Error) => void } | null = null;
   closed = false;
@@ -119,7 +121,7 @@ export class MiniMqtt {
       client.connected = {
         resolve: () => {
           clearTimeout(timer);
-          client.ping = setInterval(() => client.write(Buffer.from([0xc0, 0x00])), keepalive * 1000);
+          client.ping = setInterval(() => client.sendPing(keepalive), keepalive * 1000);
           client.ping.unref?.();
           resolve(client);
         },
@@ -189,6 +191,19 @@ export class MiniMqtt {
     this.socket.end();
   }
 
+  /**
+   * PINGREQ; if no PINGRESP comes within 1.5x the keepalive, the connection is
+   * dead (a dropped NAT entry or a broker that went away without closing it)
+   * and the client fails, so the next command opens a fresh one.
+   */
+  private sendPing(keepaliveSeconds: number): void {
+    if (this.closed) return;
+    this.write(Buffer.from([0xc0, 0x00]));
+    if (this.pong) return;
+    this.pong = setTimeout(() => this.fail(new MqttError("timeout")), keepaliveSeconds * 1500);
+    this.pong.unref?.();
+  }
+
   private takeId(): number {
     const id = this.nextId;
     this.nextId = this.nextId >= 0xffff ? 1 : this.nextId + 1;
@@ -208,6 +223,8 @@ export class MiniMqtt {
   private shutDown(err: MqttError | null): void {
     this.closed = true;
     if (this.ping) clearInterval(this.ping);
+    if (this.pong) clearTimeout(this.pong);
+    this.pong = null;
     const failure = err ?? new MqttError("closed");
     if (this.connected) {
       this.connected.reject(failure);
@@ -307,6 +324,8 @@ export class MiniMqtt {
         return;
       }
       case 13: // PINGRESP
+        if (this.pong) clearTimeout(this.pong);
+        this.pong = null;
         return;
       case 14: { // DISCONNECT from the broker
         const reason = body.length > 0 ? body[0] : 0;

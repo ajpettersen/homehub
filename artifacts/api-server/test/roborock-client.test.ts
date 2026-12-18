@@ -16,6 +16,8 @@ import {
   type RoborockLogin,
 } from "../src/lib/roborockClient";
 import { VACUUM_COMMANDS, decodeV1Message, encodeV1Message, hawkHeader, mqttParams, rpcAnswer, rpcRequest } from "../src/lib/roborockProtocol";
+import { MiniMqtt, MqttError } from "../src/lib/roborockMqtt";
+import { createServer, type Socket as NetSocket } from "node:net";
 import { describeVacuum, parseLastCleaned, parseRoomMapping, parseVacuumStatus } from "../src/lib/vacuumState";
 import { forgetVacuums, readVacuums, resetVacuums, runVacuumCommand, takeWallVacuumCommand, vacuumVoiceInfo, type VacuumDeps } from "../src/lib/vacuums";
 import type { RoborockLoginStore, StoredRoborockLogin } from "../src/lib/roborockConnection";
@@ -136,6 +138,52 @@ assert.equal(roborockUrlAllowed("api", "http://127.0.0.1:5078", false), true, "t
   assert.deepEqual(roborockBaseUrls(), ["http://127.0.0.1:1"]);
   if (before.env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = before.env;
   if (before.url === undefined) delete process.env.ROBOROCK_IOT_URL; else process.env.ROBOROCK_IOT_URL = before.url;
+}
+
+// ── a broker that stops answering pings is noticed ───────────────────────────
+{
+  // A broker that takes the login, then answers pings (or doesn't).
+  const broker = (answersPings: boolean) => new Promise<{ port: number; close: () => void }>(resolve => {
+    const sockets: NetSocket[] = [];
+    const server = createServer(socket => {
+      sockets.push(socket);
+      let first = true;
+      socket.on("data", (chunk: Buffer) => {
+        if (first) {
+          first = false;
+          socket.write(Buffer.from([0x20, 0x03, 0x00, 0x00, 0x00]));
+          return;
+        }
+        if (answersPings && chunk[0] === 0xc0) socket.write(Buffer.from([0xd0, 0x00]));
+      });
+      socket.on("error", () => {});
+    });
+    server.listen(0, "127.0.0.1", () => resolve({
+      port: (server.address() as { port: number }).port,
+      close: () => { for (const socket of sockets) socket.destroy(); server.close(); },
+    }));
+  });
+  const quiet = await broker(false);
+  const lively = await broker(true);
+  try {
+    const open = (port: number) => MiniMqtt.connect({ url: `tcp://127.0.0.1:${port}`, username: "u", password: "p", allowPlain: true, keepaliveSeconds: 1 });
+    const dead = await open(quiet.port);
+    const alive = await open(lively.port);
+    const closedWith = new Promise<MqttError>(resolve => dead.whenClosed(resolve));
+    let aliveClosed = false;
+    alive.whenClosed(() => { aliveClosed = true; });
+    const started = Date.now();
+    const err = await Promise.race([closedWith, new Promise<null>(resolve => setTimeout(() => resolve(null), 4_000))]);
+    assert.ok(err instanceof MqttError && err.problem === "timeout", "no PINGRESP within 1.5x the keepalive fails the client");
+    assert.ok(Date.now() - started < 3_200, "about a keepalive plus half again");
+    assert.equal(dead.closed, true);
+    assert.equal(aliveClosed, false, "a broker that answers stays connected");
+    assert.equal(alive.closed, false);
+    alive.close();
+  } finally {
+    quiet.close();
+    lively.close();
+  }
 }
 
 // ── against the fake: sign-in, reading, commands ─────────────────────────────
@@ -282,10 +330,23 @@ try {
   assert.deepEqual(await runVacuumCommand(HOUSEHOLD, { name: null }, "pause", [], actor, deps), { ok: false, problem: "vacuum_refused" });
   fake.state.mode = "silent";
   clock += 31_000;
+  const connectsBeforeSilence = fake.state.mqttConnects;
   const silent = await readVacuums(HOUSEHOLD, deps);
   assert.equal(silent.vacuums[0].text, "Not answering");
   assert.equal(silent.vacuums[0].battery, null);
+  // No answer may mean a dead connection: the next request connects afresh…
   fake.state.mode = "ok";
+  clock += 31_000;
+  assert.equal((await readVacuums(HOUSEHOLD, deps)).vacuums[0].text === "Not answering", false);
+  assert.equal(fake.state.mqttConnects, connectsBeforeSilence + 1, "a fresh connection after no answer");
+  // …but at most once in 5 minutes, so an unplugged vacuum doesn't mean a reconnect every read.
+  fake.state.mode = "silent";
+  clock += 31_000;
+  await readVacuums(HOUSEHOLD, deps);
+  fake.state.mode = "ok";
+  clock += 31_000;
+  await readVacuums(HOUSEHOLD, deps);
+  assert.equal(fake.state.mqttConnects, connectsBeforeSilence + 1, "the same connection again within 5 minutes");
 
   // Wall-screen limits: 4 a minute, 20 a day.
   const wallNow = Date.now();

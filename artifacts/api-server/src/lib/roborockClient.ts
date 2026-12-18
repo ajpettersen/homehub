@@ -312,6 +312,7 @@ export function resetRoborockLimits(): void {
   signInWindow.reset();
   homeReadWindows.clear();
   backoff.clear();
+  noAnswerRestarts.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -538,10 +539,20 @@ interface Session {
   subscribed: Map<string, Promise<void>>;
   waiting: Map<number, Waiting>;
   idle: NodeJS.Timeout | null;
+  /** This session's entry in `sessions`, so closing it never drops a newer one. */
+  entry: Promise<Session> | null;
 }
 
 const sessions = new Map<number, Promise<Session>>();
 const backoff = new Map<number, { until: number; next: number; problem: RoborockProblem }>();
+/**
+ * A vacuum not answering may mean the broker connection died quietly: the
+ * session is dropped so the next request connects afresh. At most once per
+ * 5 minutes per household (python-roborock's HealthManager waits 30), so an
+ * unplugged vacuum can't make HomeHub reconnect on every 30-second read.
+ */
+const NO_ANSWER_RESTART_MS = 5 * MINUTE;
+const noAnswerRestarts = new Map<number, number>();
 
 function failSession(householdId: number, session: Session, err: Error): void {
   for (const wait of session.waiting.values()) {
@@ -550,7 +561,16 @@ function failSession(householdId: number, session: Session, err: Error): void {
   }
   session.waiting.clear();
   if (session.idle) clearTimeout(session.idle);
-  sessions.delete(householdId);
+  session.idle = null;
+  if (session.entry && sessions.get(householdId) === session.entry) sessions.delete(householdId);
+}
+
+function restartAfterNoAnswer(householdId: number, session: Session): void {
+  const now = Date.now();
+  if (now - (noAnswerRestarts.get(householdId) ?? 0) < NO_ANSWER_RESTART_MS) return;
+  if (!session.entry || sessions.get(householdId) !== session.entry) return;
+  noAnswerRestarts.set(householdId, now);
+  forgetRoborockSession(householdId);
 }
 
 /** Closes a household's broker connection (on disconnect, reconnect, or a refused login). */
@@ -589,7 +609,7 @@ async function openSession(householdId: number, login: RoborockLogin): Promise<S
     throw new RoborockError(err instanceof MqttError && err.problem === "not_allowed" ? "login_changed" : "unavailable");
   }
   backoff.delete(householdId);
-  const session: Session = { user: login.rriot.u, mqtt, keys: new Map(), subscribed: new Map(), waiting: new Map(), idle: null };
+  const session: Session = { user: login.rriot.u, mqtt, keys: new Map(), subscribed: new Map(), waiting: new Map(), idle: null, entry: null };
   for (const vacuum of login.vacuums) session.keys.set(vacuum.duid, vacuum.localKey);
   mqtt.whenClosed(() => failSession(householdId, session, new RoborockError("unavailable")));
   mqtt.onMessage((topic, payload) => {
@@ -607,6 +627,8 @@ async function openSession(householdId: number, login: RoborockLogin): Promise<S
     else if (answer.result === "unknown_method") wait.reject(new RoborockError("not_supported"));
     else wait.resolve(answer.result);
   });
+  // Closes by itself when unused, even if the first request never gets as far as sending.
+  keepAlive(householdId, session);
   return session;
 }
 
@@ -629,7 +651,9 @@ async function sessionFor(householdId: number, login: RoborockLogin): Promise<Se
   }
   const opening = openSession(householdId, login);
   sessions.set(householdId, opening);
-  opening.catch(() => {
+  opening.then(session => {
+    session.entry = opening;
+  }, () => {
     if (sessions.get(householdId) === opening) sessions.delete(householdId);
   });
   return opening;
@@ -674,6 +698,7 @@ export async function roborockRpc(householdId: number, login: RoborockLogin, dui
     const timer = setTimeout(() => {
       session.waiting.delete(id);
       reject(new RoborockError("no_answer"));
+      restartAfterNoAnswer(householdId, session);
     }, rpcTimeoutMs);
     session.waiting.set(id, { resolve, reject, timer });
   });
