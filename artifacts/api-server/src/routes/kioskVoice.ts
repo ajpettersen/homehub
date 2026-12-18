@@ -1028,10 +1028,11 @@ async function loadWeekMeals(scope: KioskScope, today: string) {
     .sort((a, b) => a.date.localeCompare(b.date) || mealTypeRank(a.mealType) - mealTypeRank(b.mealType));
 }
 
-async function loadFamily(scope: KioskScope) {
-  const rows = await db.select({ name: familyMembersTable.name }).from(familyMembersTable)
+/** Everyone's names (pets too), and which are pets (never who's asking for groceries). */
+async function loadFamily(scope: KioskScope): Promise<{ names: string[]; pets: string[] }> {
+  const rows = await db.select({ name: familyMembersTable.name, role: familyMembersTable.role }).from(familyMembersTable)
     .where(eq(familyMembersTable.householdId, scope.householdId)).limit(20);
-  return rows.map(row => row.name);
+  return { names: rows.map(row => row.name), pets: rows.filter(row => row.role === "pet").map(row => row.name) };
 }
 
 /**
@@ -1040,14 +1041,14 @@ async function loadFamily(scope: KioskScope) {
  * grocery ask. Memory only, never logged; undefined if they can't be read.
  */
 const FAMILY_FOR_PATTERNS_MS = 60_000;
-const familyForPatterns = new Map<number, { at: number; names: string[] }>();
-async function familyNamesFor(scope: KioskScope): Promise<string[] | undefined> {
+const familyForPatterns = new Map<number, { at: number; family: { names: string[]; pets: string[] } }>();
+async function familyNamesFor(scope: KioskScope): Promise<{ names: string[]; pets: string[] } | undefined> {
   const kept = familyForPatterns.get(scope.householdId);
-  if (kept && Date.now() - kept.at < FAMILY_FOR_PATTERNS_MS) return kept.names;
+  if (kept && Date.now() - kept.at < FAMILY_FOR_PATTERNS_MS) return kept.family;
   try {
-    const names = await loadFamily(scope);
-    familyForPatterns.set(scope.householdId, { at: Date.now(), names });
-    return names;
+    const family = await loadFamily(scope);
+    familyForPatterns.set(scope.householdId, { at: Date.now(), family });
+    return family;
   } catch {
     return undefined;
   }
@@ -1105,7 +1106,7 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
   const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, voiceSettings, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays] = await Promise.all([
-    loadFamily(scope).catch(() => []),
+    loadFamily(scope).catch(() => ({ names: [] as string[], pets: [] as string[] })),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
     loadOpenChores(scope, today).catch(() => []),
@@ -1126,7 +1127,7 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
       : null),
   ]);
   const { generalQuestions, webLookups } = voiceSettings;
-  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays };
+  return { family: family.names, pets: family.pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays };
 }
 
 function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
@@ -1140,11 +1141,12 @@ function musicStatus(config: unknown, music: { error: SpotifyError | null } | nu
 }
 
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
-  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays } = await aiDataFor(scope, today, timeZone);
+  const { family, pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays } = await aiDataFor(scope, today, timeZone);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
     localTime: nowTime,
     family,
+    pets,
     events: events?.map(event => ({
       dayLabel: dayLabel(event.date, today),
       title: event.title,
@@ -1674,13 +1676,14 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     }))).catch(() => []);
     // The screen's timers: a ringing one is what "turn it off" means, and a name without "timer" counts only if one has it.
     const contextTimers: ContextTimer[] = timers.map(timer => ({ label: timer.label, number: timer.number, ringing: timer.secondsLeft <= 0 }));
-    const familyNames = await familyNamesFor(scope);
+    const family = await familyNamesFor(scope);
     const commandContext = {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
       cameras, lastCameraKey: lastCameraShown(scope.householdId), timers: contextTimers,
       // Heard without the name: a bare "we need milk" may be talk in the kitchen (the AI decides).
       followUp,
-      familyNames,
+      familyNames: family?.names,
+      petNames: family?.pets,
     };
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;

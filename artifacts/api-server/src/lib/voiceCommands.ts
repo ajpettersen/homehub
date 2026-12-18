@@ -110,6 +110,8 @@ export interface VoiceContext {
    * a bare "get X" is never taken as groceries.
    */
   familyNames?: string[];
+  /** Which of those are pets: never who's asking ("buy food for Biscuit" is food for Biscuit). */
+  petNames?: string[];
 }
 
 export interface ContextTimer { label: string; number?: number; ringing: boolean }
@@ -644,7 +646,18 @@ function groceryAction(found: GroceryFound | null): VoiceAction | null {
 }
 
 function parseGroceryAsk(text: string, context: VoiceContext = {}): VoiceAction | null {
-  return groceryAction(findGroceryAsk(text, context.followUp === true, familySet(context.familyNames)));
+  const found = findGroceryAsk(text, context.followUp === true, familySet(context.familyNames));
+  return groceryAction(withoutPetAsker(found, familySet(context.petNames)));
+}
+
+/**
+ * A pet is never who's asking: "buy food for Biscuit" and "Biscuit wants
+ * treats on the list" are asks from the wall screen for "food for biscuit"
+ * and "treats for biscuit".
+ */
+function withoutPetAsker(found: GroceryFound | null, pets: Family): GroceryFound | null {
+  if (!found?.person || !pets?.has(found.person)) return found;
+  return { ...found, item: `${found.item} for ${found.person}`, person: null };
 }
 
 /**
@@ -662,11 +675,13 @@ export function groceryAskFromAi(item: string, person: string | null): VoiceActi
  * parent under this person's name. The same first name twice (a duplicate
  * parent record) is the lowest id.
  */
-export function pickAsker<T extends { id: number; name: string }>(members: T[], person: string | null): T | null {
+export function pickAsker<T extends { id: number; name: string; role?: string | null }>(members: T[], person: string | null): T | null {
   const said = (person ?? "").toLowerCase().replace(/[^a-z' ]/g, "").trim();
   if (!said) return null;
   const plain = (name: string) => name.toLowerCase().replace(/[^a-z' ]/g, " ").replace(/\s+/g, " ").trim();
   const matches = members.filter(member => {
+    // Never a pet, whatever list a caller passes.
+    if (member.role === "pet") return false;
     const name = plain(member.name);
     return name === said || name.split(" ")[0] === said;
   });
@@ -1426,6 +1441,9 @@ const DEPARTURE_WORDS = new Set([
 /** Also plain for a read-out that has a tomorrow answer (meals, calendar). */
 const TOMORROW_WORDS = new Set(["tomorrow", "tomorrow's", "tomorrows"]);
 
+/** Refusals that never get an AI try ("get the wifi password", "add a new code"); "a pair of socks" isn't pairing. */
+const KEEP_REFUSED = /\b(?:locks?|locked|unlock|unlocked|doors?|garage|alarm system|passwords?|passcodes?|codes?|sign in|log in|settings?|pair(?! of)|unpair)\b/;
+
 /**
  * True when the pattern matcher's answer may be a guess, so the AI should
  * have a go first: nothing matched, or a read-out question asked more than
@@ -1442,8 +1460,10 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   // and a refused "add …"/"buy …" ("add popcorn"): the AI reads the list,
   // passes the ask on (ask_for_grocery), or refuses as the pattern did.
   if (action.type === "refused") {
-    if (action.reply === ONE_AT_A_TIME_REPLY || action.reply === GROCERY_HELP_REPLY) return true;
     const said = normalizeTranscript(raw);
+    // Locks, doors, codes, passwords, settings and pairing stay refused by the pattern alone, never sent to the AI.
+    if (KEEP_REFUSED.test(said)) return false;
+    if (action.reply === ONE_AT_A_TIME_REPLY || action.reply === GROCERY_HELP_REPLY) return true;
     if (action.reply === CANT_ADD_REPLY) return /\blists?\b/.test(said);
     return action.reply === NOT_ALLOWED_REPLY && /^(?:add|put|buy|get|grab|pick up)\b/.test(said);
   }

@@ -145,6 +145,8 @@ export interface VoiceAiContext {
   /** "HH:MM", 24-hour, the screen's own time. */
   localTime: string;
   family: string[];
+  /** Which of `family` are pets: never who's asking for groceries. */
+  pets?: string[];
   /** The next 7 days. null = no calendar set up. */
   events: AiEvent[] | null;
   /** This week (Monday to Sunday). */
@@ -457,15 +459,18 @@ function itemSaid(item: string, said: string): boolean {
 /**
  * The asker the model named, only when it's a family member's first name
  * that was said, and not as the one told or reminded ("remind Emily to add
- * popcorn": Emily would buy it). Else null: filed as from the wall screen.
+ * popcorn": Emily would buy it), and never a pet. Else null: filed as from
+ * the wall screen.
  */
-function askerSaid(asker: string | null, said: string, family: string[]): string | null {
+function askerSaid(asker: string | null, said: string, family: string[], pets: string[]): string | null {
   const name = asker?.toLowerCase().split(/\s+/)[0]?.replace(/'s$/, "");
   if (!name || !/^[a-z']+$/.test(name)) return null;
   const spoken = plainWords(said);
   if (!spoken.includes(` ${name} `) && !spoken.includes(` ${name}'s `)) return null;
   if (new RegExp(`\\b(?:remind|tell|ask|let|reminder for|reminder to) ${name}\\b`).test(spoken)) return null;
-  return family.some(member => member.toLowerCase().split(/\s+/)[0] === name) ? name : null;
+  const first = (member: string) => member.toLowerCase().split(/\s+/)[0];
+  if (pets.some(pet => first(pet) === name)) return null;
+  return family.some(member => first(member) === name) ? name : null;
 }
 
 const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_UNDERSTOOD_REPLY });
@@ -475,7 +480,7 @@ const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_U
  * that doesn't fit (unknown tool, wrong types, out-of-range numbers, no
  * matching word in what was said) becomes not_understood.
  */
-export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[]; family?: string[] }): VoiceAction {
+export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[]; family?: string[]; pets?: string[] }): VoiceAction {
   if (typeof call.args !== "object" || call.args === null) return notUnderstood();
   const a = call.args as Record<string, unknown>;
   const label = () => str(a.label, 40);
@@ -529,7 +534,7 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       const item = str(a.item, 80);
       if (!item || !cueAllows("grocery", context.said) || !itemSaid(item, context.said)) return notUnderstood();
       // The same cleanup, limits and checks as a spoken ask; the route then runs it like one.
-      const action = groceryAskFromAi(item, askerSaid(str(a.asker, 40), context.said, context.family ?? []));
+      const action = groceryAskFromAi(item, askerSaid(str(a.asker, 40), context.said, context.family ?? [], context.pets ?? []));
       return action?.type === "grocery.ask" ? action : notUnderstood();
     }
     case "music_control": {
@@ -954,7 +959,7 @@ export async function runVoiceAi(
         failedThisRound = true;
       } else {
         attempted++;
-        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms), family: context.family });
+        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms), family: context.family, pets: context.pets });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
           const checkStarted = Date.now();

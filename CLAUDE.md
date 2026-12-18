@@ -688,7 +688,10 @@ the same route and checks.
   store ("remind me to buy milk").
   Not items: "we need to leave", "out of time", "a ride", "a dog" (`NOT_AN_ITEM`).
   What the patterns miss goes to the AI (grocery words, "add …"/"buy …"
-  refusals, `voiceNeedsAi`), which may call `ask_for_grocery` {item, asker}:
+  refusals, `voiceNeedsAi`; never a refusal that mentions a lock, door,
+  garage, code, password, sign-in, settings or pairing, `KEEP_REFUSED`:
+  "get the wifi password" stays refused with no AI call), which may call
+  `ask_for_grocery` {item, asker}:
   it needs a grocery cue word and every word of the item said (first three
   letters, `itemSaid`), so a calendar title can't file one, and its item gets
   the same cleanup. Who's asking is only who wants it ("for Holden" after a
@@ -696,7 +699,9 @@ the same route and checks.
   "Holden wants…", "Holden says…"); whoever is told or
   reminded would buy it, so "remind Emily to…" is filed from "Wall screen"
   (the AI's asker is dropped when it's the one told, not a family first
-  name, or not said). With no
+  name, a pet, or not said). A pet is never who's asking: "buy food for
+  Biscuit" is "food for biscuit" from "Wall screen" (the route sends which
+  names are pets, `petNames`). With no
   name it's filed as from "Wall screen" (`member_id` null, migration 0116;
   AJ's yes 2026-12-15): still an ask a parent approves, same checks and caps,
   answered "Okay, I asked a parent to add X." A name said must be one of the

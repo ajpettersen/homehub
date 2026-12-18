@@ -423,6 +423,14 @@ expectAction("we need milk for Holden", { type: "grocery.ask", item: "milk", per
 expectAction("tell mom to get Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
 expectAction("we need sprinkles for cupcakes", askFromScreen("sprinkles for cupcakes"), withFamily);
 expectAction("add treats to the list for the dog", askFromScreen("treats for the dog"), withFamily);
+// A pet is never who's asking: "for Biscuit" stays in the item, filed as from the wall screen.
+const withPets: VoiceContext = { ...withFamily, petNames: ["Biscuit"] };
+expectAction("buy food for Biscuit", askFromScreen("food for biscuit"), withPets);
+expectAction("add treats to the list for Biscuit", askFromScreen("treats for biscuit"), withPets);
+expectAction("we need dog food for biscuit", askFromScreen("dog food for biscuit"), withPets);
+expectAction("Biscuit wants treats on the grocery list", askFromScreen("treats for biscuit"), withPets);
+expectAction("buy Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withPets);
+check("a pet is still someone to pick up", () => assert.deepEqual(parse("remind dad to pick up Biscuit", withPets), { type: "not_understood", reply: REMINDER_TIME_REPLY }));
 
 // Not groceries, whatever the shape.
 expectAction("add 2 minutes to the pasta timer", { type: "timer.add", seconds: 120, label: "pasta" });
@@ -461,6 +469,28 @@ for (const text of ["what's on the grocery list", "is popcorn on the list", "add
 check("other refusals still don't need the AI", () => {
   for (const text of ["delete the chores", "add a chore for Sam to clean his room", "unlock the front door"]) assert.equal(voiceNeedsAi(parse(text), text), false, text);
 });
+// Locks, doors, codes, passwords, settings and pairing stay refused by the pattern alone, even shaped like "add …"/"get …".
+for (const text of [
+  "get the wifi password",
+  "get the garage door code",
+  "add a new password",
+  "add a code for the garage",
+  "put the door code on the screen",
+  "get me into settings",
+  "add a new speaker and pair it",
+  "grab the garage door opener",
+]) {
+  check(`"${text}" stays refused without the AI`, () => {
+    const action = parse(text, withPets);
+    assert.equal(action.type, "refused", JSON.stringify(action));
+    assert.equal(voiceNeedsAi(action, text), false);
+  });
+}
+// Grocery shapes are matched before refusals, so these are still only asks a parent approves (no AI either),
+// and "a pair of" isn't pairing.
+expectAction("add code red mountain dew to the list", askFromScreen("code red mountain dew"));
+expectAction("buy a new lock for the front door", askFromScreen("new lock for the front door"));
+check("\"add a pair of socks\" can still go to the AI", () => assert.equal(voiceNeedsAi(parse("add a pair of socks"), "add a pair of socks"), true));
 
 check("a grocery ask with no name is filed as from the wall screen", () => {
   assert.equal(groceryAskReply("Milk", null), "Okay, I asked a parent to add Milk.");
@@ -479,6 +509,9 @@ check("a grocery ask is filed only under one of the household's own people", () 
   assert.equal(pickAsker(family, ""), null);
   assert.equal(pickAsker(family, null), null);
   assert.equal(pickAsker([], "holden"), null);
+  // Never a pet, even in a list that has one.
+  assert.equal(pickAsker([{ id: 9, name: "Biscuit", role: "pet" }, { id: 4, name: "Holden", role: "child" }], "biscuit"), null);
+  assert.equal(pickAsker([{ id: 9, name: "Biscuit", role: "pet" }, { id: 4, name: "Holden", role: "child" }], "holden")?.id, 4);
 });
 
 // --- Refused: what the signed-in app can do, but the wall screen can't ------------

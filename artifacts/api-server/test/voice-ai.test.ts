@@ -335,6 +335,11 @@ check("ask_for_grocery: the item as said, a cue word, and only a family member w
   // A name the household doesn't have, or one nobody said, isn't kept: filed as from the wall screen.
   assert.deepEqual(ask({ item: "Takis", asker: "Holden" }, "Holden wants Takis on the list"), fromScreen("takis"));
   assert.deepEqual(ask({ item: "Takis", asker: "Sam" }, "can we get Takis"), fromScreen("takis"));
+  // A pet is never who's asking, even one that was said and is in the family.
+  const withPet = (args: Record<string, unknown>, words: string) => aiCallToAction({ name: "ask_for_grocery", args }, { ...said(words), family: [...context.family, "Biscuit"], pets: ["Biscuit"] });
+  assert.deepEqual(withPet({ item: "food for Biscuit", asker: "Biscuit" }, "buy food for Biscuit"), fromScreen("food for biscuit"));
+  assert.deepEqual(withPet({ item: "treats", asker: "Biscuit" }, "Biscuit wants treats from the store"), fromScreen("treats"));
+  assert.deepEqual(withPet({ item: "Takis", asker: "Sam" }, "Sam wants Takis from the store"), { type: "grocery.ask", item: "takis", person: "sam" });
   // The same cleanup as a spoken ask.
   assert.deepEqual(ask({ item: "some more skinny popcorn", asker: null }, "we really need some more skinny popcorn"), fromScreen("skinny popcorn"));
   assert.deepEqual(ask({ item: "SkinnyPop popcorn", asker: null }, "add skinny pop to the list"), fromScreen("skinnypop popcorn"));
