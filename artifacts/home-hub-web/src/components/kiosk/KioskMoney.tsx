@@ -76,6 +76,8 @@ export interface MoneyLayout {
   sidePager: boolean;
   /** The card's width: columns no wider than COLUMN_MAX, so a lone kid doesn't stretch across a monitor. */
   width: number;
+  /** A full column's height (its tallest: Ask and "Asked for…" when any kid has them), so every page is as tall as the first. */
+  columnHeight: number;
 }
 
 /** Back/Next at the sides: a 48 px arrow and a gap on each side. */
@@ -103,7 +105,8 @@ export function moneyLayout(width: number, height: number, kids: KioskMoneyKid[]
     const room = inline ? Math.floor((column - columnFixed(false, false)) / 4) : full;
     const rowHeight = height <= 0 ? ROW_MAX : Math.max(KIOSK_TAP, Math.min(ROW_MAX, room));
     const shownCols = Math.min(cols, kids.length);
-    return { cols, gridRows, perPage, pages, rowHeight, inline, sidePager: sidePager && pages > 1, full, room, fit,
+    const columnHeight = (inline ? columnFixed(false, false) : columnFixed(askButton, askedLine)) + 4 * rowHeight;
+    return { cols, gridRows, perPage, pages, rowHeight, inline, sidePager: sidePager && pages > 1, full, room, fit, columnHeight,
       width: Math.min(width, shownCols * COLUMN_MAX + (shownCols - 1) * GAP + PAD + (sidePager && pages > 1 ? SIDE_PAGER : 0)) };
   };
   const one = plan(1, false);
@@ -168,8 +171,15 @@ export function MoneySection({ glass }: { glass: string }) {
   const shown = Math.min(page, pages - 1);
   const onPage = kids.slice(shown * perPage, shown * perPage + perPage);
   const ready = !!data && data.available && kids.length > 0;
+  // With pages, a short last page keeps the other pages' column width (centred, not two kids stretched across a
+  // monitor) and their height, so Back and Next stay where the finger is.
+  const across = Math.max(1, Math.min(cols, onPage.length));
+  const columns = across < cols
+    ? `repeat(${across}, calc((100% - ${(cols - 1) * GAP}px) / ${cols}))`
+    : `repeat(${cols}, minmax(0, 1fr))`;
+  const rows = pages > 1 ? `repeat(${gridRows}, minmax(${layout.columnHeight}px, auto))` : `repeat(${gridRows}, auto)`;
   const grid = (
-    <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
+    <div className="grid min-h-0 justify-center gap-3" style={{ gridTemplateColumns: columns, gridTemplateRows: rows }}>
       {onPage.map(kid => (
         <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} dailyPct={data?.dailyPct ?? 0} matchPct={data?.matchPct ?? 100} onSplit={() => setSplitting({ kid, from: "split" })}
           onMove={data?.canMove ? () => setSplitting({ kid, from: "spend" }) : null} onAsk={() => setAsking(kid)} />
@@ -229,7 +239,24 @@ export function MoneySection({ glass }: { glass: string }) {
  * NOTE_READABLE), says the shorter version. Never "…".
  */
 const NOTE_READABLE = 12;
-function FitNote({ full, short, height }: { full: string; short: string; height: number }) {
+
+/**
+ * Words that read as one stay on one line: a narrow note breaks before a
+ * date, "Mom & Dad" or "match 50%", never inside them ("opens Sat, Jan" /
+ * "16", "from Mom" / "& Dad"). Non-breaking spaces, so FitBlock still
+ * wraps between the other words and shrinks as before.
+ */
+export function keepTogether(text: string): string {
+  return text
+    .replace(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (?=(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d)/g, "$1,\u00a0")
+    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, "$1\u00a0$2")
+    .replace(/Mom & Dad/g, "Mom\u00a0&\u00a0Dad")
+    .replace(/\bmatch (\d+%)/g, "match\u00a0$1");
+}
+
+function FitNote({ full: fullText, short: shortText, height }: { full: string; short: string; height: number }) {
+  const full = keepTogether(fullText);
+  const short = keepTogether(shortText);
   const key = `${full}|${height}|${typeof window === "undefined" ? "" : `${window.innerWidth}x${window.innerHeight}`}`;
   const [shortFor, setShortFor] = useState<string | null>(null);
   const useShort = shortFor === key && short !== full;
@@ -518,7 +545,7 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone, 
           </span>
           <FitText className="text-3xl font-semibold" min={0.6}>{undo === "done" ? "Okay!" : `Nice, ${kid.name}!`}</FitText>
           {/* Fixed heights: the line and the Undo button keep their space, so nothing moves when they change. */}
-          <FitBlock className="h-14 w-full text-center text-muted-foreground" max={18} min={13} lineHeight={1.3}>{message}</FitBlock>
+          <FitBlock className="h-14 w-full text-center text-muted-foreground" max={18} min={13} lineHeight={1.3}>{keepTogether(message)}</FitBlock>
           <div className="flex h-14 items-center justify-center">
             {(undo === "can" || undo === "working") && (
               <button type="button" onClick={() => void takeBack()} disabled={undo === "working"} style={{ minHeight: KIOSK_TAP }}
@@ -565,7 +592,7 @@ function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone, 
               <span className="flex h-11 w-full items-center justify-center">
                 <FitText className="text-[clamp(1.5rem,3.6vw,2.25rem)] font-semibold leading-[2.75rem] tabular-nums" min={0.6}>{dollarsExact(split[bucket])}</FitText>
               </span>
-              <FitBlock className="h-6 w-full text-center font-medium tabular-nums text-muted-foreground max-[700px]:h-12" max={16} min={10} lineHeight={1.2}>{note}</FitBlock>
+              <FitBlock className="h-6 w-full text-center font-medium tabular-nums text-muted-foreground max-[700px]:h-12" max={16} min={10} lineHeight={1.2}>{keepTogether(note)}</FitBlock>
               <Stepper label={label} onStep={step} canDown={split[bucket] > 0} canUp={left > 0} />
               <button type="button" disabled={left <= 0} onClick={() => setSplit(current => fillRest(current, bucket, available))}
                 className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-border text-base font-semibold active:bg-muted disabled:opacity-35">
