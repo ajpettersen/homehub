@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetWalletsQueryKey } from "@workspace/api-client-react";
-import { AlertTriangle, Check, Coins, Heart, Lock, Plus, Settings2, ShoppingBag, Sprout, X } from "lucide-react";
+import { AlertTriangle, Check, Coins, Heart, Lock, Monitor, Plus, Settings2, ShoppingBag, Sprout, X } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { BUCKETS, dollarsExact, matchOf, shortDate, type MoneyBucket } from "@/lib/moneySplit";
 
@@ -23,7 +23,9 @@ interface Kid {
 }
 interface Settings { investRatePct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null }
 interface Ask { id: string; memberId: string; memberName: string; amountCents: number; source: string; createdAt: string }
-interface Data { available: boolean; canManage?: boolean; settings?: Settings; centsPerPoint?: number | null; kids: Kid[]; asks: Ask[] }
+/** The wall screen's limit on moves out of Spend (the app is never limited). */
+interface WallMoves { rule: "none" | "cap" | "pin"; limitCents: number | null; hasExitPin: boolean }
+interface Data { available: boolean; canManage?: boolean; canMoveFromSpend?: boolean; wallMoves?: WallMoves; settings?: Settings; centsPerPoint?: number | null; kids: Kid[]; asks: Ask[] }
 
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
@@ -84,7 +86,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
   const queryClient = useQueryClient();
   const [data, setData] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
-  const [modal, setModal] = useState<{ kind: "split" | "move" | "donate" | "manual"; kid: Kid } | { kind: "settings" } | null>(null);
+  const [modal, setModal] = useState<{ kind: "split" | "move" | "fromSpend" | "donate" | "manual"; kid: Kid } | { kind: "settings" } | { kind: "wallMoves" } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -148,6 +150,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 lg:gap-4 items-start">
           {kids.map(kid => (
             <KidCard key={kid.memberId} kid={kid} manage={manage} canSplit={manage || kid.memberId === activeMemberId} isParent={isParent}
+              canMoveFromSpend={manage && !!data.canMoveFromSpend}
               onOpen={kind => setModal({ kind, kid })} />
           ))}
         </div>
@@ -167,18 +170,30 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
         </section>
       )}
 
+      {manage && data.canMoveFromSpend && data.wallMoves && (
+        <section className="rounded-3xl border-2 border-border bg-card p-4 flex flex-wrap items-center gap-3">
+          <Monitor className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden="true" />
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+            Moving Spend money at the wall screen: <span className="font-bold text-foreground">{wallMovesText(data.wallMoves)}</span>.
+          </p>
+          <button className={quietButton} onClick={() => setModal({ kind: "wallMoves" })}>Change</button>
+        </section>
+      )}
+
       {modal?.kind === "split" && <SplitModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "fromSpend" && <FromSpendModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "move" && <MoveModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "donate" && <DonateModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "manual" && <ManualModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "wallMoves" && data.wallMoves && <WallMovesModal current={data.wallMoves} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "settings" && <SettingsModal settings={settings} centsPerPoint={data.centsPerPoint ?? null} onClose={() => setModal(null)} onDone={done} />}
     </div>
   );
 }
 
-function KidCard({ kid, manage, canSplit, isParent, onOpen }: {
-  kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean;
-  onOpen: (kind: "split" | "move" | "donate" | "manual") => void;
+function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: {
+  kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean; canMoveFromSpend: boolean;
+  onOpen: (kind: "split" | "move" | "fromSpend" | "donate" | "manual") => void;
 }) {
   const investLine = kid.invest.nextUnlock
     ? `${kid.invest.unlocked > 0 ? `${dollarsExact(kid.invest.unlocked)} unlocked · ` : ""}${dollarsExact(kid.invest.nextUnlock.cents)} unlocks ${shortDate(kid.invest.nextUnlock.at)}`
@@ -210,6 +225,9 @@ function KidCard({ kid, manage, canSplit, isParent, onOpen }: {
               {bucket === "invest" && kid.askedCents > 0 && <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">Asked to move {dollarsExact(kid.askedCents)}</p>}
               {bucket === "split" && kid.toSplit > 0 && canSplit && (
                 <button className={`${primaryButton} mt-1.5 w-full`} onClick={() => onOpen("split")}>Split</button>
+              )}
+              {bucket === "spend" && canMoveFromSpend && kid.spend > 0 && (
+                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("fromSpend")}>Move from Spend</button>
               )}
               {bucket === "invest" && manage && kid.invest.unlocked > 0 && (
                 <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("move")}>Move to Spend</button>
@@ -281,6 +299,51 @@ function SplitModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid; ma
         </p>
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         <button type="submit" disabled={!valid || total <= 0 || left < 0 || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Split it"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+/** A parent moves some of a kid's Spend into Invest (a new locked deposit) and/or Give (matched). */
+function FromSpendModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid; matchPct: number; lockDays: number; onClose: () => void; onDone: () => void }) {
+  const [values, setValues] = useState<{ invest: string; give: string }>({ invest: "", give: "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const read = (text: string) => text.trim() === "" ? 0 : toCents(text);
+  const invest = read(values.invest);
+  const give = read(values.give);
+  const valid = invest !== null && give !== null;
+  const total = valid ? invest + give : 0;
+  const left = kid.spend - total;
+  const match = matchOf(give ?? 0, matchPct);
+  return (
+    <Modal title={`Move from ${kid.name}'s Spend (${dollarsExact(kid.spend)})`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (!valid || total <= 0 || left < 0) return;
+        setSaving(true);
+        const failed = await send("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/move-from-spend`, { invest, give });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        <div>
+          <label className={label} htmlFor="from-spend-invest">Into Invest</label>
+          <MoneyInput id="from-spend-invest" autoFocus value={values.invest} onChange={value => setValues(current => ({ ...current, invest: value }))} />
+          <p className="mt-1 text-xs text-muted-foreground">A new deposit, locked {lockDays} days.</p>
+        </div>
+        <div>
+          <label className={label} htmlFor="from-spend-give">Into Give</label>
+          <MoneyInput id="from-spend-give" value={values.give} onChange={value => setValues(current => ({ ...current, give: value }))} />
+          <p className="mt-1 text-xs text-muted-foreground">
+            {match > 0 ? <span className="font-semibold text-rose-700 dark:text-rose-300">+{dollarsExact(match)} matched by Mom &amp; Dad. </span> : null}
+            Give money only leaves as a donation.
+          </p>
+        </div>
+        <p className={`text-sm font-semibold ${left < 0 ? "text-destructive" : "text-muted-foreground"}`}>
+          {left < 0 ? `That's ${dollarsExact(-left)} more than is in Spend.` : `${dollarsExact(left)} stays in Spend.`}
+        </p>
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || total <= 0 || left < 0 || saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Move it"}</button>
       </form>
     </Modal>
   );
@@ -429,6 +492,65 @@ function SettingsModal({ settings, centsPerPoint, onClose, onDone }: { settings:
           centsPerPoint ? `Empty = never by itself. At ${centsPerPoint}¢ a star; stars held by waiting reward asks are left alone.` : "Give stars a dollar value first (Stars → Stars to allowance).")}
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         <button type="submit" disabled={saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Save"}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function wallMovesText(moves: WallMoves): string {
+  if (moves.rule === "cap" && moves.limitCents !== null) return `up to ${dollarsExact(moves.limitCents)} a kid in any 24 hours`;
+  if (moves.rule === "pin" && moves.limitCents !== null) return `exit PIN for more than ${dollarsExact(moves.limitCents)} in a day`;
+  return "no limit";
+}
+
+/** A parent's choice for moves out of Spend at the wall screen. Splits of To split and the app are never limited. */
+function WallMovesModal({ current, onClose, onDone }: { current: WallMoves; onClose: () => void; onDone: () => void }) {
+  const [rule, setRule] = useState<WallMoves["rule"]>(current.rule);
+  const [amount, setAmount] = useState(current.limitCents !== null ? (current.limitCents / 100).toFixed(2) : "20.00");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const cents = toCents(amount);
+  const amountOk = cents !== null && cents >= 100 && cents <= 100_000;
+  const choices: Array<{ id: WallMoves["rule"]; title: string; hint: string; disabled?: boolean }> = [
+    { id: "none", title: "No limit", hint: "Kids move their own Spend money whenever they like." },
+    { id: "cap", title: "A daily limit per kid", hint: "Counted over the last 24 hours. Over it, the wall screen says to ask a parent." },
+    {
+      id: "pin", title: "Exit PIN for bigger moves", disabled: !current.hasExitPin && current.rule !== "pin",
+      hint: current.hasExitPin ? "Once a kid moves more than the amount in a day (24 hours), the wall screen asks for its exit PIN." : "Set the wall screen's exit PIN first (Settings → Wall screen).",
+    },
+  ];
+  return (
+    <Modal title="Moving Spend money at the wall screen" onClose={onClose}>
+      <form className="space-y-4" onSubmit={async e => {
+        e.preventDefault();
+        if (rule !== "none" && !amountOk) return;
+        setSaving(true);
+        const failed = await send("PUT", "/api/wallet-buckets/wall-moves", rule === "none" ? { rule } : { rule, limitCents: cents });
+        setSaving(false);
+        if (failed) setError(failed); else onDone();
+      }}>
+        <fieldset className="space-y-2">
+          <legend className={label}>When a kid moves Spend money into Invest or Give</legend>
+          {choices.map(choice => (
+            <label key={choice.id} className={`flex items-start gap-3 rounded-2xl border-2 p-3 ${rule === choice.id ? "border-primary bg-primary/5" : "border-border"} ${choice.disabled ? "opacity-50" : "cursor-pointer"}`}>
+              <input type="radio" name="wall-move-rule" className="mt-1 h-4 w-4 accent-primary" checked={rule === choice.id} disabled={choice.disabled}
+                onChange={() => { setRule(choice.id); setError(""); }} />
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-foreground">{choice.title}</span>
+                <span className="block text-xs text-muted-foreground">{choice.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {rule !== "none" && (
+          <div>
+            <label className={label} htmlFor="wall-move-amount">{rule === "cap" ? "Most a kid can move in 24 hours" : "PIN once a kid moves more than this in 24 hours"}</label>
+            <MoneyInput id="wall-move-amount" value={amount} onChange={setAmount} />
+            <p className={`mt-1 text-xs ${amountOk ? "text-muted-foreground" : "text-destructive"}`}>$1 to $1,000. The app is never limited, and splitting To split money isn't either.</p>
+          </div>
+        )}
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={saving || (rule !== "none" && !amountOk)} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Save"}</button>
       </form>
     </Modal>
   );

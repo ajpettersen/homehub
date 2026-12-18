@@ -17,8 +17,6 @@ const files = [
 
 // How many lines with a cut-off each file may have, and why. Lower a count when you remove one.
 const ALLOWED = {
-  // Its own PR (#257) owns this view; listed in that PR's follow-ups.
-  "src/components/kiosk/KioskMoney.tsx": { count: 21, why: "Kids → Money, changed by PR #257" },
   // FitText's own last resort, only with `oneLine` (a row whose height can't grow) at its smallest size.
   "src/components/kiosk/KioskFitText.tsx": { count: 1, why: "FitText oneLine: last resort at its smallest size" },
   // The calendar steps its type down to 15px and wraps first; "…" only for a title still too long (CLAUDE.md).

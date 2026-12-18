@@ -32,7 +32,7 @@ export const ACTIVITY_KINDS = [
   "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken",
   // Spend, Invest and Give (lib/walletBuckets.ts, migration 0131).
-  "money.split", "money.undone", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
+  "money.split", "money.spend_moved", "money.undone", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
   "grocery.added", "meal.planned", "recipe.saved",
   "reminder.voice", "reminder.kid",
   "request.grocery", "request.reward",
@@ -55,7 +55,7 @@ export type ActivityKind = typeof ACTIVITY_KINDS[number];
 const ADULTS_ONLY = new Set<ActivityKind>([
   "chore.approved", "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken", "request.grocery", "request.reward",
-  "money.split", "money.undone", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
+  "money.split", "money.spend_moved", "money.undone", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
   // Who looked at a camera, and when, is for parents.
   "camera.viewed",
   // Whether a house is cold, hot or not reporting can say it's empty.
@@ -83,6 +83,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "wallet.taken": "/kids?view=wallet",
   "money.split": "/kids?view=wallet",
   "money.undone": "/kids?view=wallet",
+  "money.spend_moved": "/kids?view=wallet",
   "money.ask": "/kids?view=wallet",
   "money.moved": "/kids?view=wallet",
   "money.donated": "/kids?view=wallet",
@@ -274,7 +275,8 @@ export function activityText(item: {
     case "wallet.taken": return `took ${money(n)} from ${who}'s wallet${t ? ` · ${item.target}` : ""}`;
     // count is cents; target says where it went ("Spend $5 · Invest $5") or to whom.
     case "money.split": return `split ${money(n)} into buckets${item.target ? ` · ${item.target}` : ""}`;
-    case "money.undone": return `undid splitting ${money(n)}${item.detail ? ` · ${item.detail}` : ""}`;
+    case "money.undone": return `undid ${t === "move" ? "moving" : "splitting"} ${money(n)}${item.detail ? ` · ${item.detail}` : ""}`;
+    case "money.spend_moved": return `moved ${money(n)} out of ${item.subjectName ? `${item.subjectName}'s` : "their"} Spend${t ? ` into ${t}` : ""}`;
     case "money.ask": return `asked to move ${money(n)} from Invest to Spend`;
     case "money.moved": return `moved ${money(n)} from ${who}'s Invest to Spend`;
     case "money.donated": return `gave ${money(n)} from ${who}'s Give${t ? ` to ${t}` : ""}`;

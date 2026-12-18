@@ -66,10 +66,15 @@ export function FitText({ children, className = "", min = 0.75, oneLine = false 
  * smaller a pixel at a time, from `max` down to `min` px, until all of them
  * fit. Never "…". Text inside takes its size from here (no text-size class).
  */
-export function FitBlock({ children, className = "", max, min, lineHeight = 1.2, contentKey }: {
+export function FitBlock({ children, className = "", max, min, lineHeight = 1.2, contentKey, onFit }: {
   children: React.ReactNode; className?: string; max: number; min: number; lineHeight?: number;
   /** What the words are, when `children` isn't plain text (a day of meals): a change starts again from `max`. */
   contentKey?: string;
+  /**
+   * Told, once it has settled, whether the words fit (false: even at `min` they don't) and at what size, so
+   * the caller can show something shorter instead.
+   */
+  onFit?: (fits: boolean, px: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const fonts = useFontsReady();
@@ -88,7 +93,9 @@ export function FitBlock({ children, className = "", max, min, lineHeight = 1.2,
     if (!element) return;
     const now = `${contentKey ?? String(children)}|${element.clientWidth}|${screen}|${fonts}|${max}`;
     if (now !== key) { setKey(now); setPx(max); return; }
-    if (element.scrollHeight > element.clientHeight + 1 && px > min) setPx(px - 1);
+    const over = element.scrollHeight > element.clientHeight + 1;
+    if (over && px > min) setPx(px - 1);
+    else onFit?.(!over, px);
   });
   return (
     <div ref={box} className={`overflow-hidden break-words ${className}`} style={{ fontSize: px, lineHeight }}>
