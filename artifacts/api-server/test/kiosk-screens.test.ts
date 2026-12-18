@@ -70,6 +70,18 @@ for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) 
 }
 assert.ok(seen > 40, `found only ${seen} kiosk routes`);
 // No router mounts a whole /kiosk prefix without a gate.
+// Sockets aren't Express routes, so the check above can't see them: every
+// upgrade handler under /api/kiosk checks the screen with kioskScopeFor, home only.
+{
+  const sockets = readdirSync(routesDir).filter(name => name.endsWith(".ts")).filter(file => /on\(\s*"upgrade"/.test(readFileSync(path.join(routesDir, file), "utf8")));
+  assert.deepEqual(sockets, ["kioskLiveTranscribe.ts"], "a new socket needs its role check added here");
+  const live = readFileSync(path.join(routesDir, "kioskLiveTranscribe.ts"), "utf8");
+  assert.match(live, /LIVE_PATH = "\/api\/kiosk\/voice\/live"/);
+  assert.match(live, /kioskScopeFor\([^)]*,\s*HOME_SCREEN_ONLY\)/, "the live stream is for the home screen only");
+  // The role check comes before the socket is accepted.
+  assert.ok(live.indexOf("kioskScopeFor(") < live.indexOf("handleUpgrade("), "checked before the upgrade");
+}
+
 for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
   assert.ok(!/router\.use\(\s*"\/kiosk/.test(readFileSync(path.join(routesDir, file), "utf8")), file);
 }

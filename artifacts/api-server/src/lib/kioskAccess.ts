@@ -153,67 +153,71 @@ export const KIOSK_COOKIE_OPTIONS = {
   maxAge: KIOSK_COOKIE_MAX_AGE_MS,
 };
 
+export type KioskScopeCheck =
+  | { ok: true; scope: KioskScope }
+  | { ok: false; status: 401 | 403 | 503; body: { code: string; error: string; role?: KioskRole } };
+
 /**
- * Pairing plus the screen's role. The role comes only from kiosk_screens (an
- * admin picks it in Settings), never from the request: a "workout" screen
- * can't reach the home screen's routes, and the home screen can't reach the
- * workout screen's (adults' workouts stay off the kitchen screen).
+ * Pairing plus the screen's role, from a request's Cookie header. The role
+ * comes only from kiosk_screens (an admin picks it in Settings), never from
+ * the request: a "workout" screen can't reach the home screen's routes, and
+ * the home screen can't reach the workout screen's (adults' workouts stay off
+ * the kitchen screen). Used by the route middleware below and by the voice
+ * stream's WebSocket (routes/kioskLiveTranscribe.ts), which isn't an Express
+ * route.
  */
+export async function kioskScopeFor(cookieHeader: string | undefined, allowed: readonly KioskRole[]): Promise<KioskScopeCheck> {
+  const key = getPairingKey();
+  if (!key) {
+    return { ok: false, status: 503, body: { code: "not_configured", error: "The wall screen isn't set up yet. Add KIOSK_PAIRING_KEY (16+ characters) in Railway." } };
+  }
+  const notPaired = { ok: false, status: 401, body: { code: "needs_pairing", error: "This screen isn't paired yet." } } as const;
+  const rawCookie = readCookie(cookieHeader, KIOSK_COOKIE_NAME);
+  const cookie = readKioskCookie(key, rawCookie);
+  if (!cookie) return notPaired;
+  const household = await resolveKioskHousehold();
+  if (!household) {
+    return { ok: false, status: 503, body: { code: "no_household", error: "Couldn't tell which household this screen belongs to. Set KIOSK_HOUSEHOLD_ID." } };
+  }
+  let screen: KioskScreen | null = null;
+  if (cookie.screenId !== null) {
+    screen = await findKioskScreen(cookie.screenId, household.id);
+    // Removed in Settings (or another household's): paired no longer.
+    if (!screen) return notPaired;
+  } else if (rawCookie) {
+    // An old-style cookie follows the row it was given (its role, or its
+    // removal), even if the browser never kept the new cookie.
+    const found = await lookUpKioskScreen(legacyScreenId(key, rawCookie), household.id);
+    if (found === "removed") return notPaired;
+    screen = found;
+  }
+  const role: KioskRole = screen?.role ?? "home";
+  if (!allowed.includes(role)) {
+    return { ok: false, status: 403, body: { code: "screen_role", role, error: "This screen is set up for something else." } };
+  }
+  const properties = await db.select({ id: propertiesTable.id }).from(propertiesTable)
+    .where(eq(propertiesTable.householdId, household.id));
+  return {
+    ok: true,
+    scope: {
+      householdId: household.id,
+      householdName: household.name,
+      propertyIds: properties.map(property => property.id),
+      screen,
+      role,
+    },
+  };
+}
+
 function requireKioskScreen(allowed: readonly KioskRole[]) {
   return async function kioskScreenGate(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const key = getPairingKey();
-      if (!key) {
-        res.status(503).json({
-          code: "not_configured",
-          error: "The wall screen isn't set up yet. Add KIOSK_PAIRING_KEY (16+ characters) in Railway.",
-        });
+      const check = await kioskScopeFor(req.headers.cookie, allowed);
+      if (!check.ok) {
+        res.status(check.status).json(check.body);
         return;
       }
-      const rawCookie = readCookie(req.headers.cookie, KIOSK_COOKIE_NAME);
-      const cookie = readKioskCookie(key, rawCookie);
-      if (!cookie) {
-        res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
-        return;
-      }
-      const household = await resolveKioskHousehold();
-      if (!household) {
-        res.status(503).json({ code: "no_household", error: "Couldn't tell which household this screen belongs to. Set KIOSK_HOUSEHOLD_ID." });
-        return;
-      }
-      let screen: KioskScreen | null = null;
-      if (cookie.screenId !== null) {
-        screen = await findKioskScreen(cookie.screenId, household.id);
-        // Removed in Settings (or another household's): paired no longer.
-        if (!screen) {
-          res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
-          return;
-        }
-      } else if (rawCookie) {
-        // An old-style cookie follows the row it was given (its role, or its
-        // removal), even if the browser never kept the new cookie.
-        const found = await lookUpKioskScreen(legacyScreenId(key, rawCookie), household.id);
-        if (found === "removed") {
-          res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
-          return;
-        }
-        screen = found;
-      }
-      const role: KioskRole = screen?.role ?? "home";
-      if (!allowed.includes(role)) {
-        res.status(403).json({ code: "screen_role", role, error: "This screen is set up for something else." });
-        return;
-      }
-      const properties = await db.select({ id: propertiesTable.id }).from(propertiesTable)
-        .where(eq(propertiesTable.householdId, household.id));
-      const scope: KioskScope = {
-        householdId: household.id,
-        householdName: household.name,
-        propertyIds: properties.map(property => property.id),
-        screen,
-        role,
-      };
-      res.locals[KIOSK_SCOPE_KEY] = scope;
+      res.locals[KIOSK_SCOPE_KEY] = check.scope;
       next();
     } catch (err) {
       req.log.error({ err }, "Failed to authorize kiosk request");
@@ -239,8 +243,10 @@ export async function pairingCookieFor(key: string, householdId: number | null, 
   return createKioskCookieValue(key, screen?.id ?? null);
 }
 
+/** The roles every home (kitchen) wall-screen route allows. */
+export const HOME_SCREEN_ONLY: readonly KioskRole[] = ["home"];
 /** Every home (kitchen) wall-screen route. */
-export const requireKioskPairing = requireKioskScreen(["home"]);
+export const requireKioskPairing = requireKioskScreen(HOME_SCREEN_ONLY);
 /** The gym screen's own routes. */
 export const requireWorkoutScreen = requireKioskScreen(["workout"]);
 /** Routes any paired screen may use (which screen am I, crash reports). */
