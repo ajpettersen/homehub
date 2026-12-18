@@ -2773,6 +2773,48 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   points held by waiting reward requests. Money stays a record only: nothing
   pays anyone. There's no undo; a parent fixes a mistake with Adjust on both
   sides.
+- **Spend, Invest and Give** (migrations 0131, 0132, 0137;
+  `lib/walletBucketMath.ts` for the rules, `lib/walletBuckets.ts` for the
+  database, `lib/walletBucketJob.ts`, Kids → Wallet in the app,
+  `components/kiosk/KioskMoney.tsx` and `routes/kioskMoney.ts` on the wall
+  screen). "To split" is whatever of a kid's wallet isn't in a bucket; a kid
+  splits it at the wall screen (or moves Spend into Invest or Give), with an
+  Undo for 15 s. Invest is lots, locked for the household's days (default
+  30) after each goes in; a kid asks to move opened money to Spend and a
+  parent approves. Give gets the parents' match (default 100%) on every
+  dollar put in, never matched again, and leaves only as a donation. Stars
+  can turn into To split money every N stars (`stars_every`). Settings are a
+  parent's (Kids → Wallet → Change); the wall screen can't change them. Money
+  is a record only.
+  - **Invest grows every day** (migration 0137, `payInterestDue`): the rate
+    is a daily percent (0–2 with two decimals, stored as basis points in
+    `wallet_bucket_settings.invest_daily_bp`; `invest_rate_pct` is no longer
+    read; 0137 turned production's 25% every 30 days into 0.75% a day). Each
+    lot compounds daily and keeps its interest (it opens with the lot). Days
+    end at UTC midnight; the 10-minute job pays each kid's ended days in one
+    `interest` wallet row with one `daily_interest` entry per lot (`mark` =
+    the lot's last day paid, unique per lot), catching up at most 366 days a
+    lot per run. Fractions of a cent are carried per lot (`interest_carry`,
+    millionths of a cent), never rounded away. A lot's days count from its
+    last old 30-day mark, else its deposit, so lots from before the switch
+    lost no partial month; the database refuses old 30-day marks on a lot
+    that has been paid a day (the entry, and any change to its `paid_marks`),
+    a second credit for a day, and an interest row whose shares don't add
+    up. The app's history folds interest into one line a week (`?timezone=`,
+    used only when it's a Region/City name Postgres knows, else UTC:
+    `historyTimeZone`); interest landing during a wall-screen Undo doesn't
+    make it "too late" (`undoScreenSplit` skips interest entries); there's
+    no Activity item for it. Before 0137 no interest is paid and saving the
+    rate answers 503.
+  - **When Invest opens and Give doubles, on screen.** The wall screen's
+    Invest row always says when the next locked money opens ("$5.00 opens
+    Fri, Jan 16", `investNote` in `lib/moneySplit.ts`), or "$X ready"; in the
+    short layout a waiting ask's note takes its place. Kids → Wallet lists
+    each locked deposit with its day. A wall-screen split or move shows Give
+    with its match at once (`giveComing`: unmatched, not-undone
+    `wallet_screen_splits`), though the match is only written after the 20 s
+    Undo; the screen checks again every 5 s until it lands. Dates and "Mom &
+    Dad" never break across lines (`keepTogether`).
 - On the wall screen the points line shows each kid's goal as that reward's
   picture and a bar, green once it's reached, and rewards are picture tiles
   (big picture, name, cost in stars, Ask or "N to go"), so a kid who can't
