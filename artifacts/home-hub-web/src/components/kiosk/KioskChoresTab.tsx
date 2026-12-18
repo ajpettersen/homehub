@@ -1,13 +1,15 @@
 // The Kids tab's Chores section: one column per kid, chores as tiles with Done.
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ListChecks, PartyPopper } from "lucide-react";
 import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { PointsBar, RewardsSheet } from "@/components/kiosk/KioskPoints";
 import { KidRequestSheet, KidRequestsBar, type KioskKid } from "@/components/kiosk/KidRequests";
 import { UpForGrabsSheet } from "@/components/kiosk/UpForGrabs";
 import { KidPicture } from "@/components/kiosk/KidPicture";
-import { choreColumns, choreDueLater, columnGrid, columnPage, dueLaterLabel } from "@/components/kiosk/kidChoreColumns";
+import { choreColumns, choreDueLater, columnGrid, dueLaterLabel } from "@/components/kiosk/kidChoreColumns";
+import { pagesByHeight, ROW_TYPE } from "./kioskTextFit";
+import { MEASURER, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
 import type { KioskChore, KioskSummary } from "./kioskTypes";
 import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLayout";
 import { ChoreActionsContext, DoneButton, OverdueMark } from "./KioskChoreRow";
@@ -39,12 +41,12 @@ export function ChoresTab({ summary, shape, onRefresh, focusKid = null }: { summ
         {points && kids.length > 0 && shape.wide ? (
           <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
             <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} give={{ pinSet: !!summary.exitPinSet, compact: shape.compact, onGiven: onRefresh }} /></div>
-            <KidRequestsBar inline more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
+            <KidRequestsBar inline toolbar grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
           </div>
         ) : (
           <>
             {points && <PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} give={{ pinSet: !!summary.exitPinSet, compact: shape.compact, onGiven: onRefresh }} />}
-            {kids.length > 0 && <KidRequestsBar more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
+            {kids.length > 0 && <KidRequestsBar toolbar grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
           </>
         )}
         {!anyChores
@@ -56,13 +58,19 @@ export function ChoresTab({ summary, shape, onRefresh, focusKid = null }: { summ
   );
 }
 
-/** A chore in a kid's column: its picture, its name (two lines at most) and Done. Fixed heights, so a column knows what fits. */
+/**
+ * A chore in a kid's column: its picture, its whole name (it wraps, never "…") and Done. Rows are at least
+ * `tile` tall and grow with their name; each column measures its rows and the columns step their type down
+ * together (ROW_TYPE) before a column pages. `tile` is also what columnGrid plans the grid with.
+ */
 const COLUMN_SIZES = {
   normal: { minWidth: 220, gap: 12, head: 56, tile: 84, pad: 4 },
   compact: { minWidth: 220, gap: 12, head: 48, tile: 72, pad: 4 },
 } as const;
-/** Columns narrower than this get the smaller picture and Done, leaving the chore's name room to read. */
-const COLUMN_NARROW = 280;
+/** Columns narrower than this get the smaller picture, with the stars above Done, leaving the chore's name room to read. */
+const COLUMN_NARROW = 400;
+/** Columns narrower than this also tuck a smaller picture into the name's first lines. */
+const COLUMN_TIGHT = 280;
 /** How long a column opened from Home's "+N more" stays ringed. */
 const FOCUS_MS = 4000;
 
@@ -88,9 +96,13 @@ function KidChoreColumns({ chores, kids, today, compact, focusKid }: { chores: K
   const normal = columnGrid(columns.length, size.width, size.height, COLUMN_SIZES.normal);
   const small = compact || normal.fits < 2;
   const sizes = COLUMN_SIZES[small ? "compact" : "normal"];
-  const { cols, rows, fits } = small ? columnGrid(columns.length, size.width, size.height, sizes) : normal;
+  const { cols, rows } = small ? columnGrid(columns.length, size.width, size.height, sizes) : normal;
   const cellHeight = rows > 0 ? Math.floor((size.height - (rows - 1) * sizes.gap) / rows) : 0;
-  const narrow = (size.width - (cols - 1) * sizes.gap) / cols < COLUMN_NARROW;
+  const columnWidth = (size.width - (cols - 1) * sizes.gap) / cols;
+  const narrow = columnWidth < COLUMN_NARROW;
+  const tight = columnWidth < COLUMN_TIGHT;
+  // Every column wears the same type: the smallest any of them needed to show all its chores.
+  const [level, onNeed] = useSharedStep(small ? 1 : 0, columns.map(column => column.person ?? ""));
   return (
     // The gap above sits outside the measured box: clientHeight counts padding, so padding here cut the columns' bottoms off.
     <div className="flex min-h-0 flex-1 flex-col pt-3">
@@ -99,7 +111,8 @@ function KidChoreColumns({ chores, kids, today, compact, focusKid }: { chores: K
           <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: sizes.gap }}>
             {columns.map(column => (
               <KidChoreColumn key={column.person ?? "anyone"} person={column.person} chores={column.chores} today={today} kid={kids.find(kid => kid.name === column.person) ?? null}
-                fits={fits} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} marked={!!marked && column.person === marked} />
+                room={cellHeight - sizes.head - sizes.pad} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} tight={tight} marked={!!marked && column.person === marked}
+                level={level} onNeed={onNeed} />
             ))}
           </div>
         )}
@@ -108,29 +121,48 @@ function KidChoreColumns({ chores, kids, today, compact, focusKid }: { chores: K
   );
 }
 
-function KidChoreColumn({ person, chores, today, kid, fits, head, tile, small, narrow, marked }: {
-  person: string | null; chores: KioskChore[]; today: string; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean; marked: boolean;
+function KidChoreColumn({ person, chores, today, kid, room, head, tile, small, narrow, tight, marked, level, onNeed }: {
+  person: string | null; chores: KioskChore[]; today: string; kid: KioskKid | null; room: number; head: number; tile: number; small: boolean; narrow: boolean; tight: boolean; marked: boolean;
+  level: number; onNeed: (id: string, need: number) => void;
 }) {
   const [page, setPage] = useState(0);
   const recent = useContext(ChoreActionsContext)?.recent;
-  const { shown, pages, page: current } = columnPage(chores, fits, page);
+  const measurer = useRef<HTMLDivElement>(null);
+  const [listRef, listSize] = useBoxSize<HTMLDivElement>();
+  // What's measured: the chores, the column's width and room. Its own step starts again when any changes.
+  const content = JSON.stringify([chores.map(chore => [chore.id, chore.title, chore.awaitingApproval, chore.points]), listSize.width, room, narrow, tight, small]);
+  const measured = useMeasured(measurer, `${content}|${level}`);
+  const need = useStepNeed(content, level, measured, room);
+  const heights = measured?.heights ?? null;
+  const id = person ?? "";
+  useEffect(() => { onNeed(id, need); }, [id, need, onNeed]);
+  const pages = heights ? pagesByHeight(heights, room) : [[0, chores.length] as [number, number]];
+  const current = Math.min(page, pages.length - 1);
+  const [from, to] = pages[current];
+  const shown = chores.slice(from, to);
   const first = chores[0];
   const color = kid?.color ?? first?.assigneeColor ?? null;
   const initials = kid?.initials ?? first?.assigneeInitials ?? null;
   // The count is today's: a chore due later this week is listed (to do early) but isn't "left".
   const left = chores.filter(chore => !recent?.has(chore.id) && !choreDueLater(chore, today)).length;
   const name = person ?? "Anyone";
+  const tileRow = (chore: KioskChore) => (
+    <li key={chore.id} style={{ minHeight: tile }} className="flex items-center py-1.5">
+      <ChoreTile chore={chore} today={today} small={small} narrow={narrow} tight={tight} level={level} />
+    </li>
+  );
   return (
     <section className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border bg-background/45 px-3 transition-shadow duration-500 ${marked ? "border-primary ring-4 ring-primary/40" : "border-border/60"}`} aria-label={name}>
       <h2 className="flex shrink-0 items-center gap-2 border-b border-border/60 text-lg font-semibold" style={{ height: head }}>
         <Avatar name={person} initials={initials} color={color} size={small ? "h-9 w-9 text-sm" : "h-10 w-10 text-sm"} />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        {pages > 1 ? (
+        {/* A long name wraps to a second, smaller line rather than losing its end. */}
+        <span className="min-w-0 flex-1 break-words leading-tight" style={{ fontSize: name.length > 14 ? "0.95rem" : undefined }}>{name}</span>
+        {pages.length > 1 ? (
           <span className="flex shrink-0 items-center gap-1">
             {/* Back only once there's somewhere to go back to: on the first page the kid's name gets that room. */}
             {current > 0 && <button type="button" onClick={() => setPage(current - 1)} aria-label={`${name}: earlier chores`}
               className="flex h-12 w-11 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted"><ChevronLeft className="h-6 w-6" /></button>}
-            <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} aria-label={`${name}: more chores (page ${current + 1} of ${pages})`}
+            <button type="button" disabled={current >= pages.length - 1} onClick={() => setPage(current + 1)} aria-label={`${name}: more chores (page ${current + 1} of ${pages.length})`}
               className="flex h-12 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
           </span>
         ) : left > 0 && <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-base font-medium tabular-nums">{left}</span>}
@@ -140,37 +172,60 @@ function KidChoreColumn({ person, chores, today, kid, fits, head, tile, small, n
           <PartyPopper className="h-10 w-10" aria-hidden="true" /> All done!
         </p>
       ) : (
-        <ul className="min-h-0 pt-1">
-          {shown.map(chore => <li key={chore.id} style={{ height: tile }} className="flex items-center"><ChoreTile chore={chore} today={today} small={small} narrow={narrow} /></li>)}
-        </ul>
+        <div ref={listRef} className="relative min-h-0 flex-1 pt-1">
+          {/* Every chore at this step, unseen, to measure. */}
+          <div className={MEASURER} aria-hidden="true">
+            <div ref={measurer} className="flex flex-col">
+              {chores.map(chore => (
+                <div key={chore.id} style={{ minHeight: tile }} className="flex items-center py-1.5">
+                  <ChoreTile chore={chore} today={today} small={small} narrow={narrow} tight={tight} level={level} still />
+                </div>
+              ))}
+            </div>
+          </div>
+          <ul className="flex flex-col">{shown.map(tileRow)}</ul>
+        </div>
       )}
     </section>
   );
 }
 
-function ChoreTile({ chore, today, small, narrow }: { chore: KioskChore; today: string; small: boolean; narrow: boolean }) {
+function ChoreTile({ chore, today, small, narrow, tight = false, level, still = false }: { chore: KioskChore; today: string; small: boolean; narrow: boolean; tight?: boolean; level: number; still?: boolean }) {
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
   // Due later (a weekly chore due Friday, listed all week): a quiet "Due Fri" on the picture, no extra line.
   const later = dueLaterLabel(chore.dueDate, today);
+  const stars = <StarBadge stars={chore.points} size={narrow || small ? "sm" : "md"} />;
+  // The measurer's copy has no working button, only one the same size.
+  const done = still ? <span className={`block shrink-0 ${narrow ? "h-12 w-12" : "h-14 w-14"}`} /> : <DoneButton chore={chore} tile={narrow ? "narrow" : true} />;
+  // Overdue is a small clock on the picture's corner, not a line under the name or a badge beside it, so the
+  // name keeps its width (narrow portrait columns).
+  const picture = (
+    <span className={`relative shrink-0 ${tight ? "float-left mb-1 mr-2" : ""}`}>
+      <KidPicture icon={chore.icon} size={tight ? "sm" : small || narrow ? "md" : "lg"} done={justDone} />
+      {chore.isOverdue && !chore.awaitingApproval && <span className="absolute -right-1.5 -top-1.5"><OverdueMark small /></span>}
+      {later && !chore.awaitingApproval && (
+        <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-card px-1.5 text-xs font-semibold leading-4 text-muted-foreground ring-1 ring-border">
+          {later}
+        </span>
+      )}
+    </span>
+  );
   return (
     <div className={`flex w-full min-w-0 items-center ${narrow ? "gap-2" : "gap-3"}`}>
-      {/* Overdue is a small clock on the picture's corner, not a line under the name or a badge beside it, so the
-          name keeps its width and two lines (narrow portrait columns). */}
-      <span className="relative shrink-0">
-        <KidPicture icon={chore.icon} size={small || narrow ? "md" : "lg"} done={justDone} />
-        {chore.isOverdue && !chore.awaitingApproval && <span className="absolute -right-1.5 -top-1.5"><OverdueMark small /></span>}
-        {later && !chore.awaitingApproval && (
-          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-card px-1.5 text-xs font-semibold leading-4 text-muted-foreground ring-1 ring-border">
-            {later}
-          </span>
-        )}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className={`line-clamp-2 break-words leading-snug ${small || narrow ? "text-base" : "text-lg"} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>
-        {chore.awaitingApproval && <p className="truncate text-sm font-medium text-amber-700 dark:text-amber-300">Check pending</p>}
+      {!tight && picture}
+      <div className={`min-w-0 flex-1 ${tight ? "flow-root" : ""}`}>
+        {/* Tight (four kids on a laptop): the picture sits in the name's first lines and the words run on under
+            it, so a long word ("dishwasher") never has to break. */}
+        {tight && picture}
+        {/* The whole name, wrapping between words: never "…" (owner, 2026-12-17). */}
+        {/* Tight: no breaking inside a word (a word too long for the line beside the picture moves under it). */}
+          <p data-fit-text className={`${tight ? "" : "break-words"} ${ROW_TYPE[level]} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>
+        {chore.awaitingApproval && <p className="clear-left text-sm font-medium text-amber-700 dark:text-amber-300">Check pending</p>}
       </div>
-      <StarBadge stars={chore.points} size={narrow || small ? "sm" : "md"} />
-      <DoneButton chore={chore} tile={narrow ? "narrow" : true} />
+      {narrow ? (
+        // Narrow: the stars sit above Done, so the name keeps the width.
+        <span className="flex shrink-0 flex-col items-center gap-1">{stars}{done}</span>
+      ) : <>{stars}{done}</>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { CloudRain, House, X } from "lucide-react";
@@ -236,11 +237,11 @@ function RadarOverlay() {
           </p>
         </div>
       )}
-      {/* Top: what it is, the frame's time, and the X. One row; the label truncates first. */}
+      {/* Top: what it is, the frame's time, and the X. One row; the label gets smaller first. */}
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
         <p className={`flex min-h-12 min-w-0 items-center gap-2 rounded-full px-5 text-xl font-semibold ${PILL}`}>
           <CloudRain className="h-6 w-6 shrink-0" aria-hidden />
-          <span className="truncate">Rain radar{data && count > 0 ? ` · ${frameLabel(frames[shown], shown === count - 1)}` : ""}</span>
+          <FitText min={0.7}>Rain radar{data && count > 0 ? ` · ${frameLabel(frames[shown], shown === count - 1)}` : ""}</FitText>
         </p>
         <button
           type="button"
@@ -261,8 +262,8 @@ function RadarOverlay() {
             <span className="h-3 w-28 rounded-full" style={{ background: "linear-gradient(90deg, #88ddee, #0099cc, #0077aa, #005588, #ffee00, #ff4400)" }} aria-hidden />
             <span>Heavy</span>
           </div>
-          <p className={`flex h-9 min-w-0 max-w-full items-center rounded-full px-4 text-sm ${PILL}`}>
-            <span className="min-w-0 truncate">Radar: RainViewer (rainviewer.com) · Map © OpenStreetMap contributors</span>
+          <p className={`flex min-h-9 min-w-0 max-w-full items-center rounded-full px-4 text-sm ${PILL}`}>
+            <FitText min={0.8}>Radar: RainViewer (rainviewer.com) · Map © OpenStreetMap contributors</FitText>
           </p>
         </div>
       )}

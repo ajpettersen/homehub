@@ -187,9 +187,30 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   Settings marks duplicate names with their last-seen time.
 - **Nothing on the wall screen scrolls.** Every tab fits itself to the screen:
   `FitList` shows the rows that fit plus a "+N more" button, `PagedList`
-  splits longer lists into pages with Back/Next. Rows have fixed heights for
-  that, so keep them fixed (truncate text rather than wrap). The background
+  splits longer lists into pages with Back/Next. The background
   photo or preset covers the whole screen behind frosted-glass cards.
+- **Nothing on the wall screen is cut off** (owner, 2026-12-17: kids who
+  can't read a whole chore name won't know what to do). Readable text (chore,
+  routine and reward names, reminders, event titles, names, amounts) never
+  ends in "…". Lists whose rows can grow wrap (2–3 lines), measure invisible
+  copies of their rows and step their type down evenly (`ROW_TYPE` in
+  `components/kiosk/kioskTextFit.ts`, 20px to a 16px floor; hooks in
+  `useTextFit.ts`, all columns of a tab wearing the smallest step any
+  needed), and only then show fewer rows behind "+N more" or a pager (Kids →
+  Chores, Home's Today; Home's Coming up sizes each row from a canvas measure
+  of its title, `linesFor`). One line in a fixed spot (a name, a pill, a
+  heading) uses `FitText` (`KioskFitText.tsx`: smaller down to `min`, then it
+  wraps; `oneLine` only where the row can't grow, which then ends in "…" as the
+  last resort); words in a fixed box use `FitBlock` (wraps and shrinks a
+  pixel at a time, in a fixed box or up to a `max-h`: a reward tile, a
+  routine step, a day of meals, the song in the music bar). Text wraps
+  between words (`break-words`, not `[overflow-wrap:anywhere]`), so a word
+  breaks only when it's wider than the whole line; a chore column too narrow
+  for "dishwasher" tucks its picture into the name instead. `test:kiosk-no-cutoff` fails on a new `truncate`,
+  `line-clamp` or `text-ellipsis` in the wall screen's files outside its
+  allow-list (each entry says why); `test:kiosk-text-fit` covers the helpers.
+  Done buttons keep one size in every state so titles never re-wrap under a
+  finger.
 - **Tapping the tab you're on takes it back to its top view** (PR #155): the
   tab is remounted (`KioskTabBoundary` key `${tab}:${tabReset}`), so Home
   closes the thermostats view and the message board, Kids goes back to
@@ -350,7 +371,7 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   picture frame with idle timing wins over it. Test: `test:kiosk-idle-clock`.
 - **Star values** (`components/kiosk/StarBadge.tsx`): every chore row shows a
   fixed-width "★ 10" before Done, and each routine its worth once in its
-  header (nothing for 0). Titles truncate; the badge never wraps. Use it for
+  header (nothing for 0). Titles wrap; the badge never wraps. Use it for
   anything new that earns stars. Paid chores get no "$" (the screen's chore
   data doesn't say a chore is paid).
 - **Stars, not points.** Everything a person reads or hears says "stars"
@@ -439,7 +460,9 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   15px, the weekend's two columns from 24px) and steps down evenly until
   every day fits; each day checks itself with an invisible copy of its rows.
   Only a day that still can't fit at 15px shows "+N more". The portrait list
-  and the day sheet give long titles a second line. "…" is the last resort,
+  and the day sheet give long titles a second and third line (fewer rows on
+  the page, `titleLines`; the portrait list then steps a title down to 22px,
+  `agendaFit`). "…" is the last resort,
   and nothing in the calendar is bold. Test: `test:kiosk-calendar-fit`.
 - **Person colours** (`home-hub-web/src/lib/personColors.ts`): `color` is the
   background; `personStyle()` adds dark or white text, whichever reads better,

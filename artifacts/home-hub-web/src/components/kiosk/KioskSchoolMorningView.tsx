@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Backpack, Bell, Bus, Check, ChevronRight, Clock, Coffee, House, PartyPopper, Snowflake, Sun } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
@@ -245,8 +246,8 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
           <WeatherPicture code={weather.code} isDay={weather.isDay} className={compact ? "h-12 w-12" : "h-16 w-16"} />
           <span className={`shrink-0 font-semibold tabular-nums ${compact ? "text-4xl" : "text-5xl"}`}>{Math.round(weather.temperatureF)}°</span>
           {!narrow && <span className="min-w-0 flex-1">
-            <span className={`block truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row}`}>{weatherWord(weather.code, weather.isDay)}</span>
-            {Math.abs(weather.feelsLikeF - weather.temperatureF) >= 3 && <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>Feels like {Math.round(weather.feelsLikeF)}°</span>}
+            <FitText className={compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} min={0.8}>{weatherWord(weather.code, weather.isDay)}</FitText>
+            {Math.abs(weather.feelsLikeF - weather.temperatureF) >= 3 && <span className={`block whitespace-nowrap text-muted-foreground ${KIOSK_TEXT.meta}`}>Feels like {Math.round(weather.feelsLikeF)}°</span>}
           </span>}
         </>
       ) : (
@@ -304,20 +305,20 @@ function MorningCountdown({ morning, glass, compact, narrow, height }: { morning
       </span>}
       <div className="min-w-0 flex-1">
         <p className={`flex min-w-0 items-center gap-2 ${KIOSK_TEXT.body}`}>
-          <span className="min-w-0 truncate font-medium">{departure.name}</span>
+          <FitText className="font-medium" min={0.75}>{departure.name}</FitText>
           <span className="shrink-0 text-muted-foreground">· {gone ? "left at" : "leaves"} {clockText(departure.time)}</span>
         </p>
         <p className={`kiosk-clock whitespace-nowrap leading-none ${soon || gone ? "text-amber-700 dark:text-amber-300" : ""} ${compact ? "text-5xl" : "text-7xl"}`}>
           {msLeft < -60_000 ? "Gone" : morningCountdownText(msLeft)}
         </p>
-        <p className={`mt-1 flex min-w-0 items-center gap-2 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
+        <p className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-muted-foreground ${KIOSK_TEXT.meta}`}>
           {people.slice(0, 4).map(person => (
-            // A narrow card shortens the names ("Maximilian-Al…") rather than cutting the last one off at the edge.
+            // A long name gets smaller (then wraps) rather than ending in "…".
             <span key={person.name} className="flex min-w-0 items-center gap-1.5">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: personStyle(person.color).backgroundColor }} aria-hidden /><span className="min-w-0 truncate">{person.name}</span>
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: personStyle(person.color).backgroundColor }} aria-hidden /><FitText min={0.8}>{person.name}</FitText>
             </span>
           ))}
-          {later && <span className="min-w-0 truncate">{people.length ? "· " : ""}Then {later.name} {clockText(later.time)}</span>}
+          {later && <span className="min-w-0 break-words">{people.length ? "· " : ""}Then {later.name} {clockText(later.time)}</span>}
         </p>
       </div>
     </section>
@@ -417,7 +418,7 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
       <div className="flex min-w-0 shrink-0 items-center gap-3" style={{ height: size.colHead }}>
         <PersonAvatar name={name} color={color} label={name.charAt(0).toUpperCase()} className="h-9 w-9 shrink-0 text-base font-semibold" decorative />
         <span className="min-w-0 flex-1">
-          <span className={`block truncate font-semibold ${head}`}>{name}</span>
+          <FitText className={`font-semibold ${head}`} min={0.75}>{name}</FitText>
           {routine && (
             <span className="block h-2 w-full overflow-hidden rounded-full bg-muted">
               <span className={`block h-full rounded-full ${state === "done" ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${steps.length ? Math.round((doneCount / steps.length) * 100) : 0}%` }} />
@@ -495,7 +496,7 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
               {moreReminders > 0 && (
                 <li className={`flex min-w-0 items-center gap-2.5 py-0.5 text-muted-foreground ${type.info}`} style={{ minHeight: type.infoRow }}>
                   <Bell className={`h-[1.1rem] w-[1.1rem] shrink-0 ${INFO_TONE.reminder}`} aria-hidden />
-                  <span className="truncate">+{moreReminders} more {moreReminders === 1 ? "reminder" : "reminders"}</span>
+                  <span>+{moreReminders} more {moreReminders === 1 ? "reminder" : "reminders"}</span>
                 </li>
               )}
             </ul>

@@ -14,7 +14,9 @@ import { BUCKETS, NO_SPLIT, dollars, dollarsExact, fillRest, leftToSplit, matchO
 import { KioskAvatar } from "./KioskAvatar";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { kioskSheetRoot, useCloseAfter } from "./kioskSheet";
+import { PinStep } from "./GiveStars";
 import { useSize } from "./kioskLayout";
+import { FitBlock, FitText } from "./KioskFitText";
 
 export interface KioskMoneyKid {
   memberId: string;
@@ -26,7 +28,11 @@ export interface KioskMoneyKid {
   invest: { invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null };
   askedCents: number;
 }
-export interface KioskMoneyData { available: boolean; matchPct?: number; ratePct?: number; lockDays?: number; kids: KioskMoneyKid[] }
+export interface KioskMoneyData {
+  available: boolean; canMove?: boolean;
+  /** A parent's limit on moves out of Spend here: a daily cap per kid, or the exit PIN above the amount. */
+  moveRule?: "none" | "cap" | "pin"; moveLimit?: number | null;
+  matchPct?: number; ratePct?: number; lockDays?: number; kids: KioskMoneyKid[] }
 
 const PER_PAGE = 4;
 /** A kid's column at its narrowest, and at its widest (one kid on a wide screen stays readable). */
@@ -134,7 +140,7 @@ function useKioskMoney() {
 export function MoneySection({ glass }: { glass: string }) {
   const { data, failed, load } = useKioskMoney();
   const [page, setPage] = useState(0);
-  const [splitting, setSplitting] = useState<KioskMoneyKid | null>(null);
+  const [splitting, setSplitting] = useState<{ kid: KioskMoneyKid; from: "split" | "spend" } | null>(null);
   const [asking, setAsking] = useState<KioskMoneyKid | null>(null);
   // The space the tab gives (measured); the card itself is only as big as its columns.
   const [ref, size] = useSize<HTMLDivElement>();
@@ -147,7 +153,8 @@ export function MoneySection({ glass }: { glass: string }) {
   const grid = (
     <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, onPage.length))}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${gridRows}, auto)` }}>
       {onPage.map(kid => (
-        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data?.ratePct ?? 10} onSplit={() => setSplitting(kid)} onAsk={() => setAsking(kid)} />
+        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} ratePct={data?.ratePct ?? 10} matchPct={data?.matchPct ?? 100} onSplit={() => setSplitting({ kid, from: "split" })}
+          onMove={data?.canMove ? () => setSplitting({ kid, from: "spend" }) : null} onAsk={() => setAsking(kid)} />
       ))}
     </div>
   );
@@ -180,7 +187,8 @@ export function MoneySection({ glass }: { glass: string }) {
         </div>
       )}
       {splitting && (
-        <SplitSheet kid={splitting} matchPct={data.matchPct ?? 100} lockDays={data.lockDays ?? 30}
+        <SplitSheet key={`${splitting.kid.memberId}:${splitting.from}`} kid={splitting.kid} from={splitting.from} matchPct={data.matchPct ?? 100} lockDays={data.lockDays ?? 30}
+          pinAbove={data.moveRule === "pin" && typeof data.moveLimit === "number" ? data.moveLimit : null}
           onClose={() => setSplitting(null)} onDone={() => { setSplitting(null); void load(); }} />
       )}
       {asking && (
@@ -197,7 +205,29 @@ export function MoneySection({ glass }: { glass: string }) {
  * Ask when Invest money is unlocked. `inline` (a short screen): Ask sits in
  * the header and "Asked for…" under Invest, so the rows keep a finger's height.
  */
-function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: KioskMoneyKid; rowHeight: number; inline: boolean; ratePct: number; onSplit: () => void; onAsk: () => void }) {
+/**
+ * A note under a money row's label, in the height that's left: it wraps and
+ * gets smaller (FitBlock), and if even then it won't fit (or only below
+ * NOTE_READABLE), says the shorter version. Never "…".
+ */
+const NOTE_READABLE = 12;
+function FitNote({ full, short, height }: { full: string; short: string; height: number }) {
+  const key = `${full}|${height}|${typeof window === "undefined" ? "" : `${window.innerWidth}x${window.innerHeight}`}`;
+  const [shortFor, setShortFor] = useState<string | null>(null);
+  const useShort = shortFor === key && short !== full;
+  // The short version also when the whole note would be smaller than easy reading (12 px).
+  const onFit = useCallback((fits: boolean, px: number) => { if (!fits || px < NOTE_READABLE) setShortFor(current => (current === key ? current : key)); }, [key]);
+  return (
+    <FitBlock className="h-full min-w-0 flex-1 font-medium tabular-nums" max={16} min={10} lineHeight={1.2}
+      contentKey={useShort ? short : full} onFit={useShort ? undefined : onFit}>{useShort ? short : full}</FitBlock>
+  );
+}
+
+function KidMoney({ kid, rowHeight, inline, ratePct, matchPct, onSplit, onMove, onAsk }: {
+  kid: KioskMoneyKid; rowHeight: number; inline: boolean; ratePct: number; matchPct: number; onSplit: () => void;
+  /** Move Spend money into Invest or Give (null until the server has migration 0132). */
+  onMove: (() => void) | null; onAsk: () => void;
+}) {
   const row = { height: rowHeight };
   // Under 60 px a row has room for one line: the notes under Invest and Give go.
   const tight = rowHeight < ROW_NOTES;
@@ -210,7 +240,7 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
     <article className="flex min-h-0 min-w-0 flex-col gap-2 rounded-3xl bg-background/50 p-3 dark:bg-white/5" aria-label={`${kid.name}'s money`}>
       <header className="flex h-12 shrink-0 items-center gap-3">
         <KioskAvatar memberId={kid.memberId} name={kid.name} initials={null} color={kid.color} className="h-11 w-11 shrink-0 text-base font-semibold" />
-        <h3 className="min-w-0 flex-1 truncate text-xl font-semibold">{kid.name}</h3>
+        <h3 className="min-w-0 flex-1 text-xl font-semibold"><FitText min={0.7}>{kid.name}</FitText></h3>
         {inline && canAsk && (
           <button type="button" onClick={onAsk} aria-label="Ask to move Invest money to Spend"
             className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-sky-600 px-4 text-base font-semibold text-white active:scale-[0.98] dark:bg-sky-500 dark:text-sky-950">
@@ -226,14 +256,14 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-400/40 text-amber-900 dark:text-amber-100"><Coins className="h-6 w-6" aria-hidden="true" /></span>
           <span className="min-w-0 flex-1">
             <span className={`block text-amber-900 dark:text-amber-100 ${KIOSK_TEXT.label}`}>To split</span>
-            <span className={`block truncate font-semibold tabular-nums ${tight ? "text-xl leading-6" : "text-2xl"}`}>{dollarsExact(kid.toSplit)}</span>
+            <FitText className={`font-semibold tabular-nums ${tight ? "text-xl leading-6" : "text-2xl"}`} min={0.6}>{dollarsExact(kid.toSplit)}</FitText>
           </span>
           <span className="flex h-12 shrink-0 items-center gap-1 rounded-full bg-primary px-4 text-base font-semibold text-primary-foreground">Split <ArrowRight className="h-5 w-5" aria-hidden="true" /></span>
         </button>
       ) : (
         <div style={row} className="flex shrink-0 items-center gap-3 rounded-2xl px-3 text-muted-foreground">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-muted"><Coins className="h-6 w-6" aria-hidden="true" /></span>
-          <span className={`truncate ${KIOSK_TEXT.body}`}>Nothing to split</span>
+          <FitText className={`min-w-0 flex-1 ${KIOSK_TEXT.body}`} min={0.7}>Nothing to split</FitText>
         </div>
       )}
 
@@ -242,38 +272,47 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
         const cents = bucket === "invest" ? kid.invest.invested : kid[bucket];
         // On a short screen the only note kept is a waiting ask (it has nowhere else to go).
         const askedNote = bucket === "invest" && inline && asked;
+        // Spend with money in it is a button: tap to move some into Invest or Give.
+        const movable = bucket === "spend" && onMove !== null && kid.spend > 0;
+        const Row = movable ? "button" : "div";
+        // The note under the label gets the rest of the row's height: it wraps and gets smaller to fit, never "…".
+        const noteHeight = Math.max(20, rowHeight - (askedNote ? 24 : 28) - 4);
+        const note = askedNote ? `Asked for ${dollars(kid.askedCents)}`
+          : bucket === "invest" && !tight ? `${kid.invest.unlocked > 0 && kid.invest.nextUnlock ? `${dollars(kid.invest.unlocked)} ready · ` : ""}${lockedLine}`
+            : bucket === "give" && !tight && matchPct > 0 ? matchLine(matchPct) : null;
+        // What it says when the whole note won't fit even small: the next unlock (Ask shows what's ready), or "Match 100%".
+        const shortNote = askedNote ? note : bucket === "invest" ? lockedLine : `Match ${matchPct}%`;
         return (
-          <div key={bucket} style={row} className="flex shrink-0 items-center gap-3 rounded-2xl px-3">
+          <Row key={bucket} style={row} {...(movable ? { type: "button" as const, onClick: onMove!, "aria-label": `Move ${kid.name}'s Spend money to Invest or Give` } : {})}
+            className={`flex shrink-0 items-center gap-3 rounded-2xl px-3 text-left ${movable ? "bg-emerald-500/10 active:scale-[0.98]" : ""}`}>
             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tile}`}><Icon className="h-6 w-6" aria-hidden="true" /></span>
             <span className="min-w-0 flex-1">
-              <span className={`block truncate text-lg font-semibold ${askedNote ? "leading-6" : ""}`}>{label}</span>
-              {askedNote ? (
-                <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>Asked for {dollars(kid.askedCents)}</span>
-              ) : bucket === "invest" && !tight && (
-                <span className={`flex items-center gap-1 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
-                  {kid.invest.nextUnlock && <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                  <span className="truncate">{kid.invest.unlocked > 0 && kid.invest.nextUnlock ? `${dollars(kid.invest.unlocked)} ready · ` : ""}{lockedLine}</span>
+              <FitText className={`text-lg font-semibold ${askedNote ? "leading-6" : ""}`} min={0.75}>{label}</FitText>
+              {note && (
+                <span className="flex items-start gap-1 text-muted-foreground" style={{ height: noteHeight }}>
+                  {!askedNote && bucket === "invest" && kid.invest.nextUnlock && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                  <FitNote full={note} short={shortNote ?? note} height={noteHeight} />
                 </span>
               )}
-              {bucket === "give" && !tight && <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>For giving away</span>}
             </span>
-            <span className="shrink-0 text-xl font-semibold tabular-nums">{dollarsExact(cents)}</span>
-          </div>
+            <FitText className="max-w-[55%] shrink-0 text-xl font-semibold tabular-nums" min={0.6}>{dollarsExact(cents)}</FitText>
+            {movable && <ArrowRight className="-ml-1 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />}
+          </Row>
         );
       })}
 
       {!inline && asked && canAsk && (
-        <p className={`mt-auto h-6 shrink-0 truncate text-center text-muted-foreground ${KIOSK_TEXT.meta}`}>{asked}</p>
+        <FitBlock className="mt-auto h-6 shrink-0 text-center font-medium text-muted-foreground" max={16} min={10} lineHeight={1.2}>{asked}</FitBlock>
       )}
       {!inline && (canAsk || asked) && (
         <div className={`${asked && canAsk ? "" : "mt-auto "}flex h-14 shrink-0 items-center`}>
           {canAsk ? (
             <button type="button" onClick={onAsk}
               className="flex h-12 w-full min-w-0 items-center justify-center gap-2 rounded-full bg-sky-600 px-4 text-base font-semibold text-white active:scale-[0.98] dark:bg-sky-500 dark:text-sky-950">
-              <Sprout className="h-5 w-5 shrink-0" aria-hidden="true" /> <span className="truncate">Ask to move to Spend</span>
+              <Sprout className="h-5 w-5 shrink-0" aria-hidden="true" /> <FitText className="min-w-0" min={0.7}>Ask to move to Spend</FitText>
             </button>
           ) : (
-            <p className={`w-full truncate text-center text-muted-foreground ${KIOSK_TEXT.meta}`}>{asked}</p>
+            <FitBlock className="h-12 w-full text-center font-medium text-muted-foreground" max={16} min={10} lineHeight={1.2}>{asked}</FitBlock>
           )}
         </div>
       )}
@@ -281,11 +320,21 @@ function KidMoney({ kid, rowHeight, inline, ratePct, onSplit, onAsk }: { kid: Ki
   );
 }
 
-async function post(url: string, body: object): Promise<{ ok: true; match?: number; splitId?: string | null; undoMs?: number } | { ok: false; error: string }> {
+/** "Mom & Dad match 100%": the household's Give match (nothing is shown at 0%). */
+export function matchLine(matchPct: number): string {
+  return `Mom & Dad match ${matchPct}%`;
+}
+
+async function post(url: string, body: object): Promise<{ ok: true; match?: number; splitId?: string | null; undoMs?: number } | { ok: false; error: string; needsPin?: boolean; pinLocked?: boolean }> {
   try {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const found = await response.json().catch(() => null) as { error?: string; match?: number; splitId?: string | null; undoMs?: number } | null;
-    if (!response.ok) return { ok: false, error: found?.error ?? "That didn't work. Try again." };
+    const found = await response.json().catch(() => null) as { error?: string; needsPin?: boolean; match?: number; splitId?: string | null; undoMs?: number } | null;
+    if (!response.ok) {
+      return {
+        ok: false, error: found?.error ?? "That didn't work. Try again.", needsPin: found?.needsPin === true,
+        pinLocked: response.status === 429 && /PIN/.test(found?.error ?? ""),
+      };
+    }
     return { ok: true, match: found?.match, splitId: found?.splitId, undoMs: found?.undoMs };
   } catch {
     return { ok: false, error: "That didn't work. Try again." };
@@ -308,7 +357,7 @@ function SheetHeader({ kid, title, onClose }: { kid: KioskMoneyKid; title: strin
   return (
     <div className="flex shrink-0 items-center gap-3">
       <KioskAvatar memberId={kid.memberId} name={kid.name} initials={null} color={kid.color} className="h-12 w-12 text-lg font-semibold" />
-      <h2 className="min-w-0 flex-1 truncate text-2xl font-semibold">{title}</h2>
+      <h2 className="min-w-0 flex-1 text-2xl font-semibold"><FitText min={0.7}>{title}</FitText></h2>
       <button type="button" onClick={onClose} aria-label="Close" style={{ minHeight: KIOSK_TAP, minWidth: KIOSK_TAP }}
         className={`flex shrink-0 items-center justify-center gap-1 rounded-2xl border-2 border-border bg-muted px-4 ${KIOSK_TEXT.button}`}>
         <X className="h-5 w-5" /> Close
@@ -331,30 +380,72 @@ function Stepper({ onStep, canDown, canUp, label }: { onStep: (delta: number) =>
   );
 }
 
-function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMoneyKid; matchPct: number; lockDays: number; onClose: () => void; onDone: () => void }) {
+/**
+ * Putting money in buckets: To split into Spend, Invest and Give, or (from
+ * "spend") money already in Spend into Invest and Give. Same −/+ steps, the
+ * same 10 s Undo after, and Give's match comes once that has passed.
+ */
+function SplitSheet({ kid, from, matchPct, lockDays, pinAbove, onClose, onDone }: {
+  kid: KioskMoneyKid; from: "split" | "spend"; matchPct: number; lockDays: number;
+  /**
+   * The exit PIN once a kid's moves out of Spend in 24 hours pass this many
+   * cents (a parent's choice in the app). A move that alone is over it asks
+   * at once; for the running total the server answers needsPin.
+   */
+  pinAbove: number | null;
+  onClose: () => void; onDone: () => void;
+}) {
+  const fromSpend = from === "spend";
+  // The PIN step: the keypad replaces the sheet's body, and the PIN goes with the move.
+  const [askPin, setAskPin] = useState<{ message: string | null } | null>(null);
+  const buckets = fromSpend ? BUCKETS.filter(bucket => bucket !== "spend") : BUCKETS;
   const [split, setSplit] = useState<Split>(NO_SPLIT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ match: number; splitId: string | null } | null>(null);
   const [undo, setUndo] = useState<"can" | "working" | "done" | "gone">("gone");
   const [undoError, setUndoError] = useState<string | null>(null);
-  const available = kid.toSplit;
+  const available = fromSpend ? kid.spend : kid.toSplit;
   const left = leftToSplit(split, available);
   const match = matchOf(split.give, matchPct);
 
-  const save = async () => {
-    if (saving || splitTotal(split) <= 0) return;
-    setSaving(true);
-    setError(null);
-    const result = await post(`/api/kiosk/money/${encodeURIComponent(kid.memberId)}/split`, split);
-    setSaving(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
+  const finish = (result: { match?: number; splitId?: string | null; undoMs?: number }) => {
     const splitId = result.splitId ?? null;
     setDone({ match: result.match ?? 0, splitId });
     setUndo(splitId && (result.undoMs ?? 0) > 0 ? "can" : "gone");
+  };
+
+  const send = (pin?: string) => post(`/api/kiosk/money/${encodeURIComponent(kid.memberId)}/${fromSpend ? "move" : "split"}`,
+    fromSpend ? { invest: split.invest, give: split.give, ...(pin ? { pin } : {}) } : split);
+
+  const save = async () => {
+    if (saving || splitTotal(split) <= 0) return;
+    if (fromSpend && pinAbove !== null && splitTotal(split) > pinAbove) {
+      setAskPin({ message: null });
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const result = await send();
+    setSaving(false);
+    if (!result.ok) {
+      // The parent's choice changed since the screen last looked: ask for the PIN.
+      if (result.needsPin) setAskPin({ message: null });
+      else setError(result.error);
+      return;
+    }
+    finish(result);
+  };
+
+  /** The keypad's check: the move itself, with the PIN. Null when it went through. */
+  const moveWithPin = async (pin: string): Promise<string | null> => {
+    const result = await send(pin);
+    if (result.ok) { finish(result); return null; }
+    if (result.needsPin || result.pinLocked) return result.error;
+    // Anything else (not enough in Spend, no PIN set…) goes back to the sheet.
+    setAskPin(null);
+    setError(result.error);
+    return null;
   };
 
   // The "Nice!" sheet stays while Undo shows, then closes by itself. (A ref,
@@ -387,7 +478,7 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
 
   if (done) {
     const message = undo === "done"
-      ? "Undone. The money is back in To split."
+      ? `Undone. The money is back in ${fromSpend ? "Spend" : "To split"}.`
       : undoError ?? (done.match > 0 ? `Mom & Dad will match your Give with ${dollars(done.match)}.` : "");
     return (
       <Sheet label="Money split" onClose={onDone}>
@@ -395,9 +486,9 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
             {undo === "done" ? <Undo2 className="h-9 w-9" /> : <Check className="h-9 w-9" />}
           </span>
-          <p className="max-w-full truncate text-3xl font-semibold">{undo === "done" ? "Okay!" : `Nice, ${kid.name}!`}</p>
+          <FitText className="text-3xl font-semibold" min={0.6}>{undo === "done" ? "Okay!" : `Nice, ${kid.name}!`}</FitText>
           {/* Fixed heights: the line and the Undo button keep their space, so nothing moves when they change. */}
-          <p className={`h-8 max-w-full truncate text-muted-foreground ${KIOSK_TEXT.body}`}>{message}</p>
+          <FitBlock className="h-14 w-full text-center text-muted-foreground" max={18} min={13} lineHeight={1.3}>{message}</FitBlock>
           <div className="flex h-14 items-center justify-center">
             {(undo === "can" || undo === "working") && (
               <button type="button" onClick={() => void takeBack()} disabled={undo === "working"} style={{ minHeight: KIOSK_TAP }}
@@ -411,29 +502,40 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
     );
   }
 
+  if (askPin) {
+    return (
+      <Sheet label="A parent's PIN" onClose={onClose}>
+        <SheetHeader kid={kid} title={`A parent's PIN for ${dollars(splitTotal(split))}`} onClose={onClose} />
+        <MoneyPinPad message={askPin.message} onCheck={moveWithPin} onBack={() => setAskPin(null)} />
+      </Sheet>
+    );
+  }
+
   return (
-    <Sheet label={`Split ${kid.name}'s money`} onClose={onClose}>
-      <SheetHeader kid={kid} title={`Split ${dollarsExact(available)}`} onClose={onClose} />
+    <Sheet label={fromSpend ? `Move ${kid.name}'s Spend money` : `Split ${kid.name}'s money`} onClose={onClose}>
+      <SheetHeader kid={kid} title={fromSpend ? `Move from Spend (${dollarsExact(available)})` : `Split ${dollarsExact(available)}`} onClose={onClose} />
       <p className={`shrink-0 ${KIOSK_TEXT.body}`}>
-        Left to split: <span className="font-semibold tabular-nums">{dollarsExact(left)}</span>
+        {fromSpend ? "Stays in Spend" : "Left to split"}: <span className="font-semibold tabular-nums">{dollarsExact(left)}</span>
       </p>
-      <div className="grid min-h-0 grid-cols-3 gap-3">
-        {BUCKETS.map(bucket => {
+      <div className={`grid min-h-0 gap-3 ${fromSpend ? "grid-cols-2" : "grid-cols-3"}`}>
+        {buckets.map(bucket => {
           const { label, Icon, tile, text } = LOOK[bucket];
           const step = (delta: number) => setSplit(current => stepSplit(current, bucket, delta, available));
           const note = bucket === "invest"
             ? `Locked ${lockDays} days, then grows`
             : bucket === "give"
-              ? (match > 0 ? `+${dollars(match)} from Mom & Dad` : matchPct > 0 ? `Mom & Dad match ${matchPct}%` : "For giving away")
+              ? (matchPct > 0 ? `${matchLine(matchPct)}${match > 0 ? `: +${dollars(match)}` : ""}` : fromSpend ? "Only for giving away" : "For giving away")
               : "Yours to use";
           return (
             <div key={bucket} className="flex min-w-0 flex-col items-center gap-2 rounded-3xl border-2 border-border bg-background p-3">
               <span className="flex h-12 max-w-full items-center gap-2">
                 <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${tile}`}><Icon className="h-7 w-7" aria-hidden="true" /></span>
-                <span className={`truncate text-xl font-semibold ${text}`}>{label}</span>
+                <FitText className={`min-w-0 text-xl font-semibold ${text}`} min={0.7}>{label}</FitText>
               </span>
-              <span className="h-11 max-w-full truncate text-[clamp(1.5rem,3.6vw,2.25rem)] font-semibold leading-[2.75rem] tabular-nums">{dollarsExact(split[bucket])}</span>
-              <span className={`h-6 max-w-full truncate text-center text-muted-foreground max-[700px]:h-12 max-[700px]:whitespace-normal max-[700px]:line-clamp-2 ${KIOSK_TEXT.meta}`}>{note}</span>
+              <span className="flex h-11 w-full items-center justify-center">
+                <FitText className="text-[clamp(1.5rem,3.6vw,2.25rem)] font-semibold leading-[2.75rem] tabular-nums" min={0.6}>{dollarsExact(split[bucket])}</FitText>
+              </span>
+              <FitBlock className="h-6 w-full text-center font-medium tabular-nums text-muted-foreground max-[700px]:h-12" max={16} min={10} lineHeight={1.2}>{note}</FitBlock>
               <Stepper label={label} onStep={step} canDown={split[bucket] > 0} canUp={left > 0} />
               <button type="button" disabled={left <= 0} onClick={() => setSplit(current => fillRest(current, bucket, available))}
                 className="flex h-12 w-full items-center justify-center rounded-2xl border-2 border-border text-base font-semibold active:bg-muted disabled:opacity-35">
@@ -443,17 +545,38 @@ function SplitSheet({ kid, matchPct, lockDays, onClose, onDone }: { kid: KioskMo
           );
         })}
       </div>
-      {error && <p role="alert" className="shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
+      {error && <div role="alert" className="shrink-0"><FitBlock className="max-h-14 font-semibold text-destructive" max={18} min={13}>{error}</FitBlock></div>}
       <div className="flex shrink-0 items-center gap-3">
         <button type="button" onClick={() => setSplit(NO_SPLIT)} disabled={splitTotal(split) === 0}
           className={`flex h-14 shrink-0 items-center rounded-full bg-muted px-6 disabled:opacity-40 ${KIOSK_TEXT.button}`}>Start over</button>
         <button type="button" onClick={() => void save()} disabled={saving || splitTotal(split) === 0}
           className="flex h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
           {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
-          <span className="truncate">{left > 0 && splitTotal(split) > 0 ? `Put it in (${dollars(left)} waits)` : "Put it in"}</span>
+          <FitText className="min-w-0" min={0.7}>{fromSpend ? "Move it" : left > 0 && splitTotal(split) > 0 ? `Put it in (${dollars(left)} waits)` : "Put it in"}</FitText>
         </button>
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * The exit PIN's keypad (GiveStars' PinStep, so the wake listener pauses),
+ * in a box of a fixed height so the sheet doesn't jump. Compact (side by
+ * side) on short screens.
+ */
+function MoneyPinPad({ message, onCheck, onBack }: { message: string | null; onCheck: (pin: string) => Promise<string | null>; onBack: () => void }) {
+  const compact = typeof window !== "undefined" && window.innerHeight < 760;
+  return (
+    <div className="flex shrink-0 flex-col items-center gap-3">
+      <FitBlock className="h-7 w-full shrink-0 text-center text-muted-foreground" max={18} min={12}>That's more than kids move here in a day.</FitBlock>
+      <div className={`flex items-center justify-center ${compact ? "h-[16rem]" : "h-[25rem]"}`}>
+        <PinStep compact={compact} message={message} check={onCheck} onUnlocked={() => {}} />
+      </div>
+      <button type="button" onClick={onBack} style={{ minHeight: KIOSK_TAP }}
+        className={`flex h-14 shrink-0 items-center gap-2 rounded-full bg-muted px-6 ${KIOSK_TEXT.button}`}>
+        <ChevronLeft className="h-5 w-5" /> Back
+      </button>
+    </div>
   );
 }
 
@@ -498,10 +621,10 @@ function AskSheet({ kid, onClose, onDone }: { kid: KioskMoneyKid; onClose: () =>
         {dollarsExact(max)} is unlocked. Money you leave in Invest keeps growing.
       </p>
       <div className="mx-auto flex w-[min(26rem,100%)] flex-col items-center gap-3">
-        <span className="max-w-full truncate text-5xl font-semibold tabular-nums">{dollarsExact(amount)}</span>
+        <FitText className="text-5xl font-semibold tabular-nums" min={0.6}>{dollarsExact(amount)}</FitText>
         <Stepper label="Amount" onStep={delta => setAmount(current => stepAmount(current, delta, max))} canDown={amount > 0} canUp={amount < max} />
       </div>
-      {error && <p role="alert" className="shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
+      {error && <div role="alert" className="shrink-0"><FitBlock className="max-h-14 font-semibold text-destructive" max={18} min={13}>{error}</FitBlock></div>}
       <button type="button" onClick={() => void save()} disabled={saving || amount <= 0}
         className="flex h-14 shrink-0 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
         {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />} Ask a parent

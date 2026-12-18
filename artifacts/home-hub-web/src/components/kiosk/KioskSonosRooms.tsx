@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Cast, ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Plus, Repeat2, SkipForward, Speaker, Waves, X } from "lucide-react";
 import { heldGroups, holdPlayback } from "@/components/kiosk/musicHold";
@@ -319,8 +320,8 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
             : <Music className="h-8 w-8 text-foreground/75" />}
         </span>
         <span className="min-w-[10rem] flex-1">
-          <span className="block truncate text-lg font-bold leading-snug">{focus.nowPlaying?.title ?? "Paused"}</span>
-          <span className="block truncate text-base text-foreground/75">{groupLabel(focus, state.rooms)}</span>
+          <FitText className="text-lg font-bold leading-snug" min={0.75}>{focus.nowPlaying?.title ?? "Paused"}</FitText>
+          <FitText className="text-base text-foreground/75" min={0.75}>{groupLabel(focus, state.rooms)}</FitText>
         </span>
         <button
           type="button"
@@ -349,27 +350,27 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
       {!merged && (
         <div className="mb-3 flex min-h-14 shrink-0 items-center gap-3">
           <span className="flex min-w-0 flex-1 items-center gap-2 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">
-            <Speaker className="h-5 w-5 shrink-0" /> <span className="truncate">Rooms</span>
+            <Speaker className="h-5 w-5 shrink-0" /> <span>Rooms</span>
           </span>
           {headerButtons}
         </div>
       )}
 
       {message && (
-        <p role="alert" className="mb-3 line-clamp-2 shrink-0 rounded-2xl bg-destructive/10 px-4 py-2 text-lg font-semibold text-destructive dark:bg-red-500/20 dark:text-red-200">
+        <p role="alert" className="mb-3 shrink-0 break-words rounded-2xl bg-destructive/10 px-4 py-2 text-lg font-semibold text-destructive dark:bg-red-500/20 dark:text-red-200">
           {message}
         </p>
       )}
 
       {blocked ? (
-        <p className="line-clamp-3 py-3 text-xl text-foreground/80">{state.message}</p>
+        <p className="break-words py-3 text-xl text-foreground/80">{state.message}</p>
       ) : (
         <>
-          {strip ?? <p className="mb-3 line-clamp-2 shrink-0 text-lg text-foreground/80">Nothing is playing. Tap a room to start your Spotify there.</p>}
+          {strip ?? <p className="mb-3 shrink-0 text-lg text-foreground/80">Nothing is playing. Tap a room to start your Spotify there.</p>}
 
           <div ref={grid.gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
             {tooSmall ? (
-              <p className="line-clamp-2 text-lg text-foreground/75">Not enough room for the rooms. Close the keyboard or make the window taller.</p>
+              <p className="text-lg text-foreground/75">Not enough room for the rooms. Close the keyboard or make the window taller.</p>
             ) : (
               <div className="flex" style={{ gap: GAP_PX }}>
               {inlinePager && pages > 1 && (
@@ -394,10 +395,10 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
                         className={`flex h-full w-full items-center gap-3 rounded-2xl border-2 px-4 text-left disabled:opacity-70 ${on ? "border-primary bg-primary/10" : "border-white/50 bg-white/55 active:bg-white/80 dark:border-white/10 dark:bg-white/5"}`}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-lg font-bold">{room.name}</span>
-                          <span className="block truncate text-base text-foreground/75">
+                          <FitText className="text-lg font-bold" min={0.7} oneLine>{room.name}</FitText>
+                          <FitText className="text-base text-foreground/75" min={0.75} oneLine>
                             {on ? "Playing here" : elsewhere ? `Playing ${elsewhere.nowPlaying?.title ?? "something else"}` : "Off"}
-                          </span>
+                          </FitText>
                         </span>
                         {busy === room.id ? <Loader2 className="h-7 w-7 shrink-0 animate-spin text-primary" /> : (
                           <span aria-hidden className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${on ? "bg-primary" : "bg-foreground/25"}`}>

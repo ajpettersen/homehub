@@ -18,7 +18,12 @@ import { walletTransactionsTable } from "./walletTransactions";
 // wallet_transactions is still the whole wallet; these entries say how much
 // of it is in each bucket, and the rest is "To split".
 
-/** The household's bucket choices; no row = the defaults. */
+/**
+ * The household's bucket choices; no row = the defaults. Migration 0132
+ * adds wall_move_rule and wall_move_limit_cents (the wall screen's limit on
+ * moves out of Spend), raw-SQL only and left out here on purpose, like
+ * wallet_screen_splits.source: don't drizzle-push over 0132.
+ */
 export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
   investRatePct: integer("invest_rate_pct").notNull().default(10),
@@ -89,6 +94,12 @@ export const walletScreenSplitsTable = pgTable(
     matchCents: integer("match_cents").notNull().default(0),
     matchDueAt: timestamp("match_due_at", { withTimezone: true }).notNull(),
     lastWalletId: integer("last_wallet_id"),
+    // Migration 0132 adds "source" (split | spend). It's left out of this
+    // table on purpose: Drizzle names every column in inserts and selects,
+    // so wall-screen splits keep working on a database without 0132. Only
+    // the move from Spend (which needs 0132) writes it, in plain SQL.
+    // Don't drizzle-push over 0132: "source" is raw-SQL only, and a push
+    // would drop it (and its check).
     matchedAt: timestamp("matched_at", { withTimezone: true }),
     undoneAt: timestamp("undone_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -111,7 +122,7 @@ export const walletBucketEntriesTable = pgTable(
     memberId: integer("member_id").notNull(),
     bucket: text("bucket").notNull(), // spend | invest | give
     amountCents: integer("amount_cents").notNull(),
-    // opening | split | match | interest | to_spend | from_invest | donation | manual | undo
+    // opening | split | match | interest | to_spend | from_invest | donation | manual | undo | from_spend | spend_in
     kind: text("kind").notNull(),
     lotId: integer("lot_id").references(() => walletInvestLotsTable.id, { onDelete: "cascade" }),
     mark: integer("mark"),

@@ -1005,7 +1005,7 @@ function FollowUpAnswer({ text, hide, compact }: { text: string; hide: boolean; 
     // fourth line can't show through the padding.
     <div className={`pointer-events-none fixed inset-x-0 ${compact ? "bottom-32" : "bottom-36"} z-40 flex justify-center px-6`} aria-hidden="true">
       <div className={`max-w-3xl rounded-[1.75rem] bg-card/95 text-center font-serif font-medium leading-tight text-foreground shadow-2xl ${compact ? "px-6 py-3 text-xl" : "px-8 py-4 text-2xl"}`}>
-        <p className="line-clamp-3">{text}</p>
+        <p className="break-words">{text}</p>
       </div>
     </div>
   );

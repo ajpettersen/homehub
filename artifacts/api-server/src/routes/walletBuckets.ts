@@ -15,11 +15,18 @@ import {
   donateFromGive,
   kidHistory,
   kidsBuckets,
+  moveFromSpend,
   moveInvestToSpend,
+  moveReady,
   pendingAsks,
   saveBucketSettings,
+  saveWallMoveRule,
   splitMoney,
+  checkWallMoveRule,
+  wallMoveRule,
+  type WallMoveRule,
 } from "../lib/walletBuckets";
+import { getExitPinHash } from "../lib/kioskExitPin";
 import { checkSettings, parseCents, splitTarget } from "../lib/walletBucketMath";
 import { convertStarsSoon } from "../lib/walletBucketJob";
 
@@ -75,12 +82,15 @@ router.get("/wallet-buckets", async (req, res) => {
   }
   try {
     const role = await linkedRole(scope);
-    const [kids, settings, cents, asks] = await Promise.all([
+    const [kids, settings, cents, asks, canMove, moveRule] = await Promise.all([
       kidsBuckets(db, scope.householdId),
       bucketSettings(db, scope.householdId),
       centsPerPoint(db, scope.householdId),
       pendingAsks(db, scope.householdId),
+      moveReady(db),
+      wallMoveRule(db, scope.householdId),
     ]);
+    const hasExitPin = role === "parent" ? !!(await getExitPinHash(scope.householdId)) : false;
     // A kid's own sign-in sees their own wallet only, as Kids → Wallet always has.
     const visible = role === "child" ? kids.filter(kid => kid.memberId === scope.linkedFamilyMemberId) : kids;
     const ids = new Set(visible.map(kid => kid.memberId));
@@ -88,6 +98,10 @@ router.get("/wallet-buckets", async (req, res) => {
     res.json({
       available: true,
       canManage: role === "parent",
+      // "Move from Spend" (migration 0132): hidden until it's applied.
+      canMoveFromSpend: canMove,
+      // The wall screen's limit on those moves (a parent's choice; "none" by default).
+      wallMoves: wallMovesJson(moveRule, hasExitPin),
       settings,
       centsPerPoint: cents,
       kids: visible.map((kid, index) => ({ ...kid, memberId: String(kid.memberId), history: histories[index] })),
@@ -102,6 +116,40 @@ router.get("/wallet-buckets", async (req, res) => {
       return;
     }
     failed(res, req, err, "Failed to load wallet buckets");
+  }
+});
+
+// Moving Spend money into Invest and/or Give: a parent, for a kid.
+router.post("/wallet-buckets/:memberId/move-from-spend", async (req, res) => {
+  const scope = await requireParent(res);
+  if (!scope) return;
+  const memberId = parseId(req.params.memberId);
+  if (!memberId) {
+    res.status(400).json({ error: "Invalid memberId" });
+    return;
+  }
+  try {
+    if (!(await moveReady(db))) {
+      res.status(503).json({ error: "Moving money out of Spend isn't switched on yet." });
+      return;
+    }
+    const result = await moveFromSpend(db, {
+      householdId: scope.householdId, memberId,
+      move: { invest: req.body?.invest, give: req.body?.give }, createdBy: scope.clerkId, source: "app",
+    });
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "Child not found" });
+      return;
+    }
+    if (result.kind !== "ok") {
+      // No cap is passed for the app, so over_cap can't happen here.
+      res.status(400).json({ error: result.kind === "invalid" ? result.error : "Invalid request" });
+      return;
+    }
+    await recordForAccount(scope, { kind: "money.spend_moved", subjectMemberId: memberId, count: result.total, target: splitTarget(result.move) });
+    res.status(201).json({ ok: true, ...result.move, match: result.match });
+  } catch (err) {
+    failed(res, req, err, "Failed to move money out of Spend");
   }
 });
 
@@ -214,6 +262,36 @@ router.put("/wallet-buckets/settings", async (req, res) => {
     failed(res, req, err, "Failed to save wallet bucket settings");
   }
 });
+
+// The wall screen's limit on moves out of Spend (migration 0132; the app is
+// never limited). "pin" needs the wall screen's exit PIN to exist.
+router.put("/wallet-buckets/wall-moves", async (req, res) => {
+  const scope = await requireParent(res);
+  if (!scope) return;
+  try {
+    if (!(await moveReady(db))) {
+      res.status(503).json({ error: "Moving money isn't switched on yet." });
+      return;
+    }
+    const checked = checkWallMoveRule(req.body ?? {});
+    if (!checked.ok) {
+      res.status(400).json({ error: checked.error });
+      return;
+    }
+    if (checked.value.rule === "pin" && !(await getExitPinHash(scope.householdId))) {
+      res.status(409).json({ error: "Set the wall screen's exit PIN first, in Settings → Wall screen." });
+      return;
+    }
+    await saveWallMoveRule(db, scope.householdId, checked.value, scope.clerkId);
+    res.json(wallMovesJson(checked.value, true));
+  } catch (err) {
+    failed(res, req, err, "Failed to save the wall screen's move limit");
+  }
+});
+
+function wallMovesJson(rule: WallMoveRule, hasExitPin: boolean) {
+  return { rule: rule.rule, limitCents: rule.rule === "none" ? null : rule.limitCents, hasExitPin };
+}
 
 async function decide(req: Parameters<Parameters<typeof router.post>[1]>[0], res: Response, approve: boolean) {
   const scope = await requireParent(res);

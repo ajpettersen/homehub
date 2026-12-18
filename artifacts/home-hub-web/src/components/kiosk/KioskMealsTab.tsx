@@ -2,6 +2,7 @@
 // (lib/kioskMealsWeek.ts): planned ones, and on school days the school breakfast menu where no
 // breakfast is planned. An empty day is one calm line; days already gone stay, dimmed.
 
+import { FitBlock, FitText } from "./KioskFitText";
 import { ChefHat, School, UtensilsCrossed } from "lucide-react";
 import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import { mealsWeek, type MealDay, type MealRow } from "@/lib/kioskMealsWeek";
@@ -10,20 +11,6 @@ import { Card, Empty, GLASS, useHeight } from "./kioskLayout";
 
 const CLAMP = ["line-clamp-1", "line-clamp-1", "line-clamp-2", "line-clamp-3", "line-clamp-4", "line-clamp-5", "line-clamp-6"];
 const TYPE_LABEL = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner" } as const;
-
-/**
- * Type and lines for each meal name in a day column, so the busiest day still fits (never a line cut in
- * half): the bigger type with up to six lines when the columns have the room (most weeks), else the
- * smaller with up to three.
- */
-function columnFit(height: number, busiest: number): { lines: number; text: string } {
-  if (height <= 0 || busiest === 0) return { lines: 2, text: "text-lg leading-snug" };
-  // Panel and day padding and the day's name (~84 px), then per row: its 16 px label and 8 px gap, then its lines.
-  const perRow = (height - 84) / busiest - 16 - 8;
-  const big = Math.floor(perRow / 28);
-  if (big >= 3) return { lines: Math.min(6, big), text: "text-xl leading-7" };
-  return { lines: Math.max(1, Math.min(3, Math.floor(perRow / 25))), text: "text-lg leading-snug" };
-}
 
 /** A planned meal with recipe steps opens guided cooking; the rest are plain text. */
 function MealText({ row, className, onCook }: { row: MealRow<KioskMeal>; className: string; onCook: (meal: KioskMeal) => void }) {
@@ -44,9 +31,9 @@ function MealText({ row, className, onCook }: { row: MealRow<KioskMeal>; classNa
 /** "Lunch", or for a school menu "School breakfast" ("School breakfast · Holden" when the kids' menus differ). */
 function RowLabel({ row }: { row: MealRow<KioskMeal> }) {
   return (
-    <p className="flex min-w-0 items-center gap-1.5 truncate text-xs font-semibold uppercase leading-4 tracking-[0.12em] text-muted-foreground">
+    <p className="flex min-w-0 items-center gap-1.5 text-xs font-semibold uppercase leading-4 tracking-[0.12em] text-muted-foreground">
       {row.source === "school" && <School aria-hidden className="h-3.5 w-3.5 shrink-0" />}
-      <span className="truncate">{row.source === "school" ? `School ${row.type}${row.label ? ` · ${row.label}` : ""}` : TYPE_LABEL[row.type]}</span>
+      <FitText min={0.85}>{row.source === "school" ? `School ${row.type}${row.label ? ` · ${row.label}` : ""}` : TYPE_LABEL[row.type]}</FitText>
     </p>
   );
 }
@@ -71,7 +58,6 @@ export function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wid
   }
   // A wide screen has room across, not down: one column per day.
   if (wide) {
-    const fit = columnFit(height, Math.max(0, ...days.map(day => day.rows.length)));
     return (
       <div ref={ref} className="h-full min-h-0">
       <section className={`grid h-full grid-cols-7 gap-2 rounded-[1.75rem] p-3 ${GLASS}`}>
@@ -83,12 +69,21 @@ export function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wid
             </p>
             {day.rows.length === 0
               ? <p className="text-lg text-muted-foreground">Nothing planned</p>
-              : day.rows.map(row => (
-                <div key={row.key} className="min-w-0 shrink-0">
-                  <RowLabel row={row} />
-                  <MealText row={row} onCook={onCook} className={`${CLAMP[fit.lines]} ${fit.text}`} />
-                </div>
-              ))}
+              : (
+                // The day's whole meals: they wrap, and the day's type gets smaller (20px down to 14px) until every
+                // one fits its column, never "…" (owner, 2026-12-17).
+                <FitBlock className="min-h-0 flex-1" max={20} min={14} lineHeight={1.35}
+                  contentKey={day.rows.map(row => row.key + (row.source === "school" ? row.text : row.meal.meal)).join("|")}>
+                  <div className="flex flex-col gap-2">
+                    {day.rows.map(row => (
+                      <div key={row.key} className="min-w-0">
+                        <RowLabel row={row} />
+                        <MealText row={row} onCook={onCook} className="block" />
+                      </div>
+                    ))}
+                  </div>
+                </FitBlock>
+              )}
           </div>
         ))}
       </section>

@@ -1,3 +1,4 @@
+import { FitBlock, FitText } from "./KioskFitText";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
@@ -350,7 +351,7 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
 function Heading({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="flex min-h-12 shrink-0 items-center gap-2">
-      <h2 className="min-w-0 flex-1 truncate text-xl font-semibold text-foreground">{children}</h2>
+      <h2 className="min-w-0 flex-1"><FitText className="text-xl font-semibold text-foreground" min={0.75}>{children}</FitText></h2>
       {right}
     </div>
   );
@@ -384,11 +385,11 @@ function Row({ label, onClick, disabled, selected, busy, image, round, Icon, tit
         ? <Art src={image} round={round} Icon={Icon} className="h-12 w-12" />
         : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-foreground/10"><Icon className="h-6 w-6 text-foreground/75" /></span>}
       <span className="min-w-0 flex-1">
-        <span className={`block truncate text-base font-semibold leading-snug ${selected ? "text-primary" : "text-foreground"}`}>{title}</span>
+        <FitText className={`text-base font-semibold leading-snug ${selected ? "text-primary" : "text-foreground"}`} min={0.75} oneLine>{title}</FitText>
         {detail && (
           <span className="flex items-center gap-1.5 text-sm text-foreground/70">
             {badge && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-semibold text-foreground" aria-label="Explicit">{badge}</span>}
-            <span className="truncate">{detail}</span>
+            <FitText className="min-w-0" min={0.8} oneLine>{detail}</FitText>
           </span>
         )}
       </span>
@@ -420,8 +421,8 @@ function Cover({ px, label, onClick, disabled, busy, image, round, Icon, title, 
         )}
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-base font-semibold leading-6 text-foreground">{title}</span>
-        <span className="block h-5 truncate text-sm leading-5 text-foreground/70">{detail ?? ""}</span>
+        <FitText className="text-base font-semibold leading-6 text-foreground" min={0.75} oneLine>{title}</FitText>
+        <FitText className="h-5 text-sm leading-5 text-foreground/70" min={0.8} oneLine>{detail ?? ""}</FitText>
       </span>
     </button>
   );
@@ -575,7 +576,7 @@ function CoverGrid<T>({ items, keyOf, cover, resetKey, head }: {
  * Chips that don't fit go behind a "More" chip that shows the next few (and
  * then the first ones again), so a chip is never squeezed down to "H…".
  */
-const CHIP = "h-12 max-w-[12rem] shrink-0 truncate rounded-full px-4 text-base font-semibold";
+const CHIP = "h-12 shrink-0 whitespace-nowrap rounded-full px-4 text-base font-semibold";
 function FilterChips({ options, value, onPick, label }: {
   options: Array<{ value: string | null; label: string }>; value: string | null; onPick: (value: string | null) => void; label: string;
 }) {
@@ -1242,7 +1243,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   ];
   const filterChips = filterOptions.length > 1 && <FilterChips options={filterOptions} value={who} onPick={setFilter} label="Whose playlists" />;
   const tagHint = people.length === 0 && state.playlists.length > 0 && (
-    <p className="truncate text-sm text-foreground/70">
+    <p className="text-sm text-foreground/70">
       To sort playlists by person, a parent tags them in the HomeHub app: Settings → Music → Playlists.
     </p>
   );
@@ -1330,7 +1331,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       <div className="flex shrink-0 flex-col" style={{ gap: GAP_PX }}>
         {(kinds || arrows) && <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{kinds}</div>{arrows}</div>}
         {note && (
-          <p role={search.message ? "alert" : undefined} className={`truncate text-sm font-medium ${search.message ? "text-destructive dark:text-red-300" : "text-foreground/70"}`}>{note}</p>
+          <p role={search.message ? "alert" : undefined} className={`break-words text-sm font-medium ${search.message ? "text-destructive dark:text-red-300" : "text-foreground/70"}`}>{note}</p>
         )}
       </div>
     );
@@ -1386,10 +1387,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               >
                 <Art src={top.imageUrl} round={top.type === "artist"} Icon={resultIcon(top.type)} className="h-20 w-20 shadow-md" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xl font-semibold leading-tight text-foreground">{top.name}</span>
+                  <FitText className="text-xl font-semibold leading-tight text-foreground" min={0.7}>{top.name}</FitText>
                   <span className="mt-1 flex items-center gap-1.5 text-sm text-foreground/70">
                     {top.explicit && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-semibold text-foreground" aria-label="Explicit">E</span>}
-                    <span className="truncate">{resultDetail(top)}</span>
+                    <FitText className="min-w-0" min={0.8} oneLine>{resultDetail(top)}</FitText>
                   </span>
                 </span>
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow">
@@ -1582,12 +1583,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       disabled={outage && !sonos.available}
       aria-expanded={picker !== null}
       aria-label={`${whereLead ? `${whereLead} ` : ""}${whereText}. Change where music plays`}
-      className={`flex h-12 min-w-0 items-center gap-2 rounded-full px-3 text-left disabled:opacity-50 ${picker ? "bg-primary text-primary-foreground" : "bg-primary/15 text-foreground active:bg-primary/25"} ${wide ? "max-w-full" : "max-w-[15rem]"}`}
+      className={`flex min-h-12 min-w-0 items-center gap-2 rounded-full px-3 text-left disabled:opacity-50 ${picker ? "bg-primary text-primary-foreground" : "bg-primary/15 text-foreground active:bg-primary/25"} ${wide ? "max-w-full" : "max-w-[15rem]"}`}
     >
       <PlaceIcon className={`h-5 w-5 shrink-0 ${picker ? "" : "text-primary"}`} />
-      <span className="min-w-0 truncate text-sm font-semibold">
+      <FitText className="text-sm font-semibold" min={0.8}>
         {wide && whereLead && <span className="font-normal opacity-80">{whereLead} </span>}{whereText}
-      </span>
+      </FitText>
     </button>
   );
 
@@ -1601,14 +1602,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const notice = statusLine && (
     <div
       role={statusLine.kind === "problem" && !status?.setup ? "alert" : "status"}
-      className={`flex h-14 shrink-0 items-center gap-2 pl-3 pr-1 text-sm font-semibold ${statusLine.kind === "problem"
+      className={`flex min-h-14 shrink-0 items-center gap-2 py-1 pl-3 pr-1 text-sm font-semibold ${statusLine.kind === "problem"
         ? (status?.setup ? "bg-amber-100 text-amber-950 dark:bg-amber-950/80 dark:text-amber-50" : "bg-red-100 text-red-900 dark:bg-red-950/80 dark:text-red-100")
         : statusLine.kind === "ok" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/80 dark:text-emerald-100"
         : "bg-foreground/5 text-foreground"}`}
     >
       {statusLine.kind === "busy" ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" />
         : statusLine.kind === "ok" ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <AlertCircle className="h-5 w-5 shrink-0" />}
-      <span className="min-w-[33%] flex-1 truncate" title={statusLine.text}>
+      <span className="min-w-[33%] flex-1 break-words leading-snug" title={statusLine.text}>
         {statusLine.kind === "problem" ? (() => { const parts = splitMessage(statusLine.text); return <>{parts.head}{parts.rest && !status?.setup && <span className="font-normal"> {parts.rest}</span>}</>; })() : statusLine.text}
         {statusLine.kind === "busy" && slow && <span className="font-normal opacity-75"> Waking a speaker can take up to 20 seconds.</span>}
       </span>
@@ -1617,7 +1618,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           aria-label={`Play ${retry.what.label === MOVED ? "the music" : retry.what.label} on ${instead.name} instead`}
           className="flex h-12 min-w-0 max-w-[14rem] items-center gap-2 rounded-full bg-primary px-4 text-base font-semibold text-primary-foreground active:scale-95 disabled:opacity-50">
           {playingKey === instead.key ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : null}
-          <span className="truncate">Play on {instead.name}</span>
+          <FitText min={0.75}>Play on {instead.name}</FitText>
         </button>
       )}
       {retry && (
@@ -1629,7 +1630,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       )}
       {status?.setup && (
         <button type="button" onClick={() => setFixRoom(status.setup ?? null)} aria-label={`Fix ${status.setup}`} className={`${PILL} max-w-[12rem] border border-current/30 active:bg-black/10`}>
-          <span className="truncate">{narrowBar ? "Fix" : `Fix ${status.setup}`}</span>
+          <FitText min={0.75}>{narrowBar ? "Fix" : `Fix ${status.setup}`}</FitText>
         </button>
       )}
       {statusLine.kind !== "busy" && status && (
@@ -1657,12 +1658,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       )}
       <div className="flex h-[4.5rem] items-center gap-3 px-2">
         <button type="button" onClick={() => setNowOpen(true)} aria-label={`${title}. Open what's playing`}
-          className="flex h-16 min-w-0 flex-1 basis-0 items-center gap-3 rounded-xl px-1 text-left active:bg-foreground/10">
-          <Art src={shown?.imageUrl} className="h-14 w-14 shadow" />
-          <span className="min-w-0">
-            <span className="block truncate text-base font-semibold text-foreground">{title}</span>
-            <span className="block truncate text-sm text-foreground/70">{subtitle}</span>
-          </span>
+          className="@container flex h-16 min-w-0 flex-1 basis-0 items-center gap-3 rounded-xl px-1 text-left active:bg-foreground/10">
+          {/* A narrow bar (a small portrait screen) gives the cover's room to the words. */}
+          <Art src={shown?.imageUrl} className="h-14 w-14 shadow @max-[16rem]:hidden" />
+          {/* The whole title and who it's by: they wrap and get smaller together until both fit the bar, never "…". */}
+          <FitBlock className="max-h-16 min-w-0 flex-1 text-foreground" max={16} min={11} lineHeight={1.25} contentKey={`${title}|${subtitle ?? ""}`}>
+            <span className="block font-semibold">{title}</span>
+            {subtitle && <span className="block text-[0.875em] text-foreground/70">{subtitle}</span>}
+          </FitBlock>
         </button>
         <div className="flex shrink-0 items-center gap-1">
           {barModes && modeButton("shuffle", false)}
@@ -1715,7 +1718,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     <div className="absolute inset-0 z-20 flex flex-col overflow-hidden rounded-2xl border border-white/40 bg-white/92 shadow-2xl backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/92" role="dialog" aria-label="Now playing">
       <div className={`flex shrink-0 items-center gap-2 px-2 ${compactNow ? "h-12" : "h-14"}`}>
         <button type="button" aria-label="Close what's playing" onClick={() => setNowOpen(false)} className={ICON_BUTTON}><ChevronDown className="h-7 w-7" /></button>
-        <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold uppercase tracking-wider text-foreground/70">Now playing</span>
+        <span className="min-w-0 flex-1 whitespace-nowrap text-center text-sm font-semibold uppercase tracking-wider text-foreground/70">Now playing</span>
         <span className="w-12" />
       </div>
       {notice}
@@ -1723,8 +1726,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         <Art src={shown?.imageUrl} px={nowArt} className="rounded-lg shadow-xl" />
         <div className={`flex min-w-0 flex-col ${compactNow ? "max-w-3xl flex-1 gap-2" : landscapeNow ? "max-w-xl flex-1 gap-4" : "w-full max-w-xl gap-4"}`}>
           <div className="min-w-0">
-            <p className={compactNow ? "truncate text-xl font-semibold leading-tight text-foreground" : "line-clamp-2 text-2xl font-semibold leading-tight text-foreground"}>{title}</p>
-            <p className={`truncate text-foreground/70 ${compactNow ? "text-base" : "text-lg"}`}>{subtitle}</p>
+            <p className={`break-words font-semibold leading-tight text-foreground ${compactNow ? "text-xl" : "text-2xl"}`}>{title}</p>
+            <p className={`break-words text-foreground/70 ${compactNow ? "text-base" : "text-lg"}`}>{subtitle}</p>
           </div>
           {percent !== null && clock ? (
             <div>
@@ -1760,7 +1763,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           <button key={id} type="button" onClick={() => goTo(id)} aria-current={on ? "page" : undefined} aria-label={tinyNav ? label : undefined}
             className={`flex h-12 shrink-0 items-center gap-3 rounded-xl text-base font-semibold ${tinyNav ? "w-12 justify-center" : `min-w-0 px-3 ${sideNav ? "" : "justify-center"}`} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
             <Icon className="h-6 w-6 shrink-0" strokeWidth={on ? 2.5 : 2} />
-            {!tinyNav && <span className="truncate">{label}</span>}
+            {!tinyNav && <span className="whitespace-nowrap">{label}</span>}
           </button>
         );
       })}

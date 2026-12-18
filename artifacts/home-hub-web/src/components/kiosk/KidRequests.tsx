@@ -1,7 +1,8 @@
+import { FitText } from "./KioskFitText";
 import { routineIcon } from "./routineIcons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, BellPlus, Check, ChevronLeft, Ellipsis, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { usePointsLineRoom } from "./KioskPoints";
 import { KioskAvatar } from "./KioskAvatar";
@@ -94,7 +95,7 @@ function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean })
     >
       <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
       {/* A long ask gives way, never "wasn't sent". */}
-      {!iconOnly && <span className="flex min-w-0"><span className="truncate">“{item.text}</span><span className="shrink-0 whitespace-pre">” wasn't sent</span></span>}
+      {!iconOnly && <span className="min-w-0 break-words">“{item.text}” wasn't sent</span>}
     </button>
   );
 }
@@ -155,18 +156,18 @@ function useWordsLevel(inline: boolean, content: string): [React.RefObject<HTMLD
  * that's up for grabs, or (where Grocery has no section of its own) ask for groceries. `inline` drops the line's own border
  * and height so it can share the points bar's line on a wide screen.
  */
-export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab, grocery = true, more = false }: {
+export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab, grocery = true, toolbar = false }: {
   waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
   /** Show the Grocery ask button. Off on the Kids tab, where Grocery has its own section. */
   grocery?: boolean;
-  /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx). The line's button shows only when there are some; "More" always lists it. */
+  /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx). The line's button shows only when there are some; the Chores toolbar's always shows. */
   grabs?: number; onGrab?: () => void;
-  /** One "More" button that opens My reminder and Up for grabs, instead of a button each (the Kids tab's Chores toolbar). */
-  more?: boolean;
+  /** The Kids tab's Chores toolbar: My reminder and an Up for grabs button that's always there. */
+  toolbar?: boolean;
 }) {
   // Two components, not an early return: each keeps its own hooks.
-  return more && !grocery
-    ? <KidMoreButton onOpen={onOpen} grabs={grabs} onGrab={onGrab} inline={inline} />
+  return toolbar && !grocery
+    ? <KidChoreButtons onOpen={onOpen} grabs={grabs} onGrab={onGrab} inline={inline} />
     : <KidRequestsLine waiting={saved} onOpen={onOpen} inline={inline} grabs={grabs} onGrab={onGrab} grocery={grocery} />;
 }
 
@@ -222,7 +223,7 @@ export function GroceryAskLine({ onAsk }: { onAsk: () => void }) {
       <button type="button" onClick={onAsk} className="flex min-h-14 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-emerald-100 px-5 text-lg font-semibold text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100">
         <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" /> Ask for something
       </button>
-      {failed ? <FailedNote item={failed} iconOnly={false} /> : <span className="min-w-0 truncate text-base text-muted-foreground">A parent says yes in the app</span>}
+      {failed ? <FailedNote item={failed} iconOnly={false} /> : <FitText className="text-base text-muted-foreground" min={0.8}>A parent says yes in the app</FitText>}
     </div>
   );
 }
@@ -290,15 +291,15 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
           {step.kind === "write" && refused ? (
             <p role="alert" className="flex min-w-0 flex-1 items-center gap-3 text-lg font-semibold leading-7 text-destructive">
               <AlertCircle className="h-9 w-9 shrink-0" aria-hidden="true" />
-              <span className="line-clamp-2 min-w-0">{refused}</span>
+              <span className="min-w-0 break-words">{refused}</span>
             </p>
           ) : (
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} />
             {/* A long name gives way, never the words after it. */}
             {step.kind === "write"
-              ? <span className="flex min-w-0"><span className="truncate">{step.kid.name}</span><span className="shrink-0 whitespace-pre">{suffix}</span></span>
-              : <span className="truncate">{title}</span>}
+              ? <FitText className="min-w-0 flex-1" min={0.7}>{step.kid.name}{suffix}</FitText>
+              : <FitText className="min-w-0 flex-1" min={0.7}>{title}</FitText>}
           </h2>
           )}
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
@@ -314,7 +315,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
             {kids.slice(0, 9).map(kid => (
               <button key={kid.id} type="button" onClick={() => setStep({ kind: "write", kid })} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
                 <KidDot kid={kid} size="h-14 w-14 text-xl" />
-                <span className="max-w-full truncate text-xl font-semibold">{kid.name}</span>
+                <span className="w-full text-center"><FitText className="mx-auto text-xl font-semibold" min={0.7}>{kid.name}</FitText></span>
               </button>
             ))}
           </div>
@@ -334,7 +335,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
             <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
-            <p className="line-clamp-2 max-w-2xl text-xl">{step.text}</p>
+            <p className="max-w-2xl break-words text-xl">{step.text}</p>
             <p className="max-w-2xl text-xl text-muted-foreground">
               {mode === "reminder"
                 ? `The screen will remind ${step.kid.name} ${step.when ?? ""}.`
@@ -543,7 +544,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
                 }}
                 className={`flex h-20 min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1 active:scale-95 ${picked ? "border-primary bg-primary/10" : "border-border bg-background"}`}>
                 <PresetIcon className="h-8 w-8 shrink-0 text-primary" aria-hidden="true" />
-                <span className="w-full truncate text-center text-sm font-semibold leading-tight">{preset.text}</span>
+                <span className="w-full text-center"><FitText className="mx-auto text-sm font-semibold leading-tight" min={0.75}>{preset.text}</FitText></span>
               </button>
             );
           })}
@@ -564,10 +565,10 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
       )}
 
       {mode === "grocery" && waitingNow.length > 0 && (
-        <p className="truncate text-xl text-muted-foreground">Already waiting: {waitingNow.join(", ")}</p>
+        <p className="break-words text-xl text-muted-foreground">Already waiting: {waitingNow.join(", ")}</p>
       )}
 
-      {speak.error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{speak.error}</p>}
+      {speak.error && <p role="alert" className="text-lg font-semibold text-destructive">{speak.error}</p>}
 
       {/* The time shares the last row with the button: a shorter sheet stays clear of the on-screen keyboard. */}
       <div className="flex items-center gap-3">
@@ -585,7 +586,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
         )}
         <button type="submit" aria-label={mode === "reminder" ? "Add reminder" : "Ask a parent"} disabled={!trimmed || sending || speak.state !== "idle"} className="flex min-h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
           {sending ? <Loader2 className="h-6 w-6 shrink-0 animate-spin" /> : <Check className="h-6 w-6 shrink-0" />}
-          <span className="truncate">{sending ? "Sending…" : mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
+          <FitText min={0.8}>{sending ? "Sending…" : mode === "reminder" ? "Add reminder" : "Ask a parent"}</FitText>
         </button>
       </div>
     </form>
@@ -593,58 +594,57 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
 }
 
 /**
- * The Chores toolbar's "More": one button (with the number up for grabs, when
- * there are some) that opens a small menu of My reminder and Up for grabs
- * (always listed; "Nothing up for grabs right now" when none are posted).
- * The menu is fixed to the screen under the button, so the toolbar's own
- * clipping can't cut it off; tapping outside closes it.
+ * The Kids tab's Chores toolbar: "My reminder" and "Up for grabs", each its own
+ * button (AJ, 2026-12-17: up for grabs was hidden behind "More"). Up for grabs
+ * always shows and always says "Up for grabs" (with how many when there are
+ * some); with none posted a tap shows "Nothing up for grabs right now" under
+ * it. When the line runs out of room, My reminder's words go first (its bell
+ * stays); Up for grabs keeps its words. The note is fixed to the screen under
+ * the button, so the toolbar's own clipping can't cut it off; tapping anywhere
+ * closes it.
  */
-function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode) => void; grabs: number; onGrab?: () => void; inline: boolean }) {
-  const [menu, setMenu] = useState<{ top: number; left?: number; right?: number; host: Element } | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
+function KidChoreButtons({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode) => void; grabs: number; onGrab?: () => void; inline: boolean }) {
+  const [note, setNote] = useState<{ top: number; left?: number; right?: number; host: Element } | null>(null);
+  const grabButton = useRef<HTMLButtonElement>(null);
   const failed = useOutbox().filter(item => item.failed && item.mode !== "grocery").slice(-1)[0];
   const showGrabs = grabs > 0 && !!onGrab;
-  const open = () => {
-    const box = button.current?.getBoundingClientRect();
+  const [lineRef, level] = useWordsLevel(inline, `${showGrabs ? grabs : 0}|${failed?.id ?? ""}`);
+  const reminderWords = level >= 2;
+  const nothing = () => {
+    const box = grabButton.current?.getBoundingClientRect();
     // Drawn on the wall screen's own root (it keeps the night look): inside the frosted card, `fixed` would be
-    // measured from the card (backdrop-filter makes it the containing block) and the menu landed far below the button.
-    const host = button.current?.closest("[data-kiosk-root]") ?? document.body;
-    // Lined up with the button's outer edge: its right edge on the right of the screen (the wide toolbar), its
-    // left edge on the left (portrait, where it has a line of its own), so the menu never runs off the screen.
-    if (box) setMenu(box.left + box.width / 2 > window.innerWidth / 2
+    // measured from the card (backdrop-filter makes it the containing block).
+    const host = grabButton.current?.closest("[data-kiosk-root]") ?? document.body;
+    // Lined up with the button's outer edge, so it never runs off the screen.
+    if (box) setNote(box.left + box.width / 2 > window.innerWidth / 2
       ? { top: box.bottom + 8, right: Math.max(8, window.innerWidth - box.right), host }
       : { top: box.bottom + 8, left: Math.max(8, box.left), host });
   };
-  const row = "flex h-14 w-full min-w-0 items-center gap-3 whitespace-nowrap rounded-2xl px-4 text-left";
-  const item = `${row} text-lg font-semibold`;
+  useEffect(() => {
+    if (!note) return;
+    const timer = window.setTimeout(() => setNote(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+  const button = "flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-base font-semibold";
   return (
-    <div className={`flex min-w-0 items-center gap-3 ${inline ? "shrink-0" : "shrink-0 border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
-      {failed && <FailedNote item={failed} iconOnly={inline} />}
-      <button ref={button} type="button" onClick={open} aria-haspopup="menu" aria-expanded={!!menu}
-        className="flex min-h-12 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-muted px-4 text-base font-semibold active:bg-muted/70">
-        <Ellipsis className="h-6 w-6 shrink-0" aria-hidden="true" /> More
-        {showGrabs && <span className="shrink-0 rounded-full bg-amber-500/20 px-2.5 text-base tabular-nums text-amber-900 dark:text-amber-100" aria-label={`${grabs} up for grabs`}>{grabs}</span>}
+    <div ref={lineRef} className={`flex min-w-0 items-center gap-3 ${inline ? "shrink-0" : "shrink-0 border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
+      {failed && <FailedNote item={failed} iconOnly={inline && level === 0} />}
+      <button type="button" onClick={() => onOpen("reminder")} aria-label="My reminder" className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
+        <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" />{reminderWords && <span>My reminder</span>}
       </button>
-      {menu && createPortal(
-        <div className="fixed inset-0 z-40" onClick={() => setMenu(null)}>
-          <div role="menu" onClick={event => event.stopPropagation()} className="absolute flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border" style={{ top: menu.top, left: menu.left, right: menu.right }}>
-            <button type="button" role="menuitem" onClick={() => { setMenu(null); onOpen("reminder"); }} className={`${item} text-sky-900 active:bg-sky-100 dark:text-sky-100 dark:active:bg-sky-500/20`}>
-              <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" /> My reminder
-            </button>
-            {/* Always here, so kids know bonus chores exist; with none posted it's one quiet line in the same spot that does nothing. */}
-            {showGrabs ? (
-              <button type="button" role="menuitem" onClick={() => { setMenu(null); onGrab?.(); }} className={`${item} text-amber-900 active:bg-amber-100 dark:text-amber-100 dark:active:bg-amber-500/20`}>
-                <Hand className="h-6 w-6 shrink-0" aria-hidden="true" /> Up for grabs
-                <span className="ml-auto shrink-0 rounded-full bg-amber-700/15 px-2.5 text-base tabular-nums dark:bg-amber-300/20">{grabs}</span>
-              </button>
-            ) : (
-              <div role="menuitem" aria-disabled="true" className={`${row} text-base font-medium text-muted-foreground`}>
-                <Hand className="h-6 w-6 shrink-0 opacity-60" aria-hidden="true" /> <span className="truncate">Nothing up for grabs right now</span>
-              </div>
-            )}
+      <button ref={grabButton} type="button" onClick={() => (showGrabs ? onGrab?.() : nothing())}
+        aria-label={showGrabs ? `Up for grabs, ${grabs}` : "Up for grabs, none right now"}
+        className={`${button} ${showGrabs ? "bg-amber-100 text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-100" : "bg-muted text-foreground/80 active:bg-muted/70"}`}>
+        <Hand className="h-6 w-6 shrink-0" aria-hidden="true" /><span>Up for grabs</span>
+        {showGrabs && <span className="shrink-0 rounded-full bg-amber-700/15 px-2.5 text-base tabular-nums dark:bg-amber-300/20">{grabs}</span>}
+      </button>
+      {note && createPortal(
+        <div className="fixed inset-0 z-40" onClick={() => setNote(null)}>
+          <div role="status" className="absolute flex min-h-14 w-[22rem] max-w-[calc(100vw-1rem)] items-center gap-3 rounded-3xl bg-background px-4 py-2 text-base font-medium text-muted-foreground shadow-2xl ring-1 ring-border" style={{ top: note.top, left: note.left, right: note.right }}>
+            <Hand className="h-6 w-6 shrink-0 opacity-60" aria-hidden="true" /><span className="min-w-0 break-words">Nothing up for grabs right now</span>
           </div>
         </div>,
-        menu.host,
+        note.host,
       )}
     </div>
   );

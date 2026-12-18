@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Newspaper, X } from "lucide-react";
@@ -7,8 +8,8 @@ import { kioskSheetRoot, useCloseAfter } from "./kioskSheet";
 // The School morning screen's "Sports news" button (owner's ask, 2026-12-14):
 // ESPN's top five headlines for the household's ticker teams' leagues, from
 // GET /api/kiosk/sports-news (the server fetches, caches and moderates them).
-// Words only: no links, pictures or anything that opens. Five fixed rows that
-// truncate, so the card never scrolls; it closes on a tap, Close, Escape, or
+// Words only: no links, pictures or anything that opens. Five fixed rows (the
+// headline gets smaller to fit, the description is cut), so the card never scrolls; it closes on a tap, Close, Escape, or
 // by itself after a minute. Only on the morning screen, nowhere else on Home.
 // The button is always there while Settings' Sports switch is on and opens
 // the card on a tap (owner, 2026-12-15; for a day before that it was a reward
@@ -75,7 +76,7 @@ function SportsNewsSheet({ news, onClose }: { news: NewsState; onClose: () => vo
       <div className="flex h-[min(42rem,100%)] w-[min(60rem,100%)] flex-col overflow-hidden rounded-[2rem] border border-border/60 bg-background/95 p-6 text-foreground shadow-2xl">
         <div className="flex shrink-0 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary"><Newspaper className="h-5 w-5" /></span>
-          <h2 className="min-w-0 flex-1 truncate text-2xl font-semibold">Sports news</h2>
+          <h2 className="min-w-0 flex-1 text-2xl font-semibold">Sports news</h2>
           <span className={`hidden shrink-0 text-muted-foreground sm:block ${KIOSK_TEXT.meta}`}>From ESPN</span>
           <button type="button" onClick={onClose} aria-label="Close" style={{ minHeight: KIOSK_TAP, minWidth: KIOSK_TAP }}
             className={`flex shrink-0 items-center justify-center gap-1 rounded-2xl border-2 border-border bg-muted px-4 ${KIOSK_TEXT.button}`}>
@@ -90,7 +91,7 @@ function SportsNewsSheet({ news, onClose }: { news: NewsState; onClose: () => vo
               <li key={item.id || index} className="flex min-h-0 min-w-0 items-center gap-4 border-b border-border/50 last:border-b-0">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-lg font-semibold tabular-nums" aria-hidden>{index + 1}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xl font-semibold leading-snug">{item.headline}</span>
+                  <FitText className="text-xl font-semibold leading-snug" min={0.7}>{item.headline}</FitText>
                   <span className={`block truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
                     <span className="font-medium">{item.league}</span>{item.description ? ` · ${item.description}` : ""}
                   </span>

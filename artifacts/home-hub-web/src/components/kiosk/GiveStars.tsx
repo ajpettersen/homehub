@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrateStars } from "@/lib/kioskCelebrate";
 import { createPortal } from "react-dom";
@@ -86,7 +87,7 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-2" : "mb-4"}`}>
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             {step.kind === "pin" ? <Lock className="h-7 w-7 shrink-0 text-muted-foreground" /> : <Star className="h-8 w-8 shrink-0 fill-amber-400 text-amber-500" />}
-            <span className="truncate">{title}</span>
+            <FitText className="min-w-0 flex-1" min={0.7}>{title}</FitText>
           </h2>
           <button type="button" onClick={onClose} aria-label="Close" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted"><X className="h-6 w-6" /></button>
         </div>
@@ -112,7 +113,7 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
         {step.kind === "done" && (
           <div className="flex w-[30rem] max-w-full flex-col items-center gap-4 text-center">
             <span className="flex h-24 w-24 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-500/20"><Star className="h-14 w-14 fill-amber-400 text-amber-500" /></span>
-            <p className="max-w-full truncate text-2xl font-semibold">+{stars(step.stars)} for {namesText(step.kids)}</p>
+            <p className="max-w-full break-words text-2xl font-semibold">+{stars(step.stars)} for {namesText(step.kids)}</p>
             <div className="mt-2 flex gap-3">
               <button type="button" onClick={() => setStep({ kind: "give", pin: step.pin })} className="min-h-14 rounded-full bg-muted px-8 text-lg font-semibold active:bg-muted/70">Give more</button>
               <button type="button" onClick={onClose} className="min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">Done</button>
@@ -124,8 +125,15 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
   );
 }
 
-/** The exit PIN's keypad (same look as Exit's), checked by /api/kiosk/exit-pin. */
-function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; message: string | null; onUnlocked: (pin: string) => void }) {
+/**
+ * The exit PIN's keypad (same look as Exit's), checked by /api/kiosk/exit-pin,
+ * or by `check` (Kids → Money sends the PIN with the move itself): it answers
+ * null when the PIN worked, else the words to show.
+ */
+export function PinStep({ compact, message: initial, onUnlocked, check }: {
+  compact: boolean; message: string | null; onUnlocked: (pin: string) => void;
+  check?: (pin: string) => Promise<string | null>;
+}) {
   // The wake listener hears nothing while the keypad is up (lib/kioskPinPads.ts); the rest of the sheet doesn't pause it.
   useKioskPinPad();
   const [pin, setPin] = useState("");
@@ -137,6 +145,13 @@ function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; 
     setBusy(true);
     setMessage(null);
     try {
+      if (check) {
+        const problem = await check(pin);
+        if (problem === null) { onUnlocked(pin); return; }
+        setMessage(problem);
+        setPin("");
+        return;
+      }
       const response = await fetch("/api/kiosk/exit-pin", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }),
       });
@@ -162,7 +177,7 @@ function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; 
             <span key={index} className={`h-4 w-4 rounded-full ${index < pin.length ? "bg-foreground" : "bg-muted-foreground/30"}`} />
           ))}
         </div>
-        <p role="alert" className={`mb-3 text-center text-base font-medium text-destructive ${compact ? "min-h-12 leading-snug" : "line-clamp-2 h-12 leading-6"}`}>{message}</p>
+        <p role="alert" className={`mb-3 text-center text-base font-medium text-destructive ${compact ? "min-h-12 leading-snug" : "min-h-12 leading-6"}`}>{message}</p>
       </div>
       <div className={`grid grid-cols-3 ${compact ? "w-72 gap-2" : "gap-3"}`}>
         {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(digit => (
@@ -184,7 +199,7 @@ function KidChoice({ kid, picked, onPick }: { kid: KioskPointsKid; picked: boole
     <button type="button" onClick={onPick} aria-pressed={picked} aria-label={kid.name}
       className={`flex h-16 min-w-0 items-center gap-3 rounded-full border-2 px-2 pr-4 text-lg font-semibold ${picked ? "border-primary bg-primary/10" : "border-border bg-background active:bg-muted"}`}>
       <KioskAvatar memberId={kid.memberId} name={kid.name} initials={kid.initials} color={kid.color} className="h-11 w-11 text-sm font-semibold" />
-      <span className="min-w-0 truncate">{kid.name}</span>
+      <FitText min={0.7}>{kid.name}</FitText>
     </button>
   );
 }
@@ -253,12 +268,12 @@ function GiveStep({ kids, pin, compact, picks, setPicks, onWrongPin, onGiven }: 
           ))}
         </div>
       </div>
-      <p role="alert" className="mb-2 line-clamp-2 h-12 shrink-0 text-base font-medium leading-6 text-destructive">{error}</p>
+      <p role="alert" className="mb-2 min-h-12 shrink-0 text-base font-medium leading-6 text-destructive">{error}</p>
       <div className="flex shrink-0 justify-end">
         <button type="button" onClick={() => void give()} disabled={picked.length === 0 || busy}
           className="flex min-h-16 min-w-0 max-w-full shrink items-center gap-2 rounded-full bg-primary px-8 text-xl font-semibold text-primary-foreground active:bg-primary/90 disabled:opacity-40">
           {busy ? <Loader2 className="h-6 w-6 animate-spin" /> : <Star className="h-6 w-6 fill-amber-300 text-amber-300" />}
-          <span className="truncate">{picked.length ? `Give ${stars(count)} to ${picked.length > 2 ? `${picked.length} kids` : namesText(picked)}` : "Pick who"}</span>
+          <FitText min={0.75}>{picked.length ? `Give ${stars(count)} to ${picked.length > 2 ? `${picked.length} kids` : namesText(picked)}` : "Pick who"}</FitText>
         </button>
       </div>
     </div>

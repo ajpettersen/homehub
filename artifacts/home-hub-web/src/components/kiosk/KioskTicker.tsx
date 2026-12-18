@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BookOpen, Cake, Gift, GraduationCap, History, Hourglass, Laugh, Lightbulb, Recycle, ShoppingCart, Snowflake,
@@ -335,7 +336,7 @@ function FadeTicker({ items, size, reduced, className }: { items: TickerItem[]; 
           style={{ opacity: visible ? 1 : 0, transitionDuration: reduced ? undefined : `${FADE_MS}ms` }}
         >
           <span className="flex h-7 w-7 shrink-0 items-center justify-center"><TickerGlyph icon={item.icon} /></span>
-          <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.rowCompact}`}>{item.text}</span>
+          <FitText className={`min-w-0 flex-1 ${KIOSK_TEXT.rowCompact}`} min={0.75}>{item.text}</FitText>
         </span>
       </button>
       {open && <TickerDetail item={open} onClose={close} />}

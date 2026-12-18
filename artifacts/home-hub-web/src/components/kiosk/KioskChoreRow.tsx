@@ -63,40 +63,45 @@ export function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: 
     setStep("idle");
     if (problem) setError(problem);
   };
-  const errorLine = error && <p role="alert" className={`${tile ? "max-w-[8rem] text-xs" : "max-w-[11rem] text-sm"} font-semibold leading-tight text-destructive`}>{error}</p>;
+  const errorLine = error && <p role="alert" className={`${tile ? "max-w-[8rem] text-center text-xs" : "max-w-[7.25rem] text-sm"} font-semibold leading-tight text-destructive`}>{error}</p>;
+  // Every state keeps the button's size, so the chore's name never re-wraps under a finger (rows grow with their
+  // names now: owner, 2026-12-17). Tiles: a round button, words small inside it; rows: one width for every label.
+  const tileSize = tile === "narrow" ? "w-12" : "w-14 min-h-14";
   if (justDone) {
     return (
-      <div className="flex shrink-0 items-center gap-2">
-        {errorLine}
+      <div className="flex shrink-0 flex-col items-center gap-1">
         <button
           type="button"
           onClick={() => void onTap()}
           disabled={step === "saving"}
           aria-label={`Undo: ${chore.title} isn't done`}
-          className={`flex min-h-12 items-center rounded-full border-2 border-amber-500/60 bg-amber-50 font-semibold text-amber-900 active:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-200 ${tile === "narrow" ? "gap-1 px-2.5 text-sm" : tile ? "gap-2 px-3 text-base" : "gap-2 px-4 text-base"}`}
+          className={`flex min-h-12 items-center justify-center rounded-full border-2 border-amber-500/60 bg-amber-50 font-semibold text-amber-900 active:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-200 ${tile ? `${tileSize} flex-col gap-0 text-xs` : "w-[7.25rem] gap-2 text-base"}`}
         >
-          {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Undo2 className="h-6 w-6" />}
+          {step === "saving" ? <Loader2 className={tile ? "h-5 w-5 animate-spin" : "h-6 w-6 animate-spin"} /> : <Undo2 className={tile ? "h-5 w-5" : "h-6 w-6"} />}
           Undo
         </button>
+        {errorLine}
       </div>
     );
   }
-  const label = step === "idle" ? "Done" : step === "confirm" ? (tile ? "Sure?" : "Tap to confirm") : "Saving";
+  const label = step === "idle" ? "Done" : step === "confirm" ? "Sure?" : "Saving";
   return (
-    <div className="flex shrink-0 items-center gap-2">
-      {errorLine}
+    <div className="flex shrink-0 flex-col items-center gap-1">
       <button
         type="button"
         onClick={() => void onTap()}
         disabled={step === "saving"}
         aria-label={step === "confirm" ? `Confirm ${chore.title} is done` : `Mark ${chore.title} done`}
-        className={`flex min-h-12 items-center justify-center gap-2 rounded-full text-base font-semibold transition-colors ${tile && step === "idle" ? (tile === "narrow" ? "w-12" : "w-14 min-h-14") : tile === "narrow" ? "px-3" : "px-4"} ${step === "idle"
+        className={`flex min-h-12 items-center justify-center rounded-full font-semibold transition-colors ${tile ? `${tileSize} ${step === "confirm" ? "text-sm" : ""}` : "w-[7.25rem] gap-2 text-base"} ${step === "idle"
           ? "border-2 border-emerald-500/40 text-emerald-700 active:bg-emerald-500/10 dark:text-emerald-400"
           : "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"}`}
       >
-        {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className={tile && step === "idle" ? (tile === "narrow" ? "h-7 w-7" : "h-8 w-8") : "h-6 w-6"} />}
-        {!(tile && step === "idle") && label}
+        {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" />
+          : tile && step === "confirm" ? null
+          : <Check className={tile ? (tile === "narrow" ? "h-7 w-7" : "h-8 w-8") : "h-6 w-6"} />}
+        {(!tile || step === "confirm") && label}
       </button>
+      {errorLine}
     </div>
   );
 }
@@ -115,18 +120,23 @@ export function OverdueMark({ small = false }: { small?: boolean }) {
   );
 }
 
+/** A Home chore row's least height; one whose name wraps grows (owner, 2026-12-17: nothing cut off). */
 export const CHORE_ROW = KIOSK_ROW.normal;
-export function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?: boolean }) {
+/**
+ * A chore on Home's Today card: whose, its picture, its whole name (wrapping, at `type`, a ROW_TYPE step the
+ * card picks by measuring), its stars and Done. `still`: the measurer's copy, with a stand-in for Done.
+ */
+export function ChoreRow({ chore, showPerson = true, type = KIOSK_TEXT.row, still = false }: { chore: KioskChore; showPerson?: boolean; type?: string; still?: boolean }) {
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
   return (
-    <div className="flex w-full items-center gap-3 border-b border-border/60 last:border-0" style={{ height: CHORE_ROW }}>
+    <div className="flex w-full items-center gap-3 border-b border-border/60 py-1 last:border-0" style={{ minHeight: CHORE_ROW }}>
       {showPerson && <Avatar name={chore.assigneeName} initials={chore.assigneeInitials} color={chore.assigneeColor} />}
       <KidPicture icon={chore.icon} size="sm" done={justDone} />
-      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</span>
+      <span data-fit-text className={`min-w-0 flex-1 break-words ${type} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</span>
       {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
       {chore.isOverdue && <OverdueMark />}
       <StarBadge stars={chore.points} />
-      <DoneButton chore={chore} />
+      {still ? (!chore.awaitingApproval && <span className="block h-12 w-[7.25rem] shrink-0" />) : <DoneButton chore={chore} />}
     </div>
   );
 }

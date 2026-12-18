@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useEffect, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Hand, Loader2, Star, X } from "lucide-react";
 import { StarBadge } from "./StarBadge";
@@ -15,8 +16,11 @@ import { KioskAvatar } from "./KioskAvatar";
 export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[]; icon?: string }
 
 const PAGE = 6;
-/** A chore's row (h-20) plus the gap under it. */
-const ROW = 80 + 12;
+/**
+ * A chore's row plus the gap under it, planned at its tallest: the whole name wraps (three lines of text-lg
+ * and "2 spots left", never "…"); a shorter one just leaves room on the page.
+ */
+const ROW = 112 + 12;
 /** Everything around the rows: the sheet's padding, title row and Back/Next. */
 const CHROME = { compact: 40 + 68 + 72, normal: 56 + 76 + 72 };
 /** Two columns only on a wide screen: beside its picture, a chore's name needs a column about 440 px wide (a portrait tablet has the height for one). */
@@ -117,7 +121,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
           )}
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Hand className="h-9 w-9 shrink-0 text-amber-600" aria-hidden="true" />
-            <span className="truncate">{title}</span>
+            <FitText className="min-w-0 flex-1">{title}</FitText>
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
             <X className="h-6 w-6" />
@@ -129,10 +133,10 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
             <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>
               {shown.map(posting => (
                 <button key={posting.id} type="button" onClick={() => { setError(null); setStep({ kind: "who", posting }); }}
-                  className="flex h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-4 text-left active:border-primary active:bg-primary/10">
+                  className="flex min-h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-4 py-2 text-left active:border-primary active:bg-primary/10">
                   <KidPicture icon={posting.icon} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xl font-semibold">{posting.title}</span>
+                    <span className={`block break-words font-semibold leading-snug ${posting.title.length > 28 ? "text-lg" : "text-xl"}`}>{posting.title}</span>
                     {posting.spotsLeft > 1 && <span className="block text-base text-muted-foreground">{posting.spotsLeft} spots left</span>}
                   </span>
                   <Worth posting={posting} />
@@ -156,7 +160,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
         {step.kind === "who" && (
           <div className="flex min-h-0 flex-col gap-4">
             <p className="flex min-w-0 items-center gap-3 text-xl font-semibold">
-              <span className="truncate">{step.posting.title}</span>
+              <span className="min-w-0 break-words">{step.posting.title}</span>
               <Worth posting={step.posting} />
             </p>
             {free.length === 0 ? (
@@ -168,20 +172,20 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
                   <button key={kid.id} type="button" disabled={saving} onClick={() => void take(step.posting, kid)}
                     className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10 disabled:opacity-60">
                     <KidDot kid={kid} />
-                    <span className="max-w-full truncate text-xl font-semibold">{kid.name}</span>
+                    <span className="w-full text-center"><FitText className="mx-auto text-xl font-semibold" min={0.7}>{kid.name}</FitText></span>
                   </button>
                 ))}
               </div>
             )}
             {saving && <p className="flex items-center gap-2 text-xl text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin" /> Taking it…</p>}
-            {error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{error}</p>}
+            {error && <p role="alert" className="text-lg font-semibold text-destructive">{error}</p>}
           </div>
         )}
 
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
             <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
-            <p className="line-clamp-2 max-w-2xl text-xl">{step.posting.title}</p>
+            <p className="max-w-2xl break-words text-xl">{step.posting.title}</p>
             <p className="max-w-2xl text-xl text-muted-foreground">
               It's on {step.kid.name}'s chores now. Check it off when it's done{step.posting.points > 0 ? ` for ${step.posting.points} stars` : ""}.
             </p>

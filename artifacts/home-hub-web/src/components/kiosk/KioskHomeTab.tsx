@@ -28,6 +28,8 @@ import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import type { KioskSummary, Tab } from "./kioskTypes";
 import { addDays, dayHeading, eventsOnDay, GLASS, TONES, type ScreenShape, useSize, DayHeading } from "./kioskLayout";
 import { CHORE_ROW } from "./KioskChoreRow";
+import { HOME_ROW_ASIDE, HOME_ROW_LINES, HOME_ROW_PX } from "./kioskHomeFit";
+import { linesFor, useFontsReady } from "./useTextFit";
 import { HOME_GAP, HOME_SHORT_BELOW, HOME_ROW, HOME_DAY_HEADING, HOME_CARD_CHROME, HOME_TILES, HEADER, HOME_WIDE_SPLIT_MIN_WIDTH, HOME_FIVE_TILES_MIN_WIDTH, HOME_COMING_UP_MAX, HOME_PILLS_MAX, TODAY_MIN_ROWS, todayCardHeight, type HomeRow, fitHomeRows } from "./kioskHomeFit";
 import { HomeHeader } from "./KioskHomeHeader";
 import { localClock, type TodayItem, TodayRow, HomeToday, choresLeftToday } from "./KioskHomeToday";
@@ -121,7 +123,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
 
   // What's still to come today (events in their calendar's colour, and
   // reminders not yet due: a due one is in the banner), then tomorrow, as fixed-height rows.
-  const rows = useMemo<HomeRow[]>(() => {
+  const unsizedRows = useMemo<HomeRow[]>(() => {
     const todayEvents = eventsOnDay(summary.calendar.events, today);
     const upcoming: TodayItem[] = [
       ...todayEvents.filter(event => event.allDay || new Date(event.end ?? event.start) > now)
@@ -132,6 +134,11 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     const row = (item: TodayItem, day: string): HomeRow => ({
       key: item.key,
       height: rowHeight,
+      text: item.kind === "event" ? item.event.title : item.kind === "reminder" ? item.reminder.title : item.task.title,
+      // Beside the title in this row only: the work mark, the other people's dots, a reminder's person.
+      aside: item.kind === "event"
+        ? (isWorkEvent(item.event) ? 36 : 0) + (item.event.people && item.event.people.length > 1 ? 16 + Math.min(4, item.event.people.length - 1) * 12 : 0)
+        : item.kind === "reminder" && item.reminder.personName ? 52 : 0,
       today: day === today,
       day,
       work: item.kind === "event" && isWorkEvent(item.event),
@@ -189,6 +196,17 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const pills = pillList.length > 0 ? <>{pillList}</> : undefined;
 
   const [ref, { width, height }] = useSize<HTMLDivElement>();
+  // Coming up's titles wrap (to three lines) rather than lose their end: each row is as tall as its title needs
+  // in the card's width, worked out before drawing so the card can still be fitted exactly.
+  const comingUpWidth = !shape.wide ? width : width - HOME_GAP - (width >= HOME_WIDE_SPLIT_MIN_WIDTH ? (width - HOME_GAP) * 5 / 11 : (width - HOME_GAP) / 2);
+  const fontsReady = useFontsReady();
+  const rows = useMemo<HomeRow[]>(() => {
+    const size = compact ? "compact" : "normal";
+    const titleWidth = comingUpWidth - HOME_ROW_ASIDE[size];
+    return unsizedRows.map(row => row.text && fontsReady
+      ? { ...row, height: HOME_ROW_LINES[size][linesFor(row.text, HOME_ROW_PX[size], titleWidth - (row.aside ?? 0)) - 1] }
+      : row);
+  }, [unsizedRows, comingUpWidth, compact, fontsReady]);
   const [settled, setSettled] = useState(homeSettledOnce);
   useEffect(() => {
     if (settled) return;
@@ -366,7 +384,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     <section className={`flex flex-col rounded-[1.75rem] ${wide ? "min-h-0 flex-1" : "shrink-0"} ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={wide ? { minHeight: chrome + comingUp.height } : { height: chrome + comingUp.height }} aria-label="Coming up">
       <h2 className={`flex h-12 shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label} ${compact ? "" : "mb-0.5"}`}>
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-[1.1rem] w-[1.1rem]" /></span>
-        <span className="flex-1 truncate">Coming up</span>
+        <span className="flex-1 whitespace-nowrap">Coming up</span>
         {(comingUp.hidden > 0 || comingUp.hiddenWork > 0) && (
           // Opens the Calendar page with the first hidden day (on a weekend, Monday's are on next week's page).
           <button type="button" onClick={() => onOpenTarget(comingUp.firstHiddenDay ? `calendar/${comingUp.firstHiddenDay}` : "calendar")} className="-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 text-base font-semibold normal-case tracking-normal text-primary active:bg-primary/10">

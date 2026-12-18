@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useEffect, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { KioskAvatar } from "./KioskAvatar";
@@ -119,7 +120,7 @@ function ReadyView({ kids, onClose }: { kids: ReadyKid[]; onClose: () => void })
           {kids.map(kid => (
             <div key={kid.id ?? kid.name} data-ready-kid className="flex w-36 flex-col items-center gap-3">
               <KioskAvatar memberId={kid.id} name={kid.name} initials={kid.initials} color={kid.color} className="h-28 w-28 text-4xl font-bold shadow-lg" />
-              <span className="max-w-full truncate text-3xl font-semibold text-foreground">{kid.name.split(" ")[0]}</span>
+              <span className="w-full text-center"><FitText className="mx-auto text-3xl font-semibold text-foreground" min={0.6}>{kid.name.split(" ")[0]}</FitText></span>
             </div>
           ))}
         </div>
