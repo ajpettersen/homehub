@@ -1920,11 +1920,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           aiResult = result;
           const usage = result.timings.usage;
           // Timing only: no transcript or reply in the log.
+          const askedWhoNow = pendingGroceryWho(scope.householdId)?.heard === "";
           req.log.info({
             ms: Date.now() - started, screen, speaker: guessKind, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
             actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
             reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
-            followUp, asks: result.asks, brainMode, ...(pendingGroceryWho(scope.householdId)?.heard === "" ? { askedWho: true } : {}),
+            followUp, asks: result.asks, brainMode, ...(askedWhoNow ? { askedWho: true } : {}),
             // Started early: when the first sentence was ready (from the request's start), and its length in characters.
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
             ...(usage.length ? {
