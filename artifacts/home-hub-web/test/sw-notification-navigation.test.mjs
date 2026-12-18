@@ -95,10 +95,14 @@ for (const [url, expected] of [
   ["/settings?section=spotify", "https://example.test/home-hub-web/settings?section=spotify"],
   ["/meals?view=shopping", "https://example.test/home-hub-web/meals?view=shopping"],
   ["/kids?view=points", "https://example.test/home-hub-web/kids?view=points"],
+  ["/home-check/start/7", "https://example.test/home-hub-web/home-check/start/7"],
 ]) {
   assert.equal(await clickNotification(url), expected, `parent alert opens ${url}`);
 }
 assert.equal(await clickNotification("/settings/../../evil"), "https://example.test/home-hub-web/", "only whole known routes");
+for (const odd of ["/home-check/start/7/photos", "/home-check/start/abc", "/home-check/start/0", "/home-check/7", "/home-check/start/", "/home-check/start/7/../../settings/x", "/home-check/start/12345678901"]) {
+  assert.equal(await clickNotification(odd), "https://example.test/home-hub-web/", `${odd} falls back to Home`);
+}
 
 console.log("Service worker notification navigation test passed");
 // "Mark your workout" reminders: buttons answer in place; a failed answer

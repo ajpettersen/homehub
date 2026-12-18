@@ -6,7 +6,7 @@ import { getResolvedTimeZone } from "@/lib/dateOnly";
 // (api-server lib/parentAlerts.ts). Parents only: the server answers 403 to
 // everyone else and the section stays away.
 
-type Kind = "connections" | "tabletHeat" | "thermostats" | "doorbell" | "kidsAsks" | "calendarIdeas";
+type Kind = "connections" | "tabletHeat" | "thermostats" | "doorbell" | "kidsAsks" | "calendarIdeas" | "homeChecks";
 type ParentAlerts = Record<Kind, boolean> & {
   quietHours: boolean;
   quietStart: string;
@@ -31,6 +31,7 @@ const KINDS: { kind: Kind; label: string; help: string }[] = [
   { kind: "doorbell", label: "Doorbell rings", help: "Can take up to a minute or two to arrive. Not sent during quiet hours." },
   { kind: "kidsAsks", label: "Kids' asks", help: "A grocery or reward ask waiting for you. At most one of each every 30 minutes." },
   { kind: "calendarIdeas", label: "Get-ready ideas from the calendar", help: "The evening before a trip or a big day, when there's something to get ready. Says how many, never what; add them on Home." },
+  { kind: "homeChecks", label: "Home checks", help: "When a home is due for its photo check-up. You pick how often on its Home check card in Maintenance. Daytime only." },
 ];
 
 /** 00:00 to 23:30 in 30-minute steps. */
@@ -91,7 +92,7 @@ export function ParentAlertsSetting() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           connections: next.connections, tabletHeat: next.tabletHeat, thermostats: next.thermostats,
-          doorbell: next.doorbell, kidsAsks: next.kidsAsks, calendarIdeas: next.calendarIdeas,
+          doorbell: next.doorbell, kidsAsks: next.kidsAsks, calendarIdeas: next.calendarIdeas, homeChecks: next.homeChecks,
           quietHours: next.quietHours, quietStart: next.quietStart, quietEnd: next.quietEnd, timezone: next.timezone,
         }),
       });

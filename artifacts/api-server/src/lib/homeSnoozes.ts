@@ -14,11 +14,12 @@ export const MAX_SNOOZES = 60;
 /** The end of anyone's day is never further away than this. */
 export const MAX_SNOOZE_MS = 36 * 60 * 60 * 1000;
 
-/** "activity:42" (an activity item) or a named Home row. */
+/** "activity:42" (an activity item), "home-check-due:7" (a home due for its check) or a named Home row. */
 export function isSnoozeKey(value: unknown): value is string {
   if (typeof value !== "string") return false;
   if ((NAMED_HOME_ROWS as readonly string[]).includes(value)) return true;
-  return /^activity:[1-9]\d{0,9}$/.test(value);
+  // "home-check-due:7": a home whose photo check-up came due (lib/homeCheckReminders.ts).
+  return /^(?:activity|home-check-due):[1-9]\d{0,9}$/.test(value);
 }
 
 /**

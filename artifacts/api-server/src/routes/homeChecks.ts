@@ -9,6 +9,9 @@
 import { Router, type Request, type Response } from "express";
 import { requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { localToday } from "../lib/maintenanceDates";
+import { dueHomeChecks, saveHomeReminder } from "../lib/homeCheckReminders";
+import { householdZones } from "../lib/parentAlerts";
+import { validTimezone } from "../lib/parentAlertRules";
 import {
   HomeCheckError, HomeChecksNeedMigration,
   addHomeCheckPhoto, beginQuestions, beginReview, deleteHomeCheck, homeCheckOverview, homeCheckPhotoBytes,
@@ -48,7 +51,46 @@ function checkId(req: Request, res: Response): number | null {
   return id;
 }
 
-/** GET /api/home-checks?propertyId= — a home's visits, for the card on Maintenance. */
+/** The asker's own clock when the page sent a real time zone, else the household's. */
+async function clock(householdId: number, timezone: unknown): Promise<string> {
+  if (typeof timezone === "string" && timezone.length <= 64 && validTimezone(timezone)) return timezone;
+  return (await householdZones([householdId])).get(householdId) ?? "UTC";
+}
+
+/**
+ * GET /api/home-check-reminders/due?timezone= — homes whose check came due in
+ * the last two weeks, for Home's "Needs a look". Names and due days only.
+ */
+router.get("/home-check-reminders/due", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const zone = await clock(scope.householdId, req.query.timezone);
+    const due = await dueHomeChecks([scope.householdId], () => zone, new Date(), scope.propertyIds);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ due: due.map(({ propertyId, name, dueDay }) => ({ propertyId, name, dueDay })) });
+  } catch (err) {
+    fail(res, req, err, "list due home checks");
+  }
+});
+
+/** PUT /api/home-check-reminders/:propertyId {every, timezone} — every 1, 3, 6 or 12 months, or null for never. */
+router.put("/home-check-reminders/:propertyId", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const propertyId = idParam(req.params.propertyId);
+    if (propertyId === null) {
+      res.status(404).json({ error: "That home isn't one of yours." });
+      return;
+    }
+    res.json(await saveHomeReminder(scope, propertyId, req.body?.every ?? null, await clock(scope.householdId, req.body?.timezone)));
+  } catch (err) {
+    fail(res, req, err, "save a home check reminder");
+  }
+});
+
+/** GET /api/home-checks?propertyId=&timezone= — a home's visits and its reminder, for the card on Maintenance. */
 router.get("/home-checks", async (req, res) => {
   try {
     const scope = requireApprovedLinkedAdult(res);
@@ -59,7 +101,7 @@ router.get("/home-checks", async (req, res) => {
       return;
     }
     res.setHeader("Cache-Control", "private, no-store");
-    res.json(await homeCheckOverview(scope, propertyId));
+    res.json(await homeCheckOverview(scope, propertyId, await clock(scope.householdId, req.query.timezone)));
   } catch (err) {
     fail(res, req, err, "list home checks");
   }

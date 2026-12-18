@@ -99,3 +99,15 @@ export const homeCheckPlanFramesTable = pgTable("home_check_plan_frames", {
 
 export type HomeCheck = typeof homeChecksTable.$inferSelect;
 export type HomeCheckPlan = typeof homeCheckPlansTable.$inferSelect;
+
+/** How often a home is due for its photo check-up (migration 0136). No row = no reminder. */
+export const homeCheckRemindersTable = pgTable("home_check_reminders", {
+  propertyId: integer("property_id").primaryKey().references(() => propertiesTable.id, { onDelete: "cascade" }),
+  householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+  /** 1, 3, 6 or 12. */
+  everyMonths: integer("every_months").notNull(),
+  setBy: text("set_by").notNull(),
+  /** Where the count starts for a home with no finished check yet. */
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [index("home_check_reminders_household_idx").on(table.householdId)]);

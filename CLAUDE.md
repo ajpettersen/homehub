@@ -2938,7 +2938,7 @@ cannot just be canned stuff." (`routes/homeChecks.ts`, `lib/homeChecks.ts`,
 `lib/homeCheckShots.ts`, `lib/homeCheckPlans.ts`, `lib/homeCheckFacts.ts`,
 `lib/homeCheckBase.ts`; web `pages/HomeCheck.tsx`, `components/home-check/`,
 `lib/homeCheck.ts`, `lib/homeCheckRules.ts`, `lib/homeCheckVideo.ts`;
-migrations 0133 and 0134.) **Signed-in
+migrations 0133, 0134 and 0136.) **Signed-in
 app only, parents only** (`requireApprovedLinkedAdult` on every route):
 never the wall screen, voice, cleaners or kids.
 
@@ -2994,6 +2994,30 @@ never the wall screen, voice, cleaners or kids.
   `ready`; a failure goes back to `filming` with a problem code and the
   stills kept, "Try again" is a tap. Before 0134 every home uses the
   built-in list, the plan reads as `off` and its POSTs answer 503.
+- **Reminders** (AJ, 2026-12-17: "Does this provide reminders?";
+  `lib/homeCheckReminders.ts`, `lib/homeCheckReminderRules.ts`,
+  `home_check_reminders`, migration 0136, `pages/HomeCheckStart.tsx`). Each
+  home's Home check card has "Remind me": never (no row, the default) or
+  every 1, 3, 6 or 12 months (`PUT /api/home-check-reminders/:propertyId`).
+  The count starts at that home's last finished check, else the day the
+  reminder was set (changing the time frame doesn't restart it); due days
+  are counted from that start, so the 31st doesn't drift. A home that came
+  due shows for **14 days** (`REMIND_SHOW_DAYS`), then stops asking until the
+  next time round; finishing a check restarts the count. While it shows:
+  a "Needs a look" row on Home (`GET /api/home-check-reminders/due`, parents
+  only; "Not today" key `home-check-due:<propertyId>`) and one phone push
+  per device per due day through the parent alerts (kind `homeChecks`,
+  `parent.home-check`, 9 AM–8 PM on the parent's clock, held by quiet
+  hours, and not sent at all when neither the parent's nor the household's
+  zone is known; the words are the home's name and nothing a check found).
+  Both lead to `/home-check/start/:propertyId` (the one pattern in
+  `public/sw.js`'s `NOTIFICATION_ROUTE_PATTERNS`), which opens the check
+  under way, else shows one "Start a home check" button: a link alone never
+  starts a check, since starting makes a visit and prunes a home's oldest. The time frame lives on the card, not in Settings (the
+  household's things stay on their tabs); the push switch is Settings →
+  Notifications → What to tell me → Home checks, on by default. Never
+  `/api/kiosk` or voice (`test:home-check-reminders`). Before 0136 the card
+  has no picker, nothing is due and saving answers 503.
 - **Photos** are shrunk in the browser to the largest size the model reads
   whole (28 px patches, edge ≤ 2576, ≤ 4784 patches: an iPhone photo becomes
   2212×1659; `modelSize`, the same numbers as the server's `fitsModel`) so
@@ -3041,8 +3065,9 @@ never the wall screen, voice, cleaners or kids.
 - Before 0133 the card is hidden and the routes answer 503 `notReady`.
   `HOME_CHECK_FAKE=1` (ignored in production; `HOME_CHECK_FAKE_MS`) answers
   with made-up findings for local work. Tests: `test:home-check-rules`,
-  `test:home-checks` (the whole flow over HTTP on a throwaway schema; run it
-  with `NODE_ENV=production`), web `test:home-check`.
+  `test:home-check-reminders`, `test:home-checks` (the whole flow over HTTP
+  on a throwaway schema; run it with `NODE_ENV=production`), web
+  `test:home-check`.
 
 ## Quick setup: maintenance and chores (`/home-setup`)
 
@@ -3352,8 +3377,9 @@ needs a parent:
   short of the Ask HomeHub button.
 - **Not today** (`routes/homeSnoozes.ts`, `lib/homeSnoozes.ts`, migration
   0123 `home_item_snoozes`): hides a Needs a look item for one person until
-  their local midnight (≤ 36 h). Keys are `activity:<id>` or a named Home row
-  (`NAMED_HOME_ROWS`, today `maintenance-overdue`); add a new named row there.
+  their local midnight (≤ 36 h). Keys are `activity:<id>`,
+  `home-check-due:<propertyId>` or a named Home row (`NAMED_HOME_ROWS`,
+  today `maintenance-overdue`); add a new named row there.
   Needs a look items never get a "done": they leave once dealt with.
 - **Start here** (`/start`, `pages/StartHere.tsx`): home, kids' birthdays,
   calendars, wall screen; no server routes of its own; Settings → Advanced →
@@ -3434,10 +3460,13 @@ existing web push, to parents' devices only (approved family accounts linked
 to a parent, still signed in somewhere): a broken connection, the wall tablet
 hot and cooled down, thermostat alerts and back to normal, doorbell rings,
 kids' grocery/reward asks (grouped, one per kind per device per 30
-minutes) and get-ready ideas from the calendar (see below). Per-parent
+minutes), get-ready ideas from the calendar (see below) and a home due for
+its photo check-up (see Home check → Reminders; an alert may carry
+`between`, a daytime window on the parent's clock). Per-parent
 switches and quiet hours (`parent_alert_settings`, migration 0121; no row =
-connections, tablet, thermostats and calendar ideas on, doorbell and kids
-off, quiet 22:00–06:30). Thermostat alerts ignore quiet hours; everything
+connections, tablet, thermostats, calendar ideas and home checks on,
+doorbell and kids off, quiet 22:00–06:30; a switch whose column isn't
+migrated yet reads as its default). Thermostat alerts ignore quiet hours; everything
 else waits, except a ring, which is dropped after 3 minutes. It reads
 HomeHub's own tables at send time (no hooks where things happen) and dedupes
 in `notification_delivery` (`parent.*`); "back to normal" only goes to

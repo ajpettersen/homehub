@@ -27,6 +27,7 @@ if (!baseUrl) throw new Error("DATABASE_URL must point at a development database
 const schema = `home_checks_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0133_home_checks.sql"), "utf8");
 const planMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0134_home_check_plans.sql"), "utf8");
+const reminderMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0136_home_check_reminders.sql"), "utf8");
 const jpeg = async (name: string) => `data:image/jpeg;base64,${(await readFile(path.resolve(process.cwd(), "test/fixtures", name))).toString("base64")}`;
 const image = await jpeg("home-check-full.jpg");
 const small = await jpeg("home-check-small.jpg");
@@ -117,7 +118,7 @@ try {
   };
 
   // --- Before 0133: Maintenance is untouched, the card says "not yet" ------------
-  assert.deepEqual(ok(await call("GET", "/home-checks?propertyId=1"), 200, "overview before 0133"), { ready: false, modelReady: false, checks: [], activeId: null, plan: "off" });
+  assert.deepEqual(ok(await call("GET", "/home-checks?propertyId=1"), 200, "overview before 0133"), { ready: false, modelReady: false, checks: [], activeId: null, plan: "off", reminder: null });
   assert.equal(ok(await call("POST", "/home-checks", { propertyId: 1 }), 503, "start before 0133").notReady, true);
   ok(await call("GET", "/home-checks/1"), 503, "load before 0133");
   ok(await call("GET", "/maintenance-tasks"), 200, "maintenance before 0133");
@@ -502,6 +503,110 @@ try {
     // With no list yet, stopping a walk-through is as if it was never offered.
     ok(await call("POST", "/home-check-plans/2/film", {}), 200, "the cabin starts one");
     assert.equal(ok(await call("POST", "/home-check-plans/2/cancel", {}), 200, "and stops").status, "none");
+  }
+
+  // --- Reminders: a time frame per home, a row on Home, a phone alert (0136) --------
+  {
+    const { addMonths, reminderState } = await import("../src/lib/homeCheckReminderRules");
+    const { planParentAlertRun } = await import("../src/lib/parentAlerts");
+    const today = new Date().toISOString().slice(0, 10);
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+    const card = async (propertyId = 1) => ok(await call("GET", `/home-checks?propertyId=${propertyId}&timezone=UTC`), 200, "the card").reminder;
+    const due = async (who = "parent") => ok(await call("GET", "/home-check-reminders/due?timezone=UTC", undefined, who), 200, "due").due;
+    const set = (propertyId: number, every: unknown, who = "parent") => call("PUT", `/home-check-reminders/${propertyId}`, { every, timezone: "UTC" }, who);
+    const finished = (when: Date) => admin.query(`UPDATE home_checks SET finished_at = $1 WHERE property_id = 1 AND status = 'done'`, [when]);
+    assert.ok((await admin.query(`SELECT count(*)::int AS n FROM home_checks WHERE property_id = 1 AND status = 'done'`)).rows[0].n > 0);
+
+    // Before 0136: no picker, nothing due, and the rest of the card is as it was.
+    assert.equal(await card(), null);
+    assert.deepEqual(await due(), []);
+    assert.equal(ok(await set(1, 3), 503, "saving before 0136").notReady, true);
+    await admin.query(reminderMigration);
+    await admin.query(reminderMigration);
+
+    // Parents only, their own homes only.
+    ok(await set(1, 3, "kid"), 403, "a kid setting one");
+    ok(await call("GET", "/home-check-reminders/due", undefined, "kid"), 403, "a kid asking what's due");
+    ok(await set(1, 3, "neighbor"), 404, "another household's home");
+    ok(await set(1, 3, "none"), 401, "signed out");
+    ok(await call("GET", "/home-check-reminders/due", undefined, "none"), 401, "signed out");
+    ok(await set(999, 3), 404, "no such home");
+    for (const bad of [2, "3", 0, 24, true, { months: 3 }]) ok(await set(1, bad), 400, `every ${JSON.stringify(bad)}`);
+    assert.deepEqual(await card(), { every: null, dueDay: null, nextDay: null, showing: false });
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_check_reminders`)).rows[0].n, 0, "nothing saved by a refused request");
+
+    // Every 3 months, counted from the last finished check.
+    await finished(new Date());
+    assert.deepEqual(ok(await set(1, 3), 200, "every 3 months"), { available: true, every: 3, dueDay: null, nextDay: addMonths(today, 3), showing: false });
+    assert.deepEqual(await card(), { every: 3, dueDay: null, nextDay: addMonths(today, 3), showing: false });
+    assert.deepEqual(await due(), []);
+    // A check 100 days old came due about a week ago: Home shows it.
+    await finished(daysAgo(100));
+    const start = daysAgo(100).toISOString().slice(0, 10);
+    const state = reminderState(start, 3, today);
+    assert.equal(state.showing, true);
+    assert.deepEqual(await card(), { every: 3, ...state });
+    assert.deepEqual(await due(), [{ propertyId: 1, name: "Main House", dueDay: state.dueDay }]);
+    assert.deepEqual(await due("neighbor"), [], "never another household's");
+    // "Not today" hides that row for the person who tapped it.
+    ok(await call("POST", "/home/snoozes", { key: "home-check-due:1", until: new Date(Date.now() + 5 * 3_600_000).toISOString() }), 204, "not today");
+
+    // The phone alert: once, in the daytime, to a parent who hasn't switched it off.
+    await admin.query(`INSERT INTO web_push_subscriptions (household_id, clerk_id, endpoint, keys) VALUES
+      (1, 'user_parent', 'https://push.example/parent', '{"p256dh":"p","auth":"a"}'), (1, 'user_kid', 'https://push.example/kid', '{"p256dh":"p","auth":"a"}'),
+      (2, 'user_neighbor', 'https://push.example/neighbor', '{"p256dh":"p","auth":"a"}')`);
+    const problems: string[] = [];
+    const planned = async (at: string, households = [1, 2]) => (await planParentAlertRun(new Date(`${today}T${at}:00Z`), (what, detail) => problems.push(`${what}: ${detail}`), households))
+      .plans.filter(plan => plan.alert.deliveryKind === "parent.home-check");
+    // Daytime needs a clock: with none known for the household (it reads UTC until someone sets one), nothing goes out.
+    assert.equal((await planned("15:00")).length, 0, "no known clock: not sent at a guess");
+    await admin.query(`INSERT INTO household_notification_preferences (household_id, timezone) VALUES (1, 'Atlantic/Reykjavik')
+      ON CONFLICT (household_id) DO UPDATE SET timezone = EXCLUDED.timezone`);
+    const midday = await planned("15:00");
+    assert.equal(midday.length, 1, `one phone: the parent's (${problems.join("; ")})`);
+    assert.deepEqual(
+      [midday[0].device.endpoint, midday[0].alert.key, midday[0].alert.url, midday[0].alert.body],
+      ["https://push.example/parent", `home-check:1:${state.dueDay}`, "/home-check/start/1", "Main House is due for its photo check-up. Tap to start."],
+    );
+    assert.equal((await planned("07:30")).length, 0, "not before 9 on the household's clock");
+    assert.equal((await planned("20:30")).length, 0, "nor in the evening");
+    await admin.query(`INSERT INTO notification_delivery (dedupe_key, household_id, recipient, channel, kind, entity_id, local_date, sent_at)
+      VALUES ($1, 1, 'user_parent', 'web', 'parent.home-check', 1, $2, now())`, [midday[0].dedupeKey, today]);
+    assert.equal((await planned("15:00")).length, 0, "once per due day per phone");
+    await admin.query(`DELETE FROM notification_delivery WHERE household_id = 1 AND kind = 'parent.home-check'`);
+    await admin.query(`INSERT INTO parent_alert_settings (household_id, member_id, home_checks) VALUES (1, 1, false)`);
+    assert.equal((await planned("15:00")).length, 0, "their switch is off");
+    // Saving the other switches from a page that doesn't know this one leaves it off.
+    const saved = ok(await call("PUT", "/parent-alerts", { connections: true, tabletHeat: true, thermostats: true, doorbell: false, kidsAsks: false, quietHours: true, quietStart: "22:00", quietEnd: "06:30" }), 200, "an older page saving");
+    assert.deepEqual([saved.homeChecks, saved.calendarIdeas], [false, true]);
+    assert.equal(ok(await call("PUT", "/parent-alerts", { ...saved, homeChecks: true }), 200, "switching it on").homeChecks, true);
+    assert.equal(ok(await call("GET", "/parent-alerts"), 200, "reading it back").homeChecks, true);
+    assert.equal((await planned("15:00")).length, 1);
+
+    // After two weeks it stops asking until the next time round; doing a check starts the count again.
+    await finished(daysAgo(130));
+    const late = await card();
+    assert.deepEqual([late.showing, late.dueDay !== null], [false, true]);
+    assert.deepEqual(await due(), []);
+    assert.equal((await planned("15:00")).length, 0);
+    await finished(daysAgo(100));
+    assert.equal((await due()).length, 1);
+    await finished(new Date());
+    assert.deepEqual(await due(), []);
+
+    // A home with no finished check counts from the day the reminder was set; changing the time frame keeps that day.
+    await admin.query(`INSERT INTO properties (id, household_id, name, type) VALUES (4, 1, 'Lake lot', 'cabin')`);
+    assert.deepEqual(ok(await set(4, 1), 200, "the lake lot, monthly"), { available: true, every: 1, dueDay: null, nextDay: addMonths(today, 1), showing: false });
+    await admin.query(`UPDATE home_check_reminders SET created_at = $1 WHERE property_id = 4`, [daysAgo(35)]);
+    assert.deepEqual((await due()).map((row: any) => [row.propertyId, row.name]), [[4, "Lake lot"]]);
+    assert.equal(ok(await set(4, 6), 200, "now every 6 months").dueDay, null);
+    assert.equal((await admin.query(`SELECT created_at FROM home_check_reminders WHERE property_id = 4`)).rows[0].created_at.toISOString().slice(0, 10), daysAgo(35).toISOString().slice(0, 10));
+    assert.equal((await admin.query(`SELECT every_months FROM home_check_reminders WHERE property_id = 4`)).rows[0].every_months, 6);
+    // Never: the row goes.
+    assert.deepEqual(ok(await set(4, null), 200, "never"), { available: true, every: null, dueDay: null, nextDay: null, showing: false });
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_check_reminders WHERE property_id = 4`)).rows[0].n, 0);
+    ok(await set(1, null), 200, "never for the house too");
+    assert.deepEqual(problems.filter(problem => problem.startsWith("home checks")), [], "the alert job read reminders cleanly");
   }
 
   // --- Deleting a visit takes its photos, not the task ------------------------------

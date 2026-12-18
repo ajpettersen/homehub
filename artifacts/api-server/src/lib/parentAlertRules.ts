@@ -23,7 +23,9 @@
 //   event is still ahead. Counts only, never an event title: the lock screen
 //   shows it, and "Cabin trip" there says the house will be empty.
 
-export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas"] as const;
+import { homeNameForAlert, REMIND_PUSH_FROM, REMIND_PUSH_UNTIL } from "./homeCheckReminderRules";
+
+export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks"] as const;
 export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
 
 export interface ParentAlertPrefs {
@@ -34,6 +36,8 @@ export interface ParentAlertPrefs {
   kidsAsks: boolean;
   /** Get-ready ideas from the calendar (migration 0130's column; on by default). */
   calendarIdeas: boolean;
+  /** A home is due for its photo check-up (migration 0136's column; on by default). */
+  homeChecks: boolean;
   quietHours: boolean;
   /** "HH:MM", the parent's local clock. */
   quietStart: string;
@@ -49,6 +53,7 @@ export const DEFAULT_PARENT_ALERT_PREFS: Readonly<ParentAlertPrefs> = Object.fre
   doorbell: false,
   kidsAsks: false,
   calendarIdeas: true,
+  homeChecks: true,
   quietHours: true,
   quietStart: "22:00",
   quietEnd: "06:30",
@@ -120,7 +125,8 @@ export type DeliveryKind =
   | "parent.thermostat" | "parent.thermostat-ok"
   | "parent.doorbell"
   | "parent.kids-grocery" | "parent.kids-reward" | "parent.kids-money"
-  | "parent.calendar-ideas";
+  | "parent.calendar-ideas"
+  | "parent.home-check";
 
 export interface ParentAlert {
   kind: ParentAlertKind;
@@ -137,6 +143,8 @@ export interface ParentAlert {
   tag: string;
   /** Sent during quiet hours too (a thermostat alert being raised). */
   ignoresQuiet?: boolean;
+  /** Only between these times ("HH:MM", from and until) on the parent's own clock; outside them it waits. */
+  between?: readonly [string, string];
   /** "Back to normal": only to devices that got this alert's key. */
   follows?: string;
   urgent?: boolean;
@@ -311,6 +319,16 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
       if (alert.householdId !== device.householdId) continue;
       if (!device.prefs[alert.kind]) continue;
       if (device.quiet && !alert.ignoresQuiet) continue;
+      if (alert.between) {
+        // Daytime only means on a clock we know: the parent's saved zone, else the household's. With
+        // neither (a household's zone reads "UTC" until someone sets one) 9 AM UTC is the middle of
+        // the night here, so it isn't sent; Home's row still says so.
+        const household = input.zones?.get(device.householdId);
+        const zone = device.prefs.timezone ?? (household && household !== "UTC" ? household : null);
+        if (!zone) continue;
+        const time = localTime(new Date(input.now), zone);
+        if (time < alert.between[0] || time >= alert.between[1]) continue;
+      }
       const key = dedupeKey(alert.key, device.subscriptionId);
       if (input.sent.has(key)) continue;
       if (alert.follows && !input.sent.has(dedupeKey(alert.follows, device.subscriptionId))) continue;
@@ -536,6 +554,28 @@ export function doorbellAlert(householdId: number, ring: { deviceKey: string; na
     tag: "doorbell",
     urgent: true,
     ttlSeconds: 120,
+  };
+}
+
+/**
+ * A home's photo check-up came due (lib/homeCheckReminders.ts). One per home
+ * and due day, in the daytime only. The home's name is the household's own
+ * word for it ("Cabin"); nothing about what a check found.
+ */
+export function homeCheckDueAlert(row: { householdId: number; propertyId: number; name: string; dueDay: string }): ParentAlert {
+  const name = homeNameForAlert(row.name);
+  return {
+    kind: "homeChecks",
+    householdId: row.householdId,
+    deliveryKind: "parent.home-check",
+    key: `home-check:${row.propertyId}:${row.dueDay}`,
+    entityId: row.propertyId,
+    title: "Time for a home check",
+    body: `${name || "One of your homes"} is due for its photo check-up. Tap to start.`,
+    url: `/home-check/start/${row.propertyId}`,
+    tag: `home-check-${row.propertyId}`,
+    between: [REMIND_PUSH_FROM, REMIND_PUSH_UNTIL],
+    ttlSeconds: 12 * 60 * 60,
   };
 }
 
