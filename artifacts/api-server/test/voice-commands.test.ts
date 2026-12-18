@@ -388,6 +388,42 @@ for (const text of [
   check(`"${text}" stays a reminder (What time?)`, () => assert.deepEqual(parse(text), { type: "not_understood", reply: REMINDER_TIME_REPLY }));
 }
 
+// With the family's names (the route always sends them): "get"/"pick up" is
+// shopping unless it fetches someone or something; a time keeps it a reminder.
+const withFamily: VoiceContext = { ...afternoon, familyNames: ["AJ Pettersen", "Emily", "Holden", "Daphne", "Biscuit"] };
+expectAction("remind Mom to get milk", askFromScreen("milk"), withFamily);
+expectAction("tell Dad to pick up eggs", askFromScreen("eggs"), withFamily);
+expectAction("remind dad to grab some bananas", askFromScreen("bananas"), withFamily);
+expectAction("ask Emily to pick up skinny popcorn", askFromScreen("skinny popcorn"), withFamily);
+expectAction("remind dad to pick up Daphne at 3", { type: "reminder.add", title: "Pick up daphne", time: "15:00" }, withFamily);
+expectAction("remind mom to get milk at 5", { type: "reminder.add", title: "Get milk", time: "17:00" }, withFamily);
+for (const text of [
+  "remind mom to get Holden from practice",
+  "remind dad to pick up Daphne",
+  "remind dad to pick up Biscuit",
+  "remind mom to pick up the kids",
+  "remind mom to get my brother",
+  "remind dad to get Holden's friend",
+  "remind Holden to get his library book",
+  "remind mom to pick up the mail",
+  "remind mom to get her from school",
+  // For yourself, a bare "buy"/"get" stays a reminder: it may be a parent's own errand.
+  "remind me to buy milk",
+  "remind me to get milk",
+]) {
+  check(`"${text}" stays a reminder with the family known`, () => assert.deepEqual(parse(text, withFamily), { type: "not_understood", reply: REMINDER_TIME_REPLY }));
+}
+for (const text of ["tell mom to get him", "ask dad to pick up Holden from hockey"]) {
+  check(`"${text}" isn't a grocery ask`, () => assert.notEqual(parse(text, withFamily).type, "grocery.ask"));
+}
+// "for <family member>" is who's asking, whatever the shape; anything else stays in the item.
+expectAction("buy Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
+expectAction("buy takis for holden please", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
+expectAction("we need milk for Holden", { type: "grocery.ask", item: "milk", person: "holden" }, withFamily);
+expectAction("tell mom to get Takis for Holden", { type: "grocery.ask", item: "takis", person: "holden" }, withFamily);
+expectAction("we need sprinkles for cupcakes", askFromScreen("sprinkles for cupcakes"), withFamily);
+expectAction("add treats to the list for the dog", askFromScreen("treats for the dog"), withFamily);
+
 // Not groceries, whatever the shape.
 expectAction("add 2 minutes to the pasta timer", { type: "timer.add", seconds: 120, label: "pasta" });
 expectAction("add the kitchen", { type: "rooms.add", rooms: ["Kitchen"] }, { ...afternoon, roomNames: ["Kitchen", "Patio"] });

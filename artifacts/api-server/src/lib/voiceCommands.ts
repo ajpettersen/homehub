@@ -103,6 +103,13 @@ export interface VoiceContext {
    * (the AI decides); "add milk to the list" still is.
    */
   followUp?: boolean;
+  /**
+   * The household's family members' names (pets too), so "remind Dad to pick
+   * up Daphne" stays a reminder while "remind Dad to pick up eggs" is a
+   * grocery ask, and "buy Takis for Holden" is Holden's ask. Without them,
+   * a bare "get X" is never taken as groceries.
+   */
+  familyNames?: string[];
 }
 
 export interface ContextTimer { label: string; number?: number; ringing: boolean }
@@ -370,7 +377,8 @@ function parseColoring(text: string): VoiceAction | null {
 // - any of those after "remind Mom to…", "a reminder for Emily to…" (only
 //   with no time said: with a time it's a reminder), "tell Dad (that)…",
 //   "ask Mom to…", "let Mom know…", "Holden says…", or "next time you go to
-//   the store, get X".
+//   the store, get X"; told to someone, also a bare "get/pick up X" unless
+//   it fetches a person, a pet or someone's things ("pick up Daphne").
 // Who's asking is a family member only when it's who wants it ("for Holden",
 // "Holden wants…", "Holden says…"). The one told or reminded is who'd act on
 // it, so the ask is filed as from "Wall screen", like one with no name.
@@ -403,6 +411,30 @@ const PARENT_OR_SELF = /^(?:i|me|myself|us|we|everyone|everybody|all of us|the f
 const NOT_AN_ITEM = /^(?:to|you|him|her|me|us|them)\b|\b(?:timers?|reminders?|minutes?|hours?|seconds?|time|help|music|songs?|playlists?|volume|stars?|points?|chores?|money|dollars?|allowance|cash|a break|room|space|here|there|ride|weather|calendar|camera|coloring|order)\b|^(?:going|ready|started|home|outside|inside|dressed|moving|out|back|up|down|done|lost|together|along|it|that|this|them|those|these|dog|puppy|cat|kitten|pet|hamster|bunny|horse|pony|sleepover|playdate|movie|school|homework)$/;
 const VAGUE_ITEM = /^(?:it|that|this|them|those|these|something|stuff|things?|everything|anything|some|more|one|any)$/;
 
+/** The household's first names, lowercased; null when the screen didn't say. */
+type Family = Set<string> | null;
+
+function familySet(names: string[] | undefined): Family {
+  if (!names) return null;
+  return new Set(names.map(name => name.trim().toLowerCase().split(/\s+/)[0] ?? "").filter(Boolean));
+}
+
+// Who or what "get"/"pick up" means when it isn't shopping: people, pets,
+// someone's things, things that aren't bought at a store.
+const NOT_SHOPPING_OBJECT = /^(?:(?:the|a|an|some) )?(?:kids?|children|boys|girls|baby|babies|brother|sister|son|daughter|grandma|grandpa|grandparents|nana|papa|granny|friends?|cousins?|neighbors?|dog|dogs|cat|cats|puppy|him|her|them|me|us|everyone|everybody|mom|dad|mail|packages?|car|truck|keys|laundry|dry cleaning|prescriptions?|haircut|gas|tickets?|homework|lunch ?box|backpack|coat|jacket|shoes|boots)\b/;
+
+/**
+ * "pick up Daphne", "get Holden from practice", "get his library book",
+ * "pick up the mail": who or what a parent fetches, not something to buy.
+ */
+function fetchesSomeoneOrSomething(object: string, family: Set<string>): boolean {
+  if (/\b(?:from|at|after|before|on the way)\b/.test(object)) return true;
+  if (/^(?:his|her|my|your|their|our|[a-z]+'s) /.test(object)) return true;
+  if (NOT_SHOPPING_OBJECT.test(object)) return true;
+  const first = object.replace(/^(?:the|a|an|some) /, "").split(" ")[0] ?? "";
+  return family.has(first.replace(/'s$/, ""));
+}
+
 interface GroceryFound {
   item: string;
   /** Who's asking, as said ("holden"), or null. */
@@ -420,11 +452,11 @@ interface GroceryFound {
 
 /**
  * The item as said, without fillers ("some more popcorn please" → "popcorn"),
- * and, when a list or store was named, who's asking from a trailing "for
- * Holden". "For the dog", "for dinner" stay part of the item; "for me" and
- * "for Mom" are dropped.
+ * and who's asking from a trailing "for Holden" when a list or store was
+ * named or Holden is one of the family ("buy Takis for Holden"). "For the
+ * dog", "for dinner" stay part of the item; "for me" and "for Mom" are dropped.
  */
-function groceryItem(raw: string, person: string | null, explicit: boolean, listed = false): GroceryFound {
+function groceryItem(raw: string, person: string | null, explicit: boolean, listed = false, family: Family = null): GroceryFound {
   let item = raw.trim();
   let asker = person;
   for (let pass = 0; pass < 3; pass++) {
@@ -438,7 +470,7 @@ function groceryItem(raw: string, person: string | null, explicit: boolean, list
   if (forTail) {
     const tail = forTail[2].replace(/'s$/, "");
     if (PARENT_OR_SELF.test(tail)) item = forTail[1];
-    else if (listed && !asker && /^[a-z']+$/.test(tail) && !NOT_ASKER.has(tail)) {
+    else if ((listed || family?.has(tail)) && !asker && /^[a-z']+$/.test(tail) && !NOT_ASKER.has(tail)) {
       asker = tail;
       item = forTail[1];
     }
@@ -465,52 +497,59 @@ type GroceryMode = "plain" | "told" | "self";
  * X"… `loose`: not a follow-up, so the shapes that are only statements ("we
  * need X", "can we get X") count on their own.
  */
-function groceryClause(clause: string, mode: GroceryMode, options: { loose: boolean; storeTrip?: boolean }): GroceryFound | null {
+function groceryClause(clause: string, mode: GroceryMode, options: { loose: boolean; storeTrip?: boolean; family?: Family }): GroceryFound | null {
   const { loose } = options;
+  const family = options.family ?? null;
   const told = mode === "told";
   // Statements ("we need milk") count when said to someone, in a reminder, or not in a follow-up.
   const statements = mode !== "plain" || loose;
   let m: RegExpExecArray | null;
   // "add skinny popcorn to the list (for holden)", "put milk on our shopping list", "write down eggs on the list"
   if ((m = new RegExp(String.raw`^(?:add|put|write|stick) (?:down )?(.+?) (?:to|on|onto|in|into) (?:${LIST})(?: for (.+))?$`).exec(clause))) {
-    return groceryItem(m[2] ? `${m[1]} for ${m[2]}` : m[1], null, true, true);
+    return groceryItem(m[2] ? `${m[1]} for ${m[2]}` : m[1], null, true, true, family);
   }
   // "put on the list popcorn"
-  if ((m = new RegExp(String.raw`^(?:add|put|write) (?:to|on|onto) (?:${LIST}) (.+)$`).exec(clause))) return groceryItem(m[1], null, true, true);
+  if ((m = new RegExp(String.raw`^(?:add|put|write) (?:to|on|onto) (?:${LIST}) (.+)$`).exec(clause))) return groceryItem(m[1], null, true, true, family);
   // "get popcorn at the store", "buy milk at the store", "pick up milk from the store", "pick milk up at the store"
-  if ((m = new RegExp(String.raw`^(?:${GET}|buy) (.+?) (?:up )?(?:at|from|on the way home from) ${STORE}$`).exec(clause))) return groceryItem(m[1], null, true, true);
-  if ((m = new RegExp(String.raw`^pick (.+?) up (?:at|from) ${STORE}$`).exec(clause))) return groceryItem(m[1], null, true, true);
+  if ((m = new RegExp(String.raw`^(?:${GET}|buy) (.+?) (?:up )?(?:at|from|on the way home from) ${STORE}$`).exec(clause))) return groceryItem(m[1], null, true, true, family);
+  if ((m = new RegExp(String.raw`^pick (.+?) up (?:at|from) ${STORE}$`).exec(clause))) return groceryItem(m[1], null, true, true, family);
   // "buy skinny popcorn", "buy me some takis"
-  if (mode !== "self" && (m = /^(?:buy|purchase) (.+)$/.exec(clause))) return groceryItem(m[1], null, true);
+  if (mode !== "self" && (m = /^(?:buy|purchase) (.+)$/.exec(clause))) return groceryItem(m[1], null, true, false, family);
   // "next time you go to the store, get popcorn": the store is already said.
-  if (options.storeTrip && (m = new RegExp(String.raw`^${GET} (.+)$`).exec(clause))) return groceryItem(m[1], null, true);
+  if (options.storeTrip && (m = new RegExp(String.raw`^${GET} (.+)$`).exec(clause))) return groceryItem(m[1], null, true, false, family);
   // Told to someone: "remind mom to add popcorn", "tell dad to get more milk".
-  if (told && (m = /^add (.+)$/.exec(clause)) && !/ (?:to|on|onto|in|into) /.test(m[1])) return groceryItem(m[1], null, true);
-  if (told && (m = new RegExp(String.raw`^${GET} (?:some )?more (.+)$`).exec(clause))) return groceryItem(m[1], null, true);
+  if (told && (m = /^add (.+)$/.exec(clause)) && !/ (?:to|on|onto|in|into) /.test(m[1])) return groceryItem(m[1], null, true, false, family);
+  if (told && (m = new RegExp(String.raw`^${GET} (?:some )?more (.+)$`).exec(clause))) return groceryItem(m[1], null, true, false, family);
+  // "remind Mom to get milk", "tell Dad to pick up eggs": shopping, unless it's
+  // fetching someone or something ("pick up Daphne", "get Holden from practice",
+  // "get his library book", "pick up the mail"). Only when the family's names are known.
+  if (told && family && (m = new RegExp(String.raw`^${GET} (.+)$`).exec(clause)) && !fetchesSomeoneOrSomething(m[1], family)) {
+    return groceryItem(m[1], null, true, false, family);
+  }
   // "holden wants takis on the list / from the store"
   if ((m = new RegExp(String.raw`^([a-z']+) (?:wants|needs|would like|asked for|is asking for|asks for) (.+?) (?:on|from|added to|to|at) (?:${LIST}|${STORE})$`).exec(clause))) {
-    return groceryItem(m[2], m[1], true, true);
+    return groceryItem(m[2], m[1], true, true, family);
   }
   // "i want takis from the store", "we'd like grapes on the list", "i need cereal from the store"
   if ((m = new RegExp(String.raw`^(?:i|we) (?:really |still |also )?(?:want|would like|'d like|need|needs) (.+?) (?:(?:from|at) ${STORE}|(?:on|added to|to) (?:${LIST}))$`).exec(clause))) {
-    return groceryItem(m[1], null, true, true);
+    return groceryItem(m[1], null, true, true, family);
   }
   // "we need popcorn", "we need to get milk", "we need more eggs"
   if (statements && (m = /^we (?:really |still |also )?(?:need to get|need to buy|need more|gotta get|have to get|should get|should buy|needs|need) (.+)$/.exec(clause))) {
-    return groceryItem(m[1], null, false);
+    return groceryItem(m[1], null, false, false, family);
   }
   // "we're out of popcorn", "we ran out of milk", "out of eggs", "we're running low on bread"
   if (statements && (m = /^(?:(?:we're|we are|were|we|we've|we have|we just|we've just|we have just) )?(?:(?:all|almost|nearly|completely|totally|kind of|pretty much) )?(?:out of|run out of|ran out of|running out of|running low on|low on|getting low on) (.+)$/.exec(clause))) {
-    return groceryItem(m[1], null, false);
+    return groceryItem(m[1], null, false, false, family);
   }
   // "there's no more popcorn", "there's no milk left", "we don't have any more cereal"
   if (statements && (m = /^(?:there's|there is|there are|theres|we have|we've got|we got) no more (.+?)(?: left)?$|^(?:there's|there is|there are|theres) no (.+?) left$|^we (?:don't|do not) have any (?:more )?(.+?)(?: left)?$/.exec(clause))) {
-    return groceryItem(m[1] ?? m[2] ?? m[3], null, false);
+    return groceryItem(m[1] ?? m[2] ?? m[3], null, false, false, family);
   }
   // "can we get takis", "could we buy popcorn at the store" (not "can we get pizza tonight": that's takeout)
   if ((m = new RegExp(String.raw`^(?:can|could|will|may) we (?:please )?(?:get|buy|grab|pick up) (.+?)( (?:at|from) ${STORE})?$`).exec(clause))
     && (m[2] || (statements && !/\b(?:tonight|for (?:dinner|lunch|breakfast|supper))$/.test(m[1])))) {
-    return groceryItem(m[1], null, Boolean(m[2]), Boolean(m[2]));
+    return groceryItem(m[1], null, Boolean(m[2]), Boolean(m[2]), family);
   }
   return null;
 }
@@ -527,40 +566,41 @@ const SELF_TOLD = /^(?:me|us|myself|ourselves)$/;
 const NOT_A_VOCATIVE = /^(?:don't|dont|do|does|did|didn't|never|not|no|stop|cancel|remove|delete|take|undo|who|what|what's|whats|why|how|when|where|is|are|was|were|if|can't|cant|won't|wont)$/;
 
 /** A grocery ask from what was said, any of the shapes above, or null. */
-function findGroceryAsk(text: string, followUp: boolean): GroceryFound | null {
-  // "… for Holden" at the end names who's asking when the rest named a list or
-  // store, or who wants it ("Holden wants Takis from the store for Holden",
-  // after "Who's asking?"); otherwise it's part of the item ("we need sprinkles for cupcakes").
+function findGroceryAsk(text: string, followUp: boolean, family: Family): GroceryFound | null {
+  // "… for Holden" at the end names who's asking when Holden is one of the
+  // family, or the rest named a list or store or who wants it ("Holden wants
+  // Takis from the store for Holden", after "Who's asking?"); otherwise it's
+  // part of the item ("we need sprinkles for cupcakes").
   const forName = /^(.+) for ([a-z']+)$/.exec(text);
   const asker = forName?.[2].replace(/'s$/, "");
   if (forName && asker && !NOT_ASKER.has(asker)) {
-    const found = groceryWithLead(forName[1], followUp);
-    if (found && (found.listed || found.person)) return { ...found, person: asker };
+    const found = groceryWithLead(forName[1], followUp, family);
+    if (found && (found.listed || found.person || family?.has(asker))) return { ...found, person: asker };
   }
-  return groceryWithLead(text, followUp);
+  return groceryWithLead(text, followUp, family);
 }
 
-function groceryWithLead(text: string, followUp: boolean): GroceryFound | null {
-  const found = groceryShapes(text, followUp);
+function groceryWithLead(text: string, followUp: boolean, family: Family): GroceryFound | null {
+  const found = groceryShapes(text, followUp, family);
   if (found) return found;
   // A name or greeting in front ("Homey, add popcorn to the list" when the wake
   // name was heard another way, "Emily, we need popcorn", "hey mom remind…"):
   // the ask is what follows. Whoever is addressed isn't who's asking.
   const lead = /^(?:(?:hey|hi|ok|okay|yo|so|and|um|uh) )?([a-z']+) (?:(?:please|can you|could you|will you|would you) )*(.+)$/.exec(text);
   if (!lead || NOT_A_VOCATIVE.test(lead[1])) return null;
-  return groceryShapes(lead[2], followUp);
+  return groceryShapes(lead[2], followUp, family);
 }
 
-function groceryShapes(text: string, followUp: boolean): GroceryFound | null {
+function groceryShapes(text: string, followUp: boolean, family: Family): GroceryFound | null {
   const loose = !followUp;
   let m: RegExpExecArray | null;
   // "next time you go to the store, get popcorn", "get popcorn next time you go shopping"
   if ((m = new RegExp(String.raw`^${TRIP} (?:can you |could you |please |will you )?(.+)$`).exec(text))) {
-    const found = groceryClause(m[1], "told", { loose, storeTrip: true });
+    const found = groceryClause(m[1], "told", { loose, storeTrip: true, family });
     if (found) return found;
   }
   if ((m = new RegExp(String.raw`^(.+?) ${TRIP}$`).exec(text))) {
-    const found = groceryClause(m[1], "told", { loose, storeTrip: true });
+    const found = groceryClause(m[1], "told", { loose, storeTrip: true, family });
     if (found) return found;
   }
   // "remind emily to add skinny popcorn to the list", "add a reminder for emily to …", "remind mom we need milk".
@@ -569,25 +609,25 @@ function groceryShapes(text: string, followUp: boolean): GroceryFound | null {
   if (reminder && !saysTime(text)) {
     const who = reminder[1];
     const found = who && !SELF_TOLD.test(who)
-      ? groceryClause(reminder[2], "told", { loose })
+      ? groceryClause(reminder[2], "told", { loose, family })
         // The first word may have been the clause's own ("set a reminder to add popcorn to the list").
-        ?? groceryClause(`${who} ${reminder[2]}`, "self", { loose })
-      : groceryClause(reminder[2], "self", { loose });
+        ?? groceryClause(`${who} ${reminder[2]}`, "self", { loose, family })
+      : groceryClause(reminder[2], "self", { loose, family });
     if (found) return found;
   }
   // "tell dad we're out of milk", "ask mom to buy popcorn", "let mom know we need eggs"
   if ((m = new RegExp(String.raw`^(?:tell|ask|let) (${TOLD}) (?:know )?(?:(?:that|to) )?(.+)$`).exec(text)) && !/^(?:to|that|we|i|me|us)$/.test(m[1])) {
-    const found = groceryClause(m[2], "told", { loose });
+    const found = groceryClause(m[2], "told", { loose, family });
     if (found) return found;
   }
   // "daphne says to put popcorn on the list", "holden said we need takis": who wants it is who said so.
   // ("Mom says we need milk": filed as from the wall screen, like any ask with no one's name.)
   if ((m = /^([a-z']+) (?:says|said|wants to say) (?:that |to )?(.+)$/.exec(text))) {
-    const found = groceryClause(m[2], "told", { loose });
+    const found = groceryClause(m[2], "told", { loose, family });
     const said = m[1].replace(/'s$/, "");
     if (found) return { ...found, person: found.person ?? (NOT_ASKER.has(said) || ["she", "he", "they"].includes(said) ? null : said) };
   }
-  return groceryClause(text, "plain", { loose });
+  return groceryClause(text, "plain", { loose, family });
 }
 
 /**
@@ -604,7 +644,7 @@ function groceryAction(found: GroceryFound | null): VoiceAction | null {
 }
 
 function parseGroceryAsk(text: string, context: VoiceContext = {}): VoiceAction | null {
-  return groceryAction(findGroceryAsk(text, context.followUp === true));
+  return groceryAction(findGroceryAsk(text, context.followUp === true, familySet(context.familyNames)));
 }
 
 /**

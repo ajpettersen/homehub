@@ -677,16 +677,23 @@ the same route and checks.
   X", "there's no more X", "can we get X"; any of those after "remind
   Mom to…", "a reminder for Emily to…", "tell Dad…", "ask Mom to…", "let Mom
   know…", "Holden says…" or "next time you go to the store…", and after a
-  name in front ("Homey, …", "Emily, …"). A reminder with a time ("remind
-  Emily to add popcorn to the list at 5") stays a reminder, and so do
-  self-reminders without a list or store ("remind me to buy a present").
+  name in front ("Homey, …", "Emily, …"). Told to someone, a bare "get" /
+  "pick up" counts too ("remind Mom to get milk") unless it fetches someone
+  or something: a family member or pet by first name, "the kids", "my
+  brother", him/her, someone's things ("his library book"), "the mail", or
+  "from practice" (`fetchesSomeoneOrSomething`; the route sends the family's
+  names, `familyNamesFor`, a minute's memory). A reminder with a time
+  ("remind Emily to add popcorn to the list at 5", "remind Dad to pick up
+  Daphne at 3") stays a reminder, and so do self-reminders without a list or
+  store ("remind me to buy milk").
   Not items: "we need to leave", "out of time", "a ride", "a dog" (`NOT_AN_ITEM`).
   What the patterns miss goes to the AI (grocery words, "add …"/"buy …"
   refusals, `voiceNeedsAi`), which may call `ask_for_grocery` {item, asker}:
   it needs a grocery cue word and every word of the item said (first three
   letters, `itemSaid`), so a calendar title can't file one, and its item gets
   the same cleanup. Who's asking is only who wants it ("for Holden" after a
-  list or store, "Holden wants…", "Holden says…"); whoever is told or
+  list or store or naming a family member, as in "buy Takis for Holden";
+  "Holden wants…", "Holden says…"); whoever is told or
   reminded would buy it, so "remind Emily to…" is filed from "Wall screen"
   (the AI's asker is dropped when it's the one told, not a family first
   name, or not said). With no

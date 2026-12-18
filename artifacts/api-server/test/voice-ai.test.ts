@@ -360,6 +360,23 @@ check("a grocery ask through the AI runs like a spoken one", async () => {
   assert.equal(result.reply, "Okay, I asked a parent to add skinny popcorn.");
 });
 
+check("'what's on the grocery list' reaches the list read, not the old refusal", async () => {
+  // The pattern still has no answer for it, so the route hands it to the AI step...
+  const heard = "what's on the grocery list";
+  const matched = parseVoiceCommand(heard, { localTime: "16:50" });
+  assert.equal(matched.type, "refused");
+  assert.equal(voiceNeedsAi(matched, heard), true);
+  // ...which reads the list and answers from it, with no action.
+  const { client } = fakeClient({ rounds: [[{ name: "household_info", args: { topic: "grocery_list", name: null } }], [say("Milk, eggs and skinny popcorn.")]] });
+  const reads: Array<[unknown, unknown]> = [];
+  const run = runner();
+  const result = await runVoiceAi(client, heard, context, [], run.run, { readHousehold: async (topic, name) => { reads.push([topic, name]); return "Grocery list: milk; eggs; skinny popcorn."; } });
+  assert.deepEqual(reads, [["grocery_list", null]]);
+  assert.deepEqual(run.ran, []);
+  assert.equal(result.type, "answer");
+  assert.equal(result.reply, "Milk, eggs and skinny popcorn.");
+});
+
 check("the rules say kids' loose grocery asks are asks, and the buyer isn't the asker", () => {
   const rules = systemPrompt(true, true);
   assert.match(rules, /ask_for_grocery/);

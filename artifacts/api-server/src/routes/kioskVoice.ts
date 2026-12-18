@@ -1034,6 +1034,25 @@ async function loadFamily(scope: KioskScope) {
   return rows.map(row => row.name);
 }
 
+/**
+ * The family's names (pets too) for the pattern matcher, kept a minute per
+ * household: "remind Dad to pick up Daphne" is a pickup, "…pick up eggs" a
+ * grocery ask. Memory only, never logged; undefined if they can't be read.
+ */
+const FAMILY_FOR_PATTERNS_MS = 60_000;
+const familyForPatterns = new Map<number, { at: number; names: string[] }>();
+async function familyNamesFor(scope: KioskScope): Promise<string[] | undefined> {
+  const kept = familyForPatterns.get(scope.householdId);
+  if (kept && Date.now() - kept.at < FAMILY_FOR_PATTERNS_MS) return kept.names;
+  try {
+    const names = await loadFamily(scope);
+    familyForPatterns.set(scope.householdId, { at: Date.now(), names });
+    return names;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The screen's timers, as it sent them. Anything malformed is dropped. */
 function parseScreenTimers(value: unknown): ScreenTimer[] {
   if (!Array.isArray(value)) return [];
@@ -1655,11 +1674,13 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     }))).catch(() => []);
     // The screen's timers: a ringing one is what "turn it off" means, and a name without "timer" counts only if one has it.
     const contextTimers: ContextTimer[] = timers.map(timer => ({ label: timer.label, number: timer.number, ringing: timer.secondsLeft <= 0 }));
+    const familyNames = await familyNamesFor(scope);
     const commandContext = {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
       cameras, lastCameraKey: lastCameraShown(scope.householdId), timers: contextTimers,
       // Heard without the name: a bare "we need milk" may be talk in the kitchen (the AI decides).
       followUp,
+      familyNames,
     };
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;
