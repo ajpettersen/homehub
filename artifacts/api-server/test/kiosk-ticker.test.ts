@@ -306,7 +306,7 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
 // ── The verse of the day (2026-12-15: the ticker's only line) ──────────────
 {
   const { VERSES } = await import("../src/lib/kioskVerses");
-  const { verseIndex, verseOfTheDay } = await import("../src/lib/kioskVerse");
+  const { verseForDate, verseIndex, verseOfTheDay } = await import("../src/lib/kioskVerse");
   // Enough for a year without a repeat, and every one fits the strip whole with its reference.
   assert.ok(VERSES.length >= 366);
   assert.equal(new Set(VERSES.map(([reference]) => reference)).size, VERSES.length);
@@ -333,17 +333,22 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   }
   assert.ok(!VERSES.some(([, text]) => /Yah/.test(text)), "no verse names Yahweh or Yah");
   assert.equal(new Set(VERSES.map(([, text]) => text)).size, VERSES.length, "no two references share the same words");
-  // The same verse all day; the next day another.
+  // The same verse all day; the next day another. (Seasons: test:kiosk-verse-seasons. Dec 15 is in Advent.)
   const today = verseOfTheDay("2026-12-15");
   assert.equal(today.id, "verse:2026-12-15");
   assert.equal(today.kind, "verse");
   assert.equal(today.icon, "verse");
   assert.deepEqual(verseOfTheDay("2026-12-15"), today);
   assert.notEqual(verseOfTheDay("2026-12-16").text, today.text);
-  const [reference, text] = VERSES[verseIndex("2026-12-15")];
+  const { verse: [reference, text], season } = verseForDate("2026-12-15");
+  assert.equal(season, "advent");
   assert.equal(today.text, `${text} — ${reference} (BSB)`); // whole, never cut
   assert.ok(today.text.length <= 200);
-  assert.equal(today.detail, `${reference}, Berean Standard Bible`);
+  assert.equal(today.detail, `${reference}, Berean Standard Bible\nFor Advent`);
+  // An ordinary day with no season walks the general list, as before.
+  const [generalReference, generalText] = VERSES[verseIndex("2026-10-13")];
+  assert.equal(verseOfTheDay("2026-10-13").text, `${generalText} — ${generalReference} (BSB)`);
+  assert.equal(verseOfTheDay("2026-10-13").detail, `${generalReference}, Berean Standard Bible`);
   // A bad date doesn't throw.
   assert.equal(verseIndex("not a date"), 0);
 }

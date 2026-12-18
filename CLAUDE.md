@@ -792,10 +792,31 @@ appreciated, not required): never retyped from memory, reworded or trimmed.
 A verse that runs over or isn't whole sentences is swapped for another, not
 cut. "The LORD" is the BSB's own wording. The line ends "— Psalm 118:24
 (BSB)", the card says "Berean Standard Bible", and Settings shows the BSB's
-attribution notice. Never NIV/ESV or another copyrighted translation. The
-list is shuffled once; `lib/kioskVerse.ts` picks one by the household's
-local date (days since 1970 modulo the list), so no verse repeats within a
-year and nothing is fetched. `buildTicker` (`lib/kioskTickerFeed.ts`)
+attribution notice. Never NIV/ESV or another copyrighted translation.
+**Seasonal since 2026-12-18** (owner: "Bible verses should be more
+seasonal"; `lib/kioskVerseCalendar.ts`, `lib/kioskVerseSeasons.ts`): pure
+date math on the household's local date, no fetch, no AI, the same verse
+all day on every screen. In order: (1) days with their own verse
+(Christmas Eve and Day, New Year's Day, Epiphany, Ash Wednesday, Palm
+Sunday, Maundy Thursday, Good Friday, Holy Saturday, Easter, Ascension,
+Pentecost, Valentine's Day, Mother's and Father's Day, Thanksgiving; the
+Church year wins a clash); (2) seasons every day: Advent (to Dec 16, then
+its last week to Dec 23), Christmas (Dec 26–31), Holy Week Monday–Wednesday,
+Thanksgiving week, and the Tuesday to Friday after Labor Day; (3) every
+other day: Lent, Eastertide, and Jan 2–5 (Christmas and New Year take
+turns); (4) ordinary days: winter, spring, summer or fall every other day.
+Every other day is the general list (`lib/kioskVerses.ts`, 381, days since
+1970 modulo the list, so no repeat within a year). Easter is the anonymous
+Gregorian computus (`easter` in `lib/kioskTicker.ts`). A pool is walked in
+order from its season's first day, each year starting `SEASON_USES_MAX`
+further on, so a season never repeats a verse; the test fails if a pool is
+smaller than the most days its season uses (1900–2500). All 681 verses are
+disjoint. New ones must come from the official `bsb.txt` by script;
+`BSB_TXT=… pnpm --filter @workspace/api-server run check:bsb-verses`
+re-checks every verse word for word. The detail card adds "For Advent" and
+similar for Church seasons and days, never for winter/spring/summer/fall.
+Preview: `sim:verse-seasons` (`VERSE_FROM`, `VERSE_DAYS`, `VERSE_TEXT=1`).
+Tests: `test:kiosk-verse-seasons`, `test:kiosk-ticker`. `buildTicker` (`lib/kioskTickerFeed.ts`)
 returns that line plus `verseHours`, or nothing when Settings → Wall
 screen → Verse of the day is off. It shows **from the end of the night
 clock** (`NIGHT_CLOCK.endHour` in `lib/kioskFrame.ts`, 6 AM, the same
