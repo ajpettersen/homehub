@@ -1378,6 +1378,9 @@ export function isWhoIsTalking(text: string): boolean {
 }
 
 /** "Who am I?" when the voice is taught but the guess isn't sure: listens for a name, and only says hello. */
+/** What's kept for follow-ups after a sure "You sound like …!": never the guessed name. */
+export const SPEAKER_SURE_MEMORY = "(I said whose voice it sounded like.)";
+
 export const SPEAKER_UNSURE_REPLY = "I'm not sure. Who's this?";
 
 /** "Who am I?" answered from a taught voice. */

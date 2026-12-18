@@ -278,8 +278,14 @@ check("each action tool becomes the matching ordinary action", () => {
     { type: "reminder.add", title: "Pack", day: 1, time: "07:30", who: { names: ["aj"], self: false, family: false, kids: true } });
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "pack", days_ahead: 1, time: "07:30", for: ["<b>x</b>"] } }, said("remind someone to pack")),
     { type: "reminder.add", title: "Pack", day: 1, time: "07:30", who: { names: [], self: false, family: false, kids: false } }, "anything not a name means nobody named: the screen asks");
-  assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")),
+  assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, { ...said("Emmy finished the dishwasher"), family: ["Emmy Smith", "Sam"] }),
     { type: "chore.complete", choreName: "empty the dishwasher", person: "emmy" });
+  // Whose chore only when that name was said, and a family member's, never a pet's: otherwise as if
+  // no person was given, so two chores of that name get "Which one?".
+  assert.equal((aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Sam" } }, { ...said("I finished the dishwasher"), family: ["Emmy Smith", "Sam"] }) as { person?: unknown }).person, null, "a name nobody said");
+  assert.equal((aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")) as { person?: unknown }).person, null, "not a family member");
+  assert.equal((aiCallToAction({ name: "complete_chore", args: { chore: "Feed the dog", person: "Biscuit" } }, { ...said("Biscuit's food is done, I fed the dog"), family: ["Biscuit", "Sam"], pets: ["Biscuit"] }) as { person?: unknown }).person, null, "never a pet");
+  assert.equal((aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy Smith" } }, { ...said("Emmy's dishwasher is done, I finished it"), family: ["Emmy Smith"] }) as { person?: unknown }).person, "emmy", "a full name by its first word, possessive said");
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: 140, speaker: null } }, said("volume all the way up")),
     { type: "music.volume", change: "set", percent: 100, speaker: null });
   assert.deepEqual(aiCallToAction({ name: "play_playlist", args: { playlist: "Dinner Jazz", speaker: null } }, said("play something for dinner")),

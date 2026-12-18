@@ -144,7 +144,8 @@ export interface ParentAlert {
 }
 
 /** One waiting kid's ask (grocery or reward). */
-export interface KidAsk { id: number; householdId: number; name: string | null; createdAt: number }
+/** byVoice: a grocery ask whose asker Homie guessed from a taught voice (lib/voiceAskerMarks.ts). */
+export interface KidAsk { id: number; householdId: number; name: string | null; createdAt: number; byVoice?: boolean }
 
 /** An open get-ready idea (calendar_suggestions), as the push needs it: no words. */
 export interface CalendarIdeaRow {
@@ -257,7 +258,13 @@ function firstName(name: string | null): string | null {
 
 /** The words for a grouped kids' push. Never what the kid typed or asked for. */
 export function kidsAskMessage(kind: "grocery" | "reward" | "money", asks: KidAsk[]): { title: string; body: string } {
-  const names = [...new Set(asks.map(ask => firstName(ask.name) ?? "The wall screen"))];
+  // A name Homie only guessed by voice says so, as Kitchen does ("Holden (by voice)"), unless
+  // that person also asked under their own name in this batch.
+  const plain = new Set(asks.filter(ask => !ask.byVoice).map(ask => firstName(ask.name) ?? "The wall screen"));
+  const names = [...new Set(asks.map(ask => {
+    const name = firstName(ask.name) ?? "The wall screen";
+    return ask.byVoice && ask.name && !plain.has(name) ? `${name} (by voice)` : name;
+  }))];
   if (kind === "grocery") {
     const title = asks.length === 1 ? "Grocery ask" : `${asks.length} grocery asks`;
     const body = asks.length === 1

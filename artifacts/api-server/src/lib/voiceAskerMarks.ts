@@ -11,17 +11,26 @@
 // saved never undoes the ask or reminder it describes.
 import { db, voiceAskerMarksTable, type VoiceAskerSource } from "@workspace/db";
 import { and, eq, inArray } from "drizzle-orm";
-import { logger } from "./logger";
 
 export type { VoiceAskerSource };
+
+type Db = typeof db;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 function errorCode(err: unknown): string | undefined {
   return (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
 }
 
+// Failures go to the app's logger (routes/kioskVoice.ts connects it); this
+// module stays free of it so tests that file asks can load it.
+let report: (what: string, info: { errName?: string; errCode?: string }) => void = () => {};
+export function onAskerMarkError(reporter: typeof report) {
+  report = reporter;
+}
+
 function quietly(err: unknown, what: string) {
   // 42P01: migration 0135 not applied yet. Anything else: the error's name and code only.
-  if (errorCode(err) !== "42P01") logger.warn({ errName: (err as Error)?.name, errCode: errorCode(err) }, what);
+  if (errorCode(err) !== "42P01") report(what, { errName: (err as Error)?.name, errCode: errorCode(err) });
 }
 
 /** Marks how a grocery ask's asker was known (replacing an earlier mark). */
@@ -33,6 +42,36 @@ export async function markGroceryAsker(householdId: number, requestId: number, s
   } catch (err) {
     quietly(err, "Couldn't mark how a grocery ask's asker was known");
   }
+}
+
+/**
+ * The same mark, written inside the transaction that files the ask (in a
+ * savepoint, so a missing table can't undo it): a parent's push or Kitchen
+ * never sees a guessed asker without its "(by voice)".
+ */
+export async function markGroceryAskerIn(tx: Tx, householdId: number, requestId: number, source: VoiceAskerSource): Promise<void> {
+  try {
+    await tx.transaction(savepoint => savepoint.insert(voiceAskerMarksTable)
+      .values({ householdId, groceryRequestId: requestId, source })
+      .onConflictDoUpdate({ target: voiceAskerMarksTable.groceryRequestId, set: { source } }));
+  } catch (err) {
+    quietly(err, "Couldn't mark how a grocery ask's asker was known");
+  }
+}
+
+/** Which of these grocery asks (any household) had their asker guessed by voice. Empty before 0135. */
+export async function guessedGroceryAsks(requestIds: number[]): Promise<Set<number>> {
+  const out = new Set<number>();
+  if (requestIds.length === 0) return out;
+  try {
+    const rows = await db.select({ id: voiceAskerMarksTable.groceryRequestId })
+      .from(voiceAskerMarksTable)
+      .where(and(inArray(voiceAskerMarksTable.groceryRequestId, requestIds), eq(voiceAskerMarksTable.source, "voice")));
+    for (const row of rows) if (row.id !== null) out.add(row.id);
+  } catch (err) {
+    quietly(err, "Couldn't read which grocery askers were guessed");
+  }
+  return out;
 }
 
 /** Marks how a voice reminder's person was known, for each reminder row (replacing earlier marks). */

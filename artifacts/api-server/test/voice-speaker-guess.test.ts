@@ -13,10 +13,13 @@ const { speakerKey } = await import("../src/lib/wakeVoices");
 const { nameAnswer } = await import("../src/lib/voiceConversation");
 const {
   isWhoIsTalking, parseReminderPeople, parseVoiceCommand, voiceNeedsAi, NOT_A_NAME_ANSWER,
-  SPEAKER_UNSURE_REPLY, speakerCantReply, speakerHelloReply, speakerSureReply,
+  SPEAKER_SURE_MEMORY, SPEAKER_UNSURE_REPLY, speakerCantReply, speakerHelloReply, speakerSureReply,
 } = await import("../src/lib/voiceCommands");
 const { claimGroceryWho, dropUnclaimedGroceryWho, holdGroceryWho, pendingGroceryWho, takeGroceryWho } = await import("../src/lib/voiceGroceryWho");
 const { expectsReply } = await import("../src/lib/voiceConversation");
+const { guessMayFill, resolveReminderPeople } = await import("../src/lib/voiceReminderWho");
+const { kidsAskMessage } = await import("../src/lib/parentAlertRules");
+const { ACTIVITY_GUESSED_BY_VOICE, activityText } = await import("../src/lib/householdActivity");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, "../src");
@@ -81,6 +84,34 @@ test("\"us\" and \"we\" are more than the one talking, so a guess never fills th
   assert.equal(parseReminderPeople("me")?.us, undefined);
   assert.equal(parseReminderPeople("me")?.self, true);
   for (const said of ["us", "we", "both of us", "the two of us", "ourselves"]) assert.equal(parseReminderPeople(said)?.us, true, said);
+});
+
+test("a guess stands in only for \"me\" or no name, never a name said that isn't the family's", () => {
+  const people = family.map(member => ({ ...member }));
+  const mayGuess = (said: string) => {
+    const action = parseVoiceCommand(said, { localTime: "09:00" });
+    assert.equal(action.type, "reminder.add", said);
+    const who = (action as { who?: Parameters<typeof resolveReminderPeople>[0] }).who;
+    return guessMayFill(who, resolveReminderPeople(who, people));
+  };
+  assert.equal(mayGuess("remind me to take my pills at 5 pm"), true);
+  assert.equal(mayGuess("remind me and Holden to pack at 5 pm"), true, "the \"me\" part");
+  assert.equal(mayGuess("set a reminder to take out the trash at 7 pm"), true, "no name");
+  assert.equal(mayGuess("remind Grandma to bring the pie at 5 pm"), false, "Grandma isn't the one talking");
+  assert.equal(mayGuess("remind me and Grandma to bring the pie at 5 pm"), false);
+  assert.equal(mayGuess("remind us to take out the trash at 7 pm"), false);
+  assert.equal(mayGuess("remind Holden to take his library book at 7 pm"), false, "everyone named is known");
+  assert.equal(mayGuess("remind everyone to pack at 7 pm"), false);
+});
+
+test("parents see a guessed asker as a guess: Kitchen, the push and Activity", () => {
+  const ask = (id: number, name: string | null, byVoice = false) => ({ id, householdId: 1, name, createdAt: 1, ...(byVoice ? { byVoice } : {}) });
+  assert.equal(kidsAskMessage("grocery", [ask(1, "Holden Pettersen", true)]).body, "Holden (by voice) asked for something on the grocery list. Add it or decline it in Kitchen.");
+  assert.equal(kidsAskMessage("grocery", [ask(1, "Holden", true), ask(2, "Daphne")]).body, "Holden (by voice) and Daphne asked for things on the grocery list. Add or decline them in Kitchen.");
+  assert.match(kidsAskMessage("grocery", [ask(1, "Holden", true), ask(2, "Holden")]).body, /^Holden asked/, "said by name too: no guess to flag");
+  assert.match(kidsAskMessage("grocery", [ask(1, null)]).body, /^The wall screen asked/);
+  assert.equal(activityText({ kind: "request.grocery", count: 1, target: "Takis", detail: ACTIVITY_GUESSED_BY_VOICE, subjectName: null }), "asked for “Takis” from the store (name guessed by voice)");
+  assert.equal(activityText({ kind: "request.grocery", count: 1, target: "Takis", detail: null, subjectName: null }), "asked for “Takis” from the store");
 });
 
 test("answers to \"Who's asking?\" and \"Who's this?\" are one name", () => {
@@ -166,6 +197,16 @@ test("only routes/kioskVoice.ts uses the guess, and only in its three places", (
   const command = route.slice(route.indexOf('router.post("/kiosk/voice/command"'));
   assert.equal((command.match(/\bvoiceGuess\b/g) ?? []).length, 4, "made once, logged as a kind, passed to runOne twice");
   assert.equal(all.length, 4 + 4 + 2 + 2 + 2, "and nowhere else in the route");
+  // A name only guessed is said to the room but never handed back to the AI or kept for follow-ups.
+  assert.match(route, /return \{ ok: outcome\.ok, result: outcome\.noName \?\? outcome\.reply \};/);
+  assert.match(route, /: outcome\.noName \?\? outcome\.reply \}\);/);
+  assert.equal((route.match(/result: outcome\.reply\b/g) ?? []).length, 0);
+  assert.match(functionBody(route, "askForGrocery"), /source === "voice" \? \{ noName: groceryAskReply\(result\.text, null\) \}/);
+  assert.match(functionBody(route, "addReminder"), /reminderReply\(said, action\.day, parsed\.value\.time, onDate, \["you", \.\.\.others\]/);
+  assert.match(runOne, /result\.known \? \{ noName: SPEAKER_SURE_MEMORY \}/);
+  assert.equal(SPEAKER_SURE_MEMORY, "(I said whose voice it sounded like.)", "no name in what's kept");
+  // "Remind Grandma…" never goes to the one talking (guessMayFill).
+  assert.match(functionBody(route, "addReminder"), /guessMayFill\(action\.who, people\) \? await reminderPersonByVoice\(/);
   // Never to the AI as data, and never logged.
   for (const file of ["lib/voiceAi.ts", "lib/voiceBrain.ts", "lib/voiceHouseholdData.ts", "lib/voiceHouseholdReads.ts"]) {
     assert.ok(!/SpeakerGuess|voiceGuess|voiceKeys|speakerKey|taughtSpeakerKeys/.test(read(file)), `${file} never sees the guess`);
