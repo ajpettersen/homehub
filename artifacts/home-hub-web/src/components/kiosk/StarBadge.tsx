@@ -1,4 +1,4 @@
-// A chore's or routine's worth before it's done: "★ 10", fixed width so rows line up and the title truncates
+// A chore's or routine's worth before it's done: "★ 10", fixed width so rows line up and the title wraps
 // rather than the badge (AJ, 2026-12-15). Nothing for 0 stars.
 
 import { Star } from "lucide-react";

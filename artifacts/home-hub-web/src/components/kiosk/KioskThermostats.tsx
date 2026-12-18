@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronLeft, Thermometer, WifiOff } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
@@ -147,7 +148,7 @@ export function KioskThermostatAlertBanner({ alerts, needsParent = false, onOpen
       data-testid="kiosk-thermostat-alert"
     >
       {!first || first.kind === "offline" ? <WifiOff className="h-6 w-6 shrink-0" /> : <AlertTriangle className="h-6 w-6 shrink-0" />}
-      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{first ? alertSentence(first) : NEEDS_PARENT_LINE}</span>
+      <FitText className={`min-w-0 flex-1 ${KIOSK_TEXT.row}`} min={0.75}>{first ? alertSentence(first) : NEEDS_PARENT_LINE}</FitText>
       {more > 0 && <span className={`shrink-0 ${KIOSK_TEXT.meta} text-white/85`}>+{more} more</span>}
     </button>
   );
@@ -262,7 +263,7 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
           </button>
         )}
         <h2 className={`flex min-w-0 flex-1 items-center gap-2 ${KIOSK_TEXT.label} ${ON_PHOTO}`}>
-          <Thermometer className="h-5 w-5 shrink-0" /> <span className="truncate">Thermostats</span>
+          <Thermometer className="h-5 w-5 shrink-0" /> <span>Thermostats</span>
         </h2>
         {asOf && <span className={`shrink-0 ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>Updated {asOf}</span>}
       </div>
@@ -291,7 +292,7 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
         </div>
       )}
       {list.length > 0 && (
-        <p className={`shrink-0 truncate ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>
+        <p className={`shrink-0 ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>
           {anyControl && layout !== "compact" ? "Changes need the parent PIN and last until the next schedule." : "Change the temperature in the HomeHub app."}
         </p>
       )}

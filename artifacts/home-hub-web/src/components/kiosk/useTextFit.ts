@@ -1,0 +1,127 @@
+// The measuring half of kioskTextFit.ts: a list renders an invisible copy of
+// all its rows (the measurer), reads their heights, and asks for a smaller type
+// step until they fit or the floor is reached. Hooks stay above every early
+// return (test:kiosk-hooks).
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { allFit, nextStep, ROW_TYPE_SMALLEST } from "./kioskTextFit";
+
+/**
+ * The box a measurer's rows sit in: unseen, untouchable, and of no height, so
+ * it never makes its card overflow (the layout check counts that as clipping).
+ */
+export const MEASURER = "pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden";
+
+/** True once the web fonts have loaded, so rows are measured again in the real font. */
+export function useFontsReady(): boolean {
+  const [ready, setReady] = useState(() => typeof document === "undefined" || !document.fonts || document.fonts.status === "loaded");
+  useEffect(() => {
+    if (ready || !document.fonts) return;
+    let live = true;
+    void document.fonts.ready.then(() => { if (live) setReady(true); });
+    return () => { live = false; };
+  }, [ready]);
+  return ready;
+}
+
+/** What a measurer read: each row's height, and whether any text marked `data-fit-text` wraps. */
+export interface Measured { heights: number[]; wraps: boolean }
+
+/**
+ * The heights of `ref`'s direct children (the measurer's rows), read after
+ * layout, and whether any of their `data-fit-text` lines wraps. Null until
+ * they have been read for this `key` (what's drawn, its width and its type
+ * step), so a stale reading is never used.
+ */
+export function useMeasured(ref: React.RefObject<HTMLElement | null>, key: string): Measured | null {
+  const fonts = useFontsReady();
+  const fullKey = `${key}|${fonts}`;
+  const [read, setRead] = useState<(Measured & { key: string }) | null>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const heights = [...box.children].map(child => (child as HTMLElement).offsetHeight);
+    const wraps = [...box.querySelectorAll<HTMLElement>("[data-fit-text]")].some(line => {
+      const lineHeight = parseFloat(getComputedStyle(line).lineHeight) || 24;
+      return line.offsetHeight > lineHeight * 1.5;
+    });
+    setRead(old => old && old.key === fullKey && old.wraps === wraps && old.heights.length === heights.length && old.heights.every((height, i) => height === heights[i]) ? old : { key: fullKey, heights, wraps });
+  });
+  return read && read.key === fullKey ? read : null;
+}
+
+/**
+ * The type step one list needs: it measures at `level`, and when its rows
+ * don't fit in `room`, asks for the next smaller step, but only while some
+ * text wraps and they would all fit if none did (otherwise smaller type can't
+ * bring the whole list in, so it keeps its size and pages or shows "+N more").
+ * What it asked is kept while `content` stays the same.
+ */
+export function useStepNeed(content: string, level: number, measured: Measured | null, room: number, smallest = ROW_TYPE_SMALLEST): number {
+  const [asked, setAsked] = useState<{ content: string; need: number }>({ content, need: 0 });
+  const current = asked.content === content ? asked.need : 0;
+  useLayoutEffect(() => {
+    if (!measured || room <= 0) return;
+    const { heights } = measured;
+    const couldAllFit = heights.length * Math.min(...heights) <= room;
+    const need = nextStep(current, level, allFit(heights, room) || !measured.wraps || !couldAllFit, smallest);
+    if (need !== current || asked.content !== content) setAsked({ content, need });
+  });
+  return current;
+}
+
+/**
+ * One type step shared by several lists (a tab's columns): each reports what it
+ * needs, and all wear the smallest any needed, never below `start`. Lists
+ * that are gone stop counting (`ids`).
+ */
+export function useSharedStep(start: number, ids: string[]): [number, (id: string, need: number) => void] {
+  const [needs, setNeeds] = useState<Record<string, number>>({});
+  const report = useCallback((id: string, need: number) => {
+    setNeeds(old => (old[id] === need ? old : { ...old, [id]: need }));
+  }, []);
+  const idKey = ids.join("\u0000");
+  const level = useMemo(() => Math.max(start, ...idKey.split("\u0000").map(id => needs[id] ?? 0)), [start, idKey, needs]);
+  return [level, report];
+}
+
+/**
+ * An element's width and height, kept current, through a callback ref: unlike
+ * useSize it follows the element when it's swapped for another (a list that
+ * only exists while there's something to list).
+ */
+export function useBoxSize<T extends HTMLElement>(): [(element: T | null) => void, { width: number; height: number }] {
+  const [element, setElement] = useState<T | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    if (!element) return;
+    const update = () => setSize(current => current.width === element.clientWidth && current.height === element.clientHeight
+      ? current : { width: element.clientWidth, height: element.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, size];
+}
+
+let textCanvas: CanvasRenderingContext2D | null | undefined;
+/** A line of text's width at `px` in the page's own font (0 where there's no canvas). */
+export function textWidth(text: string, px: number, weight = 400): number {
+  if (textCanvas === undefined) textCanvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  if (!textCanvas) return 0;
+  textCanvas.font = `${weight} ${px}px ${getComputedStyle(document.body).fontFamily}`;
+  return textCanvas.measureText(text).width;
+}
+
+/**
+ * Lines `text` needs at `px` in `width` px, for rows whose height must be known
+ * before they're drawn (Home's Coming up). Twelve percent spare for where
+ * wrapped words break; at most `max`.
+ */
+export function linesFor(text: string, px: number, width: number, max = 3): number {
+  if (width <= 0) return 1;
+  const wide = textWidth(text, px);
+  // One line needs no spare (it either fits or it doesn't); wrapped lines lose some width where words break.
+  return wide <= width - 2 ? 1 : Math.max(2, Math.min(max, Math.ceil(wide / (width * 0.88))));
+}

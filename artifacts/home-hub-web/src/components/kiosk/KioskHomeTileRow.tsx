@@ -1,5 +1,6 @@
 // The tiles along the bottom of Home (music, thermostat, cameras, school morning) and their grid.
 
+import { FitText } from "./KioskFitText";
 import { Backpack, CalendarDays } from "lucide-react";
 import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import type { QuickMusic } from "@/components/kiosk/KioskMusic";
@@ -55,7 +56,7 @@ export function homeTileItems({ compact, onOpen, music, readings, cameras, pendi
     key: "calendar",
     node: size => (
       <TileShell size={size} glass={GLASS} tone={TONES.primary} icon={<CalendarDays />} label="Coming up" onClick={() => onOpen("calendar")}>
-        <span className={`block truncate text-muted-foreground ${value}`}>{calendarNote}</span>
+        <FitText className={`text-muted-foreground ${value}`}>{calendarNote}</FitText>
       </TileShell>
     ),
   } : null;
@@ -86,7 +87,7 @@ export function homeTileItems({ compact, onOpen, music, readings, cameras, pendi
     key: "school-morning",
     node: size => (
       <TileShell size={size} glass={GLASS} tone="bg-orange-500/15 text-orange-700 dark:text-orange-300" icon={<Backpack />} label="School morning" onClick={onSchoolMorning.open}>
-        <span className={`block truncate ${value}`}>{onSchoolMorning.line}</span>
+        <FitText className={value}>{onSchoolMorning.line}</FitText>
       </TileShell>
     ),
   } : null;

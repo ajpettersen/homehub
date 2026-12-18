@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { Backpack } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { KIOSK_TEXT } from "./kioskSizes";
@@ -5,7 +6,7 @@ import { recessText, rotationDayText, type RecessWeather, type SchoolMorning } f
 
 // Home's school morning card (schoolMorning.ts decides what's on it): each
 // kid's recess weather, while the kids get dressed.
-// Fixed-height rows that truncate, so it never grows past its height.
+// Fixed-height rows: a long name or recess line gets smaller rather than ending in "…", so it never grows past its height.
 
 const CHROME = { normal: 24 + 40, compact: 16 + 40 };
 const ROW = { normal: 48, compact: 42 };
@@ -37,7 +38,7 @@ export function SchoolMorningCard({ morning, glass, compact, height, rotationDay
           <li key={row.key} className="flex min-w-0 items-center gap-3" style={{ height: ROW[size] }}>
             <span className="flex w-28 shrink-0 items-center gap-2">
               <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: personStyle(row.color).backgroundColor }} aria-hidden />
-              <span className="min-w-0 truncate text-base font-medium">{row.name}</span>
+              <FitText className="text-base font-medium" min={0.7}>{row.name}</FitText>
             </span>
             {row.recess.length > 0 && <RecessLine recess={row.recess} text={text} />}
           </li>
@@ -50,14 +51,14 @@ export function SchoolMorningCard({ morning, glass, compact, height, rotationDay
 /**
  * "Recess 11:30 · 30°, feels like 24° · 1:30 · 33°" on one line (h-7: text-lg and text-xl both have a 1.75rem
  * line). A later recess that doesn't fit wraps onto the hidden second line whole, rather than being cut
- * mid-time ("· 1:3…"); only the first one ever truncates.
+ * mid-time ("· 1:3…"); the first one gets smaller to fit rather than being cut.
  */
 function RecessLine({ recess, text }: { recess: RecessWeather[]; text: string }) {
   const first = recessText(recess.slice(0, 1));
   const rest = recessText(recess).slice(first.length);
   return (
     <span className={`flex h-7 min-w-0 flex-wrap overflow-hidden tabular-nums ${text} flex-1`}>
-      <span className="min-w-0 truncate">{first}</span>
+      <FitText min={0.7}>{first}</FitText>
       {rest && <span className="shrink-0 whitespace-pre">{rest}</span>}
     </span>
   );

@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, Briefcase, Bus, CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
@@ -319,12 +320,21 @@ function textWidth(text: string, px: number): number {
 }
 
 /**
- * Lines a title needs (1 or 2; a third is the "…" last resort) in `width` px.
- * Ten percent spare for where words break. The paged lists (portrait, the day
- * sheet) need each row's height before it's drawn, so they ask this.
+ * Lines a title needs (1 to 3; past three is the "…" last resort) in `width`
+ * px, with spare room for where words break. The paged lists (portrait, the
+ * day sheet) need each row's height before it's drawn, so they ask this; a
+ * longer title just leaves fewer rows on the page (owner, 2026-12-17: nothing
+ * cut off).
  */
-function titleLines(text: string, px: number, width: number): 1 | 2 {
-  return width > 0 && textWidth(text, px) > width * 0.9 ? 2 : 1;
+function titleLines(text: string, px: number, width: number): 1 | 2 | 3 {
+  return Math.min(3, linesAt(text, px, width)) as 1 | 2 | 3;
+}
+
+/** As `titleLines`, but 4 means "more than three". */
+function linesAt(text: string, px: number, width: number): 1 | 2 | 3 | 4 {
+  if (width <= 0) return 1;
+  const across = textWidth(text, px);
+  return across <= width * 0.9 ? 1 : across <= width * 1.75 ? 2 : across <= width * 2.55 ? 3 : 4;
 }
 
 /** Bumps once the web fonts have loaded, so measured titles are measured again in the real font. */
@@ -362,7 +372,7 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
       {bar.openStart && <ChevronLeft className="-ml-1.5 h-4 w-4 shrink-0 opacity-80" />}
       <PeopleDots event={bar.event} className="h-2.5 w-2.5" />
       {isWorkEvent(bar.event) && <Briefcase className="h-3.5 w-3.5 shrink-0 opacity-80" aria-label="Work" />}
-      <span className="min-w-0 flex-1 truncate">{bar.event.title}</span>
+      <FitText className="min-w-0 flex-1" min={0.75} oneLine>{bar.event.title}</FitText>
       {bar.openEnd && <ChevronRight className="-mr-1.5 h-4 w-4 shrink-0 opacity-80" />}
     </span>
   );
@@ -429,13 +439,13 @@ function Legend({ entries, wrap = false }: { entries: LegendEntries; wrap?: bool
       {people.map(person => (
         <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-normal">
           <span className={`h-4 w-4 shrink-0 rounded-full ${PERSON_DOT} ${PALE_EDGE}`} style={personVars([person.color]) as React.CSSProperties} />
-          <span className="max-w-[9rem] truncate">{person.name}</span>
+          <FitText className="max-w-[9rem]" min={0.7}>{person.name}</FitText>
         </li>
       ))}
       {shownCalendars.map(([name, color]) => (
         <li key={`c-${name}`} className="flex min-w-0 items-center gap-2 text-lg font-normal">
           <span className={`h-4 w-4 shrink-0 rounded-full ${color.dot}`} />
-          <span className="max-w-[9rem] truncate">{name}</span>
+          <FitText className="max-w-[9rem]" min={0.7}>{name}</FitText>
         </li>
       ))}
     </ul>
@@ -490,7 +500,7 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
             style={{ gridColumn: index + 1, gridRow: 1 }}
             className={`flex min-w-0 items-center justify-center gap-1.5 px-1 ${tight ? "h-7" : "h-8"} ${day < today ? "opacity-55" : ""}`}
           >
-            <span className={`truncate font-medium uppercase tracking-wide ${tight ? "text-sm" : "text-base"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
+            <span className={`whitespace-nowrap font-medium uppercase tracking-wide ${tight ? "text-sm" : "text-base"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
             <span className={`font-normal tabular-nums ${tight ? "text-base" : "text-lg"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{dayNumber(day)}</span>
           </button>
         );
@@ -632,9 +642,24 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
 // Tall: one list, today to the end of next week
 // ---------------------------------------------------------------------------
 
-/** Row heights for the portrait list: big enough to read across a kitchen. */
-/** `twoLines`: a row whose title wraps (`px` is the title's size, for measuring). */
-const AGENDA = { normal: { heading: 60, row: 68, twoLines: 96, px: 28 }, compact: { heading: 52, row: 58, twoLines: 82, px: 24 } };
+/** Row heights for the portrait list (big enough to read across a kitchen) and the title's sizes, largest first. */
+const AGENDA = { normal: { heading: 60, row: 68, pad: 26, px: [28, 24, 22] }, compact: { heading: 52, row: 58, pad: 22, px: [24, 22, 20] } };
+
+/**
+ * The portrait list's type and lines for one title: its own size on up to three lines, else a step or two
+ * smaller (a long title on a small portrait screen), and only past that the "…" last resort.
+ */
+function agendaFit(text: string, size: typeof AGENDA.normal, width: number): { px: number; lines: 1 | 2 | 3; height: number } {
+  let px = size.px[0];
+  let lines = linesAt(text, px, width);
+  for (const smaller of size.px.slice(1)) {
+    if (lines <= 3) break;
+    px = smaller;
+    lines = linesAt(text, px, width);
+  }
+  const shown = Math.min(3, lines) as 1 | 2 | 3;
+  return { px, lines: shown, height: Math.max(size.row, shown * Math.round(px * 1.25) + size.pad) };
+}
 
 /**
  * Portrait: what's coming, day by day, as one full-width list on a solid
@@ -677,17 +702,17 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
           const work = isWorkEvent(event);
           const highlight = status === "now" || status === "soon";
           const extra = (work ? 40 : 0) + ((event.people?.length ?? 0) > 1 ? 40 : 0);
-          const lines = titleLines(event.title, size.px, titleRoom - extra);
+          const { px, lines, height } = agendaFit(event.title, size, titleRoom - extra);
           result.push({
             key,
-            height: lines === 2 ? size.twoLines : size.row,
+            height,
             node: (
               <button type="button" onClick={() => onOpen(day)} style={color.vars} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ring-inset ${color.ring}` : ""}`}>
                 <span className={`h-9 w-2 shrink-0 rounded-full ${color.dot}`} />
                 <span className={`shrink-0 font-normal tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${highlight ? timeInk(color) : color.text}`}>{when}</span>
                 {work && <Briefcase className="h-6 w-6 shrink-0 text-foreground/60" aria-label="Work" />}
-                {/* Titles keep one column and wrap to two lines; the other people's dots follow the title. */}
-                <span className={`line-clamp-2 min-w-0 break-words leading-tight ${shape.compact ? "text-2xl" : "text-[1.75rem]"} font-normal ${work ? "text-foreground/75" : "text-foreground"}`}>{event.title}</span>
+                {/* Titles keep one column and wrap to up to three lines; the other people's dots follow the title. */}
+                <span style={{ fontSize: px }} className={`${lines === 3 ? "line-clamp-3" : "line-clamp-2"} min-w-0 break-words leading-tight font-normal ${work ? "text-foreground/75" : "text-foreground"}`}>{event.title}</span>
                 <PeopleDots event={event} className="h-4 w-4" />
               </button>
             ),
@@ -725,8 +750,9 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
   const index = week.days.indexOf(day);
   // 60, not 64: a landscape tablet's sheet then holds six rows above its pager instead of five and a gap.
   const rowHeight = shape.compact ? 52 : 60;
-  // A title that won't fit on one line gets a second (text-2xl, leading-tight: 30 px a line).
+  // A title that won't fit on one line gets a second, or a third (text-2xl, leading-tight: 30 px a line).
   const twoLineHeight = rowHeight + 26;
+  const threeLineHeight = rowHeight + 56;
   const [sheetRef, sheet] = useSize<HTMLDivElement>();
   const fontsReady = useFontsReady();
   const rows = useMemo<PagedRow[]>(() => {
@@ -734,7 +760,9 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
     const result: PagedRow[] = [];
     // The sheet's padding and Close rail, the colour bar, the time column, the label on the right and the gaps.
     const titleRoom = (sheet?.width ?? 0) - (tight ? 32 + 152 : 48) - 8 - 128 - 160 - 48;
-    const heightFor = (event: KioskEvent) => titleLines(event.title, 24, titleRoom - (isWorkEvent(event) ? 36 : 0)) === 2 ? twoLineHeight : rowHeight;
+    const linesOf = (event: KioskEvent) => titleLines(event.title, 24, titleRoom - (isWorkEvent(event) ? 36 : 0));
+    const heightFor = (event: KioskEvent) => [rowHeight, rowHeight, twoLineHeight, threeLineHeight][linesOf(event)];
+    const clamp = (event: KioskEvent) => (linesOf(event) === 3 ? "line-clamp-3" : "line-clamp-2");
     for (const bar of barsOn(week, index)) {
       const { first, last } = eventSpan(bar.event);
       const color = colorOf(colors, bar.event);
@@ -749,8 +777,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
             <span className={`w-32 shrink-0 text-lg font-normal ${color.text}`}>{when}</span>
             {isWorkEvent(bar.event) && <WorkMark className="h-5 w-5" />}
-            <span className={`line-clamp-2 min-w-0 flex-1 break-words text-2xl leading-tight ${isWorkEvent(bar.event) ? WORK_TITLE : "font-normal"}`}>{bar.event.title}</span>
-            <span className="max-w-[10rem] shrink-0 truncate text-base font-medium text-muted-foreground">{whoOrWhere(bar.event)}</span>
+            <span className={`${clamp(bar.event)} min-w-0 flex-1 break-words text-2xl leading-tight ${isWorkEvent(bar.event) ? WORK_TITLE : "font-normal"}`}>{bar.event.title}</span>
+            <FitText className="max-w-[10rem] shrink-0 text-base font-medium text-muted-foreground" min={0.75}>{whoOrWhere(bar.event)}</FitText>
           </div>
         ),
       });
@@ -766,15 +794,15 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
             <span className={`w-32 shrink-0 text-lg font-normal tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
             {isWorkEvent(event) && <WorkMark className="h-5 w-5" />}
-            <span className={`line-clamp-2 min-w-0 flex-1 break-words text-2xl leading-tight ${isWorkEvent(event) ? WORK_TITLE : "font-normal"}`}>{event.title}</span>
-            <span className="max-w-[10rem] shrink-0 truncate text-base font-medium text-muted-foreground">{whoOrWhere(event)}</span>
+            <span className={`${clamp(event)} min-w-0 flex-1 break-words text-2xl leading-tight ${isWorkEvent(event) ? WORK_TITLE : "font-normal"}`}>{event.title}</span>
+            <FitText className="max-w-[10rem] shrink-0 text-base font-medium text-muted-foreground" min={0.75}>{whoOrWhere(event)}</FitText>
           </div>
         ),
       });
     }
     return result;
     // fontsReady: measured again in the real font once it has loaded.
-  }, [week, index, colors, now, day, rowHeight, twoLineHeight, sheet?.width, tight, fontsReady]);
+  }, [week, index, colors, now, day, rowHeight, twoLineHeight, threeLineHeight, sheet?.width, tight, fontsReady]);
 
   const heading = day === today ? "Today"
     : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
@@ -786,7 +814,7 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
     return (
       <div ref={sheetRef} className="absolute inset-0 z-10 flex flex-row gap-4 rounded-[1.75rem] bg-white px-4 py-2 shadow-2xl dark:bg-neutral-950" role="dialog" aria-label={heading}>
         <div className="flex w-[8.5rem] shrink-0 flex-col justify-center gap-2">
-          <h2 className="truncate text-xl font-medium">{heading}</h2>
+          <h2 className="break-words text-xl font-medium leading-tight">{heading}</h2>
           <button type="button" onClick={onClose} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-medium active:bg-muted" aria-label="Close">
             <X className="h-6 w-6" /> Close
           </button>
@@ -799,7 +827,7 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
     <div ref={sheetRef} className="absolute inset-0 z-10 flex flex-col rounded-[1.75rem] bg-white px-6 pb-4 pt-3 shadow-2xl dark:bg-neutral-950" role="dialog" aria-label={heading}>
       <div className="flex h-14 shrink-0 items-center gap-3">
         <CalendarDays className="h-7 w-7 text-primary" />
-        <h2 className="min-w-0 flex-1 truncate text-2xl font-medium">{heading}</h2>
+        <h2 className="min-w-0 flex-1"><FitText className="text-2xl font-medium" min={0.75}>{heading}</FitText></h2>
         <button type="button" onClick={onClose} className="flex h-12 min-w-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-medium active:bg-muted" aria-label="Close">
           <X className="h-6 w-6" /> Close
         </button>
@@ -872,7 +900,7 @@ function CalendarEmpty({ items, glass, now }: { items: CalendarTodayItems | null
               {row.who && (
                 <span className="flex max-w-[30%] shrink-0 items-center gap-2 text-lg text-muted-foreground">
                   <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: row.color ?? "currentColor" }} aria-hidden="true" />
-                  <span className="truncate">{row.who}</span>
+                  <FitText min={0.75}>{row.who}</FitText>
                 </span>
               )}
             </li>
@@ -962,11 +990,11 @@ export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null,
     <section ref={ref} className={`relative flex h-full rounded-[1.75rem] ${tight ? "flex-row gap-3 px-3 py-2" : `flex-col ${shape.compact ? "px-2.5 pb-1.5 pt-1" : "px-3 pb-2 pt-1"}`} ${kit.GLASS}`}>
       {tight ? (
         <div className="flex w-[6.5rem] shrink-0 flex-col justify-center gap-0.5">
-          <h2 className="truncate text-lg font-medium leading-tight">{label}</h2>
+          <h2 className="break-words text-lg font-medium leading-tight">{label}</h2>
           {(failed || stillLoading) && (
-            <p className={`flex items-center gap-1 truncate text-sm font-medium ${failed ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"}`}>
+            <p className={`flex items-center gap-1 text-sm font-medium ${failed ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"}`}>
               {!failed && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
-              <span className="truncate">{failed ?? stillLoading}</span>
+              <span className="min-w-0 break-words">{failed ?? stillLoading}</span>
             </p>
           )}
           <div className="mt-1">{buttons}</div>
@@ -989,10 +1017,10 @@ export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null,
             </div>
           )}
           {failed && (
-            <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
+            <p className="mb-2 shrink-0 break-words rounded-2xl bg-amber-100 px-4 py-2 text-lg font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
           )}
           {stillLoading && (
-            <p className="mb-2 flex shrink-0 items-center gap-2 truncate rounded-2xl bg-sky-100 px-4 py-2 text-lg font-medium text-sky-900 dark:bg-sky-500/20 dark:text-sky-100">
+            <p className="mb-2 flex shrink-0 items-center gap-2 rounded-2xl bg-sky-100 px-4 py-2 text-lg font-medium text-sky-900 dark:bg-sky-500/20 dark:text-sky-100">
               <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> {stillLoading}
             </p>
           )}

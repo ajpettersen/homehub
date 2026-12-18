@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bus, CalendarClock, X } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
@@ -159,8 +160,8 @@ function TakeoverView({ active, compact, onClose: close }: { active: ActiveDepar
       >
         <X className="h-6 w-6" aria-hidden="true" /> Close
       </button>
-      {/* A long name wraps to two lines at most (the icon flows with the first), never one cut-off line. */}
-      <p className={`line-clamp-2 max-w-full break-words leading-tight ${compact ? "text-3xl" : "text-5xl"} font-medium`}>
+      {/* A long name wraps (the icon flows with the first line), never one cut-off line. */}
+      <p className={`max-w-full break-words leading-tight ${compact ? "text-3xl" : "text-5xl"} font-medium`}>
         <Bus className={`mr-4 inline-block h-[1.1em] w-[1.1em] align-[-0.2em] ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
         {active.departure.name}
       </p>
@@ -174,8 +175,8 @@ function TakeoverView({ active, compact, onClose: close }: { active: ActiveDepar
       {people.length > 0 && (
         <ul className="flex max-w-full flex-wrap justify-center gap-3 overflow-hidden" style={{ maxHeight: compact ? 44 * 2 + 12 : 56 * 2 + 12 }} aria-label="For">
           {people.map(person => (
-            <li key={person.name} style={personStyle(person.color)} className={`flex shrink-0 items-center rounded-full px-5 ${compact ? "h-11 text-xl" : "h-14 text-2xl"}`}>
-              <span className="max-w-[14rem] truncate">{person.name}</span>
+            <li key={person.name} style={personStyle(person.color)} className={`flex max-w-full shrink-0 items-center rounded-full px-5 ${compact ? "min-h-11 text-xl" : "min-h-14 text-2xl"}`}>
+              <span className="break-words">{person.name}</span>
             </li>
           ))}
         </ul>
@@ -211,26 +212,26 @@ export function DeparturePill({ departures, today, now, glass, inline = false }:
       <button
         type="button"
         onClick={() => setDismissed(today, active.key, false)}
-        className={`flex h-12 max-w-[min(16rem,100%)] min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${urgent ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`}`}
+        className={`flex min-h-12 max-w-[min(16rem,100%)] min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${urgent ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`}`}
         aria-label={`${departureText(active)}: show the countdown`}
       >
         <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-        <span className="min-w-0 truncate">{active.departure.name}</span>
+        <FitText min={0.8}>{active.departure.name}</FitText>
         <span className="shrink-0 tabular-nums">{active.state === "now" ? "now!" : `${active.minutesLeft} min`}</span>
       </button>
     );
   }
   return (
-    <div className="mx-4 mb-2 flex h-12 justify-center">
+    <div className="mx-4 mb-2 flex min-h-12 justify-center">
       <button
         type="button"
         onClick={() => setDismissed(today, active.key, false)}
-        className={`flex h-12 min-w-0 max-w-xl items-center gap-2 rounded-full px-5 active:opacity-80 ${glass} ${urgent ? AMBER : ""}`}
+        className={`flex min-h-12 min-w-0 max-w-xl items-center gap-2 rounded-full px-5 text-left active:opacity-80 ${glass} ${urgent ? AMBER : ""}`}
         aria-label={`${departureText(active)}: show the countdown`}
       >
         <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-        {/* A long name is cut short; how long is left never is. */}
-        <span className="min-w-0 truncate text-lg font-medium">{active.departure.name}</span>
+        {/* A long name gets smaller (then wraps); how long is left never does. */}
+        <FitText className="text-lg font-medium" min={0.8}>{active.departure.name}</FitText>
         <span className="shrink-0 text-lg font-medium tabular-nums">{active.state === "now" ? "now!" : `in ${active.minutesLeft} min`}</span>
         <span className={`shrink-0 tabular-nums ${urgent ? "" : "text-muted-foreground"}`}>{clockText(active.departure.time)}</span>
       </button>
@@ -248,12 +249,12 @@ export function CountdownStrip({ countdowns, glass }: { countdowns: KioskCountdo
   return (
     <div className={`${glass} flex h-12 shrink-0 items-center gap-2 overflow-hidden px-4`} aria-label="Countdowns">
       <CalendarClock className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-      {/* Chips that don't fit are cut off whole (flex-wrap + a fixed height), never half-shown. */}
+      {/* Chips that don't fit are left off whole (flex-wrap + a fixed height), never half-shown; each name is whole. */}
       <ul className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-2 overflow-hidden">
         {countdowns.map(item => (
           <li key={item.id} className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-background/60 px-3 ${KIOSK_TEXT.meta}`}>
             {item.emoji && <span aria-hidden="true">{item.emoji}</span>}
-            <span className="max-w-[16rem] truncate font-normal">{item.name}</span>
+            <span className="whitespace-nowrap font-normal">{item.name}</span>
             <span className="tabular-nums text-muted-foreground">{shortDays(item.daysLeft)}</span>
           </li>
         ))}

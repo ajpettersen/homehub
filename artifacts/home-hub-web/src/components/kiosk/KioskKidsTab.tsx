@@ -1,5 +1,6 @@
 // The Kids tab: Chores, Routines, Teams, Grocery and Coloring, switched by a row of buttons.
 
+import { FitText } from "./KioskFitText";
 import { useMemo, useState } from "react";
 import { ShoppingCart } from "lucide-react";
 import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
@@ -62,8 +63,8 @@ function GrocerySection({ summary, shape, onRefresh, onTheWay }: {
     node: (
       <div className="flex w-full items-center gap-3">
         <ShoppingCart className="h-6 w-6 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-        <span className={`min-w-0 flex-1 truncate ${shape.compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row}`}>{request.text}</span>
-        {request.personName && <span className="max-w-[40%] shrink-0 truncate text-base text-muted-foreground">{request.personName}</span>}
+        <FitText className={`min-w-0 flex-1 ${shape.compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row}`} min={0.75}>{request.text}</FitText>
+        {request.personName && <FitText className="max-w-[40%] shrink-0 text-base text-muted-foreground" min={0.75}>{request.personName}</FitText>}
       </div>
     ),
   })), [saved, onTheWay]);

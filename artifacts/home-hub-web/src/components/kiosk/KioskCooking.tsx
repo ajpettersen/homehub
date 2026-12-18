@@ -1,3 +1,4 @@
+import { FitText } from "./KioskFitText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChefHat, ChevronLeft, ChevronRight, List, Loader2, Mic, Square, Timer, Volume2, X } from "lucide-react";
 import { ingredientView } from "@/lib/ingredients";
@@ -169,9 +170,9 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
       <header className="flex shrink-0 items-center gap-3">
         <ChefHat className="h-6 w-6 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xl font-semibold">{recipe?.meal ?? mealName}</p>
+          <FitText className="text-xl font-semibold" min={0.75}>{recipe?.meal ?? mealName}</FitText>
           {recipe && (
-            <p className="truncate text-base text-muted-foreground">
+            <p className="text-base text-muted-foreground">
               {view === "steps" ? (steps.length ? `Step ${step + 1} of ${steps.length}` : "No steps yet") : `${ingredients.length} ingredients${recipe.servings ? ` · serves ${recipe.servings}` : ""}`}
               {/* Up here rather than beside the timer buttons, so it never re-wraps the controls (and resizes the step) for 3 seconds. */}
               <span role="status" className="font-semibold text-primary">{started ? ` · ${started}` : ""}</span>
@@ -204,7 +205,7 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
               const shown = ingredientView(item);
               return (
                 <li key={`${item.name}-${index}`} style={{ height: ROW }} className={`flex shrink-0 items-center gap-4 rounded-2xl px-5 ${glass}`}>
-                  <span className="min-w-0 flex-1 truncate text-xl">{shown.name}</span>
+                  <FitText className="min-w-0 flex-1 text-xl" min={0.7}>{shown.name}</FitText>
                   {shown.amount && <span className="shrink-0 text-xl font-semibold tabular-nums text-muted-foreground">{shown.amount}</span>}
                 </li>
               );
@@ -225,7 +226,7 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
               <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${steps.length ? ((step + 1) / steps.length) * 100 : 0}%` }} />
             </div>
             <div ref={fitRef} className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
-              <p ref={textRef} className="shrink-0 font-serif font-normal leading-snug [overflow-wrap:anywhere]">{text || "This recipe has no steps yet."}</p>
+              <p ref={textRef} className="shrink-0 font-serif font-normal leading-snug break-words">{text || "This recipe has no steps yet."}</p>
             </div>
             {steps.length > 0 && (
               // One row for reading and timers, so a step with a timer doesn't
