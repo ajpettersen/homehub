@@ -190,6 +190,17 @@ export const SPEECH_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(600, DAY), perHousehold: false },
 ];
 
+// "Tablet's own voice" (Settings → Voice): the tablet speaks, and a line the
+// server didn't write is only moderated first (/kiosk/voice/speak-check). A
+// moderation call is free, so these only stop a paired screen from hammering
+// OpenAI; the same lines in the OpenAI voice fit SPEECH_LIMITS.
+export const SPEECH_CHECK_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(40, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(400, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(120, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(3_000, DAY), perHousehold: false },
+];
+
 // "Play a sample" in Settings (signed-in admins), each voice cached after its first play.
 export const SPEECH_SAMPLE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(20, DAY), perHousehold: true },

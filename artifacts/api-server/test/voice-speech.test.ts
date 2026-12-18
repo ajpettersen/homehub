@@ -257,6 +257,11 @@ check("streaming: a faithful line streams all its audio, and the WAV is the same
   assert.equal(streamed.length, result.audio.length - 44);
   assert.ok(streamed.equals(result.audio.subarray(44)));
   assert.ok(got.length > 1, "it came in pieces, not all at the end");
+  // How long the first audio waited for its words is reported (a number, for the log), only when streaming.
+  assert.equal(typeof result.heldMs, "number");
+  assert.ok((result.heldMs ?? -1) >= 0);
+  const whole = await synthesizeSpeech(fakeRealtime(streams(line.split(" "))).connect, line, "marin");
+  assert.equal(whole.heldMs, null);
 });
 
 check("streaming: once the words go off the line, nothing more goes out", async () => {

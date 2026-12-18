@@ -29,7 +29,8 @@ import android.webkit.WebViewClient;
  * corner (UpdateButton); tapping it asks for the exit PIN and updates as the status screen does (UpdateFlow),
  * with every step and problem shown right there under the button.
  * The page has two ways to reach the app: Kids → Coloring's Print goes through ColoringPrinter, and the
- * battery reading and warning temperature go over a private message channel (offerChannel).
+ * battery reading and warning temperature go over a private message channel (offerChannel), as does Homie's
+ * voice on the tablet itself (TabletVoice, app 12: Android's WebView can't speak by itself).
  */
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
@@ -41,6 +42,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         night.level = getSharedPreferences(NIGHT_PREFS, MODE_PRIVATE).getInt(KEY_NIGHT_LEVEL, NightDim.DEFAULT_LEVEL);
+        // Android's own text-to-speech, spoken only for the page's private channel (onSpeechMessage).
+        voice = new TabletVoice(this, handler, this::sendToPage);
         web = new WebView(this);
         // A shared wall tablet: Android shouldn't offer to save (or later fill in) a parent's HomeHub
         // password when they sign in once to pair the screen.
@@ -66,6 +69,8 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 // Each HomeHub page load gets a fresh private channel to the app (see offerChannel).
                 if (!isHomeHub(Uri.parse(url))) return;
+                // A new page: whatever the old one was saying stops with it.
+                if (voice != null) voice.stop();
                 offerChannel(view);
                 // Again a little later: the page's listener may not exist yet when the load finishes (the
                 // wall screen's code loads after the page itself), and then the first offer is lost.
@@ -136,6 +141,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (voice != null) voice.shutdown();
+        voice = null;
         unregisterReceiver(screenOn);
         Updates.prefs(this).unregisterOnSharedPreferenceChangeListener(updateSeen);
         handler.removeCallbacksAndMessages(null);
@@ -472,6 +479,8 @@ public class MainActivity extends Activity {
         // Re-offers of the page's channel stop while the wall screen isn't in front (onDestroy clears every callback).
         handler.removeCallbacks(offerAgain);
         stopCornerHold();
+        // The wall screen left the front (the status screen, Android's settings): it stops talking.
+        if (voice != null) voice.stop();
         if (!webGone) web.onPause();
         super.onPause();
     }
@@ -515,6 +524,7 @@ public class MainActivity extends Activity {
     }
 
     private android.webkit.WebMessagePort channel;
+    private TabletVoice voice;
     /** After each HomeHub load: offered at once, then again at 2, 10 and 30 s. The page keeps the newest. */
     private static final long[] REOFFER_AFTER_MS = {2_000, 10_000, 30_000};
     private int reoffers;
@@ -534,7 +544,8 @@ public class MainActivity extends Activity {
      * from anywhere else never gets it). On it the page can send "battery", answered with
      * "battery:{temperatureF, percent, charging}" and nothing else; the page sends that to HomeHub for
      * parents' heat alert and "how hot is the tablet?". It can also send "warn:N", the warning temperature
-     * parents set (a whole 104–122 °F; anything else is ignored).
+     * parents set (a whole 104–122 °F; anything else is ignored), and "tts:…" for Homie's voice on the tablet
+     * (TabletSpeech has those messages; TabletVoice speaks).
      */
     private void offerChannel(WebView view) {
         if (channel != null) channel.close();
@@ -548,9 +559,51 @@ public class MainActivity extends Activity {
         }, handler);
         view.postWebMessage(new android.webkit.WebMessage("homehub-wall", new android.webkit.WebMessagePort[] {ends[1]}),
                 Uri.parse("https://" + BuildConfig.HOMEHUB_HOST));
+        // Whether the tablet can speak, on the new channel (the page also asks with "tts:hello").
+        if (voice != null) voice.hello();
+    }
+
+    /** A message for the page, on its current channel (speech events arrive after the channel they were asked on may be replaced). */
+    private void sendToPage(String message) {
+        if (channel == null) return;
+        try {
+            channel.postMessage(new android.webkit.WebMessage(message));
+        } catch (IllegalStateException closed) {
+            // The page went away; the next channel gets a fresh "ready".
+        }
+    }
+
+    /**
+     * Homie's voice on the tablet (TabletSpeech has the messages): only from this channel, and a line is said
+     * only while the wall screen shows HomeHub itself.
+     */
+    private void onSpeechMessage(String data) {
+        TabletSpeech.Command command = TabletSpeech.parse(data);
+        if (command == null || voice == null) return;
+        switch (command.kind) {
+            case HELLO:
+                voice.hello();
+                break;
+            case STOP:
+                voice.stop();
+                break;
+            case SPEAK:
+                if (webGone || !resumed || !isHomeHub(Uri.parse(String.valueOf(web.getUrl())))) {
+                    sendToPage(TabletSpeech.error(command.id, "not_ready"));
+                } else {
+                    voice.speak(command);
+                }
+                break;
+            default:
+                break;
+        }
     }
 
     private void onPageMessage(android.webkit.WebMessagePort port, String data) {
+        if (data != null && data.startsWith(TabletSpeech.PREFIX)) {
+            onSpeechMessage(data);
+            return;
+        }
         if (data == null || data.length() > 20) return;
         if (data.equals("battery")) {
             port.postMessage(new android.webkit.WebMessage("battery:" + batteryJson(this)));

@@ -188,7 +188,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Wake name", keywords: ["hey homie", "wake word", "listen", "hands free"] },
       { label: "Wake name sensitivity", keywords: ["hear", "miss", "kids", "false wake", "eager"], find: "Sensitivity" },
       { label: "Stop listening at night", keywords: ["quiet hours", "night", "sleep"] },
-      { label: "Speaking voice", keywords: ["sound", "speech", "tts", "accent"] },
+      { label: "Speaking voice", keywords: ["sound", "speech", "tts", "accent", "tablet's own voice", "android voice", "faster"] },
       { label: "Where music plays by voice", keywords: ["default room", "speaker", "play", "music"], find: "Music by voice" },
     ],
     render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name, voice & Talk"><WallScreenVoiceSection /></AccordionSection> },

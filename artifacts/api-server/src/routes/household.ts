@@ -28,7 +28,7 @@ import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { clearNotes, deleteNote, listNotes, notesEnabled, notesNeedMigration, setNotesEnabled } from "../lib/kioskNotes";
 import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
-import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
+import { SAMPLE_LINE, SPEECH_VOICES, TABLET_VOICE, isSpeechChoice, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
 import { sendSpeech, speakLine } from "./kioskSpeech";
 import { WakeSettingsNeedMigration, getWakeSettings, saveWakeSettings } from "../lib/kioskWakeSettings";
@@ -701,12 +701,21 @@ router.delete("/household/kiosk-notes", async (req, res) => {
   }
 });
 
+/**
+ * What Settings → Voice shows: `speechVoice` is the choice (an OpenAI voice or
+ * "tablet", the wall screen app's own voice), `voices` the OpenAI ones.
+ */
+function voiceChoices(settings: Awaited<ReturnType<typeof getVoiceSettings>>) {
+  const { speechChoice, ...rest } = settings;
+  return { ...rest, speechVoice: speechChoice, voices: SPEECH_VOICES, tabletVoice: TABLET_VOICE };
+}
+
 /** GET /api/household/kiosk-voice — the wall screen's voice choices. */
 router.get("/household/kiosk-voice", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
+    res.json({ ...voiceChoices(await getVoiceSettings(scope.householdId)), defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
     req.log.error({ err }, "Failed to load wall screen voice settings");
     res.status(500).json({ error: "Internal server error" });
@@ -722,13 +731,13 @@ router.put("/household/kiosk-voice", async (req, res) => {
     const hasVoice = speechVoice !== undefined;
     const hasPlace = req.body?.defaultPlace !== undefined;
     const defaultPlace = hasPlace ? cleanPlaceName(req.body.defaultPlace) : null;
-    if ((!hasVoice && !hasPlace) || (hasVoice && !isSpeechVoice(speechVoice)) || defaultPlace === undefined) {
-      res.status(400).json({ error: "Send { speechVoice: one of the listed voices } and/or { defaultPlace: a room name or null }." });
+    if ((!hasVoice && !hasPlace) || (hasVoice && !isSpeechChoice(speechVoice)) || defaultPlace === undefined) {
+      res.status(400).json({ error: "Send { speechVoice: one of the listed voices or \"tablet\" } and/or { defaultPlace: a room name or null }." });
       return;
     }
     if (hasVoice) await saveVoiceSpeechVoice(scope.householdId, speechVoice);
     if (hasPlace) await saveDefaultPlace(scope.householdId, defaultPlace);
-    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
+    res.json({ ...voiceChoices(await getVoiceSettings(scope.householdId)), defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
     if (err instanceof DefaultPlaceNeedsMigration) {
       res.status(503).json({ error: "A default room needs a database update (migration 0062) first." });

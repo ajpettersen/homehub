@@ -20,7 +20,7 @@ import { readHouseholdTopic } from "../lib/voiceHouseholdData";
 import { formatSchoolAhead } from "../lib/voiceHouseholdReads";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { noteIssuedLine } from "../lib/voiceSpeech";
-import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
+import { speechAheadFor, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
@@ -1719,8 +1719,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     if (!takeVoiceSlot(COMMAND_LIMITS, scope.householdId)) return limitReached(res);
 
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
-    // Only start making the reply's audio when the screen says it can play it.
-    const speakAhead = req.body?.speakAhead === true;
+    // Only start making the reply's audio when the screen says it can play it
+    // (true); "check" is the tablet's own voice, which only needs the line moderated.
+    const speakAhead = req.body?.speakAhead === true || req.body?.speakAhead === "check";
+    const prepareSpeech = speechAheadFor(req.body?.speakAhead);
     // Where this screen last played music, for "play X" with no place.
     const lastPlace = cleanLastPlace(req.body?.lastPlace);
     // Heard in the seconds after the last reply, without the name: may be people talking, or the TV.

@@ -18,6 +18,7 @@
     "test:home-check": "node ./test/home-check.test.mjs",
     "test:themes": "node ./test/themes.test.mjs",
     "test:tablet-battery": "node ./test/tablet-battery.test.mjs",
+    "test:wall-app-speech": "node ./test/wall-app-speech.test.mjs",
     "test:wall-corner-spot": "node ./test/wall-corner-spot.test.mjs",
     "test:kiosk-night": "node ./test/kiosk-night.test.mjs",
     "test:kiosk-weather-effect": "node ./test/kiosk-weather-effect.test.mjs",

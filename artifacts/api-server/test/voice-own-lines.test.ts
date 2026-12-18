@@ -47,4 +47,13 @@ for (const line of [
 ]) {
   assert.equal(isOwnLine(line), false, `not an own line: ${JSON.stringify(line)}`);
 }
+// The wall screen keeps a copy, so the tablet's own voice can say these without asking first
+// (home-hub-web src/lib/kioskOwnLines.ts): change both together.
+{
+  const { readFileSync } = await import("node:fs");
+  const shapes = (source: string) => source.slice(source.indexOf("const DURATION"));
+  const server = readFileSync(new URL("../src/lib/voiceOwnLines.ts", import.meta.url), "utf8");
+  const screen = readFileSync(new URL("../../home-hub-web/src/lib/kioskOwnLines.ts", import.meta.url), "utf8");
+  assert.equal(shapes(screen), shapes(server), "the wall screen's copy of the own-line shapes differs");
+}
 console.log("voice own lines: ok");

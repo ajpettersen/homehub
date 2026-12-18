@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, playChime, playHeardCue, speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, kioskSpeakAhead, playChime, playHeardCue, speak, stopSpeaking } from "@/lib/kioskAudio";
 import { isQuietHour } from "@/lib/kioskPopups";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { findTimers, spokenTimerName } from "@/lib/kioskTimerMath";
@@ -539,11 +539,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The running timers, so "how long is left" or "make it 15" can be answered.
-        // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
+        // speakAhead: true when the screen can play the server's voice (sound isn't locked), so making it now isn't
+        // wasted; "check" when the tablet's own voice speaks, so the server only checks the reply ahead (kioskSpeakAhead).
         // followUp: heard without the name after a reply; words that aren't for the screen then end it quietly.
         // early: this screen can say an answer's first sentence while the rest is written (the rest comes from /voice/lookup).
         // speaker: on the turn right after the wake name only, whose taught voice it most likely was (an opaque key).
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp, early: true, speaker: !inFollowUp && fromWake.current ? speakerForWake(wakeAt.current) ?? undefined : undefined }),
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: kioskSpeakAhead(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp, early: true, speaker: !inFollowUp && fromWake.current ? speakerForWake(wakeAt.current) ?? undefined : undefined }),
         signal: controller.signal,
       });
       let result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -668,7 +669,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // speech: the screen will play the server's voice, so its connection can be opened now too.
-      body: JSON.stringify({ timezone: timeZone, speech: !kioskAudioLocked() }),
+      body: JSON.stringify({ timezone: timeZone, speech: kioskSpeakAhead() === true }),
     }).catch(() => undefined);
     // Quiet the music for the whole conversation, alongside listening (never waited on);
     // each follow-up keeps it down a little longer.

@@ -15,7 +15,12 @@
 // Timings (ms) are environment variables too: FAKE_SPEECH_FIRST_MS (first
 // audio, default 450), FAKE_TRANSCRIBE_MS (default 700), FAKE_RESPONSES_MS
 // (default 1200), FAKE_MODERATION_MS (default 150), FAKE_CONNECT_MS (the
-// Realtime WebSocket handshake, default 200). Chat completions return a
+// Realtime WebSocket handshake, default 200). FAKE_SPEECH_TEXT sets when
+// each word's transcript arrives against its audio: "after" (default: the
+// word's audio, then "word "), "before" (" word" first, then its audio, with
+// a leading space like OpenAI's deltas) or "late" (" word" only after the
+// next word's audio; test/speech-gate.sim.ts measures what each costs).
+// Chat completions return a
 // made-up recipe (for the recipe photo reader), streamed or not:
 // FAKE_CHAT_FIRST_MS (default 1500) then FAKE_CHAT_TOKENS_PER_SECOND (120).
 // Messages (Claude) answer with a say call, streamed (server-sent events,
@@ -74,6 +79,7 @@ const FAKE_RECIPE = JSON.stringify({
 const RATE = 24_000;
 // The real model makes audio about 3x faster than it plays.
 const MAKE_SPEED = 3;
+const SPEECH_TEXT = process.env.FAKE_SPEECH_TEXT ?? "after";
 const SECONDS_PER_WORD = 0.36;
 
 const dir = mkdtempSync(join(tmpdir(), "fake-openai-"));
@@ -229,17 +235,25 @@ wss.on("connection", (socket, request) => {
     await sleep(FIRST_AUDIO_MS);
     const words = line.split(/\s+/).filter(Boolean);
     let pitch = 180;
-    for (const word of words) {
+    let held = null;
+    for (const [index, word] of words.entries()) {
       const seconds = SECONDS_PER_WORD + word.length * 0.02;
       const audio = tone(seconds, pitch);
       pitch = pitch === 180 ? 210 : 180;
+      const text = index === 0 ? word : ` ${word}`;
+      if (SPEECH_TEXT === "before") send({ type: "response.output_audio_transcript.delta", delta: text });
       // Real deltas are ~100 ms of audio each.
       for (let at = 0; at < audio.length; at += 4_800) {
         send({ type: "response.output_audio.delta", delta: audio.subarray(at, at + 4_800).toString("base64") });
       }
-      send({ type: "response.output_audio_transcript.delta", delta: `${word} ` });
+      if (SPEECH_TEXT === "after") send({ type: "response.output_audio_transcript.delta", delta: `${word} ` });
+      if (SPEECH_TEXT === "late") {
+        if (held !== null) send({ type: "response.output_audio_transcript.delta", delta: held });
+        held = text;
+      }
       await sleep((seconds * 1000) / MAKE_SPEED);
     }
+    if (held !== null) send({ type: "response.output_audio_transcript.delta", delta: held });
     send({ type: "response.output_audio_transcript.done", transcript: line });
     send({ type: "response.done", response: { status: "completed", usage: { output_tokens: 20 + words.length * 6 } } });
     console.log(`realtime: ${words.length} words in ${Date.now() - started} ms`);
