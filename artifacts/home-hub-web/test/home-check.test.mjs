@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const {
   MODEL_EDGE, MODEL_PATCHES, SMALL_EDGE, SEVERITY_ORDER,
   WALK_MIN_SECONDS, areaTitle, costLabel, countsLabel, fitsModel, listLabel, modelSize, problemText, sharpness, smallSize, stillSlots,
+  REMIND_CHOICES, dueCheckText, remindFromValue, remindValue, reminderLine,
 } = await import("../src/lib/homeCheckRules.ts");
 
 // --- The size the model reads whole ---------------------------------------------------
@@ -73,5 +74,20 @@ for (const duration of [20, 24, 95.5, 180, 600]) {
 }
 assert.equal(listLabel(1, 0), "1 spot");
 assert.equal(listLabel(26, 3), "26 spots · 3 only at this home");
+
+// Reminders: the picker's choices are the server's (1, 3, 6, 12 months, or never), and the line under it.
+assert.deepEqual(REMIND_CHOICES.map(choice => choice.every), [null, 1, 3, 6, 12]);
+assert.deepEqual(REMIND_CHOICES.map(choice => choice.label), ["Never", "Every month", "Every 3 months", "Every 6 months", "Every year"]);
+for (const choice of REMIND_CHOICES) assert.equal(remindFromValue(remindValue(choice.every)), choice.every);
+for (const odd of ["2", "0", "x", "3.5", "-3", "36"]) assert.equal(remindFromValue(odd), null, odd);
+assert.equal(remindValue(undefined), "");
+const day = date => `<${date}>`;
+assert.equal(reminderLine({ every: null, dueDay: null, nextDay: null, showing: false }, day), "No reminders for this home.");
+assert.equal(reminderLine({ every: 3, dueDay: null, nextDay: "2027-03-17", showing: false }, day), "Next reminder <2027-03-17>.");
+assert.equal(reminderLine({ every: 3, dueDay: "2027-03-17", nextDay: "2027-06-17", showing: true }, day), "Due since <2027-03-17>.");
+assert.equal(reminderLine({ every: 3, dueDay: "2027-03-17", nextDay: "2027-06-17", showing: false }, day), "Next reminder <2027-06-17>.", "past its two weeks: on to the next one");
+assert.equal(reminderLine({ every: 3, dueDay: null, nextDay: null, showing: false }, day), "");
+assert.equal(dueCheckText(" Cabin "), "Time for a home check at Cabin");
+assert.equal(dueCheckText(""), "Time for a home check");
 
 console.log("home check tests passed");

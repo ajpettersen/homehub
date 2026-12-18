@@ -29,8 +29,8 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
   if (!scope) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
   for (const key of [...PARENT_ALERT_KINDS, "quietHours"] as const) {
-    // Added later (migration 0130): a page from before it leaves it as it was.
-    if (key === "calendarIdeas" && body[key] === undefined) continue;
+    // Added later (migrations 0130 and 0136): a page from before them leaves each as it was.
+    if ((key === "calendarIdeas" || key === "homeChecks") && body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") {
       res.status(400).json({ error: `${key} must be true or false` });
       return;
@@ -45,15 +45,23 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
     res.status(400).json({ error: "timezone must be a valid time zone" });
     return;
   }
+  const leftOut = typeof body.calendarIdeas !== "boolean" || typeof body.homeChecks !== "boolean";
+  // A page from before a switch existed leaves it out: keep what's stored. If that can't be read,
+  // save nothing rather than switch it back on.
+  const stored = leftOut ? await readParentAlertPrefs(scope.householdId, scope.linkedFamilyMemberId!).catch(() => null) : undefined;
+  if (leftOut && !stored) {
+    res.status(500).json({ error: "Couldn't save that. Try again." });
+    return;
+  }
+  const before = stored?.prefs;
   const prefs: ParentAlertPrefs = {
     connections: body.connections as boolean,
     tabletHeat: body.tabletHeat as boolean,
     thermostats: body.thermostats as boolean,
     doorbell: body.doorbell as boolean,
     kidsAsks: body.kidsAsks as boolean,
-    calendarIdeas: typeof body.calendarIdeas === "boolean"
-      ? body.calendarIdeas
-      : (await readParentAlertPrefs(scope.householdId, scope.linkedFamilyMemberId!).catch(() => null))?.prefs.calendarIdeas ?? true,
+    calendarIdeas: typeof body.calendarIdeas === "boolean" ? body.calendarIdeas : before?.calendarIdeas ?? true,
+    homeChecks: typeof body.homeChecks === "boolean" ? body.homeChecks : before?.homeChecks ?? true,
     quietHours: body.quietHours as boolean,
     quietStart: body.quietStart,
     quietEnd: body.quietEnd,

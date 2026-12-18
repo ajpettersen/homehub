@@ -129,3 +129,36 @@ export function listLabel(spots: number, own: number): string {
   const total = `${spots} spot${spots === 1 ? "" : "s"}`;
   return own > 0 ? `${total} · ${own} only at this home` : total;
 }
+
+// ── reminders ─────────────────────────────────────────────────────────────────
+
+export type RemindEvery = 1 | 3 | 6 | 12;
+
+/** The card's choices, in order. */
+export const REMIND_CHOICES: ReadonlyArray<{ every: RemindEvery | null; label: string }> = [
+  { every: null, label: "Never" },
+  { every: 1, label: "Every month" },
+  { every: 3, label: "Every 3 months" },
+  { every: 6, label: "Every 6 months" },
+  { every: 12, label: "Every year" },
+];
+
+/** The picker's value for a time frame, and back ("" = never; anything odd = never). */
+export const remindValue = (every: RemindEvery | null | undefined): string => (every ? String(every) : "");
+export function remindFromValue(value: string): RemindEvery | null {
+  const every = Number(value);
+  return every === 1 || every === 3 || every === 6 || every === 12 ? every : null;
+}
+
+/**
+ * The line under the picker: when it's next, or that it's due. `day` turns
+ * "2027-03-17" into the words to show.
+ */
+export function reminderLine(reminder: { every: RemindEvery | null; dueDay: string | null; nextDay: string | null; showing: boolean }, day: (date: string) => string): string {
+  if (!reminder.every) return "No reminders for this home.";
+  if (reminder.showing && reminder.dueDay) return `Due since ${day(reminder.dueDay)}.`;
+  return reminder.nextDay ? `Next reminder ${day(reminder.nextDay)}.` : "";
+}
+
+/** Home's row for a home that's due. */
+export const dueCheckText = (name: string): string => (name.trim() ? `Time for a home check at ${name.trim()}` : "Time for a home check");

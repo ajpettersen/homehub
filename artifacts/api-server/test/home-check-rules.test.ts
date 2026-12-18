@@ -272,12 +272,12 @@ assert.equal(homeCheckReady({ NODE_ENV: "production", ANTHROPIC_API_KEY: "k" }),
   for (const file of files) assert.doesNotMatch(readFileSync(file, "utf8"), /homeCheck|home-check|home_check/, `${path.basename(file)} must not reach home checks`);
   const routes = readFileSync(path.join(src, "routes", "homeChecks.ts"), "utf8");
   const handlers = routes.split(/\nrouter\.(?:get|post|put|delete)\(/).slice(1);
-  assert.equal(handlers.length, 12);
+  assert.equal(handlers.length, 14);
   for (const handler of handlers) assert.match(handler, /requireApprovedLinkedAdult\(res\)/, "every home check route is parents only");
   // The walk-through's six steps share one handler, which checks the same way.
   assert.equal((routes.match(/\nplanStep\("/g) ?? []).length, 6);
   assert.match(routes.slice(routes.indexOf("const planStep ="), routes.indexOf("\nplanStep(\"")), /requireApprovedLinkedAdult\(res\)/);
-  assert.equal((routes.match(/router\.(get|post|put|delete)\(/g) ?? []).length, 13, "no route added another way");
+  assert.equal((routes.match(/router\.(get|post|put|delete)\(/g) ?? []).length, 15, "no route added another way");
   assert.doesNotMatch(routes, /["'`]\/kiosk/, "no route under the wall screen");
 }
 

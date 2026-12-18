@@ -13,6 +13,8 @@ export const parentAlertSettingsTable = pgTable("parent_alert_settings", {
   kidsAsks: boolean("kids_asks").notNull().default(false),
   /** Get-ready ideas from the calendar (migration 0130; on by default). */
   calendarIdeas: boolean("calendar_ideas").notNull().default(true),
+  /** A home is due for its photo check-up (migration 0136; on by default). */
+  homeChecks: boolean("home_checks").notNull().default(true),
   quietHours: boolean("quiet_hours").notNull().default(true),
   quietStart: text("quiet_start").notNull().default("22:00"),
   quietEnd: text("quiet_end").notNull().default("06:30"),

@@ -42,6 +42,7 @@ import {
   connectionAlert,
   doorbellAlert,
   isQuietNow,
+  homeCheckDueAlert,
   lastKidsPushKey,
   planParentAlerts,
   prefsOrDefaults,
@@ -59,8 +60,10 @@ import {
   type PlannedAlert,
 } from "./parentAlertRules";
 import { guessedGroceryAsks } from "./voiceAskerMarks";
+import { dueHomeChecks } from "./homeCheckReminders";
 
 /** Missing table (42P01) or column (42703): migration 0121 hasn't been applied. */
+
 export function needsMigration(err: unknown): boolean {
   const code = (err as { code?: string; cause?: { code?: string } } | null)?.code
     ?? (err as { cause?: { code?: string } } | null)?.cause?.code;
@@ -86,12 +89,19 @@ const SETTINGS_BEFORE_0130 = {
   quietEnd: parentAlertSettingsTable.quietEnd,
   timezone: parentAlertSettingsTable.timezone,
 };
-type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, "calendarIdeas" | "updatedAt"> & { calendarIdeas?: boolean };
+/** With calendar_ideas but not home_checks (migration 0136): read that way until 0136 is applied. */
+const SETTINGS_BEFORE_0136 = { ...SETTINGS_BEFORE_0130, calendarIdeas: parentAlertSettingsTable.calendarIdeas };
+type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, "calendarIdeas" | "homeChecks" | "updatedAt"> & { calendarIdeas?: boolean; homeChecks?: boolean };
 
-/** Settings rows; before 0130 without calendar_ideas (so its default, on). */
+/** Settings rows; a switch whose column isn't there yet (0136's, then 0130's) is left out, so it reads as its default, on. */
 async function selectSettings(where: ReturnType<typeof eq>): Promise<SettingsRow[]> {
   try {
     return await db.select().from(parentAlertSettingsTable).where(where);
+  } catch (err) {
+    if (!missingColumn(err)) throw err;
+  }
+  try {
+    return await db.select(SETTINGS_BEFORE_0136).from(parentAlertSettingsTable).where(where);
   } catch (err) {
     if (!missingColumn(err)) throw err;
     return db.select(SETTINGS_BEFORE_0130).from(parentAlertSettingsTable).where(where);
@@ -119,6 +129,7 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
     doorbell: prefs.doorbell,
     kidsAsks: prefs.kidsAsks,
     calendarIdeas: prefs.calendarIdeas,
+    homeChecks: prefs.homeChecks,
     quietHours: prefs.quietHours,
     quietStart: prefs.quietStart,
     quietEnd: prefs.quietEnd,
@@ -131,6 +142,21 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
         set: { ...values, updatedAt: new Date() },
       }).returning();
     return prefsOrDefaults(row);
+  } catch (err) {
+    if (!missingColumn(err)) throw err;
+  }
+  try {
+    // Before 0136: everything but the home checks switch, which stays on.
+    // By hand: Drizzle names every schema column in an insert, the new one too.
+    await db.execute(sql`
+      INSERT INTO parent_alert_settings (household_id, member_id, connections, tablet_heat, thermostats, doorbell, kids_asks, calendar_ideas, quiet_hours, quiet_start, quiet_end, timezone)
+      VALUES (${householdId}, ${memberId}, ${values.connections}, ${values.tabletHeat}, ${values.thermostats}, ${values.doorbell}, ${values.kidsAsks}, ${values.calendarIdeas}, ${values.quietHours}, ${values.quietStart}, ${values.quietEnd}, ${values.timezone})
+      ON CONFLICT (household_id, member_id) DO UPDATE SET
+        connections = EXCLUDED.connections, tablet_heat = EXCLUDED.tablet_heat, thermostats = EXCLUDED.thermostats,
+        doorbell = EXCLUDED.doorbell, kids_asks = EXCLUDED.kids_asks, calendar_ideas = EXCLUDED.calendar_ideas, quiet_hours = EXCLUDED.quiet_hours,
+        quiet_start = EXCLUDED.quiet_start, quiet_end = EXCLUDED.quiet_end, timezone = EXCLUDED.timezone, updated_at = now()`);
+    const { prefs } = await readParentAlertPrefs(householdId, memberId);
+    return prefs;
   } catch (err) {
     if (!missingColumn(err)) throw err;
     // Before 0130: everything but the calendar ideas switch, which stays on.
@@ -385,6 +411,12 @@ async function calendarIdeas(householdIds: number[], now: number): Promise<Calen
   }
 }
 
+/** Homes whose photo check-up came due in the last two weeks, each on its household's clock (lib/homeCheckReminders.ts). */
+async function homeCheckAlerts(householdIds: number[], zones: Map<number, string>, now: Date): Promise<ParentAlert[]> {
+  const due = await dueHomeChecks(householdIds, householdId => zones.get(householdId) ?? "UTC", now);
+  return due.map(homeCheckDueAlert);
+}
+
 // ── what was sent ────────────────────────────────────────────────────────────
 
 async function sentKeys(keys: string[]): Promise<Set<string>> {
@@ -498,15 +530,16 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     }
   };
   const anyWants = (kind: keyof ParentAlertPrefs) => devices.some(device => device.prefs[kind] === true);
-  const [connections, tablet, thermostats, doorbell, asks, ideas] = await Promise.all([
+  const [connections, tablet, thermostats, doorbell, asks, ideas, homeChecks] = await Promise.all([
     anyWants("connections") ? guard("connections", () => connectionAlerts(householdIds, nowMs), []) : [],
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
     anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : stopWatchingRings(),
     anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), { grocery: [], reward: [], money: [] }) : { grocery: [], reward: [], money: [] },
     anyWants("calendarIdeas") ? guard("calendar ideas", () => calendarIdeas(householdIds, nowMs), [] as CalendarIdeaRow[]) : [] as CalendarIdeaRow[],
+    anyWants("homeChecks") ? guard("home checks", () => homeCheckAlerts(householdIds, found.zones, now), [] as ParentAlert[]) : [] as ParentAlert[],
   ]);
-  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell];
+  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks];
   const keys = devices.flatMap(device => alerts.flatMap(alert => [
     `parent:${alert.key}:web:${device.subscriptionId}`,
     ...(alert.follows ? [`parent:${alert.follows}:web:${device.subscriptionId}`] : []),

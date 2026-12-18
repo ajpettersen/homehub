@@ -141,6 +141,7 @@ const allowedTests = new Set([
     "house-projects.integration.ts",
     "maintenance-supplies.integration.ts",
     "home-check-rules.test.ts",
+    "home-check-reminders.test.ts",
     "home-checks.integration.ts",
     "todo-cleaners.integration.ts",
     "rental-cleaners.integration.ts",

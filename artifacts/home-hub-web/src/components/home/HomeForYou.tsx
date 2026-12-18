@@ -346,7 +346,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
               <Row
                 key={entry.row.id}
                 href={entry.row.link}
-                lead={<IconLead><entry.row.icon className="h-4 w-4" /></IconLead>}
+                lead={<IconLead quiet={entry.row.quiet}><entry.row.icon className="h-4 w-4" /></IconLead>}
                 action={canSnooze ? <NotTodayButton label={entry.row.text} onClick={() => notToday(entry.row.id)} /> : null}
               >
                 <span className="break-words">{entry.row.text}</span>

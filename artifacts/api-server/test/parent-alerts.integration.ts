@@ -27,6 +27,9 @@ import { claimDelivery, markSent } from "../src/lib/notificationDelivery";
 
 const suffix = crypto.randomUUID().replaceAll("-", "");
 const now = new Date();
+// A zone where it's about midday right now: otherwise the defaults' quiet hours (22:00–06:30)
+// hold everything but thermostats whenever this runs at night, UTC.
+const middayZone = (() => { const offset = 12 - now.getUTCHours(); return offset === 0 ? "Etc/GMT" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; })();
 const householdIds: number[] = [];
 const clerkIds: string[] = [];
 const report = (what: string, detail: string | undefined) => { throw new Error(`source failed: ${what} ${detail}`); };
@@ -35,7 +38,7 @@ try {
   const [household] = await db.insert(householdsTable).values({ name: `Parent alerts ${suffix}` }).returning();
   householdIds.push(household.id);
   // A zone where it's never quiet right now: quiet hours are tested by pinning the window below.
-  await db.insert(householdNotificationPreferencesTable).values({ householdId: household.id, timezone: "UTC" });
+  await db.insert(householdNotificationPreferencesTable).values({ householdId: household.id, timezone: middayZone });
   const [adam, sara, holden, uncle] = await db.insert(familyMembersTable).values([
     { householdId: household.id, name: "Adam", role: "parent", color: "#2563EB", avatarInitials: "A" },
     { householdId: household.id, name: "Sara", role: "parent", color: "#DB2777", avatarInitials: "S" },

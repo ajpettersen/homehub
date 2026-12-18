@@ -36,6 +36,8 @@ export interface NeedsLookRow {
   text: string;
   link: string;
   icon: LucideIcon;
+  /** A nudge, not a problem: the icon wears the calm tint instead of the red one. */
+  quiet?: boolean;
 }
 
 export interface ActivityFeed {

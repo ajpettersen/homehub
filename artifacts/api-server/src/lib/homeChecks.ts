@@ -33,6 +33,7 @@ import {
   type Mark, type PhotoReview, type Question, type Summary,
 } from "./homeCheckRules";
 import { homeCheckPlanView, homeSpots } from "./homeCheckPlans";
+import { homeReminderView } from "./homeCheckReminders";
 import { OTHER_SHOT, shotByKey } from "./homeCheckShots";
 
 export { HomeCheckError, HomeChecksNeedMigration, type CheckLog, type CheckScope } from "./homeCheckBase";
@@ -60,13 +61,18 @@ const PHOTO_COLUMNS = {
   reviewProblem: homeCheckPhotosTable.reviewProblem,
 };
 
+async function reminderOrNull(home: { id: number; householdId: number }, zone: string) {
+  const { available, ...reminder } = await homeReminderView(home, zone);
+  return available ? reminder : null;
+}
+
 /** A visit's photos without their pictures. */
 const photosOf = (checkId: number) => db.select(PHOTO_COLUMNS).from(homeCheckPhotosTable)
   .where(eq(homeCheckPhotosTable.checkId, checkId)).orderBy(asc(homeCheckPhotosTable.id));
 
 // ── the Maintenance card ──────────────────────────────────────────────────────
 
-export async function homeCheckOverview(scope: CheckScope, propertyId: number) {
+export async function homeCheckOverview(scope: CheckScope, propertyId: number, zone = "UTC") {
   const home = await findProperty(scope, propertyId);
   let checks: HomeCheck[];
   try {
@@ -74,7 +80,7 @@ export async function homeCheckOverview(scope: CheckScope, propertyId: number) {
       .where(and(eq(homeChecksTable.householdId, scope.householdId), eq(homeChecksTable.propertyId, home.id)))
       .orderBy(desc(homeChecksTable.createdAt)).limit(HOME_CHECK_LIMITS.keptPerProperty + 1));
   } catch (err) {
-    if (err instanceof HomeChecksNeedMigration) return { ready: false, modelReady: false, checks: [], activeId: null, plan: "off" };
+    if (err instanceof HomeChecksNeedMigration) return { ready: false, modelReady: false, checks: [], activeId: null, plan: "off", reminder: null };
     throw err;
   }
   const photos = checks.length
@@ -86,6 +92,8 @@ export async function homeCheckOverview(scope: CheckScope, propertyId: number) {
     modelReady: homeCheckReady(),
     /** Where this home's walk-through stands: the card offers one until it's filmed or skipped. */
     plan: (await homeCheckPlanView(home.id, home.type === "cabin")).status,
+    /** How often this home is due for a check, and when next (null before migration 0136). */
+    reminder: await reminderOrNull({ id: home.id, householdId: scope.householdId }, zone),
     activeId: checks.find(check => UNFINISHED.includes(check.status))?.id ?? null,
     checks: checks.map(check => {
       const mine = photos.filter(photo => photo.checkId === check.id);

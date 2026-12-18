@@ -15,6 +15,10 @@ const NOTIFICATION_ROUTES = new Set([
   "workouts",
 ]);
 
+// A home due for its photo check-up opens that home's start page (pages/HomeCheckStart.tsx), which
+// asks before it starts anything. Whole paths only, digits for the id.
+const NOTIFICATION_ROUTE_PATTERNS = [/^home-check\/start\/[1-9]\d{0,8}$/];
+
 function getNotificationTargetUrl(value) {
   if (typeof value !== "string" || value.trim() === "") return APP_ROOT_URL;
 
@@ -26,7 +30,7 @@ function getNotificationTargetUrl(value) {
       ? candidate.pathname.slice(APP_ROOT.length)
       : candidate.pathname.replace(/^\/+/, "");
     const route = LEGACY_NOTIFICATION_ROUTES.get(pathWithinApp) ?? pathWithinApp;
-    if (!NOTIFICATION_ROUTES.has(route)) return APP_ROOT_URL;
+    if (!NOTIFICATION_ROUTES.has(route) && !NOTIFICATION_ROUTE_PATTERNS.some(pattern => pattern.test(route))) return APP_ROOT_URL;
 
     const target = new URL(route || "./", APP_ROOT_URL);
     target.search = candidate.search;

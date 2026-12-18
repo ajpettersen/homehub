@@ -3,7 +3,7 @@
 // become a maintenance task. Server: api-server routes/homeChecks.ts.
 // Parents only; nothing here reaches the wall screen.
 import { getResolvedTimeZone } from "@/lib/dateOnly";
-import { modelSize, smallSize, type Severity } from "@/lib/homeCheckRules";
+import { modelSize, smallSize, type RemindEvery, type Severity } from "@/lib/homeCheckRules";
 
 export type CheckStatus = "taking" | "asking" | "questions" | "reviewing" | "done";
 export type Mark = "useful" | "knew" | "wrong";
@@ -108,11 +108,26 @@ export interface HomeCheck {
   summary: CheckSummary | null;
 }
 
+/** How often a home is due for a check, and where that stands (api-server lib/homeCheckReminders.ts). */
+export interface HomeReminder {
+  /** Months between checks; null = never reminded. */
+  every: RemindEvery | null;
+  /** The latest day it came due ("YYYY-MM-DD"), if it has. */
+  dueDay: string | null;
+  nextDay: string | null;
+  /** Due in the last two weeks: Home shows it. */
+  showing: boolean;
+}
+
+export interface DueHomeCheck { propertyId: number; name: string; dueDay: string }
+
 export interface CheckOverview {
   ready: boolean;
   modelReady: boolean;
   activeId: number | null;
   plan?: PlanStatus;
+  /** Null (or missing) until reminders are switched on by the server update. */
+  reminder?: HomeReminder | null;
   checks: Array<{ id: number; status: CheckStatus; createdAt: string; finishedAt: string | null; photoCount: number; counts: Record<Severity, number> }>;
 }
 
@@ -154,6 +169,21 @@ export const photoUrl = (checkId: number, photoId: number, size: "small" | "full
 export const stillUrl = (propertyId: string, frameId: number) => `/api/home-check-plans/${encodeURIComponent(propertyId)}/frames/${frameId}`;
 
 export const homeCheckHref = (checkId: number) => `/home-check/${checkId}`;
+
+/** Starts a home's check, or opens the one under way (pages/HomeCheckStart.tsx): where a reminder leads. */
+export const homeCheckStartHref = (propertyId: number | string) => `/home-check/start/${encodeURIComponent(String(propertyId))}`;
+
+/** A home's visits and its reminder, for the card. The clock goes along so "due" is the person's own day. */
+export const homeCheckOverview = (propertyId: string): Promise<CheckOverview> =>
+  homeCheckApi<CheckOverview>(`?propertyId=${encodeURIComponent(propertyId)}&timezone=${encodeURIComponent(getResolvedTimeZone())}`);
+
+/** Every 1, 3, 6 or 12 months, or null for never. */
+export const saveHomeReminder = (propertyId: string, every: RemindEvery | null): Promise<HomeReminder> =>
+  send<HomeReminder>(`/api/home-check-reminders/${encodeURIComponent(propertyId)}`, { method: "PUT", body: withZone({ every }) });
+
+/** Homes whose check came due in the last two weeks (parents only; anyone else gets none). */
+export const dueHomeChecks = (): Promise<DueHomeCheck[]> =>
+  send<{ due: DueHomeCheck[] }>(`/api/home-check-reminders/due?timezone=${encodeURIComponent(getResolvedTimeZone())}`).then(answer => answer.due ?? []);
 
 // ── getting a phone photo ready ───────────────────────────────────────────────
 

@@ -31,6 +31,7 @@ const People = preloadablePage(() => import('@/pages/People'));
 const KitchenSetup = preloadablePage(() => import('@/pages/KitchenSetup'));
 const HomeSetup = preloadablePage(() => import('@/pages/HomeSetup'));
 const HomeCheck = preloadablePage(() => import('@/pages/HomeCheck'));
+const HomeCheckStart = preloadablePage(() => import('@/pages/HomeCheckStart'));
 const StartHere = preloadablePage(() => import('@/pages/StartHere'));
 const PREFETCHED = [Dashboard, ActivityHistory, Chores, Kitchen, CalendarPage, AssistantPage, Tasks, Workouts, Settings, People, KitchenSetup, HomeSetup, HomeCheck, StartHere];
 // Seen once per account, or by signed-out visitors: never prefetched.
@@ -122,6 +123,7 @@ function AppRoutes({ preview = false }: { preview?: boolean }) {
         <Route path="/setup" component={SetupRerun} />
         <Route path="/kitchen-setup" component={KitchenSetup} />
         <Route path="/home-setup" component={HomeSetup} />
+        <Route path="/home-check/start/:propertyId" component={HomeCheckStart} />
         <Route path="/home-check/:id" component={HomeCheck} />
         <Route path="/start" component={StartHere} />
         <Route path="/people" component={People} />
