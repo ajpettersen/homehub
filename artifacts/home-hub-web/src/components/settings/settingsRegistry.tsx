@@ -2,7 +2,7 @@ import type React from "react";
 import type { UserProfile } from "@workspace/api-client-react";
 
 import {
-  AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -13,6 +13,7 @@ import { WallScreenSpotifySection } from "@/components/settings/WallScreenSpotif
 import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection";
 import { RingSection } from "@/components/settings/RingSection";
+import { RoborockSection } from "@/components/settings/RoborockSection";
 import { RentalCalendarsSection } from "@/components/settings/RentalCalendarsSection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylistTags";
@@ -70,7 +71,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: "calendar", title: "Calendars & weather", description: "Family calendars, the forecast and school", icon: CalendarDays },
   { id: "music", title: "Music", description: "Spotify, Sonos speakers and playlists", icon: Music },
   // The id is older than the title: it held every linked service before the groups were sorted out.
-  { id: "connections", title: "Home & devices", description: "Thermostats, Ring, cabin security, rentals and Hatch", icon: Home },
+  { id: "connections", title: "Home & devices", description: "Thermostats, Ring, cabin security, the vacuum, rentals and Hatch", icon: Home },
   { id: "account", title: "You & this device", description: "Your profile, password, look and notifications", icon: UserRound },
   { id: "advanced", title: "Advanced", description: "Setup, merge duplicates and AI memory", icon: SlidersHorizontal },
 ];
@@ -237,6 +238,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["simplisafe", "alarm", "cabin", "security"], icon: ShieldCheck, show: parentOrAdmin,
     problems: ["simplisafe"], legacy: ["security"],
     render: () => <AccordionSection icon={<ShieldCheck className="w-4 h-4" />} title="Cabin security"><CabinSecuritySection /></AccordionSection> },
+  { id: "roborock", group: "connections", title: "Roborock", description: "The robot vacuum on Home, and Homie can start it",
+    keywords: ["vacuum", "robot", "roborock", "robot vacuum", "clean", "rooms"], icon: Disc3, show: parentOrAdmin,
+    problems: ["roborock"],
+    render: () => <AccordionSection icon={<Disc3 className="w-4 h-4" />} title="Roborock"><RoborockSection /></AccordionSection> },
   { id: "rental-calendars", group: "connections", title: "Rental calendars", description: "Airbnb or VRBO bookings, for cleanings between guests",
     keywords: ["airbnb", "vrbo", "rental", "guests", "cleaning", "turnover", "cabin", "booking", "ical"], icon: CalendarRange,
     show: parentOrAdmin, problems: ["rental-calendars"],

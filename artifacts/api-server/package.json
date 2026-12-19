@@ -113,6 +113,8 @@
     "test:kiosk-clock-font": "node ./test/run-test.mjs kiosk-clock-font.test.ts",
     "test:simplisafe-client": "node ./test/run-test.mjs simplisafe-client.test.ts",
     "test:ring-client": "node ./test/run-test.mjs ring-client.test.ts",
+    "test:roborock-client": "node ./test/run-test.mjs roborock-client.test.ts",
+    "test:voice-vacuum": "node ./test/run-test.mjs voice-vacuum.test.ts",
     "test:ring-live-view": "node ./test/run-test.mjs ring-live-view.test.ts",
     "test:ring-battery": "node ./test/run-test.mjs ring-battery.test.ts",
     "test:kiosk-doorbell": "node ./test/run-test.mjs kiosk-doorbell.test.ts",

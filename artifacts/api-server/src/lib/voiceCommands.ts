@@ -13,6 +13,7 @@ import { parseCameraPhrase, type CameraVoiceAction, type VoiceCamera } from "./v
 import { placeNotFoundReply } from "./musicPlaces";
 import { pickSoundAlike } from "./soundAlike";
 import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
+import { parseVacuumPhrase, type VacuumVoiceAction, type VoiceVacuum } from "./voiceVacuum";
 
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
@@ -26,6 +27,8 @@ export type MusicKind = "track" | "artist" | "album" | "playlist";
 export const VOLUME_STEP = 10;
 
 export type VoiceAction =
+  // The robot vacuum (lib/voiceVacuum.ts): start, clean rooms, pause, send home, or how it's doing. AJ's ask, 2026-12-18.
+  | VacuumVoiceAction
   // A Ring camera's live view, opened by the screen (lib/voiceCameras.ts): only cameras a parent allowed there.
   | CameraVoiceAction
   // Sonos rooms: where the music plays (lib/voiceSonos.ts), only when the household connected Sonos.
@@ -116,6 +119,10 @@ export interface VoiceContext {
   familyNames?: string[];
   /** Which of those are pets: never who's asking ("buy food for Biscuit" is food for Biscuit). */
   petNames?: string[];
+  /** The household's robot vacuums and their rooms, when one is connected: "vacuum the kitchen" only means something with these. */
+  vacuums?: VoiceVacuum[];
+  /** Spotify speakers and other music places (Sonos rooms are `roomNames`): a vacuum named like one is only "the vacuum". */
+  placeNames?: string[];
 }
 
 export interface ContextTimer { label: string; number?: number; ringing: boolean }
@@ -1441,6 +1448,10 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   const thermostat = parseThermostatPhrase(text);
   if (thermostat?.kind === "change") return { type: "refused", reply: THERMOSTAT_CHANGE_REPLY };
   if (thermostat) return { type: "read", topic: "thermostats", mealType: null, place: thermostat.place };
+
+  // The robot vacuum, before timers and music take "stop" and "pause" (lib/voiceVacuum.ts).
+  const vacuum = parseVacuumPhrase(text, raw, context.vacuums ?? [], [...(context.familyNames ?? []), ...(context.petNames ?? [])], [...(context.roomNames ?? []), ...(context.placeNames ?? [])]);
+  if (vacuum) return vacuum;
 
   // Before timers: "sleep timer for 30 minutes" turns the music off, it doesn't ring.
   const sleep = parseSleep(text);

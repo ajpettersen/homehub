@@ -24,10 +24,12 @@ import {
   sonosConnectionsTable,
   rentalCalendarsTable,
   ringConnectionsTable,
+  roborockConnectionsTable,
   sonosRelaysTable,
   spotifyConnectionsTable,
 } from "@workspace/db";
 import { missingScopes } from "./spotifyClient";
+import { isMissingTable } from "./dbErrors";
 import { hatchSignInRejected } from "./hatchClient";
 import { calendarFailingSince } from "./kioskFeeds";
 import { getKioskFeedConfig } from "./kioskFeedSettings";
@@ -141,6 +143,21 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
     // Not on the wall screen (yet), so it breaks nothing there.
     id: "ring", label: "Ring", settingsSection: "connections#ring", screenFeature: null,
     check: (householdId, _now, ex) => needsReconnect(ringConnectionsTable, householdId, ex),
+  },
+  {
+    // Homie can run it from the wall screen, but nothing there shows it.
+    id: "roborock", label: "Roborock", settingsSection: "connections#roborock", screenFeature: null,
+    async check(householdId, _now, ex) {
+      try {
+        const [row] = await ex.select({ needsReconnect: roborockConnectionsTable.needsReconnect }).from(roborockConnectionsTable)
+          .where(eq(roborockConnectionsTable.householdId, householdId)).limit(1);
+        return row?.needsReconnect ? { problem: "reconnect" } : null;
+      } catch (err) {
+        // Before migration 0139: nothing connected, nothing to report.
+        if (isMissingTable(err)) return null;
+        throw err;
+      }
+    },
   },
   {
     id: "hatch", label: "Hatch", settingsSection: "connections#hatch", screenFeature: "alarms",

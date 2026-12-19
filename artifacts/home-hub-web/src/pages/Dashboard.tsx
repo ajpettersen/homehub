@@ -12,6 +12,7 @@ import { HomeForYou } from "@/components/home/HomeForYou";
 import { HomeQuickActions } from "@/components/home/HomeQuickActions";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import { HomeRing } from "@/components/ring/Ring";
+import { HomeVacuums } from "@/components/vacuum/Vacuums";
 import { HomeRentalCleanings } from "@/components/rentals/HomeRentalCleanings";
 import { AlertTriangle, Camera, Wrench } from "lucide-react";
 import { dueHomeChecks, homeCheckStartHref } from "@/lib/homeCheck";
@@ -137,6 +138,7 @@ export default function Dashboard() {
           <HomeRentalCleanings />
           {parent && <HomeCabinSecurity />}
           {parent && <HomeRing />}
+          {parent && <HomeVacuums />}
           <HomeThermostats />
         </div>
       )}

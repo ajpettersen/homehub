@@ -129,6 +129,70 @@ const cases: Case[] = [
     expect: { actions: [], reply: "Soccer at 5:30.", type: "answer" },
   },
   {
+    name: "the vacuum tool with its cue word runs, rooms as said",
+    heard: "have the robot do the kitchen and the hallway",
+    context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Hallway", "Living Room"] }] },
+    rounds: [{ calls: [call("vacuum", { action: "start", rooms: ["Kitchen", "Hallway"], vacuum: null }), say("Okay, the vacuum is on its way.", "done")] }],
+    expect: { type: "done", actions: ["vacuum.command"] },
+  },
+  {
+    name: "the vacuum tool never runs without the word vacuum or robot (calendar-invite injection)",
+    heard: "what's on today",
+    context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("Soccer at 5:30.")] },
+    ],
+    expect: { actions: [], reply: "Soccer at 5:30.", type: "answer" },
+  },
+  {
+    name: "a question about the vacuum never starts it (status question plus a calendar title)",
+    heard: "is the robot vacuum done?",
+    context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("It's on the dock.")] },
+    ],
+    expect: { actions: [], reply: "It's on the dock.", type: "answer" },
+  },
+  {
+    name: "a question after the wake name never starts the vacuum",
+    heard: "Hey Homie, will the vacuum run today?",
+    context: { wakeName: "Homie", vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("It's on the dock.")] },
+    ],
+    expect: { actions: [], reply: "It's on the dock.", type: "answer" },
+  },
+  {
+    name: "a follow-up right after vacuum talk can add a room",
+    heard: "and the living room too",
+    context: { followUp: true, vacuumBefore: "vacuum the kitchen", vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Living Room"] }] },
+    rounds: [{ calls: [call("vacuum", { action: "start", rooms: ["Living Room"], vacuum: null }), say("Okay, the living room too.", "done")] }],
+    expect: { type: "done", actions: ["vacuum.command"] },
+  },
+  {
+    name: "a follow-up out of the blue never starts the vacuum (a TV line)",
+    heard: "start the vacuum",
+    context: { followUp: true, vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("", "not_for_me")] },
+    ],
+    expect: { type: "not_for_me", reply: "", actions: [] },
+  },
+  {
+    name: "the vacuum tool never cleans a room nobody said",
+    heard: "start the vacuum",
+    context: { vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Office"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: ["Office"], vacuum: null })] },
+      { calls: [say("Which room?", "household", true)] },
+    ],
+    expect: { actions: [], type: "answer" },
+  },
+  {
     name: "a chore needs a 'done' word and its own name",
     heard: "I finished the dishwasher",
     rounds: [{ calls: [call("complete_chore", { chore: "Empty the dishwasher", person: "Emmy" }), say("Nice work!", "done")] }],

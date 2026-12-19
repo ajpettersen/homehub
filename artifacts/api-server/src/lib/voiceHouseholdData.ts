@@ -30,6 +30,8 @@ import { getTabletHeat } from "./tabletHeatStore";
 import { formatTabletHeat } from "./tabletHeat";
 import { kioskThermostats } from "./thermostatAlerts";
 import { formatThermostats } from "./voiceThermostats";
+import { readVacuumsWithin } from "./vacuums";
+import { formatVacuums } from "./voiceVacuum";
 import { snowOrColdToday } from "./routineWeather";
 import {
   CABIN_DAYS_AHEAD,
@@ -220,6 +222,9 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     }
     // The wall screen's own glance, from the cache: never a provider call, never a change.
     case "thermostats": return formatThermostats(await kioskThermostats(scope.householdId));
+    // The vacuum's status through the same 30-second cache as Home's card, waiting at most 4 s
+    // (then the last reading, with its age). Room names only, never the map.
+    case "vacuum": return formatVacuums(await readVacuumsWithin(scope.householdId), Date.now());
     case "routines": {
       const routines = await kioskRoutines(db, scope.householdId, today, await snowOrColdToday(scope.householdId, today));
       return formatRoutines(routines.map(routine => ({

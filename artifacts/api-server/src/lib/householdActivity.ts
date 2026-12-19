@@ -51,6 +51,8 @@ export const ACTIVITY_KINDS = [
   "harper.workouts", "harper.maintenance", "harper.todos", "harper.other",
   // A parent changed a Hatch alarm in Kids → Alarms (routes/hatch.ts).
   "alarm.changed",
+  // The Roborock vacuum, from Home or by voice at the wall screen (lib/vacuums.ts).
+  "vacuum.started", "vacuum.paused", "vacuum.sent_home",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -73,6 +75,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "harper.workouts", "harper.other",
   // When the kids wake up and go to bed is for parents.
   "alarm.changed",
+  // When the vacuum runs says when the house is empty or busy, like the thermostats.
+  "vacuum.started", "vacuum.paused", "vacuum.sent_home",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -117,6 +121,9 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "harper.todos": "/tasks?view=todos",
   "harper.other": "/",
   "alarm.changed": "/kids?view=alarms",
+  "vacuum.started": "/",
+  "vacuum.paused": "/",
+  "vacuum.sent_home": "/",
 };
 
 /**
@@ -331,6 +338,14 @@ export function activityText(item: {
       if (item.detail === "off" || item.detail === "on") return `turned ${what} ${item.detail}`;
       return `changed ${what}${item.detail ? ` ${item.detail}` : ""}`;
     }
+    // target is the rooms ("the kitchen and hallway"); detail the vacuum's name when there's more than one.
+    case "vacuum.started": {
+      const which = item.detail ?? "the vacuum";
+      if (n > 1) return `started ${which} ${n} times`;
+      return item.target ? `started ${which} in ${item.target}` : `started ${which}`;
+    }
+    case "vacuum.paused": return n > 1 ? `paused ${item.detail ?? "the vacuum"} ${n} times` : `paused ${item.detail ?? "the vacuum"}`;
+    case "vacuum.sent_home": return n > 1 ? `sent ${item.detail ?? "the vacuum"} home ${n} times` : `sent ${item.detail ?? "the vacuum"} home`;
     default: return "did something";
   }
 }

@@ -15,6 +15,12 @@ assert.equal(text("grocery.added", 3, "Milk", "Groceries"), "added 3 items to Gr
 assert.equal(text("grocery.added", 1, "Milk", "Groceries"), "added “Milk” to Groceries");
 assert.equal(text("grocery.added", 1, "Milk"), "added “Milk” to the grocery list");
 assert.equal(text("chore.done", 1, "Feed the dog"), "did “Feed the dog”");
+// The vacuum (lib/vacuums.ts): rooms as the target, the vacuum's name only when there are several.
+assert.equal(text("vacuum.started", 1, "the Kitchen"), "started the vacuum in the Kitchen");
+assert.equal(text("vacuum.started", 1), "started the vacuum");
+assert.equal(text("vacuum.paused", 1), "paused the vacuum");
+assert.equal(text("vacuum.sent_home", 1, null, "Rosie"), "sent Rosie home");
+assert.equal(text("vacuum.sent_home", 2), "sent the vacuum home 2 times");
 assert.equal(text("chore.done", 1, "Feed the dog", "at the wall screen"), "did “Feed the dog” · at the wall screen");
 assert.equal(text("points.given", 10, "Helped a neighbor", null, "Brody"), "gave Brody 10 stars for “Helped a neighbor”");
 assert.equal(text("wallet.added", 500, "Birthday", null, "Brody"), "added $5 to Brody's wallet · Birthday");

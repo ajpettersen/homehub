@@ -30,6 +30,8 @@ export const VOICE_READ_TOPICS = [
   "tablet_battery",
   // The thermostat tiles' cached reading, read-only (lib/voiceThermostats.ts); AJ's yes, 2026-12-15.
   "thermostats",
+  // The robot vacuum: state, battery, last cleaned and room names, never the map (lib/voiceVacuum.ts); AJ's ask, 2026-12-18.
+  "vacuum",
 ] as const;
 export type VoiceReadTopic = (typeof VOICE_READ_TOPICS)[number];
 

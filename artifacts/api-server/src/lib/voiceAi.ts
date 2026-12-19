@@ -51,9 +51,11 @@ import {
   VOICE_TEXT_MAX,
   parseReminderPeople,
   speakTime,
+  stripWakeName,
   type VoiceAction,
 } from "./voiceCommands";
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
+import { mightBeAboutVacuum, vacuumNameSaid, vacuumRoomsSaid, vacuumWordsFor, type VoiceVacuum } from "./voiceVacuum";
 import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
 import { openAiBrain, stoppedNormally, type BrainTurn, type BrainUsage, type BrainWatch, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
@@ -173,16 +175,23 @@ export interface VoiceAiContext {
   schoolDays?: string | null;
   /** Names of the cameras a parent allowed on this screen. The model can't open one; it can only say how to ask. */
   cameras?: string[];
+  /** The household's robot vacuums and the rooms each knows. Absent when none is connected. */
+  vacuums?: VoiceVacuum[];
   /**
    * Heard in the few seconds after the screen's last reply, without the wake
    * name: it may be people talking to each other or a TV. Then "not for me"
    * and "didn't understand" both end the conversation quietly.
    */
   followUp?: boolean;
+  /** In a follow-up right after an exchange about the robot vacuum: what was said then (lib/voiceVacuum.ts vacuumWordsFor). */
+  vacuumBefore?: string | null;
+  /** The household's wake name, taken off the front before the vacuum tool looks for a question ("Hey Homie, will the vacuum…"). */
+  wakeName?: string | null;
 }
 
 /** One earlier exchange on this screen, kept in server memory for two minutes. */
-export interface VoiceTurn { heard: string; reply: string }
+/** vacuum: that exchange was about the robot vacuum (a follow-up may then start it; lib/voiceVacuum.ts). Never sent to a model. */
+export interface VoiceTurn { heard: string; reply: string; vacuum?: boolean }
 
 /** Outside text (calendar titles from iCal feeds) is cut short and kept on one line. */
 function clip(text: string, max = 80): string {
@@ -270,6 +279,9 @@ export function describeHousehold(context: VoiceAiContext): string {
     for (const line of context.fantasy.slice(0, 8)) lines.push(`- ${clip(line, 400)}`);
   }
   if (context.schoolDays) lines.push(`School (the school calendar): ${clip(context.schoolDays, 300)}`);
+  if (context.vacuums?.length) {
+    lines.push(`Robot vacuum (the vacuum tool starts it, cleans rooms, pauses it or sends it home; household_info vacuum says how it's doing): ${context.vacuums.slice(0, 4).map(vacuum => `${clip(vacuum.name, 40)}, rooms: ${vacuum.rooms.length ? vacuum.rooms.slice(0, 24).map(room => clip(room, 40)).join(", ") : "not known yet"}`).join("; ")}.`);
+  }
   if (context.cameras?.length) {
     lines.push(`Cameras this screen can show (only when the person says "show me the" and one of these names): ${context.cameras.slice(0, 8).map(name => clip(name, 60)).join("; ")}.`);
   }
@@ -280,8 +292,8 @@ export function systemPrompt(generalQuestions: boolean, webLookups = false): str
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, school-run departures, the forecast, music, the screen's timers, the kids' fantasy teams, school days (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
-    "household_info reads more of the family's app when a question needs it: grocery_list (what's on the shopping list), maintenance (home upkeep due or overdue in the next two weeks, per place), cookbook (recipe names), recipe (ingredients and steps of tonight's dinner, or of a recipe by name), cabin_stays (when rental guests arrive and when the turnover cleaning is due), notes (the wall screen's message board), hatch_alarms (the kids' Hatch wake-up and bedtime alarms), points (kids' stars, which is what the family calls chore points, what they're saving for, and the rewards; always say \"stars\"), routines (kids' routines today and what's left), projects (the family's shared House projects list: open projects, due dates and steps left, e.g. \"what's left on the frame?\"), tablet_battery (this wall tablet's battery temperature in °F and whether it's fine, warm or too hot) and thermostats (each thermostat's place, temperature, setpoint, mode and any alert, read-only: nobody can change a thermostat from here). Call it, then answer with say in the next turn. It only reads; nothing else in the app is available.",
-    "To do something, call a tool. The tools are everything you can do: start or cancel timers, or add time to one, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music, and pass a grocery ask to a parent with ask_for_grocery. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
+    "household_info reads more of the family's app when a question needs it: grocery_list (what's on the shopping list), maintenance (home upkeep due or overdue in the next two weeks, per place), cookbook (recipe names), recipe (ingredients and steps of tonight's dinner, or of a recipe by name), cabin_stays (when rental guests arrive and when the turnover cleaning is due), notes (the wall screen's message board), hatch_alarms (the kids' Hatch wake-up and bedtime alarms), points (kids' stars, which is what the family calls chore points, what they're saving for, and the rewards; always say \"stars\"), routines (kids' routines today and what's left), projects (the family's shared House projects list: open projects, due dates and steps left, e.g. \"what's left on the frame?\"), tablet_battery (this wall tablet's battery temperature in °F and whether it's fine, warm or too hot), thermostats (each thermostat's place, temperature, setpoint, mode and any alert, read-only: nobody can change a thermostat from here) and vacuum (the robot vacuum: what it's doing, its battery, when it last cleaned and its rooms). Call it, then answer with say in the next turn. It only reads; nothing else in the app is available.",
+    "To do something, call a tool. The tools are everything you can do: start or cancel timers, or add time to one, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music, pass a grocery ask to a parent with ask_for_grocery, and, if the household data lists a robot vacuum, start it, have it clean rooms the person named, pause it or send it back to its dock with vacuum (nothing else: never its settings, schedule, map or camera). If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
     "Kids ask for groceries loosely, and all of these are grocery asks: \"add popcorn to the list\", \"a reminder for Mom to add popcorn to the list\", \"tell Mom we're out of milk\", \"can we get Takis\", \"we need cereal\". Call ask_for_grocery with the item in their words (one ask; \"milk and eggs\" can be one item). asker is the family member who wants it, only if they said so (\"for Sam\", \"Sam wants…\"); whoever is told or reminded (Mom in \"remind Mom to buy milk\") is who would buy it, not the asker, so leave it null. The screen never changes the grocery list itself; a parent adds or declines the ask in the app, so confirm with something like \"Okay, I asked a parent to add popcorn.\" A reminder about anything else (\"remind Mom to call Grandma at 5\") is a reminder, and what's on the list is household_info grocery_list.",
     "Answer in a single turn: call the action tools you need and say together. With actions, say is a short confirmation of what you're doing (\"Okay, 10 minutes for the pasta.\"); if an action fails, the screen tells them instead. If there's nothing to do, just call say.",
     generalQuestions
@@ -366,6 +378,11 @@ export const VOICE_AI_TOOLS = [
     action: { type: "string", enum: ["everywhere", "add", "move", "stop", "louder", "quieter"] },
     rooms: { type: "array", items: { type: "string" }, description: "Room names exactly as in the household data; empty for everywhere." },
   }),
+  tool("vacuum", "Start the household's robot vacuum, have it clean rooms, pause it, or send it back to its dock. Only when someone asks for that.", {
+    action: { type: "string", enum: ["start", "pause", "home"] },
+    rooms: { type: "array", items: { type: "string" }, description: "With start: the rooms the person named, exactly as the household data lists them for the vacuum; empty for the whole house. Empty for pause and home." },
+    vacuum: { ...NULLABLE_STRING, description: "Which vacuum, by its name in the household data, only when there's more than one and they said which; else null." },
+  }),
   tool("household_info", "Read one more part of the family's app (read-only). Answer with say in the next turn.", {
     topic: { type: "string", enum: [...VOICE_READ_TOPICS] },
     name: { ...NULLABLE_STRING, description: "For recipe: the recipe's name, or null for tonight's dinner. Otherwise null." },
@@ -422,6 +439,8 @@ const CUES = {
   rooms: /\b(music|songs?|play|playing|add|move|stop|turn|louder|quieter|softer|volume|speakers?|everywhere|too|off|loud)\b/,
   // Asking for groceries. ask_for_grocery also needs every word of the item said (see itemSaid).
   grocery: /\b(lists?|grocery|groceries|shopping|store|buy|get|grab|pick up|need|needs|out of|run out|ran out|low on|no more|add|put|want|wants|more)\b/,
+  // The robot vacuum. The vacuum's own name counts too (see mightBeAboutVacuum).
+  vacuum: /\b(vacuum|vacuums|vacuuming|robot|robots|roborock|robo rock|robovac|robo vac)\b/,
   chore: /\b(done|finished|finish|completed?|check(?:ed)? off|tick(?:ed)? off|cross(?:ed)? off|mark(?:ed)?|fed|walked|cleaned|emptied|took out|vacuumed|swept|mopped|folded|washed|unloaded|loaded|cleared|watered|practi[cs]ed|brushed|tidied|wiped|dusted|mowed|raked|scooped)\b/,
 };
 
@@ -491,7 +510,7 @@ const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_U
  * that doesn't fit (unknown tool, wrong types, out-of-range numbers, no
  * matching word in what was said) becomes not_understood.
  */
-export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[]; family?: string[]; pets?: string[] }): VoiceAction {
+export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[]; family?: string[]; pets?: string[]; vacuums?: VoiceVacuum[]; speakers?: string[]; followUp?: boolean; vacuumBefore?: string | null; wakeName?: string | null }): VoiceAction {
   if (typeof call.args !== "object" || call.args === null) return notUnderstood();
   const a = call.args as Record<string, unknown>;
   const label = () => str(a.label, 40);
@@ -603,6 +622,33 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
         case "quieter": return { type: "rooms.volume", rooms, change: "down", percent: ROOM_VOLUME_STEP };
         default: return notUnderstood();
       }
+    }
+    case "vacuum": {
+      const vacuums = context.vacuums ?? [];
+      const people = [...(context.family ?? []), ...(context.pets ?? [])];
+      // A vacuum named like a room or speaker is only "the vacuum" ("stop upstairs" is music's).
+      const places = [...(context.roomNames ?? []), ...(context.speakers ?? [])];
+      const action = a.action;
+      if (action !== "start" && action !== "pause" && action !== "home") return notUnderstood();
+      const rooms = Array.isArray(a.rooms) ? a.rooms.filter((room): room is string => typeof room === "string") : [];
+      // A word for that action, not just a vacuum word ("is the robot vacuum done?" never starts it); in a
+      // follow-up, starting only right after talk about the vacuum, whose words then count too.
+      // Without the wake name in front, so "Hey Homie, will the vacuum run today?" reads as the question it is.
+      const spoken = stripWakeName(context.said, context.wakeName);
+      const before = context.vacuumBefore ? stripWakeName(context.vacuumBefore, context.wakeName) : null;
+      const words = vacuumWordsFor(action, rooms, spoken, { followUp: context.followUp === true, before });
+      if (words === null) return notUnderstood();
+      if (!cueAllows("vacuum", words) && !mightBeAboutVacuum(words, vacuums.map(vacuum => vacuum.name), people, places)) return notUnderstood();
+      // Which vacuum only when its name was said; otherwise the server picks the only one, or asks which.
+      const asked = str(a.vacuum, 60)?.toLowerCase();
+      const named = asked ? vacuums.find(vacuum => vacuum.name.toLowerCase() === asked && vacuumNameSaid(words, vacuum.name, people, places)) ?? null : null;
+      if (action === "start" && rooms.length > 0) {
+        // Only rooms the vacuum knows and the person named (a calendar title can't pick them).
+        const said = vacuumRoomsSaid(rooms, named ? [named] : vacuums, words);
+        if (!said || said.length === 0) return notUnderstood();
+        return { type: "vacuum.command", command: "rooms", rooms: said, vacuum: named?.name ?? null };
+      }
+      return { type: "vacuum.command", command: action, rooms: [], vacuum: named?.name ?? null };
     }
     default:
       return notUnderstood();
@@ -971,7 +1017,7 @@ export async function runVoiceAi(
         failedThisRound = true;
       } else {
         attempted++;
-        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms), family: context.family, pets: context.pets });
+        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms), family: context.family, pets: context.pets, vacuums: context.vacuums, speakers: context.music?.speakers, followUp: context.followUp, vacuumBefore: context.vacuumBefore, wakeName: context.wakeName });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
           const checkStarted = Date.now();

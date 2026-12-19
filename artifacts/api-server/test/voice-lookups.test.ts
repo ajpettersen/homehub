@@ -22,6 +22,7 @@ import {
 } from "../src/lib/voiceAi";
 import { formatTabletHeat } from "../src/lib/tabletHeat";
 import { formatThermostats } from "../src/lib/voiceThermostats";
+import { formatVacuums } from "../src/lib/voiceVacuum";
 import { PENDING_LOOKUP_MS, holdLookup, takeLookup, type CommandBody } from "../src/lib/voiceLookupWait";
 import {
   LOOKUP_FILLER,
@@ -341,7 +342,7 @@ check("while searching, the screen gets the filler and an id; the answer is coll
 // Household reads
 
 check("the read topics are exactly the approved ones, and the tool offers only those", () => {
-  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "projects", "recipe", "routines", "tablet_battery", "thermostats"]);
+  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "projects", "recipe", "routines", "tablet_battery", "thermostats", "vacuum"]);
   const tool = VOICE_AI_TOOLS.find(item => item.name === "household_info")!;
   const topic = (tool.parameters.properties as Record<string, { enum?: string[] }>).topic!;
   assert.deepEqual(topic.enum, [...VOICE_READ_TOPICS]);
@@ -432,6 +433,7 @@ check("extra fields on loaded rows never reach the model's input", async () => {
     projects: formatProjects(leaky({ open: [leaky({ title: "Build the frame", dueDate: TODAY, assigneeName: SECRET, steps: [leaky({ text: "Cut", done: false })] })], doneCount: 0 }), TODAY),
     tablet_battery: formatTabletHeat(leaky({ temperatureF: 101, percent: 100, charging: "charging" as const, reportedAt: Date.now() }), 113, Date.now()),
     thermostats: formatThermostats(leaky({ needsParent: false, alerts: [], thermostats: [leaky({ name: "Cabin", place: "Cabin", temperature: 58, unit: "F" as const, mode: "heat", heatSetpoint: 55, coolSetpoint: null, running: null, humidity: null, online: true, main: true, alert: null, asOf: null })] })),
+    vacuum: formatVacuums(leaky({ status: "ok" as const, stale: false, vacuums: [leaky({ key: SECRET, name: "Rosie", model: SECRET, supported: true, phase: "docked" as const, text: "Docked", needsHelp: false, battery: 90, lastCleanedAt: null, rooms: ["Kitchen"], readAt: SECRET, duid: SECRET, localKey: SECRET, serial: SECRET })] }), Date.now()),
   };
   for (const topic of VOICE_READ_TOPICS) {
     const { client, seen } = fakeClient([[{ name: "household_info", args: { topic, name: null } }], [say("Ok.")]]);
@@ -466,8 +468,8 @@ check("the read loaders only touch allowed tables and name their columns", () =>
     const other = src(file).replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(other, /from "@workspace\/db"|drizzle-orm/, `${file} stays pure`);
   }
-  // The whole list: say, the two reads, and only the action tools the owner approved (ask_for_grocery: 2026-12-17).
-  assert.deepEqual(VOICE_AI_TOOLS.map(tool => tool.name).sort(), ["add_reminder", "add_timer_time", "ask_for_grocery", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
+  // The whole list: say, the two reads, and only the action tools the owner approved (ask_for_grocery: 2026-12-17; vacuum: 2026-12-18).
+  assert.deepEqual(VOICE_AI_TOOLS.map(tool => tool.name).sort(), ["add_reminder", "add_timer_time", "ask_for_grocery", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer", "vacuum"]);
 });
 
 await Promise.all(pending);

@@ -2419,6 +2419,90 @@ know:
   thermostats' alerts up until a parent reconnects, so watching the cabin
   never stops silently. Test: `test:thermostat-alerts`.
 
+## Roborock (the robot vacuum: Home and Homie)
+
+Settings → Home & devices → Roborock connects the family's Roborock account
+(household admin), Home shows each vacuum for parents (what it's doing,
+battery, last cleaned; Start/Resume, Pause, Send home, Clean a room), and
+Homie can start it, clean rooms, pause it, send it home and say how it's
+doing (AJ's ask, 2026-12-18). `lib/roborockClient.ts`,
+`lib/roborockProtocol.ts`, `lib/roborockMqtt.ts`, `lib/roborockConnection.ts`,
+`lib/vacuums.ts`, `lib/vacuumState.ts`, `lib/voiceVacuum.ts`,
+`routes/roborock.ts`; web `components/vacuum/Vacuums.tsx`,
+`components/settings/RoborockSection.tsx`; migration 0139.
+
+- **Unofficial**: a port of python-roborock (Apache-2.0, Home Assistant's
+  library; check it first when something breaks). Sign-in is the app's email
+  code: `getUrlByEmail` (the region), `api/v4/email/code/send`, then
+  `api/v3/key/sign` + `api/v4/auth/email/login/code`. No password is ever
+  asked for. The code is never stored or logged; the email waits in memory
+  (10 minutes) between the two steps. Stored, sealed with purpose
+  `roborock-login-v1` in `roborock_connections`: Roborock's token, the
+  `rriot` keys, each vacuum's id and local key, and the home's room names.
+  A captcha or robot check stops the sign-in (`robot_check`), never worked
+  around. Limits: 5 steps per household and 20 server-wide per 15 minutes,
+  6 wrong codes or emails per household a day, python-roborock's own pace
+  server-wide, home-data reads 5 an hour and 40 a day per household.
+- **Cloud MQTT, not the local network** (the server is on Railway): a small
+  MQTT v5 client, V1 "1.0" frames (AES-128-ECB per message, CRC32). Only
+  `.roborock.com` over https/ssl in production; `ROBOROCK_IOT_URL` is ignored
+  there. Only V1 vacuums are controlled (S series, Q5/Q7 Max/Q8 Max, Qrevo,
+  most Saros); A01 (Dyad, Zeo), B01 (newer Q7/Q10) and L01 show "can't
+  control this model yet" and are never sent anything. The wall-screen app's
+  relay could do local control later; not built.
+- **The code is the limit** (the token has full account access): the only
+  methods are `get_status`, `get_room_mapping`, `get_clean_summary`,
+  `app_start`, `resume_segment_clean`, `resume_zoned_clean`, `app_pause`,
+  `app_charge`, `app_segment_clean` (`VACUUM_COMMANDS`). Never the map
+  (it shows the house's layout), camera, settings, schedules, do-not-disturb,
+  firmware, the account or driving it; `test:roborock-client` fails if any
+  other command or such a word appears. Start on a paused room or zone clean
+  carries on with it, like the app's play button.
+- **Reading**: status at most every 30 s per household (rooms and the clean
+  summary every 10 minutes), one shared read; Home asks every 30 s only while
+  it's open and showing, and voice uses the same cache. Browsers name a
+  vacuum by an HMAC key (SESSION_SECRET), never its id. A refused login
+  (2010, 401) sets `needs_reconnect` and nothing more is sent until a parent
+  reconnects (Connections health: "Roborock"). The broker's 135 may be
+  Roborock's rate limit: back off 30 minutes and check the login with
+  `getHomeDetail` before marking it. No PINGRESP within 1.5x the keepalive
+  fails the MQTT client; a vacuum not answering drops the session (at most
+  once per 5 minutes per household).
+- **Voice** (wall screen): free patterns ("start the vacuum", "vacuum the
+  kitchen", "pause/stop the vacuum", "send the vacuum home", "is the vacuum
+  done"), rooms matched loosely against the vacuum's own room names; "vacuum
+  the X" alone needs X to be a known room and isn't taken for "I need to
+  vacuum…" or a chore checked off. The vacuum's name counts as a cue unless a
+  family member, pet, Sonos room, Spotify speaker or the last music place
+  shares it ("stop upstairs" stays music's). The AI's `vacuum` tool (start,
+  pause, home; rooms only if said) needs a cue word and a word for its
+  action (`vacuumActionSaid`: start never in a question, so "is the robot
+  vacuum done?" plus a calendar title can't start it); `household_info`
+  topic `vacuum`. In a follow-up (no wake name) start and rooms only right
+  after an exchange about the vacuum (`VoiceTurn.vacuum`, `vacuumWordsFor`,
+  `vacuumNeedsEarlierTalk`: "and the living room too"); pause and home
+  always. Status and refusals are remembered as placeholders (`noName`),
+  never names or room lists. Voice waits at most 4 s for a reading
+  (`readVacuumsWithin`), else the last one with its age. Never starts it
+  10 PM–6 AM on the household's clock (`householdZones`, the screen's only
+  when none is stored; `VACUUM_NIGHT_*`, the owner's to change); pause and
+  send home always work. 4 a minute and 20 a day per household from the
+  wall screen, in memory. No tile, button or `/api/kiosk` route. Replies
+  naming a room or a vacuum are moderated.
+- Every command is an adults-only Activity item (`vacuum.started`,
+  `vacuum.paused`, `vacuum.sent_home`). Parents only: cleaners and kids'
+  accounts get nothing; admins connect. Logs carry outcome codes, Roborock's
+  numeric code, counts and ms: never the email, code, token, keys, ids or
+  room names.
+- `ROBOROCK_IOT_URL` points at a fake Roborock for local work:
+  `node artifacts/api-server/scripts/fake-roborock.mjs` (HTTP 5078, MQTT 5079;
+  sign in with `FAKE_EMAIL`/`FAKE_CODE` from `test/fakeRoborock.mjs`;
+  `FAKE_ROBOROCK_MODE_FILE` for robot_check, revoked, silent…). Tests:
+  `test:roborock-client`, `test:voice-vacuum`.
+- Not verified on a real account yet: the sign-in steps from Railway, the
+  broker accepting the login, the status, room mapping and clean-summary
+  shapes on the owner's model.
+
 ## Cabin security (SimpliSafe, read-only)
 
 Settings → Cabin security connects the cabin's SimpliSafe system (household
