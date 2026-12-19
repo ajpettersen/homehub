@@ -114,9 +114,24 @@ const NOUN_BEFORE = new Set(["the", "a", "an", "my", "our", "your", "his", "her"
 /** …and before these too ("vacuum is stuck", "vacuum battery"). */
 const NOT_AN_OBJECT = new Set(["is", "isn't", "was", "wasn't", "has", "hasn't", "does", "doesn't", "did", "didn't", "status", "battery", "cleaner", "robot", "done", "still", "stuck"]);
 
-/** A question ("is the vacuum running?", "did it start?"), not a request. "Why don't you…" and "how about…" are requests. */
+/** "Will the vacuum…", "should the robot…": a question. "Can you…", "could we…" before a pronoun are requests. */
+const MODALS = new Set(["will", "would", "should", "could", "can", "won't", "wont", "wouldn't", "wouldnt", "shouldn't", "shouldnt", "couldn't", "couldnt", "can't", "cant", "might", "may", "shall"]);
+/** Said in front of a request ("hey, …", "okay so…"): skipped before looking for a question word. */
+const FILLERS = new Set(["hey", "hi", "ok", "okay", "so", "um", "uh", "oh", "well", "yo"]);
+/** Asking anywhere in the sentence: "can you tell me if…", "do you know if…", "is the vacuum going to…". */
+const ASKS_ANYWHERE = / (?:tell me|let me know|do you know|you know|wondering|wonder) (?:if|whether) | is (?:it |the (?:[a-z']+ ){1,4}?)(?:going to|gonna) /;
+
+/**
+ * A question ("is the vacuum running?", "did it start?", "will the robot
+ * clean today?"), not a request. "Why don't you…", "how about…" and "can
+ * you…" are requests. `words` should have the wake name taken off already
+ * (stripWakeName); a name or filler in front is skipped anyway.
+ */
 function asksAQuestion(words: string[]): boolean {
-  for (const at of [0, 1]) {
+  if (ASKS_ANYWHERE.test(` ${words.join(" ")} `)) return true;
+  let from = 0;
+  while (from < words.length - 1 && FILLERS.has(words[from])) from++;
+  for (const at of [from, from + 1]) {
     const word = words[at];
     if (!word) return false;
     const next = words[at + 1] ?? "";
@@ -124,6 +139,8 @@ function asksAQuestion(words: string[]): boolean {
     if (QUESTION_START.has(word)) return true;
     // "Do you know if…" and "have you…" ask; "do the kitchen" and "have the robot…" don't.
     if ((word === "do" || word === "have" || word === "had") && PRONOUNS.has(next)) return true;
+    // "Will the vacuum run today?" asks; "can you start the vacuum" doesn't.
+    if (MODALS.has(word) && next !== "" && !PRONOUNS.has(next) && next !== "please") return true;
   }
   return false;
 }

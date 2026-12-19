@@ -1916,6 +1916,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         context.followUp = followUp;
         // A follow-up right after talk about the vacuum: what was said then counts for the vacuum tool.
         context.vacuumBefore = followUp && lastTurn?.vacuum ? lastTurn.heard : null;
+        // Taken off the front before the vacuum tool looks for a question.
+        context.wakeName = wakeName;
         // Whether this exchange read the vacuum's status (kept with the turn, never sent to a model).
         let readVacuum = false;
         const contextMs = Date.now() - started;

@@ -283,6 +283,31 @@ assert.equal(vacuumStatusReply(answer([card(), card({ name: "Max", battery: 50 }
   }
   assert.equal(ai({ action: "pause", rooms: [], vacuum: null }, "is the robot vacuum done?").type, "not_understood");
   assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "is the robot vacuum done?").type, "not_understood");
+  // With the wake name in front, a modal question, or a question tucked into a request: still questions.
+  const withWake = (args: Record<string, unknown>, said: string, wakeName: string | null) =>
+    aiCallToAction({ name: "vacuum", args }, { localTime: "16:30", said, timers: [], family: ["Holden", "Daphne"], vacuums, wakeName });
+  for (const said of [
+    "Hey Homie, is the vacuum going to clean today?",
+    "Hey Homie, what's the vacuum going to do today",
+    "Homie, will the vacuum run today?",
+    "Homie, should the robot clean today?",
+    "Homie, can you tell me if the robot is going to clean today",
+    "Okay Homie, do you know if the vacuum will run today",
+    "Homie, I wonder whether the robot cleaned the kitchen",
+    "Homie, is it going to vacuum the kitchen?",
+  ]) {
+    for (const wake of ["Homie", null]) {
+      assert.equal(withWake({ action: "start", rooms: [], vacuum: null }, said, wake).type, "not_understood", `${said} (${wake})`);
+      assert.equal(withWake({ action: "start", rooms: ["Kitchen"], vacuum: null }, said, wake).type, "not_understood", `${said} (${wake})`);
+    }
+  }
+  for (const wake of ["Homie", null]) {
+    assert.deepEqual(withWake({ action: "start", rooms: [], vacuum: null }, "can you start the vacuum", wake), { type: "vacuum.command", command: "start", rooms: [], vacuum: null });
+    assert.deepEqual(withWake({ action: "start", rooms: [], vacuum: null }, "Hey Homie, can you start the vacuum?", wake), { type: "vacuum.command", command: "start", rooms: [], vacuum: null });
+    assert.deepEqual(withWake({ action: "start", rooms: ["Kitchen"], vacuum: null }, "could you vacuum the kitchen", wake), { type: "vacuum.command", command: "rooms", rooms: ["Kitchen"], vacuum: null });
+    assert.deepEqual(withWake({ action: "start", rooms: ["Kitchen"], vacuum: null }, "Homie, could you vacuum the kitchen with the robot", wake), { type: "vacuum.command", command: "rooms", rooms: ["Kitchen"], vacuum: null });
+    assert.equal(withWake({ action: "start", rooms: [], vacuum: null }, "Homie, will you start the robot", wake).type, "vacuum.command");
+  }
   // The model can't swap one action for another.
   assert.equal(ai({ action: "pause", rooms: [], vacuum: null }, "start the robot").type, "not_understood");
   assert.equal(ai({ action: "home", rooms: [], vacuum: null }, "pause the robot").type, "not_understood");
@@ -320,6 +345,7 @@ assert.equal(vacuumStatusReply(answer([card(), card({ name: "Max", battery: 50 }
   const route = kioskVoiceSource();
   assert.match(route, /if \(vacuumNeedsEarlierTalk\(matched, followUp, lastTurn\?\.vacuum === true\)\) \{[\s\S]{0,240}type: "not_for_me"/);
   assert.match(route, /context\.vacuumBefore = followUp && lastTurn\?\.vacuum \? lastTurn\.heard : null;/);
+  assert.match(route, /context\.wakeName = wakeName;/, "the AI's vacuum check gets the wake name to take off");
   const prompt = systemPrompt(true);
   assert.match(prompt, /vacuum/);
 }

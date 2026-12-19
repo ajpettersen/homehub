@@ -156,6 +156,16 @@ const cases: Case[] = [
     expect: { actions: [], reply: "It's on the dock.", type: "answer" },
   },
   {
+    name: "a question after the wake name never starts the vacuum",
+    heard: "Hey Homie, will the vacuum run today?",
+    context: { wakeName: "Homie", vacuums: [{ name: "Rosie", rooms: ["Kitchen"] }] },
+    rounds: [
+      { calls: [call("vacuum", { action: "start", rooms: [], vacuum: null })] },
+      { calls: [say("It's on the dock.")] },
+    ],
+    expect: { actions: [], reply: "It's on the dock.", type: "answer" },
+  },
+  {
     name: "a follow-up right after vacuum talk can add a room",
     heard: "and the living room too",
     context: { followUp: true, vacuumBefore: "vacuum the kitchen", vacuums: [{ name: "Rosie", rooms: ["Kitchen", "Living Room"] }] },
