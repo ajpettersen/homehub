@@ -44,6 +44,7 @@
     "test:kiosk-photo": "node ./test/run-test.mjs kiosk-photo.test.ts",
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
+    "test:reminder-rotations": "node ./test/run-test.mjs reminder-rotations.integration.ts",
     "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
     "test:voice-reminder-check": "node ./test/run-test.mjs voice-reminder-check.test.ts",
     "test:voice-reminder-who": "node ./test/run-test.mjs voice-reminder-who.test.ts",

@@ -40,7 +40,8 @@ async function memberIsInHousehold(memberId: number | null, householdId: number)
 }
 
 /**
- * Reminders that still count toward MAX_REMINDERS: repeating ones, and
+ * Reminders that still count toward MAX_REMINDERS: repeating ones (weekdays
+ * or rotation days, whose on_date is null), and
  * one-off ones that haven't passed. A one-off from last week never goes off
  * again, so it shouldn't stop anyone adding a new one. `today` defaults to
  * yesterday in UTC, which is never later than the household's own today.

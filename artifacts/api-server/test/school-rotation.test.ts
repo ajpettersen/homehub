@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {
   cleanMark, combineRotationDays, parseSchoolCalendar, rotationDayInTitle, rotationDaysFrom, schoolDaysFrom, type SchoolMark,
 } from "../src/lib/schoolCalendar";
-import { anchorShouldMove, hasSchool, offDaysOf, rotationByCount, rotationFor } from "../src/lib/schoolRotationRules";
+import { anchorShouldMove, hasSchool, offDaysOf, rotationByCount, rotationCycle, rotationFor, rotationOnSchoolDay } from "../src/lib/schoolRotationRules";
+import { reminderIsOn } from "../src/lib/reminders";
 
 // ── Titles: "Day N" plus only known words ──
 assert.equal(rotationDayInTitle("Day 3"), 3);
@@ -90,5 +91,39 @@ assert.equal(rotationFor("2026-12-16", { calendar: [], anchor: null, offDays: no
 // An old anchor moves forward (so the count never reaches past the 150 days of marks kept).
 assert.equal(anchorShouldMove({ date: "2026-10-01", day: 1 }, "2026-12-16"), true);
 assert.equal(anchorShouldMove({ date: "2026-12-01", day: 1 }, "2026-12-16"), false);
+
+// ── Reminders that repeat on rotation days (lib/schoolRotation.ts rotationDaysOn) ──
+{
+  // Mon 12-14 Day 1 … from the calendar; a snow day Thursday; Friday the anchor's count.
+  const offDays = new Set(["2026-12-17"]);
+  const calendar = [{ date: "2026-12-14", day: 1 }, { date: "2026-12-15", day: 2 }, { date: "2026-12-16", day: 3 }];
+  const both = { calendar, anchor: { date: "2026-12-14", day: 1 }, offDays };
+  assert.equal(rotationOnSchoolDay("2026-12-16", both), 3, "a school day: the calendar's day");
+  assert.equal(rotationOnSchoolDay("2026-12-17", both), null, "a day off: none, even with an anchor");
+  assert.equal(rotationOnSchoolDay("2026-12-18", both), 4, "no calendar day: the count (the snow day used no number)");
+  assert.equal(rotationOnSchoolDay("2026-12-19", both), null, "Saturday");
+  assert.equal(rotationOnSchoolDay("2026-12-16", { calendar: [{ date: "2026-12-16", day: 5 }], anchor: { date: "2026-12-14", day: 1 }, offDays: new Set() }), 5, "the calendar wins over the count");
+  assert.equal(rotationOnSchoolDay("2026-12-18", { calendar, anchor: null, offDays }), null, "unknown: no calendar day and no anchor");
+  assert.equal(rotationOnSchoolDay("2026-12-16", { calendar: [], anchor: null, offDays: new Set() }), null);
+  // A calendar can't make a day off a school day.
+  assert.equal(rotationOnSchoolDay("2026-12-17", { calendar: [{ date: "2026-12-17", day: 4 }], anchor: null, offDays }), null);
+  assert.equal(rotationOnSchoolDay("not a date", both), null);
+
+  // Wings on Day 3, at 7:30: on Wednesday (today), not on Tuesday; tomorrow's (Thursday) is a snow day.
+  const wings = { days: 0, onDate: null, enabled: true, rotationDays: 1 << 2 };
+  const on = (date: string) => reminderIsOn(wings, date, rotationOnSchoolDay(date, both));
+  assert.equal(on("2026-12-16"), true);
+  assert.equal(on("2026-12-15"), false);
+  assert.equal(on("2026-12-17"), false, "tomorrow, a day off: not on");
+  // Counted on: 18th Day 4, 21st Day 5, 22nd Day 6, 23rd Day 1, 24th Day 2, 25th Day 3.
+  assert.equal(on("2026-12-23"), false, "not the same weekday next week");
+  assert.equal(on("2026-12-25"), true, "the next Day 3, by the count");
+}
+
+// The rotation the form offers: the calendar's highest Day once it has gone round twice, else 6.
+assert.equal(rotationCycle([], 6), 6);
+assert.equal(rotationCycle([1, 2, 3, 4, 1, 2, 3, 4].map((day, index) => ({ date: `2026-12-${10 + index}`, day })), 6), 4);
+assert.equal(rotationCycle([1, 2, 3, 4].map((day, index) => ({ date: `2026-12-${10 + index}`, day })), 6), 6, "not enough days to know");
+assert.equal(rotationCycle([{ date: "2026-12-10", day: 1 }, { date: "2026-12-11", day: 1 }], 6), 6);
 
 console.log("school rotation: ok");

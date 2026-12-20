@@ -1486,7 +1486,7 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       // fromAi: the AI step already moderated its title (lib/voiceAi.ts) before asking for this.
       const result = await addReminder(toAdd, scope, today, fromAi, voiceGuess);
       return {
-        action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
+        action: result.ok ? { ...toAdd, done: true, reminderId: result.id, onDate: result.onDate } : { ...toAdd, done: false },
         reply: result.reply,
         ok: result.ok,
         ...("noName" in result && result.noName ? { noName: result.noName } : {}),

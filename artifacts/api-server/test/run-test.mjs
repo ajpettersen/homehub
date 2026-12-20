@@ -159,6 +159,7 @@ const allowedTests = new Set([
     "agent-api.integration.ts",
     "member-avatars.integration.ts",
     "member-avatars.test.ts",
+    "reminder-rotations.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

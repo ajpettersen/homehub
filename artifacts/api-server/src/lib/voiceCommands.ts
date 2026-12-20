@@ -1005,7 +1005,8 @@ const FAR_REPLY = "From the wall screen I can set one-off reminders for today an
 // a parent's, in the app (owner's rule: no new wall-screen powers without his yes).
 const ROTATION_NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6 };
 // "On Day 3", "next Day 3", "for rotation day three", or "Day 3" first thing: never "plan the day 2 of the trip".
-const ROTATION_SAID = /(?:^ |\b(?:on|for|by|next|this|coming|it'?s|it is|is|rotation|school|specials) )(?:(?:the|a|this|next|coming|rotation|school|specials) )*day (?:number )?(one|two|three|four|five|six|[1-6])\b(?! (?:days?|weeks?|minutes?|hours?|of)\b| ?(?:am|pm|a\.m|p\.m|o'?clock)\b|:\d)/;
+// After a weekday or "tomorrow" too, so "Friday Day 3" is caught as both and refused.
+const ROTATION_SAID = /(?:^ |\b(on|for|by|next|this|coming|it'?s|it is|is|rotation|school|specials|tomorrow|today|tonight|(?:sun|mon|tues|wednes|thurs|fri|satur)day) )(?:(?:the|a|this|next|coming|rotation|school|specials) )*day (?:number )?(one|two|three|four|five|six|[1-6])\b(?! (?:days?|weeks?|minutes?|hours?|of)\b| ?(?:am|pm|a\.m|p\.m|o'?clock)\b|:\d)/;
 // "Every Day 3", "each rotation day 3", "whenever it's Day 3", "on Day 3s": a repeat, which is a parent's to set.
 const ROTATION_REPEATS = /\b(?:every|each|any|all|whenever|every time|each time)(?: (?:it'?s|it is|there'?s|there is|we have|i have|he has|she has|they have))?(?: (?:other|single|the|a))? (?:(?:rotation|school|specials) )?day (?:number )?(?:one|two|three|four|five|six|[1-6])\b(?! ?(?:am|pm|a\.m|p\.m|o'?clock)\b|:\d)|\bday (?:number )?(?:[1-6]'?s|ones|twos|threes|fours|fives|sixes)\b/;
 export const ROTATION_REPEAT_REPLY = "I can only set one-off reminders. A parent can make one repeat on a rotation day in the HomeHub app.";
@@ -1108,7 +1109,7 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
   const PEOPLE = "(?:the |all the |all of |both )?[a-z']+(?:(?:,| and|,? &| plus)(?: the| all the)? [a-z']+){0,5}";
   // Transcription often drops the commas: "holden brody and daphne".
   const LOOSE = "[a-z']+(?: [a-z']+){1,4} and [a-z']+";
-  const AFTER = "(?=to |about |that |at |in |on |next |tomorrow|today|tonight|this |the day |day |(?:i|we) (?!to )|(sun|mon|tues|wednes|thurs|fri|satur)day)";
+  const AFTER = "(?=to |about |that |at |in |on |next |the next |tomorrow|today|tonight|this |the day |day |(?:i|we) (?!to )|(sun|mon|tues|wednes|thurs|fri|satur)day)";
   for (const shape of text.startsWith("remind ") ? [PEOPLE, LOOSE] : []) {
     const named = new RegExp(`^ (${shape}) ${AFTER}`).exec(rest);
     const said = shape === LOOSE && named ? named[1].replace(/\b(?<!\b(?:the|all|both|of|and)) (?!and\b)/g, ", ") : named?.[1];
@@ -1125,7 +1126,10 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
   const rotation = ROTATION_SAID.exec(rest);
   let rotationDay: number | undefined;
   if (rotation) {
-    rotationDay = ROTATION_NUMBER[rotation[1]];
+    if (/^(?:tomorrow|today|tonight|(?:sun|mon|tues|wednes|thurs|fri|satur)day)$/.test(rotation[1] ?? "")) {
+      return { type: "refused", reply: ROTATION_AND_DAY_REPLY };
+    }
+    rotationDay = ROTATION_NUMBER[rotation[2]];
     rest = rest.replace(rotation[0], " ");
   }
   if (OTHER_DAY.test(rest)) return { type: "refused", reply: FAR_REPLY };
