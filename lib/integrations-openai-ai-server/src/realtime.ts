@@ -1,5 +1,6 @@
 import { OpenAIRealtimeWS } from "openai/realtime/ws";
 import { openai } from "./client";
+import { reportOpenAiUsage } from "./usage";
 
 export interface RealtimeServerMessage {
   type: string;
@@ -31,6 +32,11 @@ export async function openRealtimeLink(model: string, timeoutMs: number): Promis
   };
   rt.on("error", err => fail(err));
   rt.socket.on("close", () => fail(new Error("Realtime connection closed")));
+  // Each finished response says what it used (text and audio tokens): numbers only.
+  rt.on("event", event => {
+    const done = event as unknown as { type?: string; response?: { usage?: unknown } };
+    if (done.type === "response.done" && done.response?.usage) reportOpenAiUsage({ endpoint: "realtime", model, usage: done.response.usage });
+  });
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {

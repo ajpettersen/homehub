@@ -5,6 +5,7 @@
 import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
+import { withAiFeature } from "./aiUsageScope";
 import { createCalendarSorter, isStillUpcoming, type EventKind, type SortExample, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
 import { CALENDAR_SORT_EXAMPLES_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import { collapseDuplicateParents, collapseIds, isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
@@ -140,10 +141,11 @@ export const dbStore: SortStore = {
 const sortingClient: SortingClient = {
   chat: {
     completions: {
-      create: (body, options) => openai.chat.completions.create(
+      // Named for the AI usage card, whichever request needed the calendar (lib/aiUsageScope.ts).
+      create: (body, options) => withAiFeature("calendar-sorting", () => openai.chat.completions.create(
         body as unknown as Parameters<typeof openai.chat.completions.create>[0] & { stream?: false },
         options,
-      ) as unknown as ReturnType<SortingClient["chat"]["completions"]["create"]>,
+      )) as unknown as ReturnType<SortingClient["chat"]["completions"]["create"]>,
     },
   },
 };

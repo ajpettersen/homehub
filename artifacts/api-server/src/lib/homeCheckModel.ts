@@ -3,6 +3,7 @@
 // Anthropic. Nothing here logs a photo, a prompt or an answer: callers get a
 // short problem code and numbers.
 import Anthropic from "@anthropic-ai/sdk";
+import { reportAnthropicUsage } from "./aiUsageReport";
 
 export const HOME_CHECK_MODELS = ["claude-opus-5-5", "claude-fable-5-2"] as const;
 export type HomeCheckModel = typeof HOME_CHECK_MODELS[number];
@@ -85,6 +86,8 @@ export const askHomeCheckModel: AskModel = async (input) => {
       fallbacks: "default",
     });
     const ms = Date.now() - started;
+    // What it used, for the AI usage card: numbers and the model's name only (lib/aiUsage.ts).
+    reportAnthropicUsage(response.model, response.usage);
     if (response.stop_reason === "refusal") return { ok: false, problem: "declined", ms };
     if (response.stop_reason === "max_tokens") return { ok: false, problem: "cut_off", ms };
     // Only an answer the model finished by itself is read.

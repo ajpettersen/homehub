@@ -49,6 +49,7 @@ import {
   prefsOrDefaults,
   pushPayload,
   ringBatteryAlert,
+  aiUsageAlert,
   tabletHotAlert,
   tabletOkAlert,
   thermostatClearedAlert,
@@ -62,6 +63,7 @@ import {
   type PlannedAlert,
 } from "./parentAlertRules";
 import { keepRingBatteriesInLine, lowRingBatteries, onRingBatteryError, watchRingBatteries } from "./ringBatteryWatch";
+import { dueAiUsageAlerts } from "./aiUsage";
 import { guessedGroceryAsks } from "./voiceAskerMarks";
 import { dueHomeChecks } from "./homeCheckReminders";
 
@@ -94,13 +96,14 @@ const BASE_COLUMNS = {
 };
 /**
  * Switches added later, oldest first, each with its migration: calendar_ideas
- * (0130), home_checks (0136), ring_battery (0138). Until one is applied it's
+ * (0130), home_checks (0136), ring_battery (0138), ai_usage (0140). Until one is applied it's
  * left out of reads (so it reads as its default, on) and saves.
  */
 const LATER_SWITCHES = [
   { column: "calendar_ideas", key: "calendarIdeas", field: parentAlertSettingsTable.calendarIdeas },
   { column: "home_checks", key: "homeChecks", field: parentAlertSettingsTable.homeChecks },
   { column: "ring_battery", key: "ringBattery", field: parentAlertSettingsTable.ringBattery },
+  { column: "ai_usage", key: "aiUsage", field: parentAlertSettingsTable.aiUsage },
 ] as const;
 type LaterKey = (typeof LATER_SWITCHES)[number]["key"];
 type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, LaterKey | "updatedAt"> & Partial<Record<LaterKey, boolean>>;
@@ -150,6 +153,7 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
     calendarIdeas: prefs.calendarIdeas,
     homeChecks: prefs.homeChecks,
     ringBattery: prefs.ringBattery,
+    aiUsage: prefs.aiUsage,
     quietHours: prefs.quietHours,
     quietStart: prefs.quietStart,
     quietEnd: prefs.quietEnd,
@@ -218,6 +222,7 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
     endpoint: webPushSubscriptionsTable.endpoint,
     keys: webPushSubscriptionsTable.keys,
     memberId: familyMembersTable.id,
+    admin: userProfilesTable.isAdmin,
   }).from(webPushSubscriptionsTable)
     .innerJoin(userProfilesTable, and(
       eq(userProfilesTable.clerkId, webPushSubscriptionsTable.clerkId),
@@ -252,6 +257,7 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
       endpoint: row.endpoint,
       keys: row.keys as { p256dh: string; auth: string },
       prefs,
+      admin: row.admin === true,
       quiet: isQuietNow(prefs, now, zones.get(row.householdId) ?? "UTC"),
     };
   });
@@ -443,6 +449,17 @@ async function homeCheckAlerts(householdIds: number[], zones: Map<number, string
   return due.map(homeCheckDueAlert);
 }
 
+/**
+ * The server's AI cost over the owner's line (lib/aiUsage.ts): only for the
+ * owner's household, and only looked up while an admin there wants it.
+ */
+async function aiUsageAlerts(devices: Device[], now: Date): Promise<ParentAlert[]> {
+  const wanting = new Set(devices.filter(device => device.admin && device.prefs.aiUsage).map(device => device.householdId));
+  if (wanting.size === 0) return [];
+  const due = await dueAiUsageAlerts(now);
+  return due.filter(alert => wanting.has(alert.householdId)).map(aiUsageAlert);
+}
+
 // ── what was sent ────────────────────────────────────────────────────────────
 
 async function sentKeys(keys: string[]): Promise<Set<string>> {
@@ -557,7 +574,7 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
   };
   const anyWants = (kind: keyof ParentAlertPrefs) => devices.some(device => device.prefs[kind] === true);
   const doorbellDone: Promise<ParentAlert[]> = anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : Promise.resolve(stopWatchingRings());
-  const [connections, tablet, thermostats, doorbell, asks, ideas, homeChecks, ringBatteries] = await Promise.all([
+  const [connections, tablet, thermostats, doorbell, asks, ideas, homeChecks, ringBatteries, aiUsage] = await Promise.all([
     anyWants("connections") ? guard("connections", () => connectionAlerts(householdIds, nowMs), []) : [],
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
@@ -567,8 +584,9 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     anyWants("homeChecks") ? guard("home checks", () => homeCheckAlerts(householdIds, found.zones, now), [] as ParentAlert[]) : [] as ParentAlert[],
     // After the doorbell watch has had its turn, so a device list it just read is used, not read again.
     anyWants("ringBattery") ? doorbellDone.then(() => guard("ring batteries", () => ringBatteryAlerts(devices, report), [] as ParentAlert[])) : [] as ParentAlert[],
+    anyWants("aiUsage") ? guard("ai usage", () => aiUsageAlerts(devices, now), [] as ParentAlert[]) : [] as ParentAlert[],
   ]);
-  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks, ...ringBatteries];
+  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks, ...ringBatteries, ...aiUsage];
   const keys = devices.flatMap(device => alerts.flatMap(alert => [
     `parent:${alert.key}:web:${device.subscriptionId}`,
     ...(alert.follows ? [`parent:${alert.follows}:web:${device.subscriptionId}`] : []),

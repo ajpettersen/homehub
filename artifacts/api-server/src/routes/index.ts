@@ -26,6 +26,7 @@ import recipesRouter from "./recipes";
 import peopleRouter from "./people";
 import notificationPreferencesRouter from "./notificationPreferences";
 import parentAlertsRouter from "./parentAlerts";
+import aiUsageRouter from "./aiUsage";
 import storesRouter from "./stores";
 import kitchenSetupRouter from "./kitchenSetup";
 import homeSetupRouter from "./homeSetup";
@@ -179,5 +180,6 @@ router.use(peopleRouter);
 router.use(babysitterRouter);
 router.use(notificationPreferencesRouter);
 router.use(parentAlertsRouter);
+router.use(aiUsageRouter);
 
 export default router;

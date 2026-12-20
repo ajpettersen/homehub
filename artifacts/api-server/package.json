@@ -13,6 +13,8 @@
     "test:calendar-suggestions": "node ./test/run-test.mjs calendar-suggestions.test.ts",
     "test:workout-health": "node ./test/run-test.mjs workout-health.test.ts",
     "test:workout-reminder": "node ./test/run-test.mjs workout-reminder.integration.ts",
+    "test:ai-usage-rules": "node ./test/run-test.mjs ai-usage-rules.test.ts && node ./test/run-test.mjs ai-usage-fetch.test.ts",
+    "test:ai-usage": "node ./test/run-test.mjs ai-usage.integration.ts",
     "test:parent-alerts": "node ./test/run-test.mjs parent-alerts.test.ts && node ./test/run-test.mjs parent-alerts.integration.ts",
     "test:notifications": "node ./test/run-notifications-test.mjs",
     "test:notification-planner": "node ./test/run-test.mjs notification-planner-upgrade.integration.ts",

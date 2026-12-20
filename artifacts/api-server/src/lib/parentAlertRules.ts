@@ -28,7 +28,7 @@
 import { homeNameForAlert, REMIND_PUSH_FROM, REMIND_PUSH_UNTIL } from "./homeCheckReminderRules";
 import { batteryAlertWords } from "./ringBatteryRules";
 
-export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks", "ringBattery"] as const;
+export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks", "ringBattery", "aiUsage"] as const;
 export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
 
 export interface ParentAlertPrefs {
@@ -43,6 +43,8 @@ export interface ParentAlertPrefs {
   homeChecks: boolean;
   /** A Ring camera's battery is low (migration 0138's column; on by default). */
   ringBattery: boolean;
+  /** The AI features' estimated cost passed the owner's line (migration 0140's column; on by default; household admins only). */
+  aiUsage: boolean;
   quietHours: boolean;
   /** "HH:MM", the parent's local clock. */
   quietStart: string;
@@ -60,6 +62,7 @@ export const DEFAULT_PARENT_ALERT_PREFS: Readonly<ParentAlertPrefs> = Object.fre
   calendarIdeas: true,
   homeChecks: true,
   ringBattery: true,
+  aiUsage: true,
   quietHours: true,
   quietStart: "22:00",
   quietEnd: "06:30",
@@ -133,7 +136,8 @@ export type DeliveryKind =
   | "parent.kids-grocery" | "parent.kids-reward" | "parent.kids-money"
   | "parent.calendar-ideas"
   | "parent.home-check"
-  | "parent.ring-battery";
+  | "parent.ring-battery"
+  | "parent.ai-usage";
 
 export interface ParentAlert {
   kind: ParentAlertKind;
@@ -152,6 +156,8 @@ export interface ParentAlert {
   ignoresQuiet?: boolean;
   /** Only between these times ("HH:MM", from and until) on the parent's own clock; outside them it waits. */
   between?: readonly [string, string];
+  /** Only to a household admin's devices (the server's AI cost is the owner's business). */
+  adminsOnly?: boolean;
   /** "Back to normal": only to devices that got this alert's key. */
   follows?: string;
   urgent?: boolean;
@@ -224,6 +230,8 @@ export interface Device {
   memberId: number;
   prefs: ParentAlertPrefs;
   quiet: boolean;
+  /** The account is a household admin. */
+  admin?: boolean;
 }
 
 export const KIDS_ASK_COOLDOWN_MS = 30 * 60_000;
@@ -325,6 +333,7 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
     for (const alert of input.alerts) {
       if (alert.householdId !== device.householdId) continue;
       if (!device.prefs[alert.kind]) continue;
+      if (alert.adminsOnly && !device.admin) continue;
       if (device.quiet && !alert.ignoresQuiet) continue;
       if (alert.between) {
         // Daytime only means on a clock we know: the parent's saved zone, else the household's. With
@@ -601,6 +610,28 @@ export function ringBatteryAlert(row: { id: number; householdId: number; name: s
     ...batteryAlertWords(row.name, row.detail),
     url: "/",
     tag: `ring-battery-${row.id}`,
+    ttlSeconds: 12 * 60 * 60,
+  };
+}
+
+/**
+ * The AI features' estimated cost is over the owner's line (lib/aiUsage.ts).
+ * Amounts and the part of the app only. Admins only, one per kind per period
+ * (a day, or a week for the 30-day line); it waits out quiet hours. The link
+ * is Settings' own, which the service worker already opens.
+ */
+export function aiUsageAlert(row: { householdId: number; kind: "day" | "month"; period: string; title: string; body: string }): ParentAlert {
+  return {
+    kind: "aiUsage",
+    householdId: row.householdId,
+    deliveryKind: "parent.ai-usage",
+    key: `ai-usage:${row.kind}:${row.period}`,
+    entityId: 0,
+    title: row.title,
+    body: row.body,
+    url: "/settings?section=ai-usage",
+    tag: `ai-usage-${row.kind}`,
+    adminsOnly: true,
     ttlSeconds: 12 * 60 * 60,
   };
 }

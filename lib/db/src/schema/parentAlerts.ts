@@ -17,6 +17,8 @@ export const parentAlertSettingsTable = pgTable("parent_alert_settings", {
   homeChecks: boolean("home_checks").notNull().default(true),
   /** A Ring camera's battery is low (migration 0138; on by default). */
   ringBattery: boolean("ring_battery").notNull().default(true),
+  /** The AI features' estimated cost passed the owner's line (migration 0140; on by default, household admins only). */
+  aiUsage: boolean("ai_usage").notNull().default(true),
   quietHours: boolean("quiet_hours").notNull().default(true),
   quietStart: text("quiet_start").notNull().default("22:00"),
   quietEnd: text("quiet_end").notNull().default("06:30"),

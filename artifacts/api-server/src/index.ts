@@ -1,3 +1,4 @@
+import { startAiUsageRecording } from "./lib/aiUsage";
 import app from "./app";
 import { logger } from "./lib/logger";
 import { fixStaleMaintenanceDates, fixStaleChoreDates } from "./seed";
@@ -48,6 +49,8 @@ const server = app.listen(port, async (err) => {
   startChatAttachmentFinalizer();
   // Reasons only (an error's name), never the error: it could carry provider or database text.
   startThermostatAlertChecks((what, name) => logger.warn({ reason: name ?? "unknown" }, what));
+  // What the paid AI calls use, added up by the hour (lib/aiUsage.ts): numbers only, a reason in the log if saving fails.
+  startAiUsageRecording({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Parents' phone alerts: kinds and counts only in the log, never what a push said.
   startParentAlerts({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   startCalendarSuggestions({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });

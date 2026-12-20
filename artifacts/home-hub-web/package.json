@@ -76,6 +76,7 @@
     "test:shopping-lists": "node ./test/shopping-lists.test.mjs",
     "test:point-history-view": "node ./test/point-history-view.test.mjs",
     "test:main-home": "node ./test/main-home.test.mjs",
+    "test:ai-usage-view": "node ./test/ai-usage-view.test.mjs",
     "test:calendar-event-details": "node ./test/calendar-event-details.test.mjs"
   },
   "devDependencies": {

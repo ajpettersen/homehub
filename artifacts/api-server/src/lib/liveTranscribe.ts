@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 import { LIVE_STREAM_MAX_SECONDS } from "./voiceLimits";
+import { reportLiveTranscription } from "./aiUsageReport";
 
 // Live transcription for the wall screen's voice: the words are written while
 // the person is still talking, so they're ready a moment after they stop,
@@ -434,6 +435,8 @@ export class LiveRelay {
     this.held = [];
     this.pending = [];
     this.deps.closeScreen();
+    // For the AI usage card: seconds of audio sent, nothing else (lib/aiUsage.ts).
+    reportLiveTranscription(LIVE_TRANSCRIBE_MODEL, Math.ceil(this.streamedSamples / LIVE_RATE));
     this.deps.log({
       outcome,
       audioMs: Math.round((this.streamedSamples / LIVE_RATE) * 1000),

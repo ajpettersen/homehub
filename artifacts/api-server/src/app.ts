@@ -1,3 +1,4 @@
+import { aiUsageScope } from "./lib/aiUsageScope";
 import path from "node:path";
 import fs from "node:fs";
 import express, { type Express } from "express";
@@ -105,6 +106,8 @@ app.use(loadSignedInUser);
 installAgentActivity();
 app.use("/api", agentKeyAuth);
 
+// Names each request's part of the app, so a paid AI call it makes is filed under it (lib/aiUsageScope.ts).
+app.use("/api", aiUsageScope);
 app.use("/api", router);
 
 // In production this same server also serves the frontend's already-built
