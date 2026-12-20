@@ -4,7 +4,8 @@ import { and, asc, eq, gt, gte, isNull, or } from "drizzle-orm";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { MAX_REMINDERS, parseReminderInput, rotationDaysOf, type ReminderInput } from "../lib/reminders";
-import { ROTATION_NOT_READY, RotationRemindersNeedMigration, loadReminderRotations, rotationRemindersReady, saveReminderRotation } from "../lib/reminderRotations";
+import { ROTATION_NOT_READY, RotationRemindersNeedMigration, loadReminderRotations, reminderRotationIn, rotationRemindersReady, saveReminderRotation } from "../lib/reminderRotations";
+import { sqlState } from "../lib/dbErrors";
 import { rotationKnown } from "../lib/schoolRotation";
 import { clearReminderWho, reminderWhoSources, type VoiceAskerSource } from "../lib/voiceAskerMarks";
 
@@ -32,9 +33,9 @@ function toJson(reminder: KioskReminder, rotationMask: number, whoSource?: Voice
   };
 }
 
-async function memberIsInHousehold(memberId: number | null, householdId: number): Promise<boolean> {
+async function memberIsInHousehold(memberId: number | null, householdId: number, ex: Pick<typeof db, "select"> = db): Promise<boolean> {
   if (memberId === null) return true;
-  const [member] = await db.select({ id: familyMembersTable.id }).from(familyMembersTable)
+  const [member] = await ex.select({ id: familyMembersTable.id }).from(familyMembersTable)
     .where(and(eq(familyMembersTable.id, memberId), eq(familyMembersTable.householdId, householdId)));
   return !!member;
 }
@@ -65,6 +66,11 @@ function notReady(res: Response) {
   res.status(503).json({ code: "not_ready", error: ROTATION_NOT_READY });
 }
 
+/** What a failed save logs: the error's name and SQLSTATE only (Drizzle's message carries the values, the title included). */
+function errorFacts(err: unknown) {
+  return { errName: (err as Error)?.name, code: sqlState(err) };
+}
+
 /** The columns kiosk_reminders stores (rotation days go in their own table). */
 function rowValues(value: ReminderInput) {
   const { rotationDays: _rotationDays, ...row } = value;
@@ -85,7 +91,7 @@ router.get("/reminders", async (req, res) => {
     const sources = await reminderWhoSources(scope.householdId, rows.filter(row => row.source === "voice").map(row => row.id));
     res.json(rows.map(row => toJson(row, rotations.get(row.id) ?? 0, sources.get(row.id))));
   } catch (err) {
-    req.log.error({ err }, "Failed to list reminders");
+    req.log.error(errorFacts(err), "Failed to list reminders");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -93,11 +99,13 @@ router.get("/reminders", async (req, res) => {
 /**
  * GET /api/reminders/rotation-days?timezone= — for the reminder form: whether rotation-day reminders can be
  * saved yet (migration 0141), whether HomeHub knows the school's rotation day (a calendar's "Day N" events or a
- * parent's "today is Day N"), and how many Days to offer. Nothing about which day it is.
+ * parent's "today is Day N"), and how many Days to offer. Nothing about which day it is. Parents only, like the
+ * form that asks.
  */
 router.get("/reminders/rotation-days", async (req, res) => {
   try {
-    const scope = getApprovedHouseholdScope(res);
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
     const timeZone = resolveMaintenanceTimeZone(req.query.timezone) ?? "UTC";
     const [ready, rotation] = await Promise.all([
       rotationRemindersReady(),
@@ -106,7 +114,7 @@ router.get("/reminders/rotation-days", async (req, res) => {
     res.set("Cache-Control", "no-store");
     res.json({ ready, known: rotation.known, cycle: rotation.cycle });
   } catch (err) {
-    req.log.error({ errName: (err as Error)?.name }, "Failed to check rotation days for reminders");
+    req.log.error(errorFacts(err), "Failed to check rotation days for reminders");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -136,7 +144,7 @@ router.post("/reminders", async (req, res) => {
     res.status(201).json(toJson(created, rotationDays));
   } catch (err) {
     if (err instanceof RotationRemindersNeedMigration) return notReady(res);
-    req.log.error({ err }, "Failed to create reminder");
+    req.log.error(errorFacts(err), "Failed to create reminder");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -147,56 +155,60 @@ router.patch("/reminders/:id", async (req, res) => {
     if (!scope) return;
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return badRequest(res, "Invalid id");
-    const [[current], rotations] = await Promise.all([
-      db.select().from(kioskRemindersTable)
-        .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, scope.householdId))),
-      loadReminderRotations(scope.householdId),
-    ]);
-    if (!current) {
-      res.status(404).json({ error: "That reminder is gone." });
-      return;
-    }
-    const currentRotation = rotations.get(id) ?? 0;
-    const currentInput: ReminderInput = {
-      title: current.title,
-      familyMemberId: current.familyMemberId,
-      time: current.time,
-      days: current.days,
-      onDate: current.onDate,
-      rotationDays: currentRotation,
-      enabled: current.enabled,
-    };
-    const parsed = parseReminderInput(req.body, currentInput);
-    if (!parsed.ok) return badRequest(res, parsed.error);
-    if (!(await memberIsInHousehold(parsed.value.familyMemberId, scope.householdId))) {
-      return badRequest(res, "That family member isn't in this household.");
-    }
-    const rotationDays = parsed.value.rotationDays;
-    if (rotationDays > 0 && currentRotation === 0 && !(await rotationRemindersReady())) return notReady(res);
-    // A new time or schedule should be able to go off again today.
-    const scheduleChanged = parsed.value.time !== current.time
-      || parsed.value.days !== current.days
-      || parsed.value.onDate !== current.onDate
-      || rotationDays !== currentRotation;
-    // The reminder and its rotation days change together.
-    const updated = await db.transaction(async tx => {
+    const householdId = scope.householdId;
+    // One transaction holding the reminder's row lock, so two edits at once run
+    // one after the other: each reads the reminder and its rotation days as the
+    // last edit left them, and the rotation row always ends up matching.
+    const outcome = await db.transaction(async tx => {
+      const [current] = await tx.select().from(kioskRemindersTable)
+        .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, householdId)))
+        .for("update");
+      if (!current) return { kind: "gone" } as const;
+      // null before 0141: then nothing is a rotation reminder.
+      const storedRotation = await reminderRotationIn(tx, householdId, id);
+      const currentRotation = storedRotation ?? 0;
+      const currentInput: ReminderInput = {
+        title: current.title,
+        familyMemberId: current.familyMemberId,
+        time: current.time,
+        days: current.days,
+        onDate: current.onDate,
+        rotationDays: currentRotation,
+        enabled: current.enabled,
+      };
+      const parsed = parseReminderInput(req.body, currentInput);
+      if (!parsed.ok) return { kind: "bad", error: parsed.error } as const;
+      if (!(await memberIsInHousehold(parsed.value.familyMemberId, householdId, tx))) {
+        return { kind: "bad", error: "That family member isn't in this household." } as const;
+      }
+      const rotationDays = parsed.value.rotationDays;
+      if (rotationDays > 0 && storedRotation === null) return { kind: "not_ready" } as const;
+      // A new time or schedule should be able to go off again today.
+      const scheduleChanged = parsed.value.time !== current.time
+        || parsed.value.days !== current.days
+        || parsed.value.onDate !== current.onDate
+        || rotationDays !== currentRotation;
       const [row] = await tx.update(kioskRemindersTable)
         .set({ ...rowValues(parsed.value), ...(scheduleChanged ? { lastDoneOn: null } : {}) })
-        .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, scope.householdId)))
+        .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, householdId)))
         .returning();
-      if (row && rotationDays !== currentRotation) await saveReminderRotation(tx, scope.householdId, id, rotationDays);
-      return row;
+      // Always written to match (a delete when it repeats some other way), never only when it changed.
+      if (storedRotation !== null) await saveReminderRotation(tx, householdId, id, rotationDays);
+      return { kind: "saved", row, rotationDays, memberBefore: current.familyMemberId } as const;
     });
-    if (!updated) {
+    if (outcome.kind === "gone") {
       res.status(404).json({ error: "That reminder is gone." });
       return;
     }
+    if (outcome.kind === "bad") return badRequest(res, outcome.error);
+    if (outcome.kind === "not_ready") return notReady(res);
+    const { row: updated, rotationDays, memberBefore } = outcome;
     // A parent picked the person now: it's no longer a guess or an answer.
-    if (updated.familyMemberId !== current.familyMemberId) await clearReminderWho(scope.householdId, id);
+    if (updated.familyMemberId !== memberBefore) await clearReminderWho(householdId, id);
     res.json(toJson(updated, rotationDays));
   } catch (err) {
     if (err instanceof RotationRemindersNeedMigration) return notReady(res);
-    req.log.error({ err }, "Failed to update reminder");
+    req.log.error(errorFacts(err), "Failed to update reminder");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -211,7 +223,7 @@ router.delete("/reminders/:id", async (req, res) => {
       .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, scope.householdId)));
     res.json({ ok: true });
   } catch (err) {
-    req.log.error({ err }, "Failed to delete reminder");
+    req.log.error(errorFacts(err), "Failed to delete reminder");
     res.status(500).json({ error: "Internal server error" });
   }
 });

@@ -156,6 +156,11 @@ try {
   assert.deepEqual(await expect("GET", `/reminders/rotation-days?timezone=${encodeURIComponent(TIME_ZONE)}`, "owner", 200), { ready: true, known: false, cycle: 6 });
   await expect("GET", "/reminders/rotation-days?timezone=Not/AZone", "owner", 200);
   await expect("GET", "/reminders/rotation-days", "none", 401);
+  // Asked only by the form, which only parents see.
+  await expect("GET", "/reminders/rotation-days", "emily", 200);
+  await expect("GET", "/reminders/rotation-days", "key", 200);
+  await expect("GET", "/reminders/rotation-days", "kid", 403);
+  await expect("GET", "/reminders/rotation-days", "cleaner", 403);
 
   // Parents only (and the owner's key); kids and cleaners can't, the neighbour can't see them.
   await expect("POST", "/reminders", "kid", 403, { title: "Wings", time: "07:30", rotationDays: [3] });
@@ -193,6 +198,37 @@ try {
   assert.equal(await count(`SELECT count(*) AS n FROM kiosk_reminder_rotations WHERE reminder_id = ${Number(brush.id)}`), 0);
   // The database refuses weekdays and a date both, even past the route.
   await assert.rejects(admin.query(`INSERT INTO kiosk_reminders (household_id, title, time, days, on_date) VALUES (1, 'x', '08:00', 2, '${today}')`));
+
+  // --- Two edits at once run one after the other, and the rotation row always matches --------------------
+  // (Before the row lock, an edit read before the other's commit could leave weekdays plus a rotation row,
+  // or no days, no date and no rotation row: never on, yet counted toward the cap.)
+  const oneKind = async (reminderId: string, label: string) => {
+    const row = (await admin.query(`SELECT days, on_date FROM kiosk_reminders WHERE id = $1`, [reminderId])).rows[0];
+    const rotationRows = await count(`SELECT count(*) AS n FROM kiosk_reminder_rotations WHERE reminder_id = ${Number(reminderId)}`);
+    const kinds = Number(row.days > 0) + Number(row.on_date !== null) + rotationRows;
+    assert.equal(kinds, 1, `${label}: days ${row.days}, date ${row.on_date}, ${rotationRows} rotation rows`);
+  };
+  const race = await expect("POST", "/reminders", "owner", 201, { title: "Race", time: "06:00", days: everyDay });
+  for (let round = 0; round < 10; round++) {
+    await Promise.all([
+      expect("PATCH", `/reminders/${race.id}`, "owner", 200, { rotationDays: [3] }),
+      expect("PATCH", `/reminders/${race.id}`, "emily", 200, { days: 62 }),
+    ]);
+    await oneKind(race.id, `round ${round}: rotation days and weekdays at once`);
+    await expect("PATCH", `/reminders/${race.id}`, "owner", 200, { rotationDays: [2] });
+    await Promise.all([
+      expect("PATCH", `/reminders/${race.id}`, "owner", 200, { days: everyDay }),
+      expect("PATCH", `/reminders/${race.id}`, "emily", 200, { title: `Race ${round}` }),
+    ]);
+    await oneKind(race.id, `round ${round}: weekdays and a new title at once`);
+    await Promise.all([
+      expect("PATCH", `/reminders/${race.id}`, "owner", 200, { onDate: today }),
+      expect("PATCH", `/reminders/${race.id}`, "emily", 200, { rotationDays: [5] }),
+    ]);
+    await oneKind(race.id, `round ${round}: one date and rotation days at once`);
+    await expect("PATCH", `/reminders/${race.id}`, "owner", 200, { days: everyDay });
+  }
+  await expect("DELETE", `/reminders/${race.id}`, "owner", 200);
 
   // --- The wall screen: only on a school day whose rotation day is in the reminder's days -------------
   // No rotation known yet: never on.

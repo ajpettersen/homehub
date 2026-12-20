@@ -49,10 +49,31 @@ export async function rotationRemindersReady(ex: Executor = db): Promise<boolean
 }
 
 /**
+ * One reminder's rotation days (0 for none) inside the caller's transaction,
+ * or null before 0141. Read in a savepoint, so a missing table doesn't abort
+ * the caller's transaction. The caller holds the reminder's row lock, which
+ * every writer of its rotation row takes first (an edit locks it, a delete
+ * cascades from it, and a new reminder's row is the caller's own).
+ */
+export async function reminderRotationIn(tx: Tx, householdId: number, reminderId: number): Promise<number | null> {
+  try {
+    return await tx.transaction(async savepoint => {
+      const [row] = await savepoint.select({ rotationDays: kioskReminderRotationsTable.rotationDays })
+        .from(kioskReminderRotationsTable)
+        .where(and(eq(kioskReminderRotationsTable.reminderId, reminderId), eq(kioskReminderRotationsTable.householdId, householdId)));
+      return row?.rotationDays ?? 0;
+    });
+  } catch (err) {
+    if (isMissingTable(err)) return null;
+    throw err;
+  }
+}
+
+/**
  * Sets a reminder's rotation days (mask > 0) or makes it an ordinary one again
- * (0), inside the caller's transaction, so the reminder and its days change
- * together. Throws RotationRemindersNeedMigration before 0141 (only reachable
- * when setting some: clearing is only asked for a reminder that has some).
+ * (0, a no-op when it had none), inside the caller's transaction, so the
+ * reminder and its days change together. Throws RotationRemindersNeedMigration
+ * before 0141 (callers only clear once reminderRotationIn found the table).
  */
 export async function saveReminderRotation(tx: Executor, householdId: number, reminderId: number, mask: number): Promise<void> {
   try {
