@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { VoiceAction } from "../src/lib/voiceCommands";
 import {
   GENERAL_OFF_REPLY,
+  LOOKUP_NEEDS,
   UNSUITABLE_REPLY,
   VOICE_AI_MAX_READS,
   VOICE_AI_TOOLS,
@@ -32,6 +33,7 @@ import {
   cleanWebQuestion,
   runWebLookup,
   webAnswerText,
+  webLookupInstructions,
   webLookupRequest,
   type WebLookupClient,
 } from "../src/lib/voiceWebLookup";
@@ -118,7 +120,7 @@ function runner() {
 }
 
 const say = (reply: string, kind = "household"): Call => ({ name: "say", args: { reply, kind } });
-const lookup = (question: string): Call => ({ name: "look_up_online", args: { question } });
+const lookup = (question: string, needs: string = "current"): Call => ({ name: "look_up_online", args: { needs, question } });
 const timer: Call = { name: "start_timer", args: { seconds: 600, label: "eggs" } };
 
 // ---------------------------------------------------------------------------
@@ -208,10 +210,81 @@ check("switched off, capped, failed or unsuitable: fixed words, no search", asyn
 
 check("the prompt offers lookups only when they're on", () => {
   assert.match(systemPrompt(true, true), /look_up_online/);
-  assert.doesNotMatch(systemPrompt(true, false), /call look_up_online/);
+  assert.doesNotMatch(systemPrompt(true, false), /look_up_online/);
   assert.match(systemPrompt(true, false), /can't look anything up online/);
-  assert.doesNotMatch(systemPrompt(false, true), /call look_up_online/);
+  assert.doesNotMatch(systemPrompt(false, true), /look_up_online/);
   assert.match(systemPrompt(true, true), /babysitter/);
+});
+
+check("the prompt says to answer what doesn't change itself, and look up only what changes or what it doesn't know", () => {
+  const prompt = systemPrompt(true, true);
+  // Knowledge: answered from what it knows.
+  assert.match(prompt, /Answer general questions yourself, from what you know, with kind "general", whenever the answer doesn't change/);
+  for (const kind of ["spelling", "math", "history", "animals", "science", "how to do or cook"]) assert.ok(prompt.includes(kind), kind);
+  assert.match(prompt, /if the answer would have been the same last year, answer it yourself/);
+  // Lookups: slow, only for what changes or depends on now, or a fact it isn't sure of.
+  assert.match(prompt, /It is slow/);
+  for (const kind of ["scores", "standings", "news", "store or business hours", "prices", "recent events", "who holds a job or title now"]) assert.ok(prompt.includes(kind), kind);
+  assert.match(prompt, /needs to "current"/);
+  assert.match(prompt, /with needs "unsure", when you genuinely don't know a specific fact/);
+  assert.match(prompt, /never make one up, and never look up something you already know/);
+  // Cooking times used to be a lookup example: they don't change.
+  assert.doesNotMatch(prompt, /how long to cook something/);
+  // The privacy rules stay.
+  assert.match(prompt, /Never put family members' names, the family's plans or anything from the household data in the question\./);
+  assert.match(prompt, /Call it on its own: no other tool with it\./);
+  // Lookups off: no reason to mention them, and the switch's words.
+  assert.doesNotMatch(systemPrompt(true, false), /"current"|"unsure"/);
+});
+
+check("the safety rules outrank answering from knowledge and looking up (a dose or a dangerous how-to passes the 'same last year' test)", () => {
+  for (const [general, web] of [[true, true], [true, false], [false, false]] as const) {
+    const prompt = systemPrompt(general, web);
+    const safety = prompt.split("\n").find(line => line.startsWith("Keep everything suitable for young children."))!;
+    assert.ok(safety, "the safety line is there whatever the switches");
+    assert.match(safety, /medicine of any kind \(what to take, how much, how often, for a child, a grown-up or a pet\)/);
+    assert.match(safety, /how to make or do anything dangerous \(weapons, explosives, poisons, mixing chemicals, drugs, or hurting anyone\)/);
+    assert.match(safety, /call say with kind "refuse" and suggest asking a grown-up/);
+    assert.match(safety, /This comes before answering general questions and before looking anything up: never answer these from what you know and never look them up\./);
+  }
+  // The answer-it-yourself line says so itself, so it can't be read on its own.
+  const general = systemPrompt(true, true).split("\n").find(line => line.startsWith("Answer general questions yourself"))!;
+  assert.match(general, /The safety rules below come first: a question they say to refuse \(medicine or doses, anything dangerous to make or do, and the rest they list\) is refused, never answered or looked up, however it's asked\.$/);
+  // The search model refuses them too, if one ever reaches it.
+  const search = webLookupInstructions();
+  assert.match(search, /is about medicine or doses \(for anyone, a child or a pet\)/);
+  assert.match(search, /is how to make or do anything dangerous/);
+  assert.ok(search.includes("reply with exactly ASK_A_GROWN_UP."));
+});
+
+check("look_up_online needs a reason (current or unsure), strictly, before the question", () => {
+  const lookupTool = VOICE_AI_TOOLS.find(tool => tool.name === "look_up_online")!;
+  const params = lookupTool.parameters as { properties: Record<string, { enum?: string[] }>; required: string[]; additionalProperties: boolean };
+  assert.deepEqual(Object.keys(params.properties), ["needs", "question"], "needs first, so the reason is written before the question");
+  assert.deepEqual(params.properties.needs!.enum, ["current", "unsure"]);
+  assert.deepEqual([...LOOKUP_NEEDS], ["current", "unsure"]);
+  assert.deepEqual(params.required, ["needs", "question"]);
+  assert.equal(params.additionalProperties, false);
+  assert.equal(lookupTool.strict, true);
+  assert.match(lookupTool.description, /never for what you already know/);
+});
+
+check("a lookup without a valid reason never searches; the reason is reported", async () => {
+  for (const [args, why] of [[{ needs: "maybe", question: "store hours" }, "invalid"], [{ question: "store hours" }, "invalid"], [null, "invalid"], [{ needs: "current", question: "" }, "current"], [{ needs: "unsure", question: 7 }, "unsure"]] as const) {
+    let called = 0;
+    const { client } = fakeClient([[{ name: "look_up_online", args: args as never }]]);
+    const result = await runVoiceAi(client, "when does target close", context, [], runner().run, { lookUpOnline: async () => { called++; return { kind: "answer", answer: "Ten." }; } });
+    assert.equal(called, 0, JSON.stringify(args));
+    assert.equal(result.reply, WEB_FAILED_REPLY);
+    assert.equal(result.webWhy, why);
+    assert.equal(result.webResult, "failed");
+  }
+  for (const needs of ["current", "unsure"]) {
+    const { client } = fakeClient([[lookup("store hours", needs)]]);
+    const result = await runVoiceAi(client, "when does target close", context, [], runner().run, { lookUpOnline: async () => ({ kind: "answer", answer: "Target closes at ten." }) });
+    assert.equal(result.webWhy, needs);
+    assert.equal(result.webResult, "answer");
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -331,9 +404,16 @@ check("while searching, the screen gets the filler and an id; the answer is coll
   const old = holdLookup(7, answer, 0);
   assert.equal(takeLookup(7, old, PENDING_LOOKUP_MS + 1), null, "gone after a minute");
   assert.equal(LOOKUP_FILLER, "Let me look that up.");
-  // The route says the filler only once a search really starts (after the switch, the question check and the caps).
+  // The route says the filler once a search really starts (after the switch, the question check and the caps)...
   const route = src("routes/kioskVoice.ts");
   assert.match(route, /if \(!takeVoiceSlot\(WEB_LOOKUP_LIMITS, scope\.householdId\)\) return \{ kind: "limit" \};[\s\S]*?lookupStarted\(\);\s*return runWebLookup\(/);
+  // ...or, on Claude's stream, as a lookup starts, only while the caps and the time left would let one run
+  // (voiceSlotFree only peeks: the slot is still taken by lookUpOnline, after the round ended normally).
+  assert.match(route, /lookupLikely: \(\) => voiceSlotFree\(WEB_LOOKUP_LIMITS, scope\.householdId\) && WEB_LOOKUP_DEADLINE_MS - \(Date\.now\(\) - started\) >= WEB_LOOKUP_MIN_MS/);
+  assert.match(route, /onLookup: \(\) => \{\s*fillerEarly = true;\s*lookupStarted\(\);\s*\}/);
+  // The log gets codes and milliseconds only.
+  assert.match(route, /\.\.\.\(result\.webWhy \? \{ webWhy: result\.webWhy \} : \{\}\), \.\.\.\(result\.webResult \? \{ webResult: result\.webResult \} : \{\}\)/);
+  assert.match(route, /\.\.\.\(fillerMs !== null \? \{ fillerMs, fillerEarly \} : \{\}\)/);
   assert.match(route, /router\.post\("\/kiosk\/voice\/lookup", requireKioskPairing/);
   assert.match(route, /takeLookup\(getKioskScope\(res\)\.householdId, req\.body\?\.id\)/);
 });

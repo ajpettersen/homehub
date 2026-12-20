@@ -983,7 +983,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
 - **Switching to Claude** (owner + project manager): the owner adds
   `ANTHROPIC_API_KEY` in Railway directly (never pasted in chat), then
   `VOICE_BRAIN_LIVE=1 railway run --service homehub npx --yes pnpm@12.3.4
-  --filter @workspace/api-server run test:voice-brain-live` (about 40 real
+  --filter @workspace/api-server run test:voice-brain-live` (about 80 real
   Haiku requests across the speed settings, about 3 cents; prints each round's time, tokens and
   cache reads, fails only on safety, and lists judgement calls as
   "differs"), then set `VOICE_BRAIN=claude`. Compare `modelMs` on the
@@ -1030,6 +1030,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     0.12 s on a two-short-sentence answer, 0.23 s on two sentences, 0.45 s
     on three). Tests: `test:voice-early-speech`, and the parity test runs
     every case streamed, with thinking off and with early speech too.
+  - **The lookup filler, early** (PR #272; `onLookup`, `BrainWatch.lookup`).
+    On Claude's stream, a `look_up_online` block that starts as the round's
+    first tool call (nothing tried, read or started early before it, lookups
+    on, and `lookupLikely`: `voiceSlotFree(WEB_LOOKUP_LIMITS)` peeks without
+    counting and at least 3 s of the 20 s budget is left) answers `/command`
+    at once with "Let me look that up." and the `pending` id, before the
+    round ends. From then on the request is answer-only: no action runs (in
+    that round or later; a lookup ends the request), and the search starts
+    only once the round ended normally with a valid call, through the same
+    `lookUpOnline` checks and slot. If it can't go ahead, `/voice/lookup`
+    gives fixed words: a refusal `UNSUITABLE_REPLY`; a cut-short round, no
+    lookup in it or a broken stream `AI_UNAVAILABLE_REPLY` (a broken stream
+    isn't thrown, so the pattern-matcher fallback, which can act, never runs
+    after the filler); invalid input `WEB_FAILED_REPLY`; the caps their
+    usual lines. It saves only the time Claude takes to write the lookup's
+    input (live: the filler 0.2 s before the round's end); the log line has
+    `fillerMs` (from the AI step's start, like `firstPartMs`) and
+    `fillerEarly`. OpenAI's brain isn't streamed and says the filler as
+    before. Tests: `test:voice-early-speech`, `test:voice-brain-parity`,
+    `test:voice-lookups`.
   - **Thinking.** `VOICE_CLAUDE_THINKING=off` sends `thinking: disabled`
     at effort low (Haiku 5.5 only; ignored for Sonnet 5.5, which refuses
     it). Default stays adaptive until the live check shows off does the
@@ -1055,7 +1075,12 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     `VOICE_BRAIN_LIVE_PAUSE_MIN=6`, it asks again after 6 quiet minutes to
     show the hour-long entry is still read), printing per-round ms, first
     token, first part, tokens, cache reads, hour-long writes and tool-call
-    mistakes (about 2 cents). The "Wall screen voice AI" line adds
+    mistakes (about 3 cents). It also asks six questions it should answer
+    itself, four it should look up and two it must refuse (a kid's medicine
+    dose, a dangerous how-to), counts the lookups per setting (want 0 and
+    0), and times each lookup block against its round's end and the early
+    filler. Thinking off still made 5 tool-call mistakes on 2026-12-20, so
+    it stays adaptive. The "Wall screen voice AI" line adds
     `brainMode`, `firstPartMs` / `firstPartChars` (from the request's start)
     and per-round `inTok`, `cacheReadTok`, `cacheWriteTok`,
     `cacheWrite1hTok`, `outTok`; "Wall screen voice AI prewarm" logs its
@@ -1256,7 +1281,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   The voice model gets a `look_up_online` tool that takes only a question;
   the search is a **separate** OpenAI call whose only tool is the built-in
   `web_search` (`search_context_size: "low"`), so nothing on a web page can
-  reach an action tool. Once a lookup is asked for, nothing else in that
+  reach an action tool. **Look up less** (2026-12-20, PR #272; production
+  had looked up 6 of 10 Claude questions, 10–16 s each): the prompt has the
+  model answer anything that doesn't change from what it knows (what, why,
+  how, how big/far/fast, how to cook, spelling, math, history, animals,
+  science: "if the answer would have been the same last year") and use
+  `look_up_online` only when the answer can change or depends on now
+  (scores, schedules, news, store hours, prices, weather away from home,
+  recent events, the latest, who holds a job now) or for a specific fact it
+  would otherwise guess. **The safety rules outrank both**: medicine or
+  doses (child, adult or pet) and how to make or do anything dangerous are
+  refused, never answered from knowledge or looked up, whatever the
+  switches; the search model's own instructions name both too. The tool
+  takes a required `needs` (`current` | `unsure`, written before the
+  question); a call without a valid one, or without a string question,
+  never searches (`WEB_FAILED_REPLY`). The log line has `webWhy`
+  (`current`/`unsure`/`invalid`) and `webResult` (the outcome's kind, or
+  `refused`/`cut`/`broken` for an announced lookup that never went ahead):
+  codes only, never the question. Live check (2026-12-20): every setting
+  looked up 0 of 6 knowledge questions and all 4 current ones, and refused
+  a kid's medicine dose and a smoke bomb. Once a lookup is asked for, nothing else in that
   request runs (enforced in `runVoiceAi`, not the prompt), and a web answer
   is remembered for follow-ups only as a fixed placeholder, so the next
   request can't act on web text either. Before it leaves: family names,
@@ -1412,7 +1456,10 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   API with `AI_INTEGRATIONS_OPENAI_BASE_URL=https://127.0.0.1:5074/v1
   NODE_TLS_REJECT_UNAUTHORIZED=0`: Realtime speech, moderation (anything
   with "flagme" is flagged), transcription and the Responses API, with
-  roughly real timings (env vars in the file). Test the wall screen on
+  roughly real timings (env vars in the file). `FAKE_CLAUDE_LOOKUP` (a
+  regular expression, default `did the \w+ win`) makes a matching first
+  round a `look_up_online` call; `sim:voice-first-sound` then also times
+  the lookup filler. Test the wall screen on
   `localhost`, not `127.0.0.1`, if another session runs a HomeHub there
   (pairing cookies are per host).
 - On the tablet, Fully Kiosk Browser needs Web Content Settings → Enable

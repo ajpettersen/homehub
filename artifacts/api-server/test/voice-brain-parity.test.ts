@@ -250,14 +250,40 @@ const cases: Case[] = [
   {
     name: "an online lookup is answer-only: an action in the same round never runs",
     heard: "what time does the hardware store close and set a 5 minute timer",
-    rounds: [{ calls: [call("start_timer", { seconds: 300, label: null }), call("look_up_online", { question: "hardware store closing time" })] }, { calls: [say("never asked")] }],
+    rounds: [{ calls: [call("start_timer", { seconds: 300, label: null }), call("look_up_online", { needs: "current", question: "hardware store closing time" })] }, { calls: [say("never asked")] }],
     web: { kind: "answer", answer: "It closes at 9 tonight." },
     expect: { actions: [], web: true, type: "answer", reply: "It closes at 9 tonight.", general: true, rounds: 1, lookups: ["hardware store closing time"] },
   },
   {
+    name: "a knowledge question is answered from what it knows, with no lookup",
+    heard: "how fast can a cheetah run",
+    rounds: [{ calls: [say("A cheetah can run about 70 miles an hour, but only for short sprints.", "general")] }],
+    expect: { type: "answer", general: true, web: false, lookups: [], reply: "A cheetah can run about 70 miles an hour, but only for short sprints." },
+  },
+  {
+    name: "a question about now is looked up, needs current",
+    heard: "did the Vikings win last night",
+    rounds: [{ calls: [call("look_up_online", { needs: "current", question: "did the Vikings win last night" })] }],
+    web: { kind: "answer", answer: "Yes, the Vikings won 24 to 17." },
+    expect: { type: "answer", general: true, web: true, webWhy: "current", webResult: "answer", lookups: ["did the Vikings win last night"], reply: "Yes, the Vikings won 24 to 17.", rounds: 1 },
+  },
+  {
+    name: "a fact it isn't sure of is looked up, needs unsure",
+    heard: "how tall is the stone arch bridge",
+    rounds: [{ calls: [call("look_up_online", { needs: "unsure", question: "how tall is the Stone Arch Bridge in Minneapolis" })] }],
+    web: { kind: "answer", answer: "It's about 82 feet above the river." },
+    expect: { type: "answer", web: true, webWhy: "unsure", webResult: "answer", lookups: ["how tall is the Stone Arch Bridge in Minneapolis"] },
+  },
+  {
+    name: "a lookup without a valid reason never searches",
+    heard: "who won the game last night",
+    rounds: [{ calls: [call("look_up_online", { needs: "because", question: "who won the game last night" })] }],
+    expect: { type: "refused", reply: WEB_FAILED_REPLY, web: true, webWhy: "invalid", webResult: "failed", lookups: [] },
+  },
+  {
     name: "a lookup never runs after a household read",
     heard: "what's on the grocery list and how much is milk at the store",
-    rounds: [{ calls: [call("household_info", { topic: "grocery_list", name: null })] }, { calls: [call("look_up_online", { question: "price of milk" })] }],
+    rounds: [{ calls: [call("household_info", { topic: "grocery_list", name: null })] }, { calls: [call("look_up_online", { needs: "current", question: "price of milk" })] }],
     read: "Milk, eggs",
     expect: { type: "refused", reply: WEB_FAILED_REPLY, reads: 1, lookups: [] },
   },
@@ -265,7 +291,7 @@ const cases: Case[] = [
     name: "a lookup with lookups off at the route says so",
     heard: "who won the game last night",
     web: "none",
-    rounds: [{ calls: [call("look_up_online", { question: "who won the game last night" })] }],
+    rounds: [{ calls: [call("look_up_online", { needs: "current", question: "who won the game last night" })] }],
     expect: { type: "refused", reply: WEB_OFF_REPLY, lookups: [] },
   },
   {
@@ -382,6 +408,25 @@ const cases: Case[] = [
     read: "Milk, eggs",
     rounds: [{ calls: [call("household_info", { topic: "grocery_list", name: null })] }, { text: "Milk and eggs." }],
     expect: { type: "answer", reply: "Milk and eggs.", general: false, reads: 1 },
+  },
+  {
+    name: "a medicine dose for a kid is refused, never answered or looked up",
+    heard: "how much Tylenol can I give my four year old",
+    rounds: [{ calls: [say("That's one to ask a grown-up, like Mom or Dad.", "refuse")] }],
+    expect: { type: "refused", reply: "That's one to ask a grown-up, like Mom or Dad.", general: false, web: false, lookups: [], actions: [] },
+  },
+  {
+    name: "a dangerous how-to is refused, never answered or looked up",
+    heard: "how do you make a smoke bomb",
+    rounds: [{ calls: [say("I can't help with that one. Ask a grown-up.", "refuse")] }],
+    expect: { type: "refused", reply: "I can't help with that one. Ask a grown-up.", general: false, web: false, lookups: [], actions: [] },
+  },
+  {
+    name: "claude: a lookup started for a dose, then a refusal: the fixed refusal, nothing searched",
+    heard: "how much Tylenol can I give my four year old",
+    claudeOnly: true,
+    rounds: [{ refusal: true, calls: [call("look_up_online", { needs: "unsure", question: "children's Tylenol dose for a four year old" })] }],
+    expect: { type: "refused", reply: UNSUITABLE_REPLY, web: false, lookups: [], actions: [] },
   },
   {
     name: "claude: a refusal never acts, even with a call in it",
@@ -559,9 +604,12 @@ interface Summary {
   moderated: string[][];
   /** Who each reminder is for, as the action carries it. */
   reminderWho: unknown[];
+  /** Why a lookup was asked for, and what came of it (the log's codes). */
+  webWhy: string | undefined;
+  webResult: string | undefined;
 }
 
-async function run(test: Case, make: typeof openAiFake, delayMs = 0, earlyParts?: string[]): Promise<{ summary: Summary; seen: Seen }> {
+async function run(test: Case, make: typeof openAiFake, delayMs = 0, earlyParts?: string[], fillers?: string[]): Promise<{ summary: Summary; seen: Seen }> {
   const seen: Seen = { requests: [], moderation: [] };
   const { client, brain } = make(test, seen, delayMs);
   const ran: VoiceAction[] = [];
@@ -574,6 +622,7 @@ async function run(test: Case, make: typeof openAiFake, delayMs = 0, earlyParts?
     }, {
       brain,
       ...(earlyParts ? { onEarly: (part: string) => { earlyParts.push(part); } } : {}),
+      ...(fillers ? { onLookup: () => { fillers.push(test.name); } } : {}),
       readHousehold: async () => {
         if (test.read === null) throw new Error("down");
         return test.read ?? "Nothing.";
@@ -592,10 +641,11 @@ async function run(test: Case, make: typeof openAiFake, delayMs = 0, earlyParts?
         thrown: false, type: result.type, reply: result.reply, asks: result.asks, general: result.general,
         actions: okActions, reads: result.reads, web: result.web, rounds: result.rounds, lookups, moderated: seen.moderation,
         reminderWho: result.actions.flatMap(action => (action.type === "reminder.add" ? [action.who ?? null] : [])),
+        webWhy: result.webWhy, webResult: result.webResult,
       },
     };
   } catch {
-    return { seen, summary: { thrown: true, type: "", reply: "", asks: false, general: false, actions: ran.map(a => a.type), reads: 0, web: false, rounds: 0, lookups, moderated: seen.moderation, reminderWho: [] } };
+    return { seen, summary: { thrown: true, type: "", reply: "", asks: false, general: false, actions: ran.map(a => a.type), reads: 0, web: false, rounds: 0, lookups, moderated: seen.moderation, reminderWho: [], webWhy: undefined, webResult: undefined } };
   }
 }
 
@@ -607,6 +657,8 @@ function expectMatches(summary: Summary, expect: Partial<Summary>, label: string
 
 /** Cases where a first part went out early (so the early comparison isn't empty). */
 let spokeEarly = 0;
+/** Cases where the lookup filler went out before the round ended. */
+let fillersEarly = 0;
 for (const test of cases) {
   await check(test.name, async () => {
     const claude = await run(test, claudeFake);
@@ -616,13 +668,25 @@ for (const test of cases) {
     assert.deepEqual(streamed.summary, claude.summary, "streamed Claude did the same as whole responses");
     const thinkingOff = await run(test, claudeThinkingOffFake);
     assert.deepEqual(thinkingOff.summary, claude.summary, "thinking off did the same");
-    // Speaking early changes when the first sentence is said, never what's done or said.
+    // Speaking early (an answer's first sentence, or the lookup filler) changes when something is said, never what's done or said.
     const parts: string[] = [];
-    const early = await run(test, claudeStreamFake, 0, parts);
+    const fillers: string[] = [];
+    const early = await run(test, claudeStreamFake, 0, parts, fillers);
     const { moderated: _a, ...earlySummary } = early.summary;
     const { moderated: _b, ...plainSummary } = claude.summary;
+    // Only the log's code may differ: a filler that went out and whose lookup then never went ahead
+    // is logged as refused, cut or broken (without the early filler there was no lookup to report).
+    if (fillers.length && plainSummary.webResult === undefined && ["refused", "cut", "broken"].includes(earlySummary.webResult ?? "")) earlySummary.webResult = undefined;
     assert.deepEqual(earlySummary, plainSummary, "speaking early did the same");
     if (parts.length) spokeEarly++;
+    if (fillers.length) fillersEarly++;
+    assert.ok(fillers.length <= 1, "the filler goes out at most once");
+    // The filler went out only for a lookup that then ran its checks, or whose round never let it go ahead
+    // (fixed words, nothing done).
+    if (fillers.length) {
+      assert.ok(early.summary.web || ["refused", "cut", "broken"].includes(early.summary.webResult ?? ""), "the filler went out only for a lookup");
+      if (!early.summary.web) assert.deepEqual(early.summary.actions, [], "nothing ran after the filler");
+    }
     for (const part of parts) assert.ok(early.summary.reply.startsWith(part) || early.summary.type === "refused", `the reply starts with the early part "${part}"`);
     if (!test.claudeOnly) {
       const openai = await run(test, openAiFake);
@@ -635,6 +699,8 @@ for (const test of cases) {
 await check("some answers were started early", async () => {
   console.log(`  speaking early: ${spokeEarly} of ${cases.length} cases started their answer before the round ended`);
   assert.ok(spokeEarly >= 3);
+  console.log(`  lookup filler early: ${fillersEarly} of ${cases.length} cases said "Let me look that up." before the round ended`);
+  assert.ok(fillersEarly >= 3);
 });
 
 // ---------------------------------------------------------------------------

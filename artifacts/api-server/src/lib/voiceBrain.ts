@@ -18,9 +18,12 @@
 // Claude's speed settings (env, read once at start):
 // - VOICE_CLAUDE_STREAM (on unless "off"): rounds are streamed, and only the
 //   say tool streams its input as it's written (eager_input_streaming), so
-//   voiceAi.ts can start speaking an answer's first sentence. Every tool's
-//   input is parsed strictly from what arrived, never the SDK's tolerant
-//   guess, and nothing acts before the round has ended normally.
+//   voiceAi.ts can start speaking an answer's first sentence. A
+//   look_up_online call that starts as the round's first tool call is
+//   reported the moment it starts, so the screen can say "Let me look that
+//   up." before the round ends. Every tool's input is parsed strictly from
+//   what arrived, never the SDK's tolerant guess, and nothing acts (and no
+//   search starts) before the round has ended normally.
 // - VOICE_CLAUDE_THINKING ("adaptive", the default, or "off"): "off" sends
 //   thinking disabled at effort low (Haiku 5.5 only; Sonnet 5.5 refuses it).
 //   Anthropic warns thinking off can make a model skip a tool call, so it
@@ -82,6 +85,12 @@ export interface BrainWatch {
   say(sofar: SaySoFar): void;
   /** Another tool call started after say: say may not be the round's whole answer. */
   otherTool(): void;
+  /**
+   * A look_up_online call started as the round's first tool call (its input
+   * not yet arrived). Only a signal: the call itself still counts only once
+   * the round has ended normally, with its input parsed strictly.
+   */
+  lookup?(): void;
 }
 
 /** One request's conversation with the model. */
@@ -89,7 +98,8 @@ export interface BrainSession {
   /**
    * One model round. Throws if the call fails (never retried). A streaming
    * brain tells `watch` the say tool's reply as it's written, but only when
-   * say is the round's first tool call; what it reports never acts.
+   * say is the round's first tool call, and when a look_up_online call
+   * starts as the first tool call; what it reports never acts.
    */
   next(watch?: BrainWatch): Promise<BrainStep>;
   /** The results of the last round's calls, in the same order. */
@@ -451,6 +461,12 @@ export function claudeBrain(client: MessagesClient, settings: {
               json.set(event.index, "");
               // Only a say that comes before any other tool call is spoken early.
               if (firstTool && event.content_block.name === "say") sayIndex = event.index;
+              // A lookup as the first tool call: the screen can say the filler now.
+              else if (firstTool && event.content_block.name === "look_up_online") {
+                try {
+                  watch?.lookup?.();
+                } catch { /* the round goes on */ }
+              }
               // Anything after that say: what it said may not be the whole answer.
               else if (watch && sayIndex !== null) {
                 try {
