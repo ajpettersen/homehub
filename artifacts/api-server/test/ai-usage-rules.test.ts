@@ -3,6 +3,10 @@
 // Run: pnpm --filter @workspace/api-server run test:ai-usage-rules
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import v8 from "node:v8";
+import vm from "node:vm";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { EventEmitter } from "node:events";
 import path from "node:path";
 import {
   addEntry, alertLimits, alertPeriod, alertsDue, alertWords, anthropicCounts, cleanFeature, cleanModel, costMicros,
@@ -50,9 +54,10 @@ assert.equal(currentAiFeature(), "background");
 
 // A request is named from the route that matched, never from the address asked for.
 type FakeRequest = Parameters<typeof aiUsageScope>[0];
-const inRequest = async (req: object, work: () => void | Promise<void>) => {
+const inRequest = async (req: object, work: (res: EventEmitter) => void | Promise<void>) => {
+  const res = new EventEmitter();
   await new Promise<void>((resolve, reject) => {
-    aiUsageScope(req as FakeRequest, {} as Parameters<typeof aiUsageScope>[1], () => { Promise.resolve(work()).then(resolve, reject); });
+    aiUsageScope(req as FakeRequest, res as unknown as Parameters<typeof aiUsageScope>[1], () => { Promise.resolve(work(res)).then(resolve, reject); });
   });
 };
 const request: { baseUrl: string; path: string; route?: { path: unknown } } = { baseUrl: "", path: "/kiosk/holden-hates-broccoli/x" };
@@ -67,13 +72,32 @@ await inRequest(request, async () => {
 await inRequest({ baseUrl: "", path: "/kiosk/voice/command", route: { path: "/kiosk/voice/command" } }, () => {
   assert.equal(currentAiFeature(), "kiosk/voice");
 });
-await inRequest({ baseUrl: "/home-checks", path: "/41/review", route: { path: "/:id/review" } }, () => {
-  assert.equal(currentAiFeature(), "home-checks", "a mounted router's prefix counts");
+await inRequest({ baseUrl: "/Typed-Prefix", path: "/41/review", route: { path: "/home-checks/:id/review" } }, () => {
+  assert.equal(currentAiFeature(), "home-checks", "the prefix as typed is never read");
 });
+// Once the response is done the request is let go (a timer or connection made during it keeps the scope alive),
+// and work still running for it keeps its name.
+let held: WeakRef<object> | null = null;
+let afterClose: () => string = () => "";
+await inRequest((() => { const req = { path: "/ai/chat", route: { path: "/ai/chat" }, body: { password: "x".repeat(64) } }; held = new WeakRef(req); return req; })(), res => {
+  afterClose = AsyncLocalStorage.bind(() => currentAiFeature());
+  res.emit("close");
+});
+assert.equal(afterClose(), "ai/chat", "settled when the response closed, without having been asked before");
+v8.setFlagsFromString("--expose-gc");
+const collect = vm.runInNewContext("gc") as () => void;
+for (let tries = 0; tries < 5 && (held as WeakRef<object> | null)?.deref(); tries += 1) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  collect();
+}
+assert.equal((held as WeakRef<object> | null)?.deref(), undefined, "the request isn't kept by its scope");
+let neverMatched: () => string = () => "";
+await inRequest({ path: "/nothing/here" }, res => { neverMatched = AsyncLocalStorage.bind(() => currentAiFeature()); res.emit("close"); });
+assert.equal(neverMatched(), "other");
 await inRequest({ baseUrl: "", path: "/x", route: { path: /regex/ } }, () => {
   assert.equal(currentAiFeature(), "other", "only a written-out pattern is read");
 });
-assert.equal(routePattern({ baseUrl: "", route: undefined } as never), null);
+assert.equal(routePattern({ route: undefined } as never), null);
 
 // ── what was used ────────────────────────────────────────────────────────────
 // Chat completions: cached input is inside prompt_tokens.

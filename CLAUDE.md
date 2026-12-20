@@ -3798,7 +3798,9 @@ wording, limits), `lib/aiUsage.ts` (adding up, totals, when an alert is due),
   `featureForPath`: "ai/chat", "kiosk/voice", "workouts"; parameters and
   ids dropped, anything odd is "other"), never from the address someone
   asked for, so a made-up path can't become a name or a row. The request is
-  carried by `AsyncLocalStorage` from a middleware on `/api`; jobs name
+  carried by `AsyncLocalStorage` from a middleware on `/api` only until its
+  response closes (a timer or database connection made during a request
+  keeps its scope alive, and a body can hold a password being used once); jobs name
   themselves with `withAiFeature` (the calendar sorting, people and
   get-ready passes do); outside any of that it's "background". Speech is
   always "kiosk/speech".

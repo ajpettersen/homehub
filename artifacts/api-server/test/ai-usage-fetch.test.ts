@@ -195,6 +195,20 @@ try {
   await unread.body!.cancel();
   assert.deepEqual(await settle(1), [{ endpoint: "chat", model: null, usage: null }]);
 
+  // The caller's signal with no read waiting, and never read again: still counted.
+  const gone = new AbortController();
+  const source = new ReadableStream<Uint8Array>({
+    start(controller) { gone.signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError"))); },
+  });
+  await countingFetch(async () => new Response(source, { headers: { "content-type": "text/event-stream" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });
+  gone.abort();
+  assert.deepEqual(await settle(1), [{ endpoint: "chat", model: null, usage: null }]);
+  // A line that isn't an event, last and unfinished: counted, once, with what came before it.
+  const odd = await countingFetch(async () => new Response('data: {"model":"gpt-5.6-luna","usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: null', { headers: { "content-type": "text/event-stream" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });
+  await odd.text();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(await settle(1), [{ endpoint: "chat", model: "gpt-5.6-luna", usage: { prompt_tokens: 3, completion_tokens: 1 } }]);
+
   // A GET, another host's path, or an error status: nothing.
   await countingFetch(async () => new Response("{}", { headers: { "content-type": "application/json" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "GET" });
   await countingFetch(async () => new Response("{}", { status: 429, headers: { "content-type": "application/json" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });

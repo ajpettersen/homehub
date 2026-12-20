@@ -99,6 +99,7 @@ export function readEventLine(line: string, found: Found): void {
   } catch {
     return;
   }
+  if (!event || typeof event !== "object") return;
   const model = event.model ?? event.response?.model;
   if (!found.model && typeof model === "string") found.model = model;
   const usage = event.usage ?? event.response?.usage;
@@ -134,6 +135,9 @@ function lineReader(found: Found): { push: (bytes: Uint8Array) => void; end: () 
 function watchedStream(response: Response, done: (found: Found) => void): Response {
   const found: Found = { model: null, usage: null, webSearches: 0 };
   const lines = lineReader(found);
+  // Taken at once, on purpose: Node lets go of an unlocked body when its
+  // Response is collected, and nothing else holds the original Response once
+  // this returns. Don't make this lazy.
   const reader = response.body!.getReader();
   let told = false;
   const finish = () => {
@@ -141,11 +145,23 @@ function watchedStream(response: Response, done: (found: Found) => void): Respon
     told = true;
     try {
       lines.end();
+    } catch {
+      // The last line wasn't one: counted with what was read before it.
+    }
+    try {
       done(found);
     } catch {
       // Counting must never break a call.
     }
   };
+  // However it ends, even when nobody is reading at that moment (the caller's
+  // signal with no read waiting). A turn later, so the last piece, which has
+  // the usage, has been looked at first.
+  const later = () => {
+    const timer = setTimeout(finish, 0);
+    (timer as { unref?: () => void }).unref?.();
+  };
+  reader.closed.then(later, later);
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -171,7 +187,15 @@ function watchedStream(response: Response, done: (found: Found) => void): Respon
       return reader.cancel(reason);
     },
   }, { highWaterMark: 0 });
-  const passed = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  let passed: Response;
+  try {
+    passed = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  } catch {
+    // Couldn't be wrapped: hand the answer on as it came, uncounted.
+    told = true;
+    reader.releaseLock();
+    return response;
+  }
   // A made Response has no address of its own; keep the real one for anyone who reads it.
   for (const key of ["url", "redirected"] as const) {
     try {
