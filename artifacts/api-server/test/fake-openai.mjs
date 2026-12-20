@@ -29,7 +29,12 @@
 // FAKE_CLAUDE_THINKING_MS (default 0) unless thinking is disabled, then
 // FAKE_CLAUDE_TOKENS_PER_SECOND (150, about 4 characters a token).
 // FAKE_CLAUDE_REPLY sets what it says; a request with max_tokens 0 (the
-// cache warm-up) answers at once with no content.
+// cache warm-up) answers at once with no content. A first round whose
+// request matches FAKE_CLAUDE_LOOKUP (a regular expression, default
+// "did the \w+ win", case-insensitive; empty for never) answers with a
+// look_up_online call instead (needs "current", the question in pieces, no
+// eager streaming but the same pace), so test/voice-first-sound.sim.ts can
+// time when "Let me look that up." goes out.
 // Realtime transcription (/v1/realtime?intent=transcription, the wall
 // screen's live stream): each commit is answered after FAKE_LIVE_MS (default
 // 250) with the next "|"-separated part of FAKE_LIVE_TRANSCRIPT (default
@@ -60,6 +65,7 @@ const CLAUDE_FIRST_MS = ms("FAKE_CLAUDE_FIRST_MS", 900);
 const CLAUDE_THINKING_MS = ms("FAKE_CLAUDE_THINKING_MS", 0);
 const CLAUDE_TOKENS_PER_SECOND = ms("FAKE_CLAUDE_TOKENS_PER_SECOND", 150);
 const CLAUDE_REPLY = process.env.FAKE_CLAUDE_REPLY ?? "Soccer practice is at four today. Leave by three thirty so you're not late, and bring the blue jersey.";
+const CLAUDE_LOOKUP = process.env.FAKE_CLAUDE_LOOKUP === "" ? null : new RegExp(process.env.FAKE_CLAUDE_LOOKUP ?? "did the \\w+ win", "i");
 // Chat completions (the recipe photo reader): wait before the first token, then tokens per second.
 const CHAT_FIRST_MS = ms("FAKE_CHAT_FIRST_MS", 1500);
 const CHAT_TOKENS_PER_SECOND = ms("FAKE_CHAT_TOKENS_PER_SECOND", 120);
@@ -181,12 +187,15 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
       const cache_creation = { ephemeral_1h_input_tokens: hour ? 4200 : 0, ephemeral_5m_input_tokens: hour ? 0 : 4200 };
       return json(res, 200, { id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "max_tokens", stop_sequence: null, content: [], usage: { ...usage, cache_read_input_tokens: 0, cache_creation_input_tokens: 4200, cache_creation } });
     }
-    const input = { kind: answeredTools ? "done" : "household", reply: answeredTools ? "Done." : CLAUDE_REPLY, expects_reply: false };
+    const lookup = !answeredTools && CLAUDE_LOOKUP?.test(JSON.stringify(last ?? ""));
+    const input = lookup
+      ? { needs: "current", question: "did the Vikings win last night" }
+      : { kind: answeredTools ? "done" : "household", reply: answeredTools ? "Done." : CLAUDE_REPLY, expects_reply: false };
     const json_ = JSON.stringify(input);
     const pieces = json_.match(/.{1,4}/gs) ?? [];
     const tokenMs = 1000 / CLAUDE_TOKENS_PER_SECOND;
     const thinkingBlock = { type: "thinking", thinking: "", signature: "sig-fake" };
-    const toolBlock = { type: "tool_use", id: `toolu_fake_${Date.now()}`, name: "say", input };
+    const toolBlock = { type: "tool_use", id: `toolu_fake_${Date.now()}`, name: lookup ? "look_up_online" : "say", input };
     const content = thinking ? [thinkingBlock, toolBlock] : [toolBlock];
     await sleep(CLAUDE_FIRST_MS + (thinking ? CLAUDE_THINKING_MS : 0));
     if (!request.stream) {

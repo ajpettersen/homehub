@@ -12,7 +12,12 @@
 //   pnpm --filter @workspace/api-server run sim:voice-first-sound
 //
 // It starts at the moment the AI step starts (the household data is warm)
-// and ends when the first sound could play on the tablet. Each side of the
+// and ends when the first sound could play on the tablet. Then a lookup
+// turn ("did the Vikings win last night", which the fake answers with a
+// look_up_online call): when "Let me look that up." reaches the screen,
+// at the round's end (before) or as the lookup starts (after). The screen
+// keeps that line's sound once said (lib/kioskSpeechMemory.ts), so its first
+// sound follows at once. Each side of the
 // tablet's link is SIM_LINK_MS (default 80). Words in hand after speech
 // ends (the end-of-turn wait plus transcription) come before this and are
 // the same either way: see artifacts/home-hub-web/dev/voice-turn-sim.mjs.
@@ -113,4 +118,34 @@ for (let i = 0; i < RUNS; i++) {
 show("before (whole round)", before);
 show("after (early first part)", after);
 console.log(`  saved: ${Math.round(median(before.map(s => s.firstSound)) - median(after.map(s => s.firstSound)))} ms`);
+
+/** A lookup turn: when the filler reaches the screen (ms from the AI step's start). */
+async function lookupOnce(early: boolean): Promise<{ fillerAtScreen: number; modelMs: number; webWhy: string | undefined }> {
+  const brain = claudeBrain(anthropicClient(), { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS, stream: true });
+  const t0 = performance.now();
+  let fillerAt: number | null = null;
+  const result = await runVoiceAi(client, "did the Vikings win last night", { ...context, webLookups: true }, [], async () => ({ ok: true, result: "Done." }), {
+    brain,
+    // The route says the filler when the search starts, after the round ended (the search itself isn't timed here).
+    lookUpOnline: async () => {
+      fillerAt ??= performance.now() - t0;
+      return { kind: "answer", answer: "Yes, the Vikings won 24 to 17." };
+    },
+    ...(early ? { onLookup: () => { fillerAt ??= performance.now() - t0; } } : {}),
+  });
+  return { fillerAtScreen: (fillerAt ?? NaN) + LINK_MS, modelMs: result.timings.model[0] ?? NaN, webWhy: result.webWhy };
+}
+
+console.log(`\nA lookup turn: "Let me look that up." at the screen, from the start of the AI step (medians of ${RUNS}):`);
+await lookupOnce(false);
+const lookupBefore: Array<Awaited<ReturnType<typeof lookupOnce>>> = [];
+const lookupAfter: typeof lookupBefore = [];
+for (let i = 0; i < RUNS; i++) {
+  lookupBefore.push(await lookupOnce(false));
+  lookupAfter.push(await lookupOnce(true));
+}
+if (lookupBefore.some(sample => sample.webWhy !== "current")) console.log("  (the fake didn't answer with a lookup: is FAKE_CLAUDE_LOOKUP set to something else?)");
+console.log(`  before (at the round's end)   model round ${Math.round(median(lookupBefore.map(s => s.modelMs)))} ms; filler at the screen ${Math.round(median(lookupBefore.map(s => s.fillerAtScreen)))} ms`);
+console.log(`  after (as the lookup starts)  model round ${Math.round(median(lookupAfter.map(s => s.modelMs)))} ms; filler at the screen ${Math.round(median(lookupAfter.map(s => s.fillerAtScreen)))} ms`);
+console.log(`  saved: ${Math.round(median(lookupBefore.map(s => s.fillerAtScreen)) - median(lookupAfter.map(s => s.fillerAtScreen)))} ms`);
 process.exit(0);
