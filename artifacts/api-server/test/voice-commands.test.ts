@@ -21,6 +21,10 @@ import {
   reminderSavedAskWho,
   parseReminderPeople,
   REMINDER_TIME_REPLY,
+  ROTATION_AND_DAY_REPLY,
+  ROTATION_REPEAT_REPLY,
+  rotationNotThisWeekReply,
+  rotationUnknownReply,
   speakTime,
   timerReply,
   answerToWhichTimer,
@@ -253,6 +257,41 @@ assert.deepEqual(parseReminderPeople("the kids"), { ...nobody, kids: true });
 assert.equal(parseReminderPeople("what's the weather"), null);
 assert.equal(parseReminderPeople("tomorrow"), null);
 expectType("remind me in 20 minutes to check the oven", "not_understood", {}); // no clock to go by
+
+// School rotation days ("Day 3"): a one-off on the next one this week, which the route finds (rotationDay).
+// The hour reads like a day ahead's, since Day 3 is usually not today: 7:30 is morning, 3 is afternoon.
+expectAction("Remind me I have Wings on Day 3", { type: "not_understood", reply: REMINDER_TIME_REPLY }, wed);
+expectAction("Remind me I have Wings on Day 3 at 7:30", { type: "reminder.add", title: "I have wings", day: 0, time: "07:30", rotationDay: 3, who: { ...nobody, self: true } }, wed);
+expectAction("remind me I have wings next day 3 at 7:30", { type: "reminder.add", title: "I have wings", time: "07:30", rotationDay: 3 }, wed);
+expectAction("remind me on day three at 7 30 to bring my gym shoes", { type: "reminder.add", title: "Bring my gym shoes", time: "07:30", rotationDay: 3, toDo: true }, wed);
+expectAction("remind Holden to bring his recorder on day 5 at 8", { type: "reminder.add", title: "Bring his recorder", time: "08:00", rotationDay: 5, who: { ...nobody, names: ["holden"] } }, wed);
+expectAction("remind me at 3 on rotation day 2 to stay for art club", { type: "reminder.add", title: "Stay for art club", time: "15:00", rotationDay: 2 }, wed);
+expectAction("remind me to wear sneakers for school day 4 at 7", { type: "reminder.add", title: "Wear sneakers", time: "07:00", rotationDay: 4 }, wed);
+expectAction("remind me the next day 6 at 7:45 that I have library", { type: "reminder.add", title: "I have library", time: "07:45", rotationDay: 6 }, wed);
+expectAction("remind us we have music on day 1 at 7:15", { type: "reminder.add", title: "We have music", rotationDay: 1, who: { ...nobody, self: true, us: true } }, wed);
+// Past today's hour doesn't move it to tomorrow here: the route skips today's Day 3 if its time has gone.
+expectAction("remind me on day 3 at 9 am to bring my flute", { type: "reminder.add", day: 0, time: "09:00", rotationDay: 3 }, wed);
+// "Every Day 3" is a repeat, a parent's to set in the app; a weekday and a Day both is one too many.
+expectAction("remind me every day 3 at 7:30 that I have wings", { type: "refused", reply: ROTATION_REPEAT_REPLY }, wed);
+expectAction("remind me each rotation day 3 to bring my recorder at 8", { type: "refused", reply: ROTATION_REPEAT_REPLY }, wed);
+expectAction("remind me whenever it's day 3 to bring my recorder at 8", { type: "refused", reply: ROTATION_REPEAT_REPLY }, wed);
+expectAction("remind me on day 3s at 7:30 that I have wings", { type: "refused", reply: ROTATION_REPEAT_REPLY }, wed);
+expectAction("remind me on friday day 3 at 7:30 that I have wings", { type: "refused", reply: ROTATION_AND_DAY_REPLY }, wed);
+expectAction("remind me tomorrow day 3 at 7:30 that I have wings", { type: "refused", reply: ROTATION_AND_DAY_REPLY }, wed);
+expectAction("remind me on day 3 in 2 hours to check in", { type: "refused", reply: ROTATION_AND_DAY_REPLY }, wed);
+assert.equal(voiceNeedsAi({ type: "refused", reply: ROTATION_REPEAT_REPLY }, "remind me every day 3 at 7:30 that I have wings"), false, "answered for free");
+// Not rotation days: a clock time, days of a trip, a count of days, a plain "every day".
+expectAction("remind me at 3 to call the school", { type: "reminder.add", time: "15:00", rotationDay: undefined }, wed);
+expectAction("remind me on friday at 5 to plan day 2 of the trip", { type: "reminder.add", day: 2, title: "Plan day 2 of the trip", rotationDay: undefined }, wed);
+expectType("remind me every day at 7 to take vitamins", "refused", wed);
+expectAction("remind me in 3 days at 10 am to renew the passport", { type: "reminder.add", day: 3, rotationDay: undefined }, wed);
+expectAction("remind me on day 7 at 8 to bring snacks", { type: "reminder.add", rotationDay: undefined }, wed);
+assert.equal(reminderReply("You have Wings", 2, "07:30", "2026-12-18", ["Holden"], false, 3), "Okay, I'll remind Holden on Friday, Day 3, at 7:30 AM: You have Wings.");
+assert.equal(reminderReply("Bring your gym shoes", 1, "07:30", "2026-12-17", ["you"], true, 4), "Okay, I'll remind you tomorrow, Day 4, at 7:30 AM to bring your gym shoes.");
+assert.equal(reminderReply("Bring your flute", 0, "09:00", "2026-12-16", null, true, 3), "Okay, I'll remind everyone today, Day 3, at 9 AM to bring your flute.");
+assert.equal(reminderSavedAskWho("Music", 2, "07:15", "2026-12-18", 1), "Okay, on Friday, Day 1, at 7:15 AM: Music. Who's the reminder for?");
+assert.equal(rotationUnknownReply(3), "I don't know when Day 3 is this week.");
+assert.equal(rotationNotThisWeekReply(3), "The next Day 3 isn't this week. From the wall screen I can set reminders for the next six days.");
 
 // --- Chores ------------------------------------------------------------------
 expectAction("I finished the dishes", { type: "chore.complete", choreName: "dishes", person: null });

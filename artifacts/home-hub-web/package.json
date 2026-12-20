@@ -53,6 +53,7 @@
     "test:kiosk-school-morning": "node ./test/kiosk-school-morning.test.mjs",
     "test:kiosk-school-morning-view": "node ./test/kiosk-school-morning-view.test.mjs",
     "test:kiosk-reminder-speech": "node ./test/kiosk-reminder-speech.test.mjs",
+    "test:reminder-schedule": "node ./test/reminder-schedule.test.mjs",
     "test:kiosk-calendar-fit": "node ./test/kiosk-calendar-fit.test.mjs",
     "test:kiosk-text-fit": "node ./test/kiosk-text-fit.test.mjs",
     "test:kiosk-no-cutoff": "node ./test/kiosk-no-cutoff.test.mjs",

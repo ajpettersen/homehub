@@ -1,8 +1,9 @@
 // Storage and the wall screen's lookup for the school rotation day; the rules are in lib/schoolRotationRules.ts.
 import { db, kioskSchoolRotationTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
-import type { RotationDay } from "./schoolCalendar";
-import { anchorShouldMove, offDaysOf, rotationFor, type RotationAnchor } from "./schoolRotationRules";
+import { ROTATION_AHEAD_DAYS, ROTATION_DAYS, ROTATION_PAST_DAYS, type RotationDay } from "./schoolCalendar";
+import { addMaintenanceDays } from "./maintenanceDates";
+import { anchorShouldMove, offDaysOf, rotationCycle, rotationFor, rotationOnSchoolDay, type RotationAnchor } from "./schoolRotationRules";
 
 export * from "./schoolRotationRules";
 
@@ -56,4 +57,36 @@ export async function screenRotationDay(householdId: number, timeZone: string, t
       .catch(err => console.error("Couldn't move the rotation anchor", (err as { code?: string })?.code ?? (err as Error)?.name));
   }
   return found?.day ?? null;
+}
+
+/**
+ * The rotation day on each of `dates` (household-local), for reminders that repeat on rotation days
+ * (lib/reminders.ts reminderIsOn) and voice's "next Day 3": only school days have one (weekdays the school
+ * calendars don't mark off); the calendar's "Day N", else the anchor's count; null when unknown. Reads the
+ * school calendars from memory or their stored copy (never waits on a fetch) and never moves the anchor.
+ */
+export async function rotationDaysOn(householdId: number, timeZone: string, dates: string[]): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
+  if (dates.length === 0) return out;
+  const sorted = [...dates].sort();
+  const anchor = await getRotationAnchor(householdId);
+  const from = anchor && anchor.date < sorted[0] ? anchor.date : sorted[0];
+  const to = anchor && anchor.date > sorted[sorted.length - 1] ? anchor.date : sorted[sorted.length - 1];
+  const { loadSchoolCalendar } = await import("./schoolCalendars");
+  const { days, rotation } = await loadSchoolCalendar(householdId, timeZone, from, to, 0);
+  const input = { calendar: rotation, anchor, offDays: offDaysOf(days) };
+  for (const date of dates) out.set(date, rotationOnSchoolDay(date, input));
+  return out;
+}
+
+/**
+ * For the app's reminder form: whether HomeHub knows the rotation day at all (a parent's anchor, or a school
+ * calendar with "Day N" events in the weeks around today), and how many days the school's rotation has when a
+ * calendar shows it (the highest Day it names, once it names enough days to have gone round), else 6.
+ */
+export async function rotationKnown(householdId: number, timeZone: string, today: string): Promise<{ known: boolean; cycle: number }> {
+  const anchor = await getRotationAnchor(householdId);
+  const { loadSchoolCalendar } = await import("./schoolCalendars");
+  const { rotation } = await loadSchoolCalendar(householdId, timeZone, addMaintenanceDays(today, -ROTATION_PAST_DAYS), addMaintenanceDays(today, ROTATION_AHEAD_DAYS), 0);
+  return { known: anchor !== null || rotation.length > 0, cycle: rotationCycle(rotation, ROTATION_DAYS) };
 }

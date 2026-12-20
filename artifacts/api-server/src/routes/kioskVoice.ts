@@ -45,7 +45,9 @@ import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, cla
 import { FIXED_VOICE } from "../lib/wallScreenFixed";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
-import { MAX_REMINDERS, REMINDER_TITLE_MAX, parseReminderInput, reminderIsOn } from "../lib/reminders";
+import { MAX_REMINDERS, REMINDER_TITLE_MAX, nextRotationDate, parseReminderInput, reminderIsOn } from "../lib/reminders";
+import { loadReminderRotations } from "../lib/reminderRotations";
+import { rotationDaysOn } from "../lib/schoolRotation";
 import { departureTimeWithSchool, followsSchool } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn, schoolDayRanges, schoolDayReply, type SchoolDay } from "../lib/schoolCalendar";
@@ -76,6 +78,8 @@ import {
   parseVoiceCommand,
   reminderReply,
   reminderSavedAskWho,
+  rotationNotThisWeekReply,
+  rotationUnknownReply,
   REMINDER_DAYS_AHEAD,
   REMINDER_TIME_REPLY,
   REMINDER_WHO_QUESTION,
@@ -362,8 +366,14 @@ async function loadDepartures(scope: KioskScope, date: string, timeZone: string)
   };
 }
 
-async function loadReminders(scope: KioskScope, today: string) {
+/**
+ * The reminders on `today` (any household-local date). A rotation-day one is
+ * on only when that date is a school day whose rotation day it repeats on
+ * (lib/schoolRotation.ts); before migration 0141 there are none.
+ */
+async function loadReminders(scope: KioskScope, today: string, timeZone: string) {
   const rows = await db.select({
+    id: kioskRemindersTable.id,
     title: kioskRemindersTable.title,
     time: kioskRemindersTable.time,
     days: kioskRemindersTable.days,
@@ -374,7 +384,11 @@ async function loadReminders(scope: KioskScope, today: string) {
   }).from(kioskRemindersTable)
     .leftJoin(familyMembersTable, eq(kioskRemindersTable.familyMemberId, familyMembersTable.id))
     .where(and(eq(kioskRemindersTable.householdId, scope.householdId), eq(kioskRemindersTable.enabled, true)));
-  return rows.filter(row => reminderIsOn(row, today)).map(row => ({
+  const rotations = await loadReminderRotations(scope.householdId);
+  const rotationDay = rows.some(row => rotations.has(row.id))
+    ? (await rotationDaysOn(scope.householdId, timeZone, [today])).get(today) ?? null
+    : null;
+  return rows.filter(row => reminderIsOn({ ...row, rotationDays: rotations.get(row.id) ?? 0 }, today, rotationDay)).map(row => ({
     title: row.title,
     time: row.time,
     personName: row.personName,
@@ -483,7 +497,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     case "date":
       return dateReply(new Date(), timeZone);
     case "reminders":
-      return remindersReply(await loadReminders(scope, today), nowTime);
+      return remindersReply(await loadReminders(scope, today, timeZone), nowTime);
     case "departures": {
       const [departures, events, series] = await Promise.all([
         loadDepartures(scope, today, timeZone).catch(() => ({ any: false, today: [] })),
@@ -519,7 +533,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
         loadEvents(scope, today, timeZone).catch(() => null),
         loadOpenChores(scope, today).catch(() => []),
         loadMeals(scope, today).catch(() => []),
-        loadReminders(scope, today).catch(() => []),
+        loadReminders(scope, today, timeZone).catch(() => []),
       ]);
       return todayReply({ weather, events, chores: toSpokenChores(chores), meals, reminders, nowTime });
     }
@@ -533,6 +547,21 @@ async function reminderPeople(householdId: number): Promise<HouseholdPerson[]> {
       eq(familyMembersTable.householdId, householdId),
       inArray(familyMembersTable.role, ["parent", "child"]),
     )).orderBy(familyMembersTable.id).limit(40);
+}
+
+/**
+ * "Remind me I have Wings on Day 3 at 7:30": how many days from today the next
+ * Day 3 is (lib/schoolRotation.ts: school days only, the school calendar's
+ * "Day N" or the count from a parent's "today is Day N"), within the week
+ * voice reminders reach; today only while its time is still ahead. Nothing is
+ * saved when it isn't known: voice never guesses a date or makes a repeat.
+ */
+async function rotationReminderDay(rotationDay: number, time: string, scope: KioskScope, today: string, timeZone: string, nowTime: string): Promise<{ ok: true; day: number } | { ok: false; reply: string }> {
+  const dates = Array.from({ length: REMINDER_DAYS_AHEAD + 1 }, (_, index) => addMaintenanceDays(today, index));
+  const found = await rotationDaysOn(scope.householdId, timeZone, dates).catch(() => null);
+  const next = nextRotationDate(rotationDay, dates.map(date => found?.get(date) ?? null), time, nowTime);
+  if (next.kind === "found") return { ok: true, day: next.daysAhead };
+  return { ok: false, reply: next.kind === "unknown" ? rotationUnknownReply(rotationDay) : rotationNotThisWeekReply(rotationDay) };
 }
 
 /**
@@ -614,17 +643,17 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
       toDo: action.toDo === true, self: action.who?.self === true, heard: "",
     });
     const reply = names.length > 0
-      ? `${reminderReply(parsed.value.title, action.day, parsed.value.time, onDate, names, action.toDo === true)}${short} Who else is it for?`
-      : `${reminderSavedAskWho(parsed.value.title, action.day, parsed.value.time, onDate)}${short}`;
+      ? `${reminderReply(parsed.value.title, action.day, parsed.value.time, onDate, names, action.toDo === true, action.rotationDay)}${short} Who else is it for?`
+      : `${reminderSavedAskWho(parsed.value.title, action.day, parsed.value.time, onDate, action.rotationDay)}${short}`;
     return { ok: true as const, id: String(created[0].id), onDate, asks: true, reply };
   }
   const said = guessedSelf ? titleForOne(parsed.value.title, true) : parsed.value.title;
-  const reply = `${reminderReply(said, action.day, parsed.value.time, onDate, names.length > 0 ? names : null, action.toDo === true)}${short}`;
+  const reply = `${reminderReply(said, action.day, parsed.value.time, onDate, names.length > 0 ? names : null, action.toDo === true, action.rotationDay)}${short}`;
   // A guessed name is said to the room, but the AI and the follow-up memory get "you" instead.
   const guessedSaved = guessed !== null && guessedIds.length > 0;
   const others = namesOf(saving.flatMap(row => (row.member && row.member.id !== guessed?.id ? [row.member] : [])));
   const noName = guessedSaved
-    ? `${reminderReply(said, action.day, parsed.value.time, onDate, ["you", ...others], action.toDo === true)}${short}`
+    ? `${reminderReply(said, action.day, parsed.value.time, onDate, ["you", ...others], action.toDo === true, action.rotationDay)}${short}`
     : undefined;
   return { ok: true as const, id: String(created[0].id), onDate, asks: false, reply, ...(noName ? { noName } : {}) };
 }
@@ -1214,8 +1243,8 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
     loadOpenChores(scope, today).catch(() => []),
-    loadReminders(scope, today).catch(() => []),
-    loadReminders(scope, tomorrow).catch(() => []),
+    loadReminders(scope, today, timeZone).catch(() => []),
+    loadReminders(scope, tomorrow, timeZone).catch(() => []),
     loadWeather(scope).catch(() => null),
     config ? getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : Promise.resolve(null),
     getVoiceSettings(scope.householdId),
@@ -1447,6 +1476,13 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     case "timer.which":
       return { action, reply: action.reply, ok: true };
     case "reminder.add": {
+      // "…on Day 3": the next date this week whose school rotation day is 3, then an ordinary one-off reminder.
+      if (action.rotationDay !== undefined) {
+        const found = await rotationReminderDay(action.rotationDay, action.time, scope, today, timeZone, nowTime);
+        if (!found.ok) return { action: { ...action, done: false }, reply: found.reply, ok: false };
+        // This request's own parsed action: from here on it's an ordinary one-off N days ahead.
+        action.day = found.day;
+      }
       // fromAi: the AI step already moderated its title (lib/voiceAi.ts) before asking for this.
       const result = await addReminder(action, scope, today, fromAi, voiceGuess);
       return {

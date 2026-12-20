@@ -86,7 +86,12 @@ export function titleForOne(title: string, self: boolean): string {
   if (self) {
     out = out
       .replace(/\bmy\b/gi, match => (match[0] === "M" ? "Your" : "your"))
-      .replace(/\bmyself\b/gi, match => (match[0] === "M" ? "Yourself" : "yourself"));
+      .replace(/\bmyself\b/gi, match => (match[0] === "M" ? "Yourself" : "yourself"))
+      // "Remind me I have Wings": "Holden, you have Wings".
+      .replace(/\bi am\b/gi, "you are")
+      .replace(/\bi'(m|ve|ll|d)\b/gi, (_match, rest: string) => (rest.toLowerCase() === "m" ? "you're" : `you'${rest.toLowerCase()}`))
+      .replace(/\bi\b/gi, "you")
+      .replace(/^you\b/, "You");
   }
   return out;
 }

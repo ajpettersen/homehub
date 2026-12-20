@@ -71,6 +71,13 @@ assert.equal(titleForOne("Brush their teeth", false), "Brush your teeth");
 assert.equal(titleForOne("Take my pills", false), "Take my pills", "'my' is only the answerer's after 'me'");
 assert.equal(titleForOne("Take my pills", true), "Take your pills");
 assert.equal(titleForOne("His recital", false), "Your recital");
+// "Remind me I have Wings on Day 3": said back to the one who asked.
+assert.equal(titleForOne("I have wings", true), "You have wings");
+assert.equal(titleForOne("I'm on bus duty", true), "You're on bus duty");
+assert.equal(titleForOne("I am line leader", true), "You are line leader");
+assert.equal(titleForOne("Bring the book I borrowed", true), "Bring the book you borrowed");
+assert.equal(titleForOne("I have wings", false), "I have wings", "'I' is only the answerer's after 'me'");
+assert.equal(titleForOne("Pick up the iPad", true), "Pick up the iPad", "not a word on its own");
 assert.equal(titleWithUnknown("Bring the pie", ["grandma"]), "Grandma, bring the pie");
 assert.equal(titleWithUnknown("Bring the pie", []), "Bring the pie");
 
@@ -128,6 +135,13 @@ assert.equal(parseWhoAnswer(""), null);
   assert.equal(answerToReminderTime({ heard: "x", reply: "Who's asking? Just say your name." }, "at 5", REMINDER_TIME_REPLY), undefined, "only after 'What time?'");
   assert.equal(answerToReminderTime(last, "what's the weather", REMINDER_TIME_REPLY), null, "not a time: an ordinary request");
   assert.equal(typeof TIME_UNCLEAR_REPLY, "string");
+
+  // A rotation day said without a time keeps its Day through the answer.
+  const wings = { heard: "Remind me I have Wings on Day 3.", reply: REMINDER_TIME_REPLY };
+  const again = answerToReminderTime(wings, "7:30", REMINDER_TIME_REPLY);
+  assert.equal(again, "Remind me I have Wings on Day 3 at 7:30");
+  const action = parseVoiceCommand(again as string, context) as Record<string, unknown>;
+  assert.deepEqual([action.type, action.title, action.time, action.rotationDay], ["reminder.add", "I have wings", "07:30", 3]);
 }
 
 console.log("voice reminder who: ok");

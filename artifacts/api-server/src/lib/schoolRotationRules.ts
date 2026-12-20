@@ -68,6 +68,25 @@ export function rotationFor(date: string, input: { calendar: RotationDay[]; anch
   return day === null ? null : { day, source: "count" };
 }
 
+/**
+ * The rotation day on a date for reminders that repeat on rotation days: only on a school day (a weekday the
+ * school calendars don't mark off, the same rule the count uses), the calendar's "Day N", else the anchor's count.
+ * Null when it isn't a school day or nothing says which day it is.
+ */
+export function rotationOnSchoolDay(date: string, input: { calendar: RotationDay[]; anchor: RotationAnchor | null; offDays: ReadonlySet<string> }): number | null {
+  if (!DATE.test(date) || !hasSchool(date, input.offDays)) return null;
+  return rotationFor(date, input)?.day ?? null;
+}
+
+/**
+ * The school's rotation length as a calendar shows it (the app's reminder form offers that many Day chips): its
+ * highest Day, once it names at least two rounds' worth of days; else `fallback` (6).
+ */
+export function rotationCycle(rotation: RotationDay[], fallback: number): number {
+  const highest = rotation.reduce((most, entry) => Math.max(most, entry.day), 0);
+  return highest >= 2 && rotation.length >= highest * 2 ? highest : fallback;
+}
+
 /** Whether the anchor should move to `today` (it's old, and today has a counted day to move to). */
 export function anchorShouldMove(anchor: RotationAnchor, today: string): boolean {
   return anchor.date < addMaintenanceDays(today, -ANCHOR_MOVE_AFTER_DAYS);

@@ -537,7 +537,7 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
   ahead; such calendars don't vote on days off), else counted over school
   days from a parent's "Today is Day N" (Settings → Calendars & weather →
   School → Rotation day; an anchor older than 60 days moves itself forward).
-  The summary carries `school.rotationDay` only. Test: `test:school-rotation`.
+  The summary carries `school.rotationDay` only; reminders can repeat on it (see Reminders and timers). Test: `test:school-rotation`.
 - **Snowy-or-cold-day steps** (`kid_routine_steps.only_when = 'snow_or_cold'`,
   migration 0129; `snowOrColdDay` in `lib/weatherWear.ts`,
   `lib/routineWeather.ts`): a routine step marked "Only on snowy or cold
@@ -582,11 +582,39 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):
 
 - Parents set reminders on the Calendar tab (Reminders). Each one either
-  repeats on weekdays (`days` bit mask, Sunday = 1) or happens once (`on_date`).
+  repeats on weekdays (`days` bit mask, Sunday = 1), happens once (`on_date`),
+  or repeats on school rotation days (below).
   Times are the *screen's* wall-clock time. The server only says which
   reminders are on today; the screen decides when each is due, chimes and
   speaks it (the browser's own speech), and remembers what it already said in
   localStorage so a reload doesn't repeat it.
+- **Rotation-day reminders** (owner, 2026-12-20, for a kid's "Wings" every
+  Day 3; PR #275, `lib/reminderRotations.ts`, `kiosk_reminder_rotations`,
+  migration 0141): exactly one of weekdays, one date or rotation days
+  (`rotationDays: [3]` on `/api/reminders`). The days live in their own
+  table, since Drizzle's inserts name every column; 0141 also loosens
+  `kiosk_reminders`' check to "never both days and a date" (owner's OK,
+  2026-12-20). A rotation reminder is on only on a school day (a weekday the
+  school calendars don't mark off; a "no school" only on the family calendar
+  doesn't count) whose rotation day (`rotationDaysOn` in
+  `lib/schoolRotation.ts`: the calendar's "Day N", else the anchor's count)
+  is in its mask; no school or unknown, it doesn't fire. The wall screen and
+  Homie get them as ordinary reminders (the summary's today's, voice's today
+  and tomorrow). Calendar → Reminders offers "Rotation day" only once 0141 is
+  applied (`GET /api/reminders/rotation-days`: ready, known, cycle; parents
+  only, like the form); before it, saving one answers 503. An edit runs in
+  one transaction holding the reminder's row lock (`FOR UPDATE`), reads its
+  rotation days there (`reminderRotationIn`, in a savepoint so a missing 0141
+  table can't abort it) and always writes or deletes the rotation row to
+  match, so two edits at once can't leave a reminder with two kinds or none.
+  Reminder routes log only an error's name and SQLSTATE: Drizzle's message
+  carries the title. By voice only one-offs: "remind me I have Wings on Day 3
+  at 7:30" goes on the next Day 3 within `REMINDER_DAYS_AHEAD`
+  (`nextRotationDate`), "I don't know when Day 3 is this week" when none is
+  known, and "every Day 3" is refused with a pointer to the app (a repeating
+  reminder from the wall screen would be a new power). Test:
+  `test:reminder-rotations` (throwaway schema; `ROTATION_TEST_VOICE_SAVES=1`
+  with the fake OpenAI also saves one by voice).
 - **A shared reminder is said once** (owner, 2026-12-17;
   `lib/kioskReminderSpeech.ts`, test `test:kiosk-reminder-speech`): the same
   words (case, spacing, end punctuation ignored) at the same time, one row

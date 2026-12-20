@@ -64,7 +64,8 @@ import { loadAnniversary } from "../lib/anniversary";
 import { upcomingOccasions } from "../lib/occasions";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
-import { screenRotationDay } from "../lib/schoolRotation";
+import { hasSchool, offDaysOf, screenRotationDay } from "../lib/schoolRotation";
+import { loadReminderRotations } from "../lib/reminderRotations";
 import { snowOrColdToday } from "../lib/routineWeather";
 import { IDLE_CLOCK_DEFAULT_MINUTES, getIdleClockSettings } from "../lib/kioskIdleClock";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
@@ -367,8 +368,11 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         eq(kioskRemindersTable.enabled, true),
       )).orderBy(kioskRemindersTable.time)
         // Like the photo: a reminders problem should never take the screen down.
-        .catch(err => { req.log.warn({ err }, "Couldn't load wall screen reminders"); return []; }),
+        .catch((err): Array<typeof kioskRemindersTable.$inferSelect> => { req.log.warn({ err }, "Couldn't load wall screen reminders"); return []; }),
     ]);
+    // Reminders that repeat on school rotation days (migration 0141; none before it): id → Day mask.
+    const reminderRotations = await loadReminderRotations(scope.householdId)
+      .catch(err => { req.log.warn({ code: (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code }, "Couldn't load rotation-day reminders"); return new Map<number, number>(); });
 
     // School-run departures and countdowns (Settings → Wall Screen). Extras:
     // before migration 0092, or on any error, the screen just goes without.
@@ -381,6 +385,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const { days: schoolDays, departureRules: schoolRules } = await schoolCalendar;
     const pictureChoices = await pictures;
     const schoolToday = schoolDays ? schoolDayOn(schoolDays, today).day : null;
+    // Today's rotation day for those reminders: only on a school day (the same rule the count uses), else none.
+    const reminderRotationDay = reminderRotations.size > 0 && hasSchool(today, offDaysOf(schoolDays)) ? await rotationDay : null;
     // Calendar events a parent marked "count down to this": the next one of each.
     const calendarCountdowns = (calendar?.events ?? []).filter(event => event.countDown).map(event => ({
       id: `calendar:${event.id}`,
@@ -491,8 +497,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         nextDueDate: task.nextDueDate,
         isOverdue: task.nextDueDate < today,
       })),
-      // Today's reminders; the screen itself decides when each one is due.
-      reminders: reminders.filter(reminder => reminderIsOn(reminder, today)).map(reminder => {
+      // Today's reminders; the screen itself decides when each one is due. A rotation-day one is here only on a
+      // school day whose rotation day it repeats on, as an ordinary reminder.
+      reminders: reminders.filter(reminder => reminderIsOn({ ...reminder, rotationDays: reminderRotations.get(reminder.id) ?? 0 }, today, reminderRotationDay)).map(reminder => {
         const member = reminder.familyMemberId ? memberById.get(reminder.familyMemberId) : undefined;
         return {
           id: String(reminder.id),
