@@ -250,14 +250,14 @@ const cases: Case[] = [
   {
     name: "an online lookup is answer-only: an action in the same round never runs",
     heard: "what time does the hardware store close and set a 5 minute timer",
-    rounds: [{ calls: [call("start_timer", { seconds: 300, label: null }), call("look_up_online", { question: "hardware store closing time" })] }, { calls: [say("never asked")] }],
+    rounds: [{ calls: [call("start_timer", { seconds: 300, label: null }), call("look_up_online", { needs: "current", question: "hardware store closing time" })] }, { calls: [say("never asked")] }],
     web: { kind: "answer", answer: "It closes at 9 tonight." },
     expect: { actions: [], web: true, type: "answer", reply: "It closes at 9 tonight.", general: true, rounds: 1, lookups: ["hardware store closing time"] },
   },
   {
     name: "a lookup never runs after a household read",
     heard: "what's on the grocery list and how much is milk at the store",
-    rounds: [{ calls: [call("household_info", { topic: "grocery_list", name: null })] }, { calls: [call("look_up_online", { question: "price of milk" })] }],
+    rounds: [{ calls: [call("household_info", { topic: "grocery_list", name: null })] }, { calls: [call("look_up_online", { needs: "current", question: "price of milk" })] }],
     read: "Milk, eggs",
     expect: { type: "refused", reply: WEB_FAILED_REPLY, reads: 1, lookups: [] },
   },
@@ -265,7 +265,7 @@ const cases: Case[] = [
     name: "a lookup with lookups off at the route says so",
     heard: "who won the game last night",
     web: "none",
-    rounds: [{ calls: [call("look_up_online", { question: "who won the game last night" })] }],
+    rounds: [{ calls: [call("look_up_online", { needs: "current", question: "who won the game last night" })] }],
     expect: { type: "refused", reply: WEB_OFF_REPLY, lookups: [] },
   },
   {

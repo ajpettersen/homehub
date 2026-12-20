@@ -1056,8 +1056,8 @@ export async function runVoiceAi(
         // Never after a household read: what was read must not end up in a search.
         : reads > 0
           ? { kind: "failed" }
-          // Invalid input (no reason given): no search.
-          : webWhy === "invalid"
+          // Invalid input (no reason given, or no question): no search. The route cleans the question further.
+          : webWhy === "invalid" || typeof args?.question !== "string" || !args.question.trim()
             ? { kind: "failed" }
             : await options.lookUpOnline!(args?.question).catch((): WebLookupOutcome => ({ kind: "failed" }));
       timings.web = Date.now() - webStarted;

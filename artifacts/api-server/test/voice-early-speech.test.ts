@@ -6,9 +6,15 @@
 // streamed input is read strictly; and a part whose check hasn't passed yet
 // is withdrawn when the round is refused, cut short or broken, or asks for
 // more than say (the request then goes on as if nothing had started early).
+//
+// Also the lookup filler said early (onLookup): only for a lookup that is the
+// round's first tool call with nothing tried, read or started before it;
+// afterwards the request is answer-only (no action, no later round, the
+// search only after the round ended normally with valid input), and a lookup
+// that can't go ahead gets fixed words, never anything unmoderated.
 
 import assert from "node:assert/strict";
-import { AI_UNAVAILABLE_REPLY, UNSUITABLE_REPLY, VOICE_AI_TOOLS, earlyPart, restAfter, runVoiceAi, speaksEarly, type VoiceAiClient, type VoiceAiContext } from "../src/lib/voiceAi";
+import { AI_UNAVAILABLE_REPLY, UNSUITABLE_REPLY, VOICE_AI_TOOLS, WEB_FAILED_REPLY, WEB_LIMIT_REPLY, WEB_OFF_REPLY, WEB_SLOW_REPLY, earlyPart, restAfter, runVoiceAi, speaksEarly, type VoiceAiClient, type VoiceAiContext, type WebLookupOutcome } from "../src/lib/voiceAi";
 import { VOICE_CLAUDE_MAX_TOKENS, claudeBrain, claudeStreamFrom, claudeThinkingFrom, parseSayPrefix, stoppedNormally, type ClaudeStream, type MessagesClient } from "../src/lib/voiceBrain";
 import { speechParts } from "../src/lib/voiceSpeech";
 
@@ -104,6 +110,8 @@ interface Script {
   rounds: Array<Block[] | { failAfter?: number; stop?: string; blocks: Block[] }>;
   /** The JSON for a say written in another order (the model's mistake). */
   rawSay?: string;
+  /** The JSON for a look_up_online call, as it arrived (to try input that isn't valid). */
+  rawLookup?: string;
 }
 
 const context: VoiceAiContext = {
@@ -129,6 +137,12 @@ interface Run {
   ran: string[];
   /** When each early part was handed out, relative to the round's last event. */
   earlyBeforeEnd: boolean[];
+  /** Each time the lookup filler was announced (onLookup): whether before the round's last event. */
+  fillers: boolean[];
+  /** The questions that reached the search. */
+  searched: unknown[];
+  /** filler / search, in the order they happened. */
+  order: string[];
 }
 
 async function run(script: Script, options: {
@@ -138,10 +152,18 @@ async function run(script: Script, options: {
   /** ...or until this tool's call starts streaming, letting the check pass before the round ends. */
   releaseCheckAt?: string;
   context?: Partial<VoiceAiContext>;
+  /** What the search comes to (default: an answer). */
+  web?: WebLookupOutcome;
+  /** The route's check that a search could start now (caps, time left). */
+  lookupLikely?: () => boolean;
+  /** No onLookup given (the filler is never said early). */
+  noLookupHook?: boolean;
+  /** Whole responses instead of a stream. */
+  whole?: boolean;
 } = {}) {
   let round = 0;
   let ended = false;
-  const record: Run = { early: [], earlyPasses: [], moderated: [], drafts: [], ran: [], earlyBeforeEnd: [] };
+  const record: Run = { early: [], earlyPasses: [], moderated: [], drafts: [], ran: [], earlyBeforeEnd: [], fillers: [], searched: [], order: [] };
   let releaseCheck = () => { /* set below */ };
   // (Or after half a second, so code that waited on it fails an assertion instead of hanging.)
   const held = new Promise<void>(resolve => {
@@ -150,7 +172,13 @@ async function run(script: Script, options: {
   });
   const messages: MessagesClient = {
     messages: {
-      async create() { throw new Error("streaming only"); },
+      async create() {
+        const step = script.rounds[round++];
+        const blocks = Array.isArray(step) ? step : step.blocks;
+        if (!Array.isArray(step) && step.failAfter !== undefined) throw new Error("request failed");
+        const content = blocks.map((block, i) => (block.type === "tool_use" ? { ...block, id: `toolu_${round}_${i}` } : block));
+        return { content: content as never, stop_reason: (Array.isArray(step) ? "tool_use" : step.stop ?? "tool_use") as never, usage: { input_tokens: 10, output_tokens: 5 } };
+      },
       stream(): ClaudeStream {
         const step = script.rounds[round++];
         const blocks = Array.isArray(step) ? step : step.blocks;
@@ -172,7 +200,7 @@ async function run(script: Script, options: {
                   releaseCheck();
                   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
                 }
-                const json = block.name === "say" && script.rawSay ? script.rawSay : JSON.stringify(block.input);
+                const json = block.name === "say" && script.rawSay ? script.rawSay : block.name === "look_up_online" && script.rawLookup ? script.rawLookup : JSON.stringify(block.input);
                 for (let at = 0; at < json.length; at += 3) {
                   if (sent++ >= failAfter) throw new Error("stream broke");
                   await new Promise(resolve => setImmediate(resolve));
@@ -200,7 +228,7 @@ async function run(script: Script, options: {
       },
     },
   };
-  const brain = claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, stream: true });
+  const brain = claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, stream: !options.whole });
   const heard = options.heard ?? "when is soccer";
   let result: Awaited<ReturnType<typeof runVoiceAi>>;
   try {
@@ -216,7 +244,18 @@ async function run(script: Script, options: {
         void passes.then(ok => record.earlyPasses.push(ok));
       },
       readHousehold: async () => "Grocery list: milk, eggs.",
-      lookUpOnline: async () => ({ kind: "answer", answer: "Target closes at ten tonight." }),
+      lookUpOnline: async question => {
+        record.searched.push(question);
+        record.order.push("search");
+        return options.web ?? { kind: "answer", answer: "Target closes at ten tonight." };
+      },
+      ...(options.noLookupHook ? {} : {
+        onLookup: () => {
+          record.fillers.push(!ended);
+          record.order.push("filler");
+        },
+      }),
+      ...(options.lookupLikely ? { lookupLikely: options.lookupLikely } : {}),
     });
   } finally {
     // A held check answers (passing) only now, after the request is over.
@@ -376,7 +415,7 @@ await check("withdrawn the moment another tool starts, even if the check then pa
 });
 
 await check("say then a lookup, before the part's check passed: withdrawn, the lookup answers", async () => {
-  const { result, record } = await run({ rounds: [[sayBlock("I think it closes at nine tonight. Let me check that.", "general"), tool("look_up_online", { question: "when does Target close tonight" })]] }, {
+  const { result, record } = await run({ rounds: [[sayBlock("I think it closes at nine tonight. Let me check that.", "general"), tool("look_up_online", { needs: "current", question: "when does Target close tonight" })]] }, {
     holdPartCheck: true, heard: "when does Target close tonight", context: { webLookups: true },
   });
   assert.deepEqual(record.earlyPasses, [false]);
@@ -411,6 +450,191 @@ await check("a refused action call counts as tried: nothing starts early after i
   assert.deepEqual(record.ran, []);
   assert.deepEqual(record.early, []);
   assert.equal(result.reply, TWO);
+});
+
+// ---------------------------------------------------------------------------
+// The lookup filler, said the moment a lookup starts (onLookup)
+
+const TARGET = "when does Target close tonight";
+const lookupBlock = (input: Record<string, unknown> = { needs: "current", question: TARGET }): Block => tool("look_up_online", input);
+const asLookup = { heard: TARGET, context: { webLookups: true } };
+
+await check("the filler goes out the moment a lookup starts, before the round ends; the search waits for its end", async () => {
+  const { result, record } = await run({ rounds: [[lookupBlock()]] }, asLookup);
+  assert.deepEqual(record.fillers, [true], "announced once, before the round's last event");
+  assert.deepEqual(record.order, ["filler", "search"], "the search only after the round ended");
+  assert.deepEqual(record.searched, [TARGET]);
+  assert.equal(result.reply, "Target closes at ten tonight.");
+  assert.equal(result.type, "answer");
+  assert.equal(result.web, true);
+  assert.equal(result.webWhy, "current");
+  assert.equal(result.webResult, "answer");
+  assert.deepEqual(record.ran, []);
+  // The web answer was moderated before it's said.
+  assert.ok(record.moderated.some(texts => texts.includes("Target closes at ten tonight.")));
+});
+
+await check("needs unsure is a lookup too, logged as such", async () => {
+  const { result, record } = await run({ rounds: [[lookupBlock({ needs: "unsure", question: "how tall is the Stone Arch Bridge" })]] }, { ...asLookup, heard: "how tall is the stone arch bridge" });
+  assert.deepEqual(record.fillers, [true]);
+  assert.equal(result.webWhy, "unsure");
+  assert.equal(result.web, true);
+});
+
+await check("a refusal after the filler: the fixed refusal, no search, nothing run", async () => {
+  const { result, record } = await run({ rounds: [{ stop: "refusal", blocks: [lookupBlock(), tool("start_timer", { seconds: 600, label: null })] }] }, { ...asLookup, heard: `${TARGET} and set a timer for 10 minutes` });
+  assert.deepEqual(record.fillers, [true]);
+  assert.deepEqual(record.searched, []);
+  assert.deepEqual(record.ran, []);
+  assert.equal(result.reply, UNSUITABLE_REPLY);
+  assert.equal(result.type, "refused");
+  assert.equal(result.webResult, "refused");
+  assert.equal(result.web, false);
+});
+
+await check("cut short after the filler (max_tokens or any other stop): the usual can't-answer line, no search", async () => {
+  for (const stop of ["max_tokens", "pause_turn", "model_context_window_exceeded", "something_new"]) {
+    const { result, record } = await run({ rounds: [{ stop, blocks: [lookupBlock()] }] }, asLookup);
+    assert.deepEqual(record.fillers, [true], stop);
+    assert.deepEqual(record.searched, [], stop);
+    assert.equal(result.reply, AI_UNAVAILABLE_REPLY, stop);
+    assert.equal(result.type, "refused", stop);
+    assert.equal(result.webResult, "cut", stop);
+  }
+});
+
+await check("the stream breaks after the filler: no throw (the route's fallback could act), the can't-answer line", async () => {
+  const { result, record } = await run({ rounds: [{ failAfter: 5, blocks: [lookupBlock()] }] }, asLookup);
+  assert.deepEqual(record.fillers, [true]);
+  assert.deepEqual(record.searched, []);
+  assert.equal(result.reply, AI_UNAVAILABLE_REPLY);
+  assert.equal(result.webResult, "broken");
+  assert.equal(result.rounds, 1);
+});
+
+await check("an action after the filler never runs, in that round or any other", async () => {
+  const heard = `${TARGET} and set a timer for 10 minutes`;
+  const { result, record } = await run({ rounds: [[lookupBlock(), tool("start_timer", { seconds: 600, label: null }), sayBlock("Timer set.", "done")], [tool("start_timer", { seconds: 600, label: null })]] }, { ...asLookup, heard });
+  assert.deepEqual(record.fillers, [true]);
+  assert.deepEqual(record.ran, [], "the timer (its cue word was said) didn't run");
+  assert.equal(result.rounds, 1, "no later round");
+  assert.equal(result.reply, "Target closes at ten tonight.");
+  assert.deepEqual(result.actions, []);
+  // A grocery ask too.
+  const ask = await run({ rounds: [[lookupBlock(), tool("ask_for_grocery", { item: "popcorn", asker: null })]] }, { ...asLookup, heard: `${TARGET} and add popcorn to the list` });
+  assert.deepEqual(ask.record.ran, []);
+  assert.equal(ask.result.reply, "Target closes at ten tonight.");
+});
+
+await check("invalid input after the filler: no search, fixed words", async () => {
+  // No reason, or one that isn't allowed.
+  for (const input of [{ needs: "maybe", question: TARGET }, { question: TARGET }, { needs: "current", question: 42 }]) {
+    const { result, record } = await run({ rounds: [[lookupBlock(input)]] }, asLookup);
+    assert.deepEqual(record.fillers, [true], JSON.stringify(input));
+    assert.equal(result.reply, WEB_FAILED_REPLY, JSON.stringify(input));
+    assert.equal(result.webResult, "failed");
+  }
+  const missingNeeds = await run({ rounds: [[lookupBlock({ needs: "maybe", question: TARGET })]] }, asLookup);
+  assert.deepEqual(missingNeeds.record.searched, [], "no search without a valid reason");
+  assert.equal(missingNeeds.result.webWhy, "invalid");
+  // The input as it arrived is read strictly, never the SDK's tolerant parse.
+  const broken = await run({ rounds: [[lookupBlock()]], rawLookup: `{"needs":"current","question":"${TARGET}"` }, asLookup);
+  assert.deepEqual(broken.record.fillers, [true]);
+  assert.deepEqual(broken.record.searched, []);
+  assert.equal(broken.result.reply, WEB_FAILED_REPLY);
+  assert.equal(broken.result.webWhy, "invalid");
+});
+
+await check("caps: used up already, no early filler (the limit line at the round's end); hit after the filler, the limit line", async () => {
+  const spent = await run({ rounds: [[lookupBlock()]] }, { ...asLookup, lookupLikely: () => false, web: { kind: "limit" } });
+  assert.deepEqual(spent.record.fillers, [], "not said early when no search could start");
+  assert.equal(spent.result.reply, WEB_LIMIT_REPLY);
+  const raced = await run({ rounds: [[lookupBlock()]] }, { ...asLookup, lookupLikely: () => true, web: { kind: "limit" } });
+  assert.deepEqual(raced.record.fillers, [true]);
+  assert.equal(raced.result.reply, WEB_LIMIT_REPLY);
+  assert.equal(raced.result.webResult, "limit");
+  const slow = await run({ rounds: [[lookupBlock()]] }, { ...asLookup, web: { kind: "slow" } });
+  assert.equal(slow.result.reply, WEB_SLOW_REPLY);
+  assert.equal(slow.result.webResult, "slow");
+});
+
+await check("a web answer after the filler is moderated: flagged or moderation down, fixed words", async () => {
+  const flagged = await run({ rounds: [[lookupBlock()]] }, { ...asLookup, web: { kind: "answer", answer: "Something flagme happened." }, flag: text => /flagme/.test(text) });
+  assert.deepEqual(flagged.record.fillers, [true]);
+  assert.equal(flagged.result.reply, UNSUITABLE_REPLY);
+  const down = await run({ rounds: [[lookupBlock()]] }, { ...asLookup, moderationDown: true });
+  assert.equal(down.result.reply, AI_UNAVAILABLE_REPLY);
+});
+
+await check("no early filler unless the lookup is the first thing tried", async () => {
+  // An action first in the round (the lookup still wins, and the action doesn't run).
+  const action = await run({ rounds: [[tool("start_timer", { seconds: 600, label: null }), lookupBlock()]] }, { ...asLookup, heard: `${TARGET} and set a timer for 10 minutes` });
+  assert.deepEqual(action.record.fillers, []);
+  assert.deepEqual(action.record.ran, []);
+  assert.equal(action.result.reply, "Target closes at ten tonight.");
+  // A refused action in an earlier round.
+  const tried = await run({ rounds: [[tool("start_timer", { seconds: 600, label: null })], [lookupBlock()]] }, asLookup);
+  assert.deepEqual(tried.record.fillers, []);
+  assert.equal(tried.result.reply, "Target closes at ten tonight.");
+  // A read first: no filler, and no lookup after a read.
+  const read = await run({ rounds: [[tool("household_info", { topic: "grocery_list", name: null })], [lookupBlock()]] }, asLookup);
+  assert.deepEqual(read.record.fillers, []);
+  assert.deepEqual(read.record.searched, []);
+  assert.equal(read.result.reply, WEB_FAILED_REPLY);
+  // Say first: its part is withdrawn, and no filler either.
+  const said = await run({ rounds: [[sayBlock("I think it closes at nine tonight. Let me check that.", "general"), lookupBlock()]] }, { ...asLookup, holdPartCheck: true });
+  assert.deepEqual(said.record.fillers, []);
+  assert.equal(said.result.reply, "Target closes at ten tonight.");
+  // Lookups off: no filler, the switch's words.
+  const off = await run({ rounds: [[lookupBlock()]] }, { heard: TARGET, context: { webLookups: false } });
+  assert.deepEqual(off.record.fillers, []);
+  assert.equal(off.result.reply, WEB_OFF_REPLY);
+});
+
+await check("whole responses (stream off) never announce early, and answer the same", async () => {
+  const { result, record } = await run({ rounds: [[lookupBlock()]] }, { ...asLookup, whole: true });
+  assert.deepEqual(record.fillers, []);
+  assert.deepEqual(record.order, ["search"]);
+  assert.equal(result.reply, "Target closes at ten tonight.");
+});
+
+await check("without onLookup, a stream behaves as before", async () => {
+  const { result, record } = await run({ rounds: [{ stop: "max_tokens", blocks: [lookupBlock()] }] }, { ...asLookup, noLookupHook: true });
+  assert.deepEqual(record.fillers, []);
+  assert.equal(result.type, "not_understood", "no filler went out, so no change");
+  await assert.rejects(run({ rounds: [{ failAfter: 5, blocks: [lookupBlock()] }] }, { ...asLookup, noLookupHook: true }), "a broken first round still throws for the route's fallback");
+});
+
+await check("the brain reports a lookup only as the round's first tool call", async () => {
+  const seen = async (blocks: Block[]) => {
+    const events: string[] = [];
+    const content = blocks.map((block, i) => ({ ...block, id: `toolu_${i}` }));
+    const messages: MessagesClient = {
+      messages: {
+        async create() { throw new Error("streaming only"); },
+        stream(): ClaudeStream {
+          return {
+            async *[Symbol.asyncIterator]() {
+              for (const [index, block] of content.entries()) {
+                events.push(`start ${(block as { name: string }).name}`);
+                yield { type: "content_block_start", index, content_block: { ...block, input: {} } } as never;
+                yield { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify((block as { input: unknown }).input) } } as never;
+                yield { type: "content_block_stop", index } as never;
+              }
+            },
+            finalMessage: async () => ({ content: content as never, stop_reason: "tool_use" as never }),
+            abort() { /* nothing to stop */ },
+          };
+        },
+      },
+    };
+    const brain = claudeBrain(messages, { model: "claude-haiku-5-5", tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: 6000, stream: true });
+    await brain.start("rules", [{ role: "user", content: "hi" }]).next({ say: () => events.push("say"), otherTool: () => events.push("other tool"), lookup: () => events.push("lookup") });
+    return events;
+  };
+  assert.deepEqual(await seen([lookupBlock(), tool("start_timer", { seconds: 60, label: null })]), ["start look_up_online", "lookup", "start start_timer"]);
+  assert.deepEqual(await seen([tool("start_timer", { seconds: 60, label: null }), lookupBlock()]), ["start start_timer", "start look_up_online"]);
+  assert.deepEqual(await seen([sayBlock("Hi there, how are you."), lookupBlock()]), ["start say", "say", "start look_up_online", "other tool"]);
 });
 
 await check("the brain says when another tool starts after say, and which stops are normal", async () => {

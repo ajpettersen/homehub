@@ -118,7 +118,7 @@ function runner() {
 }
 
 const say = (reply: string, kind = "household"): Call => ({ name: "say", args: { reply, kind } });
-const lookup = (question: string): Call => ({ name: "look_up_online", args: { question } });
+const lookup = (question: string, needs: string = "current"): Call => ({ name: "look_up_online", args: { needs, question } });
 const timer: Call = { name: "start_timer", args: { seconds: 600, label: "eggs" } };
 
 // ---------------------------------------------------------------------------
