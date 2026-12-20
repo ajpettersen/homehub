@@ -19,15 +19,17 @@ const ID_LIKE = /^(?:\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{27})$/i;
 const SAFE_SEGMENT = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
- * A short, fixed name for the part of the app a request belongs to, from its
- * path under /api: "ai/chat", "kiosk/voice", "workouts". Ids are dropped and
- * anything odd falls back to "other", so the set of names stays small and can
- * never carry what someone typed.
+ * A short name for the part of the app a route belongs to, from the route's
+ * pattern as written in the code ("/kiosk/voice/command", "/workouts/:id/coach";
+ * lib/aiUsageScope.ts gives it the matched route, never the address someone
+ * asked for): "ai/chat", "kiosk/voice", "workouts". Parameters and ids are
+ * dropped and anything odd falls back to "other", so the set of names is as
+ * small as the route list.
  */
 export function featureForPath(path: string): string {
   const segments = path.split("?")[0]!.split("/").filter(Boolean).map(segment => segment.toLowerCase());
   if (segments[0] === "api") segments.shift();
-  const named = segments.filter(segment => !ID_LIKE.test(segment));
+  const named = segments.filter(segment => !ID_LIKE.test(segment) && !/^[:*(]/.test(segment));
   const first = named[0];
   if (!first || !SAFE_SEGMENT.test(first)) return "other";
   const second = named[1];
@@ -224,7 +226,8 @@ export function pricesFromEnv(raw: string | undefined): Record<string, ModelPric
       const amount = given[key];
       if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && amount <= 10_000) price[key] = amount;
     }
-    out[model] = price;
+    // An entry with no usable number would price the model at $0: leave it unpriced instead.
+    if (Object.keys(price).length > 0) out[model] = price;
   }
   return out;
 }
@@ -241,7 +244,8 @@ export function priceTable(env: NodeJS.ProcessEnv = process.env): Record<string,
 export function knownModel(model: string | null | undefined, table: Record<string, ModelPrice>): string | null {
   if (!model) return null;
   const name = model.toLowerCase();
-  if (table[name]) return name;
+  // Own entries only: a model called "constructor" isn't in the table.
+  if (Object.hasOwn(table, name)) return name;
   let best: string | null = null;
   for (const key of Object.keys(table)) {
     if (name.startsWith(`${key}-`) && /^\d/.test(name.slice(key.length + 1)) && (!best || key.length > best.length)) best = key;

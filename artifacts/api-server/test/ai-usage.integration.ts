@@ -1,9 +1,11 @@
 // AI usage and cost against a database (lib/aiUsage.ts): calls are added to
 // their hour, totals and the Settings report read back, and the owner's alert
-// comes due at its line. Everything is dated in 2001, so real rows are never
-// counted or touched, and removed at the end. Needs migration 0140 and
-// DATABASE_URL; before 0140 it checks that nothing is kept or alerted, and
-// says so.
+// comes due at its line. A DEV DATABASE ONLY, never production: the first
+// half is dated in 2001, so real rows are never counted or touched, but the
+// last part (who is told) makes two households with sign-ins and a few
+// dollars of made-up usage in the current hour, removed at the end. It
+// refuses to run on Railway. Needs migration 0140 and DATABASE_URL; before
+// 0140 it checks that nothing is kept or alerted, and says so.
 // Run: pnpm --filter @workspace/api-server run test:ai-usage
 import assert from "node:assert/strict";
 import { aiUsageHourlyTable, db, pool } from "@workspace/db";
@@ -21,6 +23,10 @@ import {
 import { eq, inArray } from "drizzle-orm";
 import { planParentAlertRun, saveParentAlertPrefs } from "../src/lib/parentAlerts";
 import { DEFAULT_PARENT_ALERT_PREFS } from "../src/lib/parentAlertRules";
+
+if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID || process.env.NODE_ENV === "production") {
+  throw new Error("ai-usage integration: this writes test households and usage; run it on a dev database, not on Railway");
+}
 
 const now = new Date("2001-03-10T12:30:00Z");
 const earlier = new Date("2001-03-10T09:05:00Z");

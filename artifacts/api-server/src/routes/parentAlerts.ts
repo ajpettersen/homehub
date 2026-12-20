@@ -6,8 +6,14 @@ import { Router } from "express";
 import { requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { householdZones, readParentAlertPrefs, saveParentAlertPrefs } from "../lib/parentAlerts";
 import { PARENT_ALERT_KINDS, TIME_PATTERN, validTimezone, type ParentAlertPrefs } from "../lib/parentAlertRules";
+import { isAiUsageOwnerHousehold } from "../lib/aiUsage";
 
 const router = Router();
+
+/** Whether the "AI cost running high" switch means anything for this person: an admin of the household it goes to. */
+async function hearsAiCost(scope: { isAdmin: boolean; householdId: number }): Promise<boolean> {
+  return scope.isAdmin && await isAiUsageOwnerHousehold(scope.householdId);
+}
 /** Switches added after the first ones: a page from before one leaves it out. */
 const LATER_KEYS = new Set<string>(["calendarIdeas", "homeChecks", "ringBattery", "aiUsage"]);
 
@@ -19,8 +25,7 @@ router.get("/parent-alerts", async (req, res): Promise<void> => {
       readParentAlertPrefs(scope.householdId, scope.linkedFamilyMemberId!),
       householdZones([scope.householdId]),
     ]);
-    // admin: whether the "AI cost" switch means anything for this person (it only ever goes to household admins).
-    res.json({ ...prefs, available, admin: scope.isAdmin, householdTimezone: zones.get(scope.householdId) ?? "UTC" });
+    res.json({ ...prefs, available, admin: await hearsAiCost(scope), householdTimezone: zones.get(scope.householdId) ?? "UTC" });
   } catch (err) {
     req.log.error({ errorName: (err as Error)?.name }, "Couldn't read parent alert settings");
     res.status(500).json({ error: "Couldn't load your alerts. Try again." });
@@ -77,7 +82,7 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
       saveParentAlertPrefs(scope.householdId, scope.linkedFamilyMemberId!, prefs),
       householdZones([scope.householdId]),
     ]);
-    res.json({ ...saved, available: true, admin: scope.isAdmin, householdTimezone: zones.get(scope.householdId) ?? "UTC" });
+    res.json({ ...saved, available: true, admin: await hearsAiCost(scope), householdTimezone: zones.get(scope.householdId) ?? "UTC" });
   } catch (err) {
     const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
     if (code === "42P01" || code === "42703") {

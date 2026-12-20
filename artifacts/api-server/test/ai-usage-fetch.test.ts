@@ -11,6 +11,8 @@ import type { AddressInfo } from "node:net";
 const CHAT_USAGE = { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150, prompt_tokens_details: { cached_tokens: 100 } };
 const RESPONSES_USAGE = { input_tokens: 900, output_tokens: 40, total_tokens: 940, input_tokens_details: { cached_tokens: 800 } };
 const seen: Array<{ path: string; type: string }> = [];
+/** The slow stream: when the caller went away, and whether that was before it finished. */
+const slow = { started: 0, closedAt: 0, finished: false };
 
 const server = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
@@ -26,6 +28,20 @@ const server = http.createServer((req, res) => {
     if (path === "/v1/chat/completions") {
       const asked = JSON.parse(raw.toString("utf8")) as { model: string; stream?: boolean; stream_options?: { include_usage?: boolean }; messages: Array<{ content: string }> };
       if (asked.messages[0]?.content === "fail") return json(500, { error: { message: "down" } });
+      if (asked.messages[0]?.content === "big") return json(200, { id: "c1", object: "chat.completion", model: asked.model, choices: [{ index: 0, message: { role: "assistant", content: "x".repeat(2_200_000) }, finish_reason: "stop" }], usage: CHAT_USAGE });
+      if (asked.messages[0]?.content === "slow") {
+        // Twenty seconds of pieces, unless the caller hangs up.
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        slow.started = Date.now();
+        let sent = 0;
+        const timer = setInterval(() => {
+          sent += 1;
+          res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: asked.model, choices: [{ index: 0, delta: { content: "word " } }] })}\n\n`);
+          if (sent >= 400) { slow.finished = true; clearInterval(timer); res.end("data: [DONE]\n\n"); }
+        }, 50);
+        res.on("close", () => { clearInterval(timer); slow.closedAt = Date.now(); });
+        return;
+      }
       if (asked.stream) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const chunk = (delta: object | null, usage?: object) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: `${asked.model}-2026-07-30`, choices: delta ? [{ index: 0, delta }] : [], ...(usage ? { usage } : {}) })}\n\n`;
@@ -94,6 +110,34 @@ try {
   for await (const _chunk of bare) { /* read to the end */ }
   assert.deepEqual(await settle(1), [{ endpoint: "chat", model: "gpt-5.6-luna-2026-07-30", usage: null }]);
 
+  // Leaving a stream early stops OpenAI at once (no waiting for the whole answer, no paying for it),
+  // and it's still a call: counted with what it had said by then.
+  const leaving = await openai.chat.completions.create({ model: "gpt-5.6-luna", messages: [{ role: "user", content: "slow" }], stream: true, stream_options: { include_usage: true } }, quiet);
+  const leftAt = Date.now();
+  let pieces = 0;
+  for await (const _chunk of leaving) { pieces += 1; if (pieces === 3) break; }
+  assert.ok(Date.now() - leftAt < 3_000, "the caller isn't kept waiting for the rest");
+  assert.deepEqual(await settle(1), [{ endpoint: "chat", model: "gpt-5.6-luna", usage: null }]);
+  for (let tries = 0; tries < 100 && !slow.closedAt; tries += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(slow.closedAt > 0 && !slow.finished && slow.closedAt - slow.started < 5_000, "OpenAI's side was hung up on straight away");
+
+  // So does the caller's signal, part-way through.
+  slow.closedAt = 0;
+  const stop = new AbortController();
+  const stopped = await openai.chat.completions.create({ model: "gpt-5.6-luna", messages: [{ role: "user", content: "slow" }], stream: true }, { ...quiet, signal: stop.signal });
+  // (The SDK ends the loop quietly on its own signal; either way the call is over.)
+  let read = 0;
+  await (async () => { for await (const _chunk of stopped) { read += 1; if (read === 2) stop.abort(); } })().catch(() => undefined);
+  assert.ok(read >= 2 && read < 50);
+  assert.deepEqual(await settle(1), [{ endpoint: "chat", model: "gpt-5.6-luna", usage: null }]);
+  for (let tries = 0; tries < 100 && !slow.closedAt; tries += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(slow.closedAt > 0 && !slow.finished);
+
+  // An answer bigger than the side read's cap: the caller still gets all of it; it's counted without usage.
+  const big = await openai.chat.completions.create({ model: "gpt-5.6-luna", messages: [{ role: "user", content: "big" }] }, quiet);
+  assert.equal(big.choices[0]!.message.content!.length, 2_200_000);
+  assert.deepEqual(await settle(1), [{ endpoint: "chat", model: null, usage: null }]);
+
   // The Responses API, with two built-in web searches.
   const answer = await openai.responses.create({ model: "gpt-6.1-terra", input: "who won" }, quiet);
   assert.equal(answer.output_text, "Found it.");
@@ -134,13 +178,23 @@ try {
   await plain(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });
   assert.equal(cloned, 0);
 
-  // The same Response object comes back, untouched, and a broken body is still a counted call.
+  // A JSON answer is the very same Response object, untouched, and a broken body is still a counted call.
   onOpenAiUsage(sample => { samples.push(sample); });
   const original = new Response("not json at all", { headers: { "content-type": "application/json" } });
   const passed = await countingFetch(async () => original)(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });
   assert.equal(passed, original);
   assert.equal(await passed.text(), "not json at all");
   assert.deepEqual(await settle(1), [{ endpoint: "chat", model: null, usage: null }]);
+  // A stream nobody reads is never pulled: nothing piles up, nothing is counted until it's read or dropped.
+  let pulled = 0;
+  const idle = new ReadableStream<Uint8Array>({ pull(controller) { pulled += 1; controller.enqueue(new TextEncoder().encode("data: {}\n\n")); } }, { highWaterMark: 0 });
+  const unread = await countingFetch(async () => new Response(idle, { headers: { "content-type": "text/event-stream" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(pulled, 0);
+  assert.equal(unread.headers.get("content-type"), "text/event-stream");
+  await unread.body!.cancel();
+  assert.deepEqual(await settle(1), [{ endpoint: "chat", model: null, usage: null }]);
+
   // A GET, another host's path, or an error status: nothing.
   await countingFetch(async () => new Response("{}", { headers: { "content-type": "application/json" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "GET" });
   await countingFetch(async () => new Response("{}", { status: 429, headers: { "content-type": "application/json" } }))(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body: "{}" });

@@ -9,7 +9,7 @@ import {
   entryKey, featureForPath, featureName, formatUsd, hourBucket, knownModel, LIST_PRICES, NO_USAGE, openAiCounts,
   pricesFromEnv, priceTable, secondsFromClip, usageEntry, WEB_SEARCH_USD,
 } from "../src/lib/aiUsageRules";
-import { currentAiFeature, withAiFeature } from "../src/lib/aiUsageScope";
+import { aiUsageScope, currentAiFeature, routePattern, withAiFeature } from "../src/lib/aiUsageScope";
 import { aiUsageAlert, planParentAlerts, DEFAULT_PARENT_ALERT_PREFS, type Device } from "../src/lib/parentAlertRules";
 
 // ── which part of the app ────────────────────────────────────────────────────
@@ -21,7 +21,13 @@ assert.equal(featureForPath("/workouts/12/coach"), "workouts");
 assert.equal(featureForPath("/home-checks/41/review"), "home-checks");
 assert.equal(featureForPath("/recipes/9f8e7d6c5b4a39281706f5e4d3c2b1a0/short-steps"), "recipes");
 assert.equal(featureForPath("/"), "other");
-assert.equal(featureForPath("/Some Thing/else"), "other", "nothing typed ever becomes a feature name");
+assert.equal(featureForPath("/Some Thing/else"), "other");
+// Route patterns, which is what it's given: parameters never become part of a name.
+assert.equal(featureForPath("/workouts/:id/coach"), "workouts");
+assert.equal(featureForPath("/kiosk/:slug/x"), "kiosk/x", "the next word written in the code, never the parameter");
+assert.equal(featureForPath("/ai/:kind"), "ai");
+assert.equal(featureForPath("/:anything/at/all"), "at");
+assert.equal(featureForPath("/*splat"), "other");
 assert.equal(featureForPath("/ai/<script>"), "ai", "an odd second part is dropped");
 assert.equal(cleanFeature("kiosk/voice"), "kiosk/voice");
 assert.equal(cleanFeature("Milk and eggs"), "other");
@@ -41,6 +47,33 @@ await withAiFeature("ai/chat", async () => {
   assert.equal(currentAiFeature(), "ai/chat");
 });
 assert.equal(currentAiFeature(), "background");
+
+// A request is named from the route that matched, never from the address asked for.
+type FakeRequest = Parameters<typeof aiUsageScope>[0];
+const inRequest = async (req: object, work: () => void | Promise<void>) => {
+  await new Promise<void>((resolve, reject) => {
+    aiUsageScope(req as FakeRequest, {} as Parameters<typeof aiUsageScope>[1], () => { Promise.resolve(work()).then(resolve, reject); });
+  });
+};
+const request: { baseUrl: string; path: string; route?: { path: unknown } } = { baseUrl: "", path: "/kiosk/holden-hates-broccoli/x" };
+await inRequest(request, async () => {
+  assert.equal(currentAiFeature(), "other", "before a route matched");
+  request.route = { path: "/kiosk/:slug/x" };
+  await Promise.resolve();
+  assert.equal(currentAiFeature(), "kiosk/x", "a typed path segment is never the name");
+  request.route = { path: "/ai/chat" };
+  assert.equal(currentAiFeature(), "kiosk/x", "worked out once per request");
+});
+await inRequest({ baseUrl: "", path: "/kiosk/voice/command", route: { path: "/kiosk/voice/command" } }, () => {
+  assert.equal(currentAiFeature(), "kiosk/voice");
+});
+await inRequest({ baseUrl: "/home-checks", path: "/41/review", route: { path: "/:id/review" } }, () => {
+  assert.equal(currentAiFeature(), "home-checks", "a mounted router's prefix counts");
+});
+await inRequest({ baseUrl: "", path: "/x", route: { path: /regex/ } }, () => {
+  assert.equal(currentAiFeature(), "other", "only a written-out pattern is read");
+});
+assert.equal(routePattern({ baseUrl: "", route: undefined } as never), null);
 
 // ── what was used ────────────────────────────────────────────────────────────
 // Chat completions: cached input is inside prompt_tokens.
@@ -98,7 +131,15 @@ assert.equal(costMicros({ ...NO_USAGE, searches: 2 }, LIST_PRICES["gpt-6.1-terra
 assert.equal(costMicros({ ...NO_USAGE, audioOutput: 1000, output: 100 }, LIST_PRICES["gpt-realtime-2.1-mini"]!), 1000 * 20 + 100 * 2.4);
 
 // Prices from Railway: strict.
-assert.deepEqual(pricesFromEnv('{"gpt-9":{"input":3,"output":12,"nonsense":5},"Bad Name":{"input":1},"gpt-x":{"input":-1,"output":"7"}}'), { "gpt-9": { input: 3, output: 12 }, "gpt-x": {} });
+assert.deepEqual(pricesFromEnv('{"gpt-9":{"input":3,"output":12,"nonsense":5},"Bad Name":{"input":1},"gpt-x":{"input":-1,"output":"7"}}'), { "gpt-9": { input: 3, output: 12 } }, "an entry with no usable number isn't a price of $0");
+assert.equal(knownModel("gpt-x", priceTable({ AI_PRICES_JSON: '{"gpt-x":{"input":-1}}' })), null);
+// Names every object has are not models with prices.
+for (const odd of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+  assert.equal(knownModel(odd, table), null, odd);
+  assert.equal(usageEntry({ provider: "openai", model: odd, feature: "ai/chat", counts: { ...NO_USAGE, input: 10 } }, table).unpricedCalls, 1, odd);
+}
+assert.equal(usageEntry({ provider: "openai", model: "__proto__", feature: "ai/chat", counts: null }, table).model, "unknown");
+assert.deepEqual(Object.keys(pricesFromEnv('{"__proto__":{"input":1},"constructor":{"input":1}}')), ["constructor"], "an odd name is only ever its own entry");
 assert.deepEqual(pricesFromEnv("not json"), {});
 assert.equal(priceTable({ AI_PRICES_JSON: '{"gpt-5.6-luna":{"input":9}}' })["gpt-5.6-luna"]!.input, 9, "an override replaces the built-in price");
 

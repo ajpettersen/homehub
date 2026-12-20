@@ -2,9 +2,12 @@
 // server's lib/aiUsage.ts, which adds it up and prices it). Counted here, at
 // the one client every call goes through, so a new call site can't be missed.
 //
-// Watching never changes a request or its answer and never throws into the
-// call: the caller gets the same Response it would have, and a copy is read
-// on the side for its `usage` block. Only numbers and the model's name leave
+// Watching never changes a request or what its answer says, and never throws
+// into the call. A JSON answer is the same Response, with a copy read on the
+// side (at most 2 MB) for its `usage` block. A streamed answer is handed on
+// through a pass-through body that looks at each piece as the caller reads
+// it: nothing is buffered, and the caller stopping (its signal, or cancelling
+// the body) stops OpenAI at once. Only numbers and the model's name leave
 // this file, never what was asked or answered.
 
 export type OpenAiEndpoint = "chat" | "responses" | "transcription" | "image" | "realtime" | "live-transcription";
@@ -102,21 +105,111 @@ export function readEventLine(line: string, found: Found): void {
   if (usage) found.usage = usage;
 }
 
-async function readStream(response: Response): Promise<Found> {
-  const found: Found = { model: null, usage: null, webSearches: 0 };
-  const reader = response.body!.getReader();
+/** Feeds a streamed answer's bytes to readEventLine, a line at a time. */
+function lineReader(found: Found): { push: (bytes: Uint8Array) => void; end: () => void } {
   const decoder = new TextDecoder();
   let rest = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    rest += decoder.decode(value, { stream: true });
-    const lines = rest.split("\n");
-    rest = lines.pop() ?? "";
-    for (const line of lines) readEventLine(line.trimEnd(), found);
+  return {
+    push(bytes) {
+      rest += decoder.decode(bytes, { stream: true });
+      const lines = rest.split("\n");
+      rest = lines.pop() ?? "";
+      // One event line is a few hundred bytes; a "line" this long isn't one.
+      if (rest.length > 1_000_000) rest = "";
+      for (const line of lines) readEventLine(line.trimEnd(), found);
+    },
+    end() {
+      if (rest) readEventLine(rest.trimEnd(), found);
+      rest = "";
+    },
+  };
+}
+
+/**
+ * The same streamed answer, with each piece looked at as the caller reads it.
+ * Pieces are pulled only when the caller asks, so nothing piles up, and the
+ * caller cancelling cancels OpenAI's stream straight away. `done` is told
+ * once, however it ends (finished, cancelled, or broken).
+ */
+function watchedStream(response: Response, done: (found: Found) => void): Response {
+  const found: Found = { model: null, usage: null, webSearches: 0 };
+  const lines = lineReader(found);
+  const reader = response.body!.getReader();
+  let told = false;
+  const finish = () => {
+    if (told) return;
+    told = true;
+    try {
+      lines.end();
+      done(found);
+    } catch {
+      // Counting must never break a call.
+    }
+  };
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done: ended, value } = await reader.read();
+        if (ended) {
+          finish();
+          controller.close();
+          return;
+        }
+        try {
+          lines.push(value);
+        } catch {
+          // Not counted; the caller still gets its piece.
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        finish();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      finish();
+      return reader.cancel(reason);
+    },
+  }, { highWaterMark: 0 });
+  const passed = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  // A made Response has no address of its own; keep the real one for anyone who reads it.
+  for (const key of ["url", "redirected"] as const) {
+    try {
+      Object.defineProperty(passed, key, { value: response[key] });
+    } catch {
+      // Left as made.
+    }
   }
-  if (rest) readEventLine(rest.trimEnd(), found);
-  return found;
+  return passed;
+}
+
+/** The most of a JSON answer read on the side. Past it the copy is let go and the call counted without usage. */
+const SIDE_READ_MAX_BYTES = 2_000_000;
+const SIDE_READ_MAX_MS = 120_000;
+
+/** A JSON answer's copy, read up to the cap; throws past it or when it isn't JSON. */
+async function readJsonCopy(copy: Response): Promise<Found> {
+  const reader = copy.body!.getReader();
+  const timer = setTimeout(() => void reader.cancel().catch(() => undefined), SIDE_READ_MAX_MS);
+  (timer as { unref?: () => void }).unref?.();
+  try {
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > SIDE_READ_MAX_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("too large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return readAnswer(JSON.parse(text + decoder.decode()));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** What a multipart request says about itself without reading the audio. */
@@ -131,13 +224,14 @@ function formFacts(body: unknown): { model: string | null; audioBytes?: number; 
   };
 }
 
-function watch(input: unknown, init: { method?: string; body?: unknown } | undefined, response: Response): void {
-  if (!listener || !response.ok) return;
+/** Arranges for the answer to be counted, and returns the Response to hand to the caller (the same one unless it's a stream). */
+function watch(input: unknown, init: { method?: string; body?: unknown } | undefined, response: Response): Response {
+  if (!listener || !response.ok) return response;
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as { url?: string })?.url ?? "";
   const endpoint = endpointFor(url);
-  if (!endpoint) return;
+  if (!endpoint) return response;
   const method = (init?.method ?? (input as { method?: string })?.method ?? "GET").toUpperCase();
-  if (method !== "POST") return;
+  if (method !== "POST") return response;
 
   // A picture comes back as megabytes of base64: count the call, don't read it twice.
   if (endpoint === "image") {
@@ -155,45 +249,46 @@ function watch(input: unknown, init: { method?: string; body?: unknown } | undef
       model = formFacts(init?.body).model;
     }
     reportOpenAiUsage({ endpoint, model, usage: null, images });
-    return;
+    return response;
   }
 
   const type = response.headers.get("content-type") ?? "";
   const streamed = type.includes("text/event-stream");
-  if (!response.body || (!streamed && !type.includes("json"))) {
-    reportOpenAiUsage({ endpoint, ...formFacts(init?.body), usage: null });
-    return;
-  }
   const asked: ReturnType<typeof formFacts> = endpoint === "transcription" ? formFacts(init?.body) : { model: null };
-  const copy = response.clone();
-  const reading: Promise<Found> = streamed ? readStream(copy) : copy.json().then(readAnswer);
-  void reading.then(
-    found => reportOpenAiUsage({
-      endpoint,
-      model: found.model ?? asked.model,
-      usage: found.usage,
-      ...(asked.audioBytes !== undefined ? { audioBytes: asked.audioBytes, audioType: asked.audioType } : {}),
-      ...(found.webSearches ? { webSearches: found.webSearches } : {}),
-    }),
+  const clip = asked.audioBytes !== undefined ? { audioBytes: asked.audioBytes, audioType: asked.audioType } : {};
+  if (!response.body || (!streamed && !type.includes("json"))) {
+    reportOpenAiUsage({ endpoint, model: asked.model, usage: null, ...clip });
+    return response;
+  }
+  const report = (found: Found) => reportOpenAiUsage({
+    endpoint,
+    model: found.model ?? asked.model,
+    usage: found.usage,
+    ...clip,
+    ...(found.webSearches ? { webSearches: found.webSearches } : {}),
+  });
+  // A stream cut short is still a call, counted with whatever it had said by then.
+  if (streamed) return watchedStream(response, report);
+  void readJsonCopy(response.clone()).then(
+    report,
     // The caller gave up, or the answer wasn't what it claimed: the call is still counted.
-    () => reportOpenAiUsage({
-      endpoint,
-      model: asked.model,
-      usage: null,
-      ...(asked.audioBytes !== undefined ? { audioBytes: asked.audioBytes, audioType: asked.audioType } : {}),
-    }),
+    () => reportOpenAiUsage({ endpoint, model: asked.model, usage: null, ...clip }),
   );
+  return response;
 }
 
-/** `fetch`, with each paid answer's usage reported on the side. */
+/**
+ * `fetch`, with each paid answer's usage reported on the side. Stop a streamed
+ * call by its signal or by cancelling its body; either stops OpenAI at once.
+ */
 export function countingFetch(inner: typeof fetch = globalThis.fetch): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const response = await inner(input, init);
     try {
-      watch(input, init as { method?: string; body?: unknown } | undefined, response);
+      return watch(input, init as { method?: string; body?: unknown } | undefined, response);
     } catch {
       // Counting must never break a call.
+      return response;
     }
-    return response;
   }) as typeof fetch;
 }

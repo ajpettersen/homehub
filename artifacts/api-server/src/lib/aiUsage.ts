@@ -29,8 +29,13 @@ const FLUSH_EVERY_MS = 5_000;
 /** After finding the table missing: how long nothing is kept before looking again. */
 const NOT_READY_WAIT_MS = 10 * 60_000;
 const KEEP_DAYS = 400;
-/** Far more hour × model × feature rows than five seconds can produce: past it something is wrong, so start over. */
+/**
+ * Far more hour × model × feature rows than five seconds can produce. Past it
+ * (a database down for a long while) a new row is left out and counted in
+ * `leftOut`; what's already waiting is kept.
+ */
 const MAX_PENDING = 500;
+let leftOut = 0;
 
 const pending = new Map<string, { hour: Date; entry: UsageEntry }>();
 let notReadyUntil = 0;
@@ -52,7 +57,10 @@ export function noteAiUsage(entry: UsageEntry, now = new Date()): void {
     addEntry(held.entry, entry);
     return;
   }
-  if (pending.size >= MAX_PENDING) pending.clear();
+  if (pending.size >= MAX_PENDING) {
+    leftOut += entry.calls;
+    return;
+  }
   pending.set(key, { hour, entry: { ...entry } });
 }
 
@@ -97,6 +105,7 @@ async function save(): Promise<FlushOutcome> {
       const held = pending.get(key);
       if (held) addEntry(held.entry, entry);
       else if (pending.size < MAX_PENDING) pending.set(key, { hour, entry });
+      else leftOut += entry.calls;
     }
     throw err;
   }
@@ -202,6 +211,22 @@ export async function aiUsageOwnerHousehold(env: NodeJS.ProcessEnv = process.env
   return row?.id ?? null;
 }
 
+/** Whether a household is the one that sees the server's AI cost. False when it can't be told. */
+export async function isAiUsageOwnerHousehold(householdId: number): Promise<boolean> {
+  try {
+    return await aiUsageOwnerHousehold() === householdId;
+  } catch {
+    return false;
+  }
+}
+
+/** Calls left out because too much was waiting to be saved; reading it starts the count again. */
+export function takeLeftOut(): number {
+  const count = leftOut;
+  leftOut = 0;
+  return count;
+}
+
 export interface DueUsageAlert {
   householdId: number;
   kind: UsageAlertKind;
@@ -267,6 +292,8 @@ export function startAiUsageRecording(log: Log): void {
   };
   const timer = setInterval(() => {
     void flushAiUsage(warn).then(outcome => {
+      const dropped = takeLeftOut();
+      if (dropped > 0) log.warn({ calls: dropped }, "AI usage: too much waiting to be saved, some calls weren't counted");
       if (outcome === "saved") return prune(Date.now()).catch(() => undefined);
       return undefined;
     });
@@ -278,6 +305,7 @@ export function startAiUsageRecording(log: Log): void {
 /** For tests: forget what's waiting and what was remembered. */
 export function resetAiUsageForTests(): void {
   pending.clear();
+  leftOut = 0;
   notReadyUntil = 0;
   lastAlertCheck = null;
   lastPrune = 0;

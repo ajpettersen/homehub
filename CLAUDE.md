@@ -3775,9 +3775,14 @@ wording, limits), `lib/aiUsage.ts` (adding up, totals, when an alert is due),
   HTTP call goes through one of the shared library's three clients (the main
   one, and the picture and audio helpers' own), each built with a wrapped
   `fetch` (`countingFetch`): for a successful POST to chat completions, Responses,
-  transcription or images it reads a copy of the answer on the side for
-  `model` and `usage` (built-in web searches are counted from the output).
-  It never changes a request or an answer and can't throw into a call.
+  transcription or images it finds `model` and `usage` (built-in web
+  searches are counted from the output). A JSON answer is the same Response
+  with a copy read on the side (2 MB at most); a streamed one is handed on
+  through a pass-through body read only as the caller reads, so nothing is
+  buffered and **stopping a streamed call (its signal, or cancelling the
+  body) stops OpenAI at once**. Never go back to `response.clone()` for
+  streams: a tee keeps the upstream open until the whole answer is made. It
+  never changes what a request or answer says and can't throw into a call.
   Realtime speech reports from `response.done` (`realtime.ts`), live
   transcription its seconds of audio (`liveTranscribe.ts`), and the two
   Anthropic call sites (`voiceBrain.ts`, `homeCheckModel.ts`) call
@@ -3788,13 +3793,15 @@ wording, limits), `lib/aiUsage.ts` (adding up, totals, when an alert is due),
   site that doesn't report). A streamed chat
   completion only says what it used when asked with
   `stream_options: { include_usage: true }`.
-- **Which part of the app** comes from the request's path
-  (`featureForPath`: "ai/chat", "kiosk/voice", "workouts"; ids dropped,
-  anything odd is "other"), carried by `AsyncLocalStorage` from a middleware
-  on `/api`; jobs name themselves with `withAiFeature` (the calendar
-  sorting, people and get-ready passes do); outside any of that it's
-  "background". Speech is always "kiosk/speech". A feature name is a fixed
-  shape, never anything typed.
+- **Which part of the app** comes from the **route that matched, as written
+  in the code** (`req.route.path`, read when a call is first counted;
+  `featureForPath`: "ai/chat", "kiosk/voice", "workouts"; parameters and
+  ids dropped, anything odd is "other"), never from the address someone
+  asked for, so a made-up path can't become a name or a row. The request is
+  carried by `AsyncLocalStorage` from a middleware on `/api`; jobs name
+  themselves with `withAiFeature` (the calendar sorting, people and
+  get-ready passes do); outside any of that it's "background". Speech is
+  always "kiosk/speech".
 - **`ai_usage_hourly`**: one row per hour, provider, model and feature:
   calls, tokens, seconds, `micro_usd` (millionths of a dollar at list price
   when recorded) and `unpriced_calls`. No household, person or content.
@@ -3814,7 +3821,10 @@ wording, limits), `lib/aiUsage.ts` (adding up, totals, when an alert is due),
   **Household admins only** (`adminsOnly`; the switch shows only to them),
   and only the household named by `AI_USAGE_ALERT_HOUSEHOLD_ID`, else the
   first household there is: another family on the same server never hears
-  the owner's bill. The words are amounts and the part of the app. HomeHub
+  the owner's bill, and its admins aren't shown the switch. **Set
+  `AI_USAGE_ALERT_HOUSEHOLD_ID` before a second family is added** (a wrong
+  but real id would show that family the bill; the card's numbers are every
+  family's calls added together). The words are amounts and the part of the app. HomeHub
   sends no email, so it needs notifications on the owner's phone.
 - `GET /api/ai-usage`: an admin parent of that household only; read-only
   (Harper's key can read it as the owner). Never under `/api/kiosk`.
@@ -3822,7 +3832,9 @@ wording, limits), `lib/aiUsage.ts` (adding up, totals, when an alert is due),
   workout coach still have no daily cap of their own.
 - Tests: `test:ai-usage-rules` (rules, plus the real OpenAI client against a
   local stand-in), `test:ai-usage` (a database with 0140; dated 2001 so real
-  rows are never touched), web `test:ai-usage-view`.
+  rows are never touched in its first half; its last part writes test
+  households and current-hour usage, so a dev database only: it refuses to
+  run on Railway), web `test:ai-usage-view`.
 
 ## Get-ready ideas from the calendar (Home → For you)
 
