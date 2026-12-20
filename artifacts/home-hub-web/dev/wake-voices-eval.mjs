@@ -93,7 +93,8 @@ function closest(samples, people, slack, who) {
     const woke = listener.push(x.subarray(off, off + 320));
     if (!woke && i % 10 !== 9 && off + 320 < x.length) continue;
     const guess = woke ? listener.heard : listener.guess();
-    const limit = guess?.limits ? guess.limits[who] : listener.people[who].limit;
+    // (The listener keeps at most 8 people: the rest never come close.)
+    const limit = guess?.limits ? guess.limits[who] : listener.people[who]?.limit;
     if (guess && Number.isFinite(guess.scores[who]) && limit > 0) best = Math.min(best, guess.scores[who] / limit);
   }
   return best;

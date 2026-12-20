@@ -149,7 +149,14 @@
   // speech recognisers do with a whole utterance), which leaves out the
   // microphone, the frame and the room's steady sound. The takes' numbers
   // as stored give that back exactly (rawOf), so no one has to record again.
-  /** A stretch is looked at again when its fit is under this many times the person's limit (dev/wake-voices-eval.mjs: 1.3). */
+  // Same eval, phone to tablet: 40 of 120 heard (11 before), and with the
+  // keyword listener at 10, 46 (19 before), no more false wakes on TV or the
+  // kids' chatter (0 and 0 alone). The cost: where the takes and the clips
+  // come through the same microphone, the kids' own chatter ("Mommy, can I…",
+  // "Hold me…") woke it 9 times in 2.9 minutes against 2 (54 of 120 heard
+  // against 52); a looser or tighter CHECK_LOOSE or FAIR_SLACK, or adding
+  // each frame's change, didn't separate those without losing the gain.
+  /** A stretch is looked at again when its fit is under this many times the person's limit. */
   const CHECK_LOOSE = 1.3;
   /** The second look wakes under this many times the person's typical fit between their own takes, compared the same way. */
   const FAIR_SLACK = 1.2;
