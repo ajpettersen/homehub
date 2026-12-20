@@ -40,7 +40,7 @@ function word(sounds, { f0 = 260, change = 0.04 } = {}) {
 const HOMIE = [[500, 900, 0.18, 1], [260, 1100, 0.09, 0.35], [300, 2300, 0.22, 1]];
 const MOMMY = [[750, 1200, 0.18, 1], [260, 1100, 0.1, 0.35], [750, 1250, 0.2, 1]];
 const noise = (secs, level = 0.003) => Float32Array.from({ length: Math.round(secs * R) }, () => (rnd() - 0.5) * level);
-const pad = (a, before = 0.4, after = 0.4) => { const out = noise(before + after + a.length / R); out.set(a.map((x, i) => x + out[i + Math.round(before * R)]), Math.round(before * R)); return out; };
+const pad = (a, before = 0.4, after = 0.4, level = 0.003) => { const out = noise(before + after + a.length / R, level); out.set(a.map((x, i) => x + out[i + Math.round(before * R)]), Math.round(before * R)); return out; };
 function heard(listener, samples) {
   let n = 0;
   for (let off = 0; off < samples.length; off += R / 50) if (listener.push(samples.subarray(off, off + R / 50))) n++;
@@ -132,11 +132,64 @@ const asked = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
 assert.equal(asked.guess().person, -1, "nothing heard yet: nobody");
 assert.ok(V.GUESS_MARGIN > 1, "sure needs a clear margin");
 
+// Takes recorded in Settings on a phone, heard on the tablet in its frame
+// (production, 2026-12-18 to -20: taught voices never woke the tablet). The
+// stored numbers give back the frames before the running average came off,
+// up to one constant per number (rawOf), so the second look can compare the
+// sound without either microphone's colour, and nobody has to record again.
+// dev/wake-voices-eval.mjs WAKE_VOICES_CROSS=1 measures it on real speech.
+{
+  const emaStore = raw => {
+    let mean = null;
+    return raw.map(frame => {
+      if (!mean) mean = [...frame];
+      return frame.map((x, n) => { mean[n] = V.MEAN_KEEP * mean[n] + (1 - V.MEAN_KEEP) * x; return Math.round((x - mean[n]) * 100) / 100; });
+    });
+  };
+  const raw = Array.from({ length: 80 }, (_, t) => Array.from({ length: V.DIMS }, (_, n) => 3 * Math.sin(t / 7 + n) + (rnd() - 0.5) * 4 + n));
+  const stored = emaStore(raw);
+  // A take starts anywhere in the stream (where the name starts), so its running average is already under way.
+  for (const from of [0, 30]) {
+    const back = V.rawOf(stored.slice(from));
+    const offset = raw[from].map((x, n) => x - back[0][n]);
+    const worst = Math.max(...back.flatMap((frame, t) => Array.from(frame, (x, n) => Math.abs(raw[from + t][n] - offset[n] - x))));
+    assert.ok(worst < 0.05, `stored numbers give the sound back up to a constant (off by ${worst.toFixed(3)})`);
+  }
+  // Another microphone (a constant added to each number, as a filter does) and a louder voice look the same to the second look.
+  const other = emaStore([...raw.slice(0, 20).map(f => f.map(x => x + 2)), ...raw.slice(20).map(f => f.map((x, n) => 1.3 * x + 5 - n / 3))]);
+  const a = V.fairTake(stored.slice(30, 70)), b = V.fairTake(other.slice(30, 70));
+  const apart = Math.max(...a.flatMap((frame, t) => Array.from(frame, (x, n) => Math.abs(x - b[t][n]))));
+  assert.ok(apart < 0.05, `the second look leaves the microphone out (${apart.toFixed(3)} apart)`);
+}
+{
+  // A phone's microphone is thin, the tablet's in its frame muffled and humming, in a louder room.
+  const phone = a => { const out = new Float32Array(a.length); for (let i = 1; i < a.length; i++) out[i] = 0.8 * (a[i] - 0.85 * a[i - 1]); return out; };
+  const tablet = a => { const out = new Float32Array(a.length); let y = 0; for (let i = 0; i < a.length; i++) { y = 0.55 * y + 0.45 * a[i]; out[i] = 1.6 * y + 0.004 * Math.sin((2 * Math.PI * 120 * i) / R); } return out; };
+  const onPhone = Array.from({ length: 6 }, () => V.template(phone(pad(word(HOMIE), 0.5, 0.3))));
+  let woke = 0;
+  for (let i = 0; i < 10; i++) {
+    const listener = new V.Listener([onPhone], V.SLACK, [KEY_A]);
+    if (heard(listener, tablet(pad(word(HOMIE), 1.5, 1, 0.006))) === 0) continue;
+    woke++;
+    const { fit } = listener.heard;
+    assert.ok(fit && [fit.best, fit.first, fit.margin].every(x => Number.isFinite(x) && x >= 0 && x <= 99 && Math.floor(x * 100 + 1e-9) / 100 === x), "a wake's fit is three ratios, rounded down");
+    assert.ok(fit.best < 1 || fit.first < 1, `under 1 is close enough to wake (${JSON.stringify(fit)})`);
+  }
+  assert.ok(woke >= 7, `hears the name taught on another microphone (${woke}/10)`);
+  let wrongThere = 0;
+  for (let i = 0; i < 10; i++) wrongThere += heard(new V.Listener([onPhone]), tablet(pad(word(MOMMY), 1.5, 1, 0.006)));
+  assert.equal(wrongThere, 0, "and still never a different word");
+  assert.equal(heard(new V.Listener([onPhone]), tablet(noise(30, 0.02))), 0, "or noise");
+  assert.ok(V.CHECK_LOOSE > 1 && V.CHECK_LOOSE <= 1.3, "only close stretches get a second look");
+}
+
 // The tablet runs this same file next to the keyword listener.
 const worker = fs.readFileSync(new URL("worker.js", dir), "utf8");
 assert.match(worker, /importScripts\(BASE \+ "voices\.js"/);
 assert.match(worker, /new HomeHubVoices\.Listener\(/);
 // The page gets only a key and "sure" with a wake, never scores or a person's number.
 assert.match(worker, /const speaker = guess && guess\.key \? \{ key: guess\.key, sure: guess\.sure === true \} : undefined;/);
+// And for the server log, three ratios: how close the voices came, never whose.
+assert.match(worker, /const voiceFit = guess && guess\.fit \? \{ best: guess\.fit\.best, first: guess\.fit\.first, margin: guess\.fit\.margin \} : undefined;/);
 assert.ok(!/postMessage\([^)]*(?:scores|relative|person)/.test(worker), "no scores or person numbers leave the worker");
 console.log("kiosk-wake-voices: ok");

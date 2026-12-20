@@ -220,7 +220,9 @@ function listen(samples, rate, at, arrived) {
   // `lagMs` (direct chunks): how long that chunk waited here before the name was heard.
   // `speaker`: whose taught voice it most likely was, only when the server gave that person a key.
   const speaker = guess && guess.key ? { key: guess.key, sure: guess.sure === true } : undefined;
-  if (heard) self.postMessage({ type: "wake", via, at, lagMs: arrived === undefined ? undefined : performance.now() - arrived, speaker });
+  // `voiceFit`: how close the taught voices came (three ratios, voices.js guess().fit), for the server log only.
+  const voiceFit = guess && guess.fit ? { best: guess.fit.best, first: guess.fit.first, margin: guess.fit.margin } : undefined;
+  if (heard) self.postMessage({ type: "wake", via, at, lagMs: arrived === undefined ? undefined : performance.now() - arrived, speaker, voiceFit });
   else if (stopHeard) self.postMessage({ type: "stop" });
   if (Date.now() - statsAt > 30000 && audioMs > 0) {
     // Share of real time spent listening (0.05 = 5% of one CPU core), and the

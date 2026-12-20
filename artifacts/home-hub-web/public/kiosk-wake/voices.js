@@ -382,7 +382,8 @@
         const fairLimit = fairTypical && Number.isFinite(fairTypical) ? Math.min(fairTypical * FAIR_SLACK, MAX_FAIR_LIMIT) : 0;
         const key = Array.isArray(keys) && typeof keys[index] === "string" && KEY_SHAPE.test(keys[index]) ? keys[index] : null;
         const person = this.people.length;
-        this.people.push({ key, limit, typical, fair, fairLimit, fairTypical: fairTypical || Infinity, checkedAt: -Infinity, checkedScore: Infinity });
+        // checks: the second looks of the last GUESS_WINDOW frames, as [frame, fit].
+        this.people.push({ key, limit, typical, fair, fairLimit, fairTypical: fairTypical || Infinity, checkedAt: -Infinity, checkedScore: Infinity, checks: [] });
         for (const frames of own) templates.push({ frames, limit, loose: limit * CHECK_LOOSE, person });
       });
       this.size = templates.length;
@@ -426,7 +427,10 @@
           if (matcher.n - person.checkedAt < 3 && close.score >= person.checkedScore) continue;
           person.checkedAt = matcher.n;
           person.checkedScore = close.score;
-          if (this.fairFit(close.person, close.start, close.end) < person.fairLimit) { wake = true; break; }
+          const fit = this.fairFit(close.person, close.start, close.end);
+          while (person.checks.length && person.checks[0][0] <= matcher.n - GUESS_WINDOW) person.checks.shift();
+          person.checks.push([matcher.n, fit]);
+          if (fit < person.fairLimit) { wake = true; break; }
         }
         if (wake) {
           heard = true;
@@ -480,7 +484,12 @@
           if (this.recent[at] < first[p]) { first[p] = this.recent[at]; where[p] = [this.recentStart[at], this.recentEnd[at]]; }
         }
       }
-      const scores = where.map((stretch, p) => (stretch ? this.fairFit(p, stretch[0], stretch[1]) : Infinity));
+      // Each person's best second look: their closest stretch by the first, or any looked at again meanwhile.
+      const since = this.matcher.n - GUESS_WINDOW;
+      const scores = where.map((stretch, p) => this.people[p].checks.reduce(
+        (best, [at, fit]) => (at > since ? Math.min(best, fit) : best),
+        stretch ? this.fairFit(p, stretch[0], stretch[1]) : Infinity,
+      ));
       const limits = this.people.map(person => person.fairLimit);
       const relative = scores.map((score, p) => score / this.people[p].fairTypical);
       let best = -1, second = Infinity;
@@ -492,16 +501,18 @@
       const person = this.people[best];
       const clear = !Number.isFinite(second) || second >= scores[best] * GUESS_MARGIN;
       const sure = scores[best] <= person.fairLimit && clear && person.key !== null;
-      const round = value => (Number.isFinite(value) ? Math.min(99, Math.round(value * 100) / 100) : 99);
+      // Rounded down, so under 1 always means it was close enough to wake.
+      const round = value => (Number.isFinite(value) ? Math.min(99, Math.floor(value * 100 + 1e-9) / 100) : 99);
       const fit = { best: round(person.fairLimit > 0 ? scores[best] / person.fairLimit : Infinity), first: round(first[best] / person.limit), margin: round(second / scores[best]) };
       return { person: best, key: person.key, sure, scores, relative, limits, fit };
     }
     reset() {
       this.matcher.reset();
       this.recent.fill(Infinity);
+      for (const person of this.people) { person.checks.length = 0; person.checkedAt = -Infinity; person.checkedScore = Infinity; }
       this.holdOff = HOLD_OFF;
     }
   }
 
-  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB };
+  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, CHECK_LOOSE, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
 })(typeof self !== "undefined" ? self : globalThis);

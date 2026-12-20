@@ -5,7 +5,7 @@ import { isQuietHour } from "@/lib/kioskPopups";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { findTimers, spokenTimerName } from "@/lib/kioskTimerMath";
 import { pausedHereSince } from "@/components/kiosk/musicHold";
-import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
+import { askerGate, earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { LIVE_HEDGE_MS, LiveTurn } from "@/lib/kioskLiveTurn";
 import { LIVE_FALLBACK, liveStreamsOpened, liveTranscribeWanted, openLiveStream, type LiveStream } from "@/lib/kioskLiveTranscribe";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
@@ -13,7 +13,7 @@ import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { closesConversation, notForScreen, replyExpectsAnswer, restAfterSaid } from "@/lib/kioskConversation";
 import { wakeTurnWas } from "@/lib/kioskWakeBurst";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
-import { speakerForWake } from "@/lib/kioskWakeSpeaker";
+import { speakerForWake, voiceFitForWake } from "@/lib/kioskWakeSpeaker";
 import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
 import { coloringFromVoice } from "./KioskColoring";
 
@@ -661,7 +661,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     if (!followUp) wakeAt.current = wake?.at ?? null;
     timing.current = lastFirstAudio.current !== null ? { lastFirstAudioMs: lastFirstAudio.current } : {};
     if (!followUp) noteTurnStart(wake !== null);
-    Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 });
+    // voiceFitForWake: how close the taught voices came on this wake (numbers only).
+    Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 }, (wake ? voiceFitForWake(wake.at) : null) ?? {});
     lastFirstAudio.current = null;
     turnEndedAt.current = null;
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
@@ -689,6 +690,10 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     let loudRun = 0;
     // What counts as talking follows the room (a fan, lowered music, a voice from across the kitchen).
     const gate = speechGate();
+    // A wake turn in a busy room: whoever said the name is the voice that keeps it going (lib/kioskTurn.ts askerGate).
+    const asker = wake ? askerGate() : null;
+    /** A busy room's request (LiveTurn.busyWords): the turn ended with just these words. */
+    let busyText: string | null = null;
     // End of turn (shared microphone only): an early transcription of the clip so far.
     let early: { lastLoud: number; result: Promise<Transcribed>; controller: AbortController } | null = null;
     let earlyTries = 0;
@@ -748,7 +753,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     const hear = (level: number, ms: number, atMs?: number): boolean => {
       const now = Date.now();
       if (atMs !== undefined) audioAt = atMs;
-      const talking = gate.loud(level, ms, now);
+      const talking = gate.loud(level, ms, now) && (asker === null || asker.asker(level, ms));
       if (talking) {
         // Talking again: what was sent early isn't the whole thing.
         if (early && speechSeen) {
@@ -774,7 +779,14 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         loudRun = 0;
       }
       if (speechSeen && liveWorks()) {
-        liveTurn?.step(talking, now - lastLoud);
+        liveTurn?.step(talking, now - lastLoud, now);
+        // A wake turn whose request is in while the room keeps talking: end with just the request.
+        busyText = wake ? liveTurn?.busyWords(now) ?? null : null;
+        if (busyText !== null) {
+          timing.current.busyCut = 1;
+          timing.current.speechEndMs = now - lastLoud;
+          return true;
+        }
         // The words so far: finished ones end the turn after a shorter quiet, trailing ones wait longer.
         const decision = liveTurn?.decision(now - lastLoud) ?? null;
         if (decision === "end") {
@@ -801,6 +813,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     const liveWords = (clip: Blob): { result: Promise<Transcribed>; controller: AbortController; live: true } => {
       const controller = new AbortController();
       const endedAt = turnEndedAt.current ?? performance.now();
+      // A busy room's request is already in hand; the chatter after it isn't asked for.
+      if (busyText !== null) {
+        timing.current.live = 1;
+        timing.current.liveWordsAfterEndMs = 0;
+        endLive();
+        return { result: Promise.resolve({ ok: true, body: { text: busyText }, ms: 0 }), controller, live: true };
+      }
       liveTurn?.finish();
       const result = new Promise<Transcribed>((resolve, reject) => {
         let settled = false;
@@ -852,8 +871,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const kept = early && early.lastLoud === lastLoud ? early : null;
       if (!kept) dropEarly();
       if (cancelled.current) { kept?.controller.abort(); endLive(); return; }
-      if (clip && !gaveUp.current && liveWorks()) {
-        if (live?.ready()) {
+      if (clip && !gaveUp.current && (busyText !== null || liveWorks())) {
+        if (busyText !== null || live?.ready()) {
           void handleClip(clip, liveWords(clip));
           return;
         }

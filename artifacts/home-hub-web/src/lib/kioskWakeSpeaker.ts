@@ -8,7 +8,14 @@ export interface WakeSpeaker { key: string; sure: boolean }
 
 const KEY_SHAPE = /^[A-Za-z0-9_-]{16,64}$/;
 
-let last: { at: number; speaker: WakeSpeaker | null } | null = null;
+/**
+ * How close the taught voices came on that wake, for the server log (numbers
+ * only, never a voice): the best person's second-look fit over their limit
+ * (under 1 wakes), their first look's, and how much worse the next person fit.
+ */
+export interface WakeVoiceFit { voiceBestRatio: number; voiceFirstRatio: number; voiceMargin: number }
+
+let last: { at: number; speaker: WakeSpeaker | null; fit: WakeVoiceFit | null } | null = null;
 
 function clean(value: unknown): WakeSpeaker | null {
   if (!value || typeof value !== "object") return null;
@@ -16,9 +23,23 @@ function clean(value: unknown): WakeSpeaker | null {
   return typeof key === "string" && KEY_SHAPE.test(key) && typeof sure === "boolean" ? { key, sure } : null;
 }
 
+const ratio = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 99 ? Math.round(value * 100) / 100 : null);
+
+function cleanFit(value: unknown): WakeVoiceFit | null {
+  if (!value || typeof value !== "object") return null;
+  const { best, first, margin } = value as { best?: unknown; first?: unknown; margin?: unknown };
+  const [b, f, m] = [ratio(best), ratio(first), ratio(margin)];
+  return b !== null && f !== null && m !== null ? { voiceBestRatio: b, voiceFirstRatio: f, voiceMargin: m } : null;
+}
+
 /** A wake the page acted on: `at` is the same time noteWakeHeard got. */
-export function noteWakeSpeaker(at: number, speaker: unknown): void {
-  last = { at, speaker: clean(speaker) };
+export function noteWakeSpeaker(at: number, speaker: unknown, fit?: unknown): void {
+  last = { at, speaker: clean(speaker), fit: cleanFit(fit) };
+}
+
+/** How close the taught voices came on the wake heard at `at`, or null (none taught, or another wake). */
+export function voiceFitForWake(at: number | null): WakeVoiceFit | null {
+  return at !== null && last !== null && last.at === at ? last.fit : null;
 }
 
 /** The guess for the wake heard at `at` (from recentWake), or null. */
