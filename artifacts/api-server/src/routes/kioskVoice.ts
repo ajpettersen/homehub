@@ -99,7 +99,7 @@ import {
   voiceNeedsAi,
   weatherWords,
 } from "../lib/voiceCommands";
-import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, VOICE_REMINDER_LIMITS, WEB_LOOKUP_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, VOICE_REMINDER_LIMITS, WEB_LOOKUP_LIMITS, takeVoiceSlot, voiceSlotFree } from "../lib/voiceLimits";
 import { checkVoiceReminderTitle } from "../lib/voiceReminderCheck";
 import {
   TIME_UNCLEAR_REPLY,
@@ -1353,6 +1353,8 @@ const webLookupClient: WebLookupClient = {
 };
 /** The whole AI request's budget for a lookup to fit in, so the screen never waits too long. */
 const WEB_LOOKUP_DEADLINE_MS = 20_000;
+/** A search needs at least this much of that budget left, or the answer is WEB_SLOW_REPLY without one. */
+const WEB_LOOKUP_MIN_MS = 2_000;
 
 
 // The AI step's model (VOICE_BRAIN, lib/voiceBrain.ts): OpenAI's unless set
@@ -1923,9 +1925,18 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
-        // Resolved the moment a search starts: the screen then gets the filler at once and the answer later.
+        // Resolved the moment the filler can go out: when Claude's stream shows a lookup starting
+        // (onLookup), else when the search starts. The screen then gets the filler at once and the answer later.
         let lookupStarted: () => void = () => undefined;
-        const lookingUp = new Promise<"lookup">(resolve => { lookupStarted = () => resolve("lookup"); });
+        /** When the filler went out (from the AI step's start, like firstPartMs), and whether before the round ended. For the log. */
+        let fillerMs: number | null = null;
+        let fillerEarly = false;
+        const lookingUp = new Promise<"lookup">(resolve => {
+          lookupStarted = () => {
+            fillerMs ??= Date.now() - started;
+            resolve("lookup");
+          };
+        });
         // Resolved when an answer's first sentence has passed moderation while the rest is still being
         // written: the screen then gets that sentence at once and the rest from /voice/lookup.
         let earlyReady: (value: { part: string; kind: string }) => void = () => undefined;
@@ -1964,9 +1975,18 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             if (!question) return { kind: "failed" };
             if (!takeVoiceSlot(WEB_LOOKUP_LIMITS, scope.householdId)) return { kind: "limit" };
             const timeLeft = Math.min(WEB_LOOKUP_TIMEOUT_MS, WEB_LOOKUP_DEADLINE_MS - (Date.now() - started));
-            if (timeLeft < 2_000) return { kind: "slow" };
+            if (timeLeft < WEB_LOOKUP_MIN_MS) return { kind: "slow" };
             lookupStarted();
             return runWebLookup(webLookupClient, question, { dateLabel: context.dateLabel, localTime: nowTime, timeZone, town: context.weather?.place ?? null }, timeLeft);
+          },
+          // Claude, streamed: the filler goes out the moment a lookup starts as the round's first tool call,
+          // before the round ends. Answer-only from then on: the search still waits for the round to end
+          // normally (and for the checks above); anything else gets fixed words from /voice/lookup.
+          // Only when the caps and the time left would let a search start now.
+          lookupLikely: () => voiceSlotFree(WEB_LOOKUP_LIMITS, scope.householdId) && WEB_LOOKUP_DEADLINE_MS - (Date.now() - started) >= WEB_LOOKUP_MIN_MS + 1_000,
+          onLookup: () => {
+            fillerEarly = true;
+            lookupStarted();
           },
           onDraft: (draft, passes) => {
             // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
@@ -1990,6 +2010,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             ms: Date.now() - started, screen, speaker: guessKind, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
             actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
             reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
+            // Lookups as fixed codes (never words): why it was asked for, what came of it, and when the filler went out.
+            ...(result.webWhy ? { webWhy: result.webWhy } : {}), ...(result.webResult ? { webResult: result.webResult } : {}),
+            ...(fillerMs !== null ? { fillerMs, fillerEarly } : {}),
             followUp, asks: result.asks, brainMode, ...(askedWhoNow ? { askedWho: true } : {}),
             // Started early: when the first sentence was ready (from the request's start), and its length in characters.
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
@@ -2055,7 +2078,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           return;
         }
         if (first === "lookup") {
-          // Searching: answer now with the filler; the screen says it and collects the answer from /kiosk/voice/lookup.
+          // Searching (or, on Claude's stream, about to): answer now with the filler; the screen says it and
+          // collects the answer from /kiosk/voice/lookup. A lookup that then can't go ahead answers there with
+          // fixed words (runVoiceAi), never the pattern matcher's fallback, which could act.
           const answer = finished.catch(err => {
             req.log.warn({ errName: (err as Error)?.name }, "Wall screen voice lookup failed after it started");
             // Like the step failing before the filler: actions from an earlier round still say they happened.
