@@ -157,19 +157,21 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
       )}
 
       {reminders && reminders.length > 0 && (
-        <ul className="divide-y divide-border rounded-xl border border-border">
+        // Narrow list (a phone, a portrait tablet): the switch and buttons go on their own line under the words,
+        // so a title is never cut to a few letters. Wider: one line, as before.
+        <ul className="@container divide-y divide-border rounded-xl border border-border">
           {reminders.map(reminder => {
             const person = reminder.familyMemberId ? memberById.get(reminder.familyMemberId) : undefined;
             return (
-              <li key={reminder.id} className={`flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 ${reminder.enabled ? "" : "opacity-55"}`}>
+              <li key={reminder.id} className={`grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 px-3 py-3 sm:px-4 @lg:flex ${reminder.enabled ? "" : "opacity-55"}`}>
                 <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold "
+                  className="flex h-8 w-8 shrink-0 items-center justify-center self-start rounded-full text-xs font-bold @lg:self-center"
                   style={personStyle(person?.color)}
                 >
                   {person ? person.name.charAt(0) : <BellRing className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-foreground">{reminder.title}</p>
+                  <p className="break-words font-semibold text-foreground">{reminder.title}</p>
                   <p className="text-xs text-muted-foreground">
                     {timeLabel(reminder.time)} · {scheduleLabel(reminder)}{person ? ` · ${person.name}` : ""}
                     {reminder.source === "screen" && <span className="mt-1 block w-fit max-w-full rounded-md bg-primary/10 px-1.5 py-0.5 font-bold text-primary">{person ? `${person.name.split(" ")[0]} added this` : "Added at the wall screen"}</span>}
@@ -177,7 +179,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                   </p>
                 </div>
                 {canEdit && (
-                  <>
+                  <div className="col-start-2 -mb-1.5 flex items-center justify-end gap-1 @lg:mb-0 @lg:gap-3">
                     <Switch
                       checked={reminder.enabled}
                       disabled={busy}
@@ -196,7 +198,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </>
+                  </div>
                 )}
               </li>
             );
