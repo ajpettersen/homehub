@@ -136,6 +136,8 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
   const modes: RepeatMode[] = rotation?.ready || draft?.mode === "rotation" ? ["repeat", "rotation", "once"] : ["repeat", "once"];
   // As many Days as the school uses when its calendar shows it, else 1–6.
   const rotationChoices = rotationChoicesFor(rotation?.cycle, draft?.rotationDays);
+  // In a narrow form the Day chips fill even rows: up to four on one row, five or six three to a row.
+  const rotationColumns = rotationChoices.length === 2 ? "grid-cols-2" : rotationChoices.length === 4 ? "grid-cols-4" : "grid-cols-3";
   const toggleRotationDay = (day: number) => {
     if (!draft) return;
     const has = draft.rotationDays.includes(day);
@@ -230,12 +232,13 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
             </select>
           </label>
 
-          <div className="space-y-2">
+          {/* Sized to the form, not the window: the form is as narrow on a portrait tablet (sidebar showing) as on a phone. */}
+          <div className="@container space-y-2">
             <span id="reminder-repeats-label" className="block text-sm font-semibold">Repeats on</span>
             <div
               role="group"
               aria-labelledby="reminder-repeats-label"
-              className="flex w-full rounded-lg border border-border bg-background p-1 text-[13px] font-semibold sm:inline-flex sm:w-auto sm:text-sm"
+              className="flex w-full rounded-lg border border-border bg-background p-1 text-sm font-semibold @md:inline-flex @md:w-auto"
             >
               {modes.map(mode => (
                 <button
@@ -243,7 +246,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                   type="button"
                   aria-pressed={draft.mode === mode}
                   onClick={() => setDraft({ ...draft, mode })}
-                  className={`min-h-9 flex-auto whitespace-nowrap rounded-md px-1.5 py-1.5 sm:flex-none sm:px-3 ${draft.mode === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                  className={`min-h-9 flex-auto whitespace-nowrap rounded-md px-1.5 py-1.5 @md:flex-none @md:px-3 ${draft.mode === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
                 >
                   {REPEAT_MODE_LABELS[mode]}
                 </button>
@@ -251,7 +254,8 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
             </div>
             {draft.mode === "rotation" ? (
               <>
-                <div className="flex flex-wrap gap-1.5">
+                {/* Narrow: even rows (3 + 3, never 5 + 1), edge to edge like the choices above. */}
+                <div className={`grid ${rotationColumns} gap-1.5 @md:flex @md:flex-wrap`}>
                   {rotationChoices.map(day => {
                     const on = draft.rotationDays.includes(day);
                     return (
@@ -260,7 +264,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                         type="button"
                         aria-pressed={on}
                         onClick={() => toggleRotationDay(day)}
-                        className={`h-9 rounded-full px-3 text-sm font-bold ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}
+                        className={`h-9 whitespace-nowrap rounded-full px-2 text-sm font-bold @md:px-3 ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}
                       >
                         Day {day}
                       </button>
