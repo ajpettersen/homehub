@@ -1,3 +1,4 @@
+import { closesConversation } from "./kioskConversation.ts";
 import { EARLY_CHECK_MS, turnEnd, type TurnEnd } from "./kioskTurn.ts";
 
 // End of turn with live transcription (lib/kioskLiveTranscribe.ts): the words
@@ -31,11 +32,56 @@ export const LIVE_FINISHED_QUIET_MS = 1_200;
 export const LIVE_HEDGE_MS = 700;
 /** Segments a turn (the server allows 20). */
 const MAX_COMMITS = 16;
+/**
+ * A busy room (wake turns only): the first segments already make a whole
+ * request, and the room has kept talking this long since, never quiet long
+ * enough to end the turn. The turn ends with just those segments' words,
+ * not everyone's chatter up to the 10 s cap. Longer than a request's own
+ * pause plus its last words ("play some music" … "in the kitchen"), so a
+ * quiet room still ends on its own quiet first. dev/voice-turn-sim.mjs
+ * SIM_LIVE=1 SIM_BUSY=1.
+ */
+export const BUSY_CUT_MS = 2_500;
+
+/** Words in front of a request that aren't it: greetings, fillers and the usual wake name as transcription spells it. */
+const LEAD_FILLERS = new Set([
+  "hey", "hi", "hello", "ok", "okay", "so", "um", "umm", "uh", "uhh", "er", "erm", "well", "oh", "yes", "yeah", "yep", "alright",
+  "homie", "homey", "homy", "hommie", "homi",
+]);
+const WAKE_SPELLINGS = new Set(["homie", "homey", "homy", "hommie", "homi"]);
+/** Commands whole in one or two words ("stop", "pause it", "next song"); anything else wants 3 words. */
+const SHORT_COMMAND = /^(?:stop|pause|play|resume|skip|next|previous|louder|quieter|softer|shuffle|cancel)(?: (?:it|that|this|now|please|song|track|music|timer|timers|alarm))?(?: please)?$/;
+
+/**
+ * Do these words make a request a busy room's turn can end on? Not when
+ * they're only a filler, a closing word or the wake name ("okay", "so",
+ * "hey Homie", "thanks"): those wait for the next part. A one- or two-word
+ * command ("stop", "pause it") counts; anything else needs 3 words once the
+ * fillers and the name in front are off.
+ */
+export function busyRequest(text: string): boolean {
+  if (closesConversation(text)) return false;
+  const words = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ,]+/g, " ").replace(/\s+/g, " ").trim();
+  // "Hey Jarvis, …" / "Daphne, …": one word set off by a comma in front may be a name (as kioskConversation reads it), or not ("Stop, Homie").
+  const unnamed = words.replace(/^(?:(?:hey|hi|ok|okay)\s+)?[a-z']{2,20}\s*,\s*/, "");
+  return [words, unnamed].some(version => {
+    const list = version.replace(/,/g, " ").split(" ").filter(Boolean);
+    while (list.length && LEAD_FILLERS.has(list[0])) list.shift();
+    // "…, Homie" at the end isn't part of it either.
+    while (list.length && WAKE_SPELLINGS.has(list[list.length - 1])) list.pop();
+    const rest = list.join(" ");
+    if (!rest || closesConversation(rest)) return false;
+    return SHORT_COMMAND.test(rest) || list.length >= 3;
+  });
+}
 
 export class LiveTurn {
   private commits = 0;
   private readonly texts = new Map<number, string>();
   private talkedSinceCommit = false;
+  /** When each segment was committed (the `at` clock of step()). */
+  private readonly committedAt = new Map<number, number>();
+  private now = Number.NaN;
   private readonly commit: (n: number) => void;
 
   /** `commit(n)` asks the stream to commit everything sent so far as segment n (1, 2, …). */
@@ -46,8 +92,10 @@ export class LiveTurn {
   /**
    * One sound reading, once someone has been heard: talking now, or how long
    * it has been quiet. Commits at the first LIVE_COMMIT_QUIET_MS of each pause.
+   * `at`: a clock in ms, for busyWords().
    */
-  step(talking: boolean, quietMs: number): void {
+  step(talking: boolean, quietMs: number, at = Number.NaN): void {
+    this.now = at;
     if (talking) {
       this.talkedSinceCommit = true;
       return;
@@ -86,6 +134,30 @@ export class LiveTurn {
   }
 
   /**
+   * A busy room: the words of the first segments that read as a whole
+   * request, once they are all back and the room has kept talking for
+   * `cutMs` since the last of them was committed (`at`: step()'s clock).
+   * A first part that's only a filler, a closing word or the wake name
+   * ("Okay.", "Hey Homie.") waits for the next one (busyRequest). Only the
+   * first whole request counts, so a room that keeps pausing and talking
+   * can't keep moving it on. Null otherwise.
+   */
+  busyWords(at: number, cutMs = BUSY_CUT_MS, isRequest: (words: string) => boolean = busyRequest): string | null {
+    const parts: string[] = [];
+    for (let n = 1; n <= this.commits; n++) {
+      const text = this.texts.get(n);
+      if (text === undefined) return null;
+      parts.push(text);
+      const words = parts.join(" ").replace(/\s+/g, " ").trim();
+      if (turnEnd(words) !== "finished" || !isRequest(words)) continue;
+      const more = n < this.commits || this.talkedSinceCommit;
+      const since = at - (this.committedAt.get(n) ?? Number.NaN);
+      return more && since >= cutMs ? words : null;
+    }
+    return null;
+  }
+
+  /**
    * What the words say about the turn, `quietMs` into a pause: "end" (they
    * look finished and it's been quiet long enough), "wait" (they trail off:
    * use the longer quiet), or null (no words yet, or can't tell: the usual
@@ -102,6 +174,7 @@ export class LiveTurn {
   private commitNow(): void {
     if (this.commits >= MAX_COMMITS) return;
     this.commits += 1;
+    this.committedAt.set(this.commits, this.now);
     this.talkedSinceCommit = false;
     this.commit(this.commits);
   }

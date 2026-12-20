@@ -1168,6 +1168,19 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   a short paid transcription, in the daily limit). Mid-sentence pauses are
   common on wake turns, and with one try those waited for a whole new
   transcription after the person stopped.
+  **A busy room** (wake turns only, 2026-12-20, PR #274; the family's
+  "everyone was trying and it didn't work": wake turns ran 9–10 s and came
+  back "didn't catch that"): the person who said the name keeps the turn
+  going (`askerGate`: their level from their first 0.6 s of talking;
+  talking under a quarter of it is someone else), and with live
+  transcription, once the first segments make a whole request and the room
+  has kept talking 2.5 s since, the turn ends with just those words
+  (`LiveTurn.busyWords`, `BUSY_CUT_MS`; `busyCut` in `screen`). A first
+  part that's only a filler, a closing word or the wake name waits for the
+  next; one- and two-word commands ("stop", "pause it") count, anything
+  else needs 3 words (`busyRequest`). `dev/voice-turn-sim.mjs SIM_LIVE=1
+  SIM_BUSY=1`: others talking after the request at −6/−12 dB, clean 33 →
+  73/74 of 80, none to the 10 s cap (40 before); quiet turns unchanged.
   **Clips are Ogg Opus** (`lib/kioskOpus.ts`, WebCodecs `AudioEncoder`,
   24 kbps, encoded as the sound arrives; WAV if the browser can't): about a
   tenth of WAV's size. On 2026-12-13 the tablet's uplink moved about 45 KB/s,
@@ -1486,7 +1499,12 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   ("Homie" is often heard as `▁HOME Y`, so Homey and Homy are in too).
   Sensitivity 1–10 maps to the threshold (0.30 down to 0.05, `wakeTuning`);
   the boost stays 1, because a higher boost made this model miss *more*
-  there, and below 0.05 nothing changes. **11, "Eager"** (the owner wants it
+  there, and below 0.05 nothing changes. So **8, 9 and 10 send the same
+  lines**; Eager is the only real step up. Measured 2026-12-20 on kids at
+  48 kHz (`dev/wake-eval.mjs WAKE_EVAL_KIDS=1 WAKE_EVAL_RATE=48000`, 128
+  clips, 20.5 min of TV): 8–10 heard 8 / 10 false wakes; paths 16 at boost 1
+  13 / 12; boost 1.5 and paths 16 18 / 27; Eager 30 / 49; lift alone
+  nothing. Defaults left alone. **11, "Eager"** (the owner wants it
   almost never to miss, accepting false wakes) sends a 32-wide search, boost
   2 and a ×3 lift for quiet speech (`lift`/`paths` on `/api/kiosk/voice/wake`,
   applied in `worker.js`). On 48 kHz clips with loud music and the new
@@ -1567,7 +1585,10 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   page in the last 5 minutes), `workerGapMs` (the same at the listener, last
   30 s), `tab` (0 Home, 1 Calendar, 2 Chores, 3 Meals, 4 Music, 5 Teams,
   6 Sitter) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
-  voice's own plays and pauses, and what lowering the music for Talk found).
+  voice's own plays and pauses, and what lowering the music for Talk found),
+  and on wake turns `voiceBestRatio`, `voiceFirstRatio`, `voiceMargin`
+  (taught voices' closeness, ratios only, never a voiceprint; under 1 woke)
+  and `busyCut`.
 - **The page can't hold the listener up.** `capture.js` hands every 20 ms
   piece straight to the worker through its own `MessageChannel` (the page
   still gets a copy for Talk) and the page only sends `pause` when Talk, the
@@ -1628,6 +1649,23 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   hold-off; the worker also ignores more than 8 people, 8 takes or malformed
   frames. Its wakes go through the same false-wake rules;
   `/command` logs `voiceWakeCount` and `taughtVoices` (numbers).
+  **A second look** (2026-12-20, PR #274): the takes are recorded on a phone
+  or computer and heard by the tablet's own microphone, and the running
+  average taken off every frame (mostly the half second before the name)
+  made the same voice look different on each (production: 0 voice wakes
+  with 4 taught, 2026-12-18 to -20). A stretch under 1.3× a person's limit
+  (`CHECK_LOOSE`) is compared again with each side's own average off and
+  spread evened out (`fairTake`), waking under 1.2× that person's typical
+  fit compared the same way (`FAIR_SLACK`, cap 8). Second looks are rationed
+  (one per 10 ms frame for everyone, one per person every 3 frames,
+  `CHECK_EVERY`; a cached matcher per person): about half a percent of a Mac
+  core with 8 people, as before. The stored numbers give back the frames
+  before the average came off up to a constant (`rawOf`), so existing takes
+  work without re-teaching. `dev/wake-voices-eval.mjs WAKE_VOICES_CROSS=1`
+  (takes through a phone microphone, clips through the framed tablet's at
+  48 kHz): 11 → 40 of 120 taught clips, with the spotter at 10 19 → 46, no
+  new TV or chatter false wakes. On one shared microphone the kids' own
+  chatter woke it 9 times in 2.9 minutes against 2: the accepted cost.
   Measured with `dev/wake-voices-eval.mjs` (10 taught kid-like voices, 6
   takes each with pitch nudged ±3–5%; tested on "Homie, what time is it?"
   close, quiet, far, shouted, over loud music and across the kitchen; false
@@ -1651,8 +1689,13 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   `test:voice-speaker-guess`). On a wake (keyword spotter or taught voice)
   the worker compares the last 2.5 s with each taught person's takes and
   sends `speaker: {key, sure}` with the wake, nothing else: "sure" only when
-  the best person fits within their own limit and the second best fits at
-  least 1.15× worse (`GUESS_MARGIN`). Each person's templates come with an
+  the best person's best second look is under 0.95 of their second-look
+  limit (`GUESS_FIT`), the first look found that same stretch close (under
+  `CHECK_LOOSE` × their wake limit), and everyone else, looked at on that
+  same stretch, fits at least 1.15× worse (`GUESS_MARGIN`). Phone-taught,
+  tablet-heard (`WAKE_SPEAKER_CROSS=1`, PR #274): sure on 6 of 33 taught
+  wakes at 10 and 7 of 40 on Eager, all right (1 before); never sure on an
+  untaught sibling, a stranger or TV. Each person's templates come with an
   opaque key (`voiceKeys`, HMAC of household, member and wake name with
   SESSION_SECRET, `speakerKey`), never a name or id; the server maps it back
   among parents and children with taught voices for the current wake name

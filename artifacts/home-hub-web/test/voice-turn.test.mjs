@@ -42,3 +42,20 @@ console.log("voice turn tests passed");
   assert.equal(speechGate().line(), FIXED_SPEECH_LEVEL);
   console.log("speech gate checks passed");
 }
+
+// Who keeps a wake turn going in a busy room (askerGate): the voice that said the name.
+{
+  const { askerGate, ASKER_LEARN_MS, ASKER_BELOW } = await import("../src/lib/kioskTurn.ts");
+  const ms = 20;
+  const learn = (gate, levels) => levels.map(level => gate.asker(level, ms));
+  const asker = askerGate();
+  assert.equal(asker.level(), 0, "nothing known before they talk");
+  // Their first 0.6 s (one clatter in it doesn't set the level).
+  const first = Array.from({ length: ASKER_LEARN_MS / ms }, (_, i) => (i === 3 ? 0.9 : 0.1 + (i % 5) * 0.01));
+  assert.ok(learn(asker, first).every(Boolean), "while it learns, every reading counts");
+  assert.ok(asker.level() > 0.1 && asker.level() < 0.2, `their level, not the clatter (${asker.level()})`);
+  assert.equal(asker.asker(0.06, ms), true, "their quieter syllables still count");
+  assert.equal(asker.asker(0.1 * ASKER_BELOW * 0.8, ms), false, "someone across the room doesn't");
+  assert.equal(asker.asker(0.5, ms), true, "anyone louder does (it may be them, closer)");
+  console.log("asker gate checks passed");
+}

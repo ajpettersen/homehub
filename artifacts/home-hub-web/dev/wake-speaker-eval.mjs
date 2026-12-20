@@ -27,6 +27,10 @@
 // harsh on siblings. Real children vary more from take to take: expect fewer
 // sure guesses in the kitchen, and check the "speaker" counts in the server
 // log on the tablet.
+//
+// WAKE_SPEAKER_CROSS=1: taught on a phone, heard by the tablet in its frame at
+// 48 kHz (the same two microphones as dev/wake-voices-eval.mjs
+// WAKE_VOICES_CROSS=1), as at home.
 import fs from "node:fs"; import vm from "node:vm"; import path from "node:path"; import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 
@@ -34,7 +38,8 @@ const dir = path.resolve(process.argv[2]);
 const NAME = process.argv[3] ?? "Homie";
 const CLIPS = path.join(path.dirname(new URL(import.meta.url).pathname), ".wake-eval-clips");
 fs.mkdirSync(CLIPS, { recursive: true });
-const R = 16000;
+const CROSS = process.env.WAKE_SPEAKER_CROSS === "1";
+const R = CROSS ? 48000 : 16000;
 const MARGINS = (process.env.MARGINS ?? "1,1.05,1.1,1.15,1.2,1.25,1.3,1.4,1.5").split(",").map(Number);
 const MODES = (process.env.MODES ?? "s10,eager").split(",");
 
@@ -48,6 +53,12 @@ globalThis.postMessage = m => onMsg(m);
 globalThis.importScripts = (...urls) => { for (const u of urls) vm.runInThisContext(fs.readFileSync(new URL(u).pathname, "utf8"), { filename: u }); };
 vm.runInThisContext(fs.readFileSync(path.join(dir, "worker.js"), "utf8"));
 const V = globalThis.HomeHubVoices;
+/** To the listener's 16 kHz, the way the tablet's worker does it (worker.js resample()). */
+function to16k(samples) {
+  if (R === 16000) return samples;
+  vm.runInThisContext("rs = null");
+  return Float32Array.from(globalThis.resample(samples, R));
+}
 async function setKeywords(lines, eager, voices, voiceKeys) {
   const ready = new Promise((res, rej) => { onMsg = m => { if (m.type === "ready") res(); if (m.type === "error") rej(new Error(m.message)); }; });
   self.onmessage({ data: { type: "keywords", keywords: lines.join("\n"), lift: eager ? 3 : 1, paths: eager ? 32 : 8, voices, voiceKeys } });
@@ -60,7 +71,7 @@ function wakes(samples) {
   onMsg = m => {
     if (m.type !== "wake") return;
     const guess = vm.runInThisContext("voices ? voices.lastGuess : null");
-    out.push({ via: m.via, speaker: m.speaker, guess: guess ? { person: guess.person, scores: [...guess.scores], relative: [...guess.relative] } : null });
+    out.push({ via: m.via, speaker: m.speaker, guess: guess ? { person: guess.person, scores: [...guess.scores], same: guess.same ? [...guess.same] : null, relative: [...guess.relative], limits: guess.limits ? [...guess.limits] : null, firstScores: guess.firstScores ? [...guess.firstScores] : null, firstLimits: guess.firstLimits ? [...guess.firstLimits] : null, stretchFirst: guess.stretchFirst ? [...guess.stretchFirst] : null } : null });
   };
   for (let off = 0; off < samples.length; off += R / 50) self.onmessage({ data: { type: "audio", samples: samples.slice(off, off + R / 50), rate: R, at: 0 } });
   return out;
@@ -68,7 +79,7 @@ function wakes(samples) {
 
 // ---- audio (as dev/wake-voices-eval.mjs) ----
 function say(voice, rate, text) {
-  const f = path.join(CLIPS, `${voice}-${rate}-${text.replace(/\W+/g, "_").slice(0, 60)}.wav`);
+  const f = path.join(CLIPS, `${voice}-${rate}-${R === 16000 ? "" : `${R}-`}${text.replace(/\W+/g, "_").slice(0, 60)}.wav`);
   if (!fs.existsSync(f)) execFileSync("say", ["-v", voice, "-r", String(rate), "-o", f, `--data-format=LEI16@${R}`, text]);
   const b = fs.readFileSync(f); let at = 12;
   while (at < b.length) {
@@ -112,6 +123,24 @@ function childlike(a, factor) {
 const shout = a => peakTo(a, 1).map(x => Math.tanh(x * 3) * 0.9);
 const join = parts => { const out = new Float32Array(parts.reduce((s, p) => s + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
 
+// ---- two microphones (WAKE_SPEAKER_CROSS=1; the same as dev/wake-voices-eval.mjs) ----
+function biquad(a, type, f0, q, gainDb = 0) {
+  const A = Math.pow(10, gainDb / 40), w = (2 * Math.PI * f0) / R, cs = Math.cos(w), al = Math.sin(w) / (2 * q);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === "hp") { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = (1 + cs) / 2; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+  else if (type === "peak") { b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A; }
+  else { const s = 2 * Math.sqrt(A) * al; b0 = A * ((A + 1) + (A - 1) * cs + s); b1 = -2 * A * ((A - 1) + (A + 1) * cs); b2 = A * ((A + 1) + (A - 1) * cs - s); a0 = (A + 1) - (A - 1) * cs + s; a1 = 2 * ((A - 1) - (A + 1) * cs); a2 = (A + 1) - (A - 1) * cs - s; }
+  const out = new Float32Array(a.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < a.length; i++) { const y = (b0 * a[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = a[i]; y2 = y1; y1 = y; out[i] = y; }
+  return out;
+}
+const phoneMic = a => { let x = biquad(biquad(a, "hp", 220, 0.7), "peak", 3200, 1.2, 6); x = peakTo(x, 0.5); return x.map(v => v + (rnd() - 0.5) * 0.004); };
+let fridge = 0;
+const tabletMic = a => biquad(biquad(biquad(a, "hp", 90, 0.7), "peak", 300, 0.9, 6), "highshelf", 3000, 0.7, -9)
+  .map((v, i) => { fridge += 1; return v + 0.004 * Math.sin(2 * Math.PI * 60 * fridge / R) + 0.002 * Math.sin(2 * Math.PI * 120 * fridge / R); });
+const teachChannel = a => (CROSS ? to16k(phoneMic(a)) : roomTone(a));
+const heardChannel = a => (CROSS ? roomTone(tabletMic(a)) : roomTone(a));
+
 const TV = [
   "Coming up after the break, we'll look at the weather for the weekend and what it means for your plans.",
   "Hey, how are you doing? It's been a while. Come on in, make yourself at home.",
@@ -139,7 +168,7 @@ const kitchen = (() => { const n = 6 * R, out = new Float32Array(n); let lp = 0;
 for (const k of kids) {
   k.recordings = [];
   for (const [rate, nudge] of [[160, 1.04], [185, 0.96], [210, 1.03], [175, 0.97], [200, 1.05], [190, 0.95]]) {
-    k.recordings.push(roomTone(peakTo(pad(childlike(say(k.voice, rate, `${NAME}.`), k.factor * nudge), 0.4, 0.4), 0.4)));
+    k.recordings.push(teachChannel(peakTo(pad(childlike(say(k.voice, rate, `${NAME}.`), k.factor * nudge), CROSS ? 0.5 : 0.4, 0.4), 0.4)));
   }
 }
 const trials = [];
@@ -153,13 +182,13 @@ for (const k of kids) for (const r of [185, 220]) {
   trials.push({ kid: k, cond: "music", a: mix(peakTo(base, 0.3), song, 0) });
   trials.push({ kid: k, cond: "kitchen", a: mix(peakTo(far(far(base)), 0.04), kitchen, 3) });
 }
-for (const t of trials) t.a = roomTone(t.a);
+for (const t of trials) t.a = heardChannel(t.a);
 const tvParts = [];
 for (const v of ADULTS) for (const line of TV) tvParts.push(peakTo(say(v, 175, line), 0.4), new Float32Array(R * 0.3));
-const tvAll = roomTone(join([join(tvParts), mix(join(tvParts), song, 8)]));
+const tvAll = heardChannel(join([join(tvParts), mix(join(tvParts), song, 8)]));
 const chatParts = [];
 for (const k of kids.filter(x => x.taught)) for (const line of CHATTER) chatParts.push(peakTo(childlike(say(k.voice, 190, line), k.factor), 0.4), new Float32Array(R * 0.3));
-const chatter = roomTone(join(chatParts));
+const chatter = heardChannel(join(chatParts));
 
 const taught = kids.filter(k => k.taught);
 const people = taught.map(k => k.recordings.map(r => V.template(r)).filter(Boolean));
@@ -177,12 +206,21 @@ console.log("taught:", taught.map((k, i) => `${label(k)} (${people[i].length} ta
  */
 function decide(g, margin, how) {
   if (!g || g.person < 0) return { person: -1, sure: false };
+  // Since 2026-12-20 voices.js compares everyone on the best person's stretch (`same`) and needs the
+  // first look to have found that stretch close (`stretchFirst`); `raw` is exactly its rule.
+  if (g.same && how === "raw") {
+    const p = g.person, second = Math.min(...g.same.filter((_, q) => q !== p).map(v => v ?? Infinity));
+    const near = (g.stretchFirst[p] ?? Infinity) <= g.firstLimits[p] * V.CHECK_LOOSE;
+    const sure = g.scores[p] <= g.limits[p] * V.GUESS_FIT && near && (!Number.isFinite(second) || second >= g.same[p] * margin);
+    return { person: p, sure };
+  }
   const values = how === "raw" ? g.scores : g.relative;
-  const order = values.map((v, p) => [v, p]).sort((a, b) => a[0] - b[0]);
+  const order = values.map((v, p) => [v ?? Infinity, p]).sort((a, b) => a[0] - b[0]);
   const [best, p] = order[0];
   if (!Number.isFinite(best)) return { person: -1, sure: false };
   const second = order[1]?.[0] ?? Infinity;
-  const sure = g.scores[p] <= shape[p].limit && (!Number.isFinite(second) || second >= best * margin);
+  // The listener's own limit for those scores (the second look's, since 2026-12-20).
+  const sure = g.scores[p] <= (g.limits ? g.limits[p] * (V.GUESS_FIT ?? 1) : shape[p].limit) && (!Number.isFinite(second) || second >= best * margin);
   return { person: p, sure };
 }
 
@@ -196,13 +234,13 @@ for (const mode of MODES) {
   await setKeywords(lines, eager, people, keys);
   // One wake per clip (the first): what Talk would carry to the server.
   const results = trials.map(t => ({ t, wake: wakes(t.a)[0] ?? null }));
-  const falseWakes = [...wakes(tvAll), ...wakes(chatter)];
+  const falseWakes = [...wakes(tvAll).map(w => ({ ...w, src: "tv" })), ...wakes(chatter).map(w => ({ ...w, src: "chatter" }))];
   // WAKE_SPEAKER_DUMP=<file>: every wake's raw numbers, for trying other rules without rerunning.
   if (process.env.WAKE_SPEAKER_DUMP) {
     fs.writeFileSync(`${process.env.WAKE_SPEAKER_DUMP}.${mode}.json`, JSON.stringify({
       people: shape.map(p => ({ typical: p.typical, limit: p.limit })),
       wakes: results.filter(r => r.wake).map(({ t, wake }) => ({ who: t.kid.taught ? taught.indexOf(t.kid) : t.kid.sibling ? "sibling" : "stranger", kid: label(t.kid), cond: t.cond, via: wake.via, guess: wake.guess })),
-      falseWakes: falseWakes.map(w => ({ via: w.via, guess: w.guess })),
+      falseWakes: falseWakes.map(w => ({ via: w.via, src: w.src, guess: w.guess })),
     }));
   }
   const woke = results.filter(r => r.wake);
@@ -242,7 +280,8 @@ for (const mode of MODES) {
   rows.forEach((k, i) => console.log("    " + (k.voice === "strangers" ? "strangers" : `${label(k)}${k.taught ? "" : "*"}`).padEnd(10) + matrix[i].map(n => String(n || ".").padStart(8)).join("")));
   console.log("    (* not taught: any sure guess on that row is wrong)");
   console.log("  by condition: " + Object.entries(byCond).map(([c, v]) => `${c} sure ${v.sure} (right ${v.right}) of ${v.woke} woke, untaught sure ${v.untaughtSure}`).join("; "));
-  const falseSure = falseWakes.filter(w => w.speaker?.sure).length;
-  console.log(`  false wakes with a sure guess: ${falseSure}/${falseWakes.length}`);
+  const falseSure = falseWakes.filter(w => w.speaker?.sure);
+  // TV voices are never taught, so a sure guess there is wrong; the chatter is the taught kids themselves.
+  console.log(`  false wakes with a sure guess: ${falseSure.length}/${falseWakes.length} (TV ${falseSure.filter(w => w.src === "tv").length}/${falseWakes.filter(w => w.src === "tv").length}, taught kids' chatter ${falseSure.filter(w => w.src === "chatter").length}/${falseWakes.filter(w => w.src === "chatter").length})`);
 }
 process.exit(0);

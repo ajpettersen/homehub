@@ -275,7 +275,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       worker = new Worker(`${ASSET_BASE}worker.js`);
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
-        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string; speaker?: unknown };
+        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string; speaker?: unknown; voiceFit?: unknown };
         if (message.type === "ready") {
           setRunning("listening");
           setError(null);
@@ -306,7 +306,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
           void playChime("wake");
           noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null, message.via === "voice");
           // Whose taught voice it most likely was (an opaque key), for this wake's Talk turn only.
-          noteWakeSpeaker(heardAt, message.speaker);
+          noteWakeSpeaker(heardAt, message.speaker, message.voiceFit);
           wakeRef.current();
         }
       };

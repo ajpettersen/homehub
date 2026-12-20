@@ -73,6 +73,60 @@ assert.ok(LIVE_HEDGE_MS > 0 && LIVE_HEDGE_MS <= 1_000);
   assert.equal(none.decision(5_000), null, "no words, no decision");
 }
 
+// A busy room (wake turns): the request is in, everyone else keeps talking.
+{
+  const { BUSY_CUT_MS, busyRequest } = await import("../src/lib/kioskLiveTurn.ts");
+  const commits = [];
+  const turn = new LiveTurn(n => commits.push(n));
+  turn.step(true, 0, 0);
+  turn.step(false, 400, 1_000); // pause: segment 1 committed at 1,000
+  assert.deepEqual(commits, [1]);
+  turn.step(true, 0, 1_100); // the room keeps talking
+  assert.equal(turn.busyWords(1_200), null, "no words back yet");
+  turn.segment(1, "What time is it?");
+  assert.equal(turn.busyWords(1_000 + BUSY_CUT_MS - 20), null, "not until the room has kept talking a while");
+  assert.equal(turn.busyWords(1_000 + BUSY_CUT_MS), "What time is it?", "then just the request");
+  // A quiet room never gets here: nothing said after the request.
+  const quiet = new LiveTurn(() => undefined);
+  quiet.step(true, 0, 0); quiet.step(false, 400, 1_000); quiet.segment(1, "What time is it?");
+  assert.equal(quiet.busyWords(9_000), null, "nothing said since: the usual end of turn");
+  // Words that trail off wait for the rest, which may come in the next segment.
+  const trailing = new LiveTurn(() => undefined);
+  trailing.step(true, 0, 0); trailing.step(false, 400, 1_000); trailing.segment(1, "Remind me to");
+  trailing.step(true, 0, 1_200); trailing.step(false, 400, 2_500); trailing.segment(2, "take out the trash at five.");
+  trailing.step(true, 0, 2_600);
+  assert.equal(trailing.busyWords(1_000 + BUSY_CUT_MS + 100), null, "the first part alone isn't a request");
+  assert.equal(trailing.busyWords(2_500 + BUSY_CUT_MS), "Remind me to take out the trash at five.");
+  // Only the first whole request counts: later chatter can't move it on.
+  trailing.step(false, 400, 4_000); trailing.segment(3, "Mom, where are my shoes?");
+  assert.equal(trailing.busyWords(9_000), "Remind me to take out the trash at five.");
+  // A request whose first part isn't back yet waits.
+  const slow = new LiveTurn(() => undefined);
+  slow.step(true, 0, 0); slow.step(false, 400, 1_000); slow.step(true, 0, 1_100); slow.step(false, 400, 2_000);
+  slow.segment(2, "What's for dinner?");
+  assert.equal(slow.busyWords(9_000), null);
+  assert.ok(BUSY_CUT_MS >= 2_000, "longer than a request's own pause");
+  // A first part that's only a filler, a closing word or the wake name waits for the next part.
+  for (const filler of ["Okay.", "Yes.", "So.", "Hey Homie.", "Thanks!", "Okay, thanks.", "Um, okay."]) {
+    const t = new LiveTurn(() => undefined);
+    t.step(true, 0, 0); t.step(false, 400, 1_000); t.segment(1, filler);
+    t.step(true, 0, 1_100);
+    assert.equal(t.busyWords(1_000 + BUSY_CUT_MS + 500), null, `"${filler}" alone isn't the request`);
+    t.step(false, 400, 2_000); t.segment(2, "Set a timer for ten minutes.");
+    t.step(true, 0, 2_100);
+    assert.equal(t.busyWords(2_000 + BUSY_CUT_MS - 20), null, `"${filler}": the room hasn't talked long enough since the request`);
+    assert.equal(t.busyWords(2_000 + BUSY_CUT_MS), `${filler} Set a timer for ten minutes.`, `"${filler}" then the request`);
+  }
+  // Real one- and two-word commands still end it; other short words want 3.
+  for (const [text, ends] of [["Stop.", true], ["Pause.", true], ["Hey Homie, stop.", true], ["Stop, Homie.", true], ["Pause it.", true], ["Next song.", true],
+    ["What time.", false], ["Hey Jarvis.", false], ["Thank you, Homie.", false], ["Got it.", false], ["What time is it?", true], ["Homie, turn it up.", true]]) {
+    assert.equal(busyRequest(text), ends, text);
+    const t = new LiveTurn(() => undefined);
+    t.step(true, 0, 0); t.step(false, 400, 1_000); t.segment(1, text); t.step(true, 0, 1_100);
+    assert.equal(t.busyWords(1_000 + BUSY_CUT_MS), ends ? text : null, text);
+  }
+}
+
 // At most 16 segments a turn (the server allows 20).
 {
   const commits = [];
