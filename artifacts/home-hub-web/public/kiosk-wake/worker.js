@@ -204,11 +204,15 @@ function listen(samples, rate, at, arrived) {
   // On a wake, they also guess whose voice said the name (voices.js guess()):
   // only an opaque key and "sure", passed to the page with the wake.
   let guess = null;
-  if (voices && voices.push(plain) && !heard) {
+  const voiceWoke = voices ? voices.push(plain) : false;
+  if (voiceWoke && !heard) {
     heard = true;
     via = "voice";
     guess = voices.heard;
     spotter.reset(stream);
+  } else if (voiceWoke) {
+    // Both heard it at once: the listener has already guessed (and started over).
+    guess = voices.heard;
   } else if (heard && voices) {
     guess = voices.guess();
     voices.reset();

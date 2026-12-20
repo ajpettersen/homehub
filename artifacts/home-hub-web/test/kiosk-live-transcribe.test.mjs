@@ -73,6 +73,41 @@ assert.ok(LIVE_HEDGE_MS > 0 && LIVE_HEDGE_MS <= 1_000);
   assert.equal(none.decision(5_000), null, "no words, no decision");
 }
 
+// A busy room (wake turns): the request is in, everyone else keeps talking.
+{
+  const { BUSY_CUT_MS } = await import("../src/lib/kioskLiveTurn.ts");
+  const commits = [];
+  const turn = new LiveTurn(n => commits.push(n));
+  turn.step(true, 0, 0);
+  turn.step(false, 400, 1_000); // pause: segment 1 committed at 1,000
+  assert.deepEqual(commits, [1]);
+  turn.step(true, 0, 1_100); // the room keeps talking
+  assert.equal(turn.busyWords(1_200), null, "no words back yet");
+  turn.segment(1, "What time is it?");
+  assert.equal(turn.busyWords(1_000 + BUSY_CUT_MS - 20), null, "not until the room has kept talking a while");
+  assert.equal(turn.busyWords(1_000 + BUSY_CUT_MS), "What time is it?", "then just the request");
+  // A quiet room never gets here: nothing said after the request.
+  const quiet = new LiveTurn(() => undefined);
+  quiet.step(true, 0, 0); quiet.step(false, 400, 1_000); quiet.segment(1, "What time is it?");
+  assert.equal(quiet.busyWords(9_000), null, "nothing said since: the usual end of turn");
+  // Words that trail off wait for the rest, which may come in the next segment.
+  const trailing = new LiveTurn(() => undefined);
+  trailing.step(true, 0, 0); trailing.step(false, 400, 1_000); trailing.segment(1, "Remind me to");
+  trailing.step(true, 0, 1_200); trailing.step(false, 400, 2_500); trailing.segment(2, "take out the trash at five.");
+  trailing.step(true, 0, 2_600);
+  assert.equal(trailing.busyWords(1_000 + BUSY_CUT_MS + 100), null, "the first part alone isn't a request");
+  assert.equal(trailing.busyWords(2_500 + BUSY_CUT_MS), "Remind me to take out the trash at five.");
+  // Only the first whole request counts: later chatter can't move it on.
+  trailing.step(false, 400, 4_000); trailing.segment(3, "Mom, where are my shoes?");
+  assert.equal(trailing.busyWords(9_000), "Remind me to take out the trash at five.");
+  // A request whose first part isn't back yet waits.
+  const slow = new LiveTurn(() => undefined);
+  slow.step(true, 0, 0); slow.step(false, 400, 1_000); slow.step(true, 0, 1_100); slow.step(false, 400, 2_000);
+  slow.segment(2, "What's for dinner?");
+  assert.equal(slow.busyWords(9_000), null);
+  assert.ok(BUSY_CUT_MS >= 2_000, "longer than a request's own pause");
+}
+
 // At most 16 segments a turn (the server allows 20).
 {
   const commits = [];

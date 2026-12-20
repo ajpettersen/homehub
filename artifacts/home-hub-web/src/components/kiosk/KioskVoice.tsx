@@ -781,8 +781,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (speechSeen && liveWorks()) {
         liveTurn?.step(talking, now - lastLoud, now);
         // A wake turn whose request is in while the room keeps talking: end with just the request.
-        busyText = wake ? liveTurn?.busyWords(now) ?? null : null;
-        if (busyText !== null) {
+        const busy = wake ? liveTurn?.busyWords(now) ?? null : null;
+        if (busy !== null) {
+          busyText = busy;
           timing.current.busyCut = 1;
           timing.current.speechEndMs = now - lastLoud;
           return true;

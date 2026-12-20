@@ -351,6 +351,19 @@
    * in the same test): teach everyone who talks to the screen.
    */
   const GUESS_MARGIN = 1.15;
+  /**
+   * Since 2026-12-20 the guess compares second looks (fairTake), so a voice
+   * taught on a phone can be recognised on the tablet at all; and "sure" also
+   * needs the best fit under this share of that person's second-look limit.
+   * dev/wake-speaker-eval.mjs, phone-taught and tablet-heard
+   * (WAKE_SPEAKER_CROSS=1): sure on 7 of 33 taught wakes at sensitivity 10 and
+   * 9 of 40 on Eager, all right, against 0 before; never sure on an untaught
+   * sibling or stranger. Taught and heard on the same microphone it's sure
+   * less often than before (1 against 10), but no longer wrong about the
+   * untaught sibling (0 against 4); without this share, 3 strangers were
+   * sure as a taught kid there.
+   */
+  const GUESS_FIT = 0.95;
   /** What the server's speaker keys look like (an HMAC, base64url): anything else is ignored. */
   const KEY_SHAPE = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -497,14 +510,15 @@
         if (best < 0 || value < scores[best]) { if (best >= 0) second = Math.min(second, scores[best]); best = p; }
         else second = Math.min(second, value);
       });
-      if (!Number.isFinite(scores[best])) return { person: -1, key: null, sure: false, scores, relative, limits, fit: null };
+      const firstScores = first, firstLimits = this.people.map(person => person.limit);
+      if (!Number.isFinite(scores[best])) return { person: -1, key: null, sure: false, scores, relative, limits, firstScores, firstLimits, fit: null };
       const person = this.people[best];
       const clear = !Number.isFinite(second) || second >= scores[best] * GUESS_MARGIN;
-      const sure = scores[best] <= person.fairLimit && clear && person.key !== null;
+      const sure = scores[best] <= person.fairLimit * GUESS_FIT && clear && person.key !== null;
       // Rounded down, so under 1 always means it was close enough to wake.
       const round = value => (Number.isFinite(value) ? Math.min(99, Math.floor(value * 100 + 1e-9) / 100) : 99);
       const fit = { best: round(person.fairLimit > 0 ? scores[best] / person.fairLimit : Infinity), first: round(first[best] / person.limit), margin: round(second / scores[best]) };
-      return { person: best, key: person.key, sure, scores, relative, limits, fit };
+      return { person: best, key: person.key, sure, scores, relative, limits, firstScores, firstLimits, fit };
     }
     reset() {
       this.matcher.reset();
@@ -514,5 +528,5 @@
     }
   }
 
-  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, CHECK_LOOSE, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
+  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, GUESS_FIT, CHECK_LOOSE, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
 })(typeof self !== "undefined" ? self : globalThis);
