@@ -64,6 +64,41 @@ export function speechGate() {
   };
 }
 
+/** A wake turn learns how loud the person who said the name is from their first this-much of talking. */
+export const ASKER_LEARN_MS = 600;
+/** Talking this far under the asker (a quarter of their level, -12 dB) is someone else in the room. */
+export const ASKER_BELOW = 0.25;
+
+/**
+ * Who's talking in a wake turn: the person who said the name is usually the
+ * nearest, loudest voice at the tablet. Once their level is known (the 80th
+ * percentile of their first 0.6 s of talking, so a clatter can't set it),
+ * talking well under it is someone else in the room, and doesn't keep the
+ * turn going. On 2026-12-20 the whole family was in the kitchen: wake turns
+ * never had their 0.8 s of quiet and ran to the 10 s cap with everyone's
+ * words in them ("didn't catch that").
+ */
+export function askerGate() {
+  const learning: number[] = [];
+  let learnedMs = 0;
+  let level = 0;
+  return {
+    /** A reading the room's gate called talking (level, ms of sound): is it the person who asked? */
+    asker(reading: number, ms: number): boolean {
+      if (learnedMs < ASKER_LEARN_MS) {
+        learnedMs += ms;
+        learning.push(reading);
+        const sorted = [...learning].sort((a, b) => a - b);
+        level = sorted[Math.floor(sorted.length * 0.8)] ?? reading;
+        return true;
+      }
+      return reading >= level * ASKER_BELOW;
+    },
+    /** The asker's level once learned (0 before), for tests. */
+    level: () => (learnedMs >= ASKER_LEARN_MS ? level : 0),
+  };
+}
+
 /** Quiet this long after talking sends the clip so far for an early transcription. */
 export const EARLY_CHECK_MS = 350;
 /** Only once there's been this much talking. */

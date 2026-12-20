@@ -19,6 +19,15 @@
 // Caveat: `say` repeats itself exactly, so a taught voice matches its own
 // later clips better than a real child's would. Compare options with this;
 // don't take the absolute numbers as what the kitchen will do.
+//
+// WAKE_VOICES_CROSS=1: taught on one device, heard on another, as at home
+// (takes recorded in Settings on a phone, heard by the tablet in its frame).
+// The takes go through a phone's microphone (low end cut, bright, its own
+// quiet room hiss, levelled) and are brought to 16 kHz; everything the tablet
+// hears goes through its microphone behind the frame (boomy low mids, dull
+// top, the kitchen's hum) at 48 kHz, through the worker's own resampling.
+// VOICES_JS=<file> runs another voices.js (to compare a change); VOICES_ONLY=1
+// skips the keyword listener's numbers.
 import fs from "node:fs"; import vm from "node:vm"; import path from "node:path"; import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 
@@ -26,7 +35,9 @@ const dir = path.resolve(process.argv[2]);
 const NAME = process.argv[3] ?? "Homie";
 const CLIPS = path.join(path.dirname(new URL(import.meta.url).pathname), ".wake-eval-clips");
 fs.mkdirSync(CLIPS, { recursive: true });
-const R = 16000;
+const CROSS = process.env.WAKE_VOICES_CROSS === "1";
+const R = CROSS ? 48000 : 16000;
+const VOICES_ONLY = process.env.VOICES_ONLY === "1";
 const SLACKS = (process.env.SLACKS ?? "1.1,1.2,1.3,1.4").split(",").map(Number);
 const LEARN = process.env.LEARN === "1";
 
@@ -39,8 +50,15 @@ let onMsg = () => {};
 globalThis.postMessage = m => onMsg(m);
 globalThis.importScripts = (...urls) => { for (const u of urls) vm.runInThisContext(fs.readFileSync(new URL(u).pathname, "utf8"), { filename: u }); };
 vm.runInThisContext(fs.readFileSync(path.join(dir, "worker.js"), "utf8"));
-vm.runInThisContext(fs.readFileSync(path.join(dir, "voices.js"), "utf8"));
+const VOICES_JS = process.env.VOICES_JS ? path.resolve(process.env.VOICES_JS) : path.join(dir, "voices.js");
+vm.runInThisContext(fs.readFileSync(VOICES_JS, "utf8"));
 const V = globalThis.HomeHubVoices;
+/** To the listener's 16 kHz, the way the tablet's worker does it (worker.js resample()). */
+function to16k(samples) {
+  if (R === 16000) return samples;
+  vm.runInThisContext("rs = null");
+  return Float32Array.from(globalThis.resample(samples, R));
+}
 async function setKeywords(lines, eager) {
   const ready = new Promise((res, rej) => { onMsg = m => { if (m.type === "ready") res(); if (m.type === "error") rej(new Error(m.message)); }; });
   self.onmessage({ data: { type: "keywords", keywords: lines.join("\n"), lift: eager ? 3 : 1, paths: eager ? 32 : 8 } });
@@ -56,14 +74,34 @@ function kwsWakes(samples) {
 /** Wakes from the taught voices, as the tablet's worker counts them (voices.js Listener). */
 function voiceWakes(samples, people, slack) {
   const listener = new V.Listener(people, slack);
+  const x = to16k(samples);
   let n = 0;
-  for (let off = 0; off < samples.length; off += R / 50) if (listener.push(samples.subarray(off, off + R / 50))) n++;
+  for (let off = 0; off < x.length; off += 320) if (listener.push(x.subarray(off, off + 320))) n++;
   return n;
+}
+/**
+ * How close one person's taught voice came in a clip: the best fit of `who`'s
+ * takes divided by their wake limit (under 1 wakes), as the tablet's
+ * voiceBestRatio reports it for the person who fits best. Read from the
+ * listener's guess (the second look) every 0.2 s, which covers its 2.5 s.
+ */
+function closest(samples, people, slack, who) {
+  const listener = new V.Listener(people, slack);
+  const x = to16k(samples);
+  let best = Infinity;
+  for (let off = 0, i = 0; off < x.length; off += 320, i++) {
+    const woke = listener.push(x.subarray(off, off + 320));
+    if (!woke && i % 10 !== 9 && off + 320 < x.length) continue;
+    const guess = woke ? listener.heard : listener.guess();
+    const limit = guess?.limits ? guess.limits[who] : listener.people[who].limit;
+    if (guess && Number.isFinite(guess.scores[who]) && limit > 0) best = Math.min(best, guess.scores[who] / limit);
+  }
+  return best;
 }
 
 // ---- audio (as dev/wake-eval.mjs) ----
 function say(voice, rate, text) {
-  const f = path.join(CLIPS, `${voice}-${rate}-${text.replace(/\W+/g, "_").slice(0, 60)}.wav`);
+  const f = path.join(CLIPS, `${voice}-${rate}-${R === 16000 ? "" : `${R}-`}${text.replace(/\W+/g, "_").slice(0, 60)}.wav`);
   if (!fs.existsSync(f)) execFileSync("say", ["-v", voice, "-r", String(rate), "-o", f, `--data-format=LEI16@${R}`, text]);
   const b = fs.readFileSync(f); let at = 12;
   while (at < b.length) {
@@ -116,6 +154,28 @@ function otherRoom(a) {
 const shout = a => peakTo(a, 1).map(x => Math.tanh(x * 3) * 0.9);
 const join = parts => { const out = new Float32Array(parts.reduce((s, p) => s + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
 
+// ---- two microphones (WAKE_VOICES_CROSS=1) ----
+/** One RBJ biquad over the whole clip: "hp" (high-pass), "peak" or "highshelf", at rate R. */
+function biquad(a, type, f0, q, gainDb = 0) {
+  const A = Math.pow(10, gainDb / 40), w = (2 * Math.PI * f0) / R, cs = Math.cos(w), al = Math.sin(w) / (2 * q);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === "hp") { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = (1 + cs) / 2; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+  else if (type === "peak") { b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A; }
+  else { const s = 2 * Math.sqrt(A) * al; b0 = A * ((A + 1) + (A - 1) * cs + s); b1 = -2 * A * ((A - 1) + (A + 1) * cs); b2 = A * ((A + 1) + (A - 1) * cs - s); a0 = (A + 1) - (A - 1) * cs + s; a1 = 2 * ((A - 1) - (A + 1) * cs); a2 = (A + 1) - (A - 1) * cs - s; }
+  const out = new Float32Array(a.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < a.length; i++) { const y = (b0 * a[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = a[i]; y2 = y1; y1 = y; out[i] = y; }
+  return out;
+}
+/** A phone held to record a take in Settings: low end cut, a bright presence peak, its own quiet room (hiss, no hum), levelled by its gain control. */
+const phoneMic = a => { let x = biquad(biquad(a, "hp", 220, 0.7), "peak", 3200, 1.2, 6); x = peakTo(x, 0.5); return x.map(v => v + (rnd() - 0.5) * 0.004); };
+/** The tablet behind its wooden frame: boomy low mids, a dull top, and the kitchen's hum on top of the usual room. */
+let fridge = 0;
+const tabletMic = a => biquad(biquad(biquad(a, "hp", 90, 0.7), "peak", 300, 0.9, 6), "highshelf", 3000, 0.7, -9)
+  .map((v, i) => { fridge += 1; return v + 0.004 * Math.sin(2 * Math.PI * 60 * fridge / R) + 0.002 * Math.sin(2 * Math.PI * 120 * fridge / R); });
+/** What a take or a clip goes through before voices.js hears it. */
+const teachChannel = a => (CROSS ? to16k(phoneMic(a)) : roomTone(a));
+const heardChannel = a => (CROSS ? roomTone(tabletMic(a)) : roomTone(a));
+
 const TV = [
   "Coming up after the break, we'll look at the weather for the weekend and what it means for your plans.",
   "He said he'd be home by six, but honestly, you know how that goes with traffic on the highway.",
@@ -149,7 +209,8 @@ const kitchen = (() => { const n = 6 * R, out = new Float32Array(n); let lp = 0;
 for (const k of kids) {
   k.recordings = [];
   for (const [rate, nudge] of [[160, 1.04], [185, 0.96], [210, 1.03], [175, 0.97], [200, 1.05], [190, 0.95]]) {
-    k.recordings.push(roomTone(peakTo(pad(childlike(say(k.voice, rate, `${NAME}.`), k.factor * nudge), 0.4, 0.4), 0.4)));
+    // Settings keeps half a second of the room before each take (voiceTeach.ts PRE_ROLL_MS).
+    k.recordings.push(teachChannel(peakTo(pad(childlike(say(k.voice, rate, `${NAME}.`), k.factor * nudge), CROSS ? 0.5 : 0.4, 0.4), 0.4)));
   }
 }
 const trials = [];
@@ -163,14 +224,14 @@ for (const k of kids) for (const r of [185, 220]) {
   trials.push({ kid: k, cond: "music", a: mix(peakTo(base, 0.3), song, 0) });
   trials.push({ kid: k, cond: "kitchen", a: mix(peakTo(far(far(base)), 0.04), kitchen, 3) });
 }
-for (const t of trials) t.a = roomTone(t.a);
+for (const t of trials) t.a = heardChannel(t.a);
 const tvParts = [];
 for (const v of ADULTS) for (const line of TV) tvParts.push(peakTo(say(v, 175, line), 0.4), new Float32Array(R * 0.3));
 const tv = join(tvParts);
-const tvAll = roomTone(join([tv, mix(tv, song, 8)]));
+const tvAll = heardChannel(join([tv, mix(tv, song, 8)]));
 const chatParts = [];
 for (const k of kids.filter(x => x.taught)) for (const line of CHATTER) chatParts.push(peakTo(childlike(say(k.voice, 190, line), k.factor), 0.4), new Float32Array(R * 0.3));
-const chatter = roomTone(join(chatParts));
+const chatter = heardChannel(join(chatParts));
 console.log(`${NAME}: ${trials.length} test clips (${trials.filter(t => t.kid.taught).length} from taught kids), TV ${(tvAll.length / R / 60).toFixed(1)} min, kids chattering ${(chatter.length / R / 60).toFixed(1)} min`);
 
 function report(labelText, hit, falses) {
@@ -183,9 +244,9 @@ function report(labelText, hit, falses) {
 }
 
 // ---- 1. the listener as it is ----
-const baseFile = path.join(CLIPS, `base-${NAME.replace(/\W+/g, "_")}.json`);
+const baseFile = path.join(CLIPS, `base-${NAME.replace(/\W+/g, "_")}${CROSS ? "-cross" : ""}.json`);
 const base = fs.existsSync(baseFile) ? JSON.parse(fs.readFileSync(baseFile, "utf8")) : {};
-for (const [lbl, eager] of [["s10", false], ["eager", true]]) {
+for (const [lbl, eager] of VOICES_ONLY ? [] : [["s10", false], ["eager", true]]) {
   if (base[lbl]) { report(`listener ${lbl}`, base[lbl].hit, base[lbl].falses); continue; }
   const boost = eager ? 2 : 1;
   const lines = NAME === "Hey Homie"
@@ -213,11 +274,15 @@ for (const slack of SLACKS) {
   const falses = { tv: voiceWakes(tvAll, people, slack), kids: voiceWakes(chatter, people, slack) };
   const secs = (trials.reduce((s, t) => s + t.a.length, 0) + tvAll.length + chatter.length) / R;
   report(`voices ×${slack} (${((performance.now() - t0) / 10 / secs).toFixed(1)}% core)`, hit, falses);
-  for (const b of ["s10", "eager"]) report(`  + listener ${b}`, hit.map((h, i) => h || base[b].hit[i]), { tv: falses.tv + base[b].falses.tv, kids: falses.kids + base[b].falses.kids });
+  // How close each taught kid's own voice came, per condition (median and best of fit ÷ limit; under 1 wakes).
+  const ratios = {};
+  trials.forEach(t => { if (!t.kid.taught) return; (ratios[t.cond] = ratios[t.cond] ?? []).push(closest(t.a, people, slack, taught.indexOf(t.kid))); });
+  console.log("    fit ÷ limit, median (best): " + Object.entries(ratios).map(([c, r]) => { r.sort((a, b) => a - b); return `${c} ${r[Math.floor(r.length / 2)].toFixed(2)} (${r[0].toFixed(2)})`; }).join("  "));
+  for (const b of VOICES_ONLY ? [] : ["s10", "eager"]) report(`  + listener ${b}`, hit.map((h, i) => h || base[b].hit[i]), { tv: falses.tv + base[b].falses.tv, kids: falses.kids + base[b].falses.kids });
 }
 
 // ---- 3. learned spellings: which ways of hearing the name fire on a kid's recordings ----
-if (LEARN) {
+if (LEARN && !CROSS) {
   const CANDIDATES = NAME === "Hey Homie" ? [] : [
     "▁HO M I E", "▁HOME Y", "▁HO M Y", "▁HO ME Y", "▁HO M E Y", "▁HO M I", "▁HOME", "▁HO M", "▁O M I E", "▁OH M I E",
     "▁HO M M I E", "▁HO W M I E", "▁HA M I E", "▁HU M I E", "▁HO N I E", "▁HO L M I E", "▁HO P I E", "▁HO M EE",

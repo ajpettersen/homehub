@@ -102,9 +102,11 @@
         }
         const frame = new Float32Array(DIMS);
         for (let n = 0; n < DIMS; n++) { let s = 0; for (let b = 0; b < BANDS; b++) s += dct[n][b] * logs[b]; frame[n] = s; }
+        // `raw`: the frame before the running average comes off, for the second look (see Listener).
+        const raw = Float32Array.from(frame);
         if (!this.mean) this.mean = Float32Array.from(frame);
         for (let n = 0; n < DIMS; n++) { this.mean[n] = MEAN_KEEP * this.mean[n] + (1 - MEAN_KEEP) * frame[n]; frame[n] -= this.mean[n]; }
-        out.push({ v: frame, db: 10 * Math.log10(energy / FRAME + 1e-12) });
+        out.push({ v: frame, raw, db: 10 * Math.log10(energy / FRAME + 1e-12) });
       }
       this.buffer = joined.slice(at);
     }
@@ -128,6 +130,68 @@
     const n = last - first + 1;
     if (n < 25 || n > 160) return null;
     return frames.slice(first, last + 1).map(x => Array.from(x.v, v => Math.round(v * 100) / 100));
+  }
+
+  // ---- The second look: the same sound whatever the microphone. ----
+  // Taught voices never woke the real tablet (production, 2026-12-18 to -20:
+  // 0 voice wakes with 4 people taught, and the guess never sure). The takes
+  // are recorded in Settings on a phone or computer; the tablet hears through
+  // its own microphone, behind a wooden frame, in the kitchen. The running
+  // average taken off every frame (MEAN_KEEP) is mostly whatever came just
+  // before the name: half a second of a quiet room on the phone, the kitchen
+  // on the tablet, so the same voice came out shaped differently on each.
+  // dev/wake-voices-eval.mjs WAKE_VOICES_CROSS=1 (takes through a phone's
+  // microphone, clips through the tablet's at 48 kHz): heard 11 of 120 taught
+  // clips, against 52 when both sides used the same microphone.
+  // So a stretch that comes close (under CHECK_LOOSE times the person's limit)
+  // gets a second look: the stretch and each take are compared after taking
+  // off each one's own average and evening out each number's spread (as
+  // speech recognisers do with a whole utterance), which leaves out the
+  // microphone, the frame and the room's steady sound. The takes' numbers
+  // as stored give that back exactly (rawOf), so no one has to record again.
+  /** A stretch is looked at again when its fit is under this many times the person's limit (dev/wake-voices-eval.mjs: 1.3). */
+  const CHECK_LOOSE = 1.3;
+  /** The second look wakes under this many times the person's typical fit between their own takes, compared the same way. */
+  const FAIR_SLACK = 1.2;
+  /** And never above this, however much the takes disagree (kid-like voices' typical fit was 3.9–6.2). */
+  const MAX_FAIR_LIMIT = 8;
+  /** Frames of sound kept for second looks (6 s: the guess's 2.5 s plus the longest stretch). */
+  const RING = 600;
+  /** A second look starts this many frames before the stretch, as the first look's start is approximate. */
+  const PAD = 10;
+  /** Spread under this isn't evened out further (a flat number in a short take). */
+  const MIN_SPREAD = 0.05;
+
+  /**
+   * A stored take back to frames before the running average came off, up to
+   * one unknown constant per number (which the second look removes anyway).
+   * Features keeps mean' = KEEP·mean + (1−KEEP)·frame and stores
+   * frame − mean', so frame = mean_before + stored/KEEP and the average moves
+   * by stored·(1−KEEP)/KEEP each frame. Rounding to 2 decimals adds well
+   * under 0.01.
+   */
+  function rawOf(take) {
+    const before = new Float64Array(DIMS);
+    return take.map(stored => {
+      const frame = Float64Array.from(stored, (value, n) => before[n] + value / MEAN_KEEP);
+      for (let n = 0; n < DIMS; n++) before[n] += (stored[n] * (1 - MEAN_KEEP)) / MEAN_KEEP;
+      return frame;
+    });
+  }
+  /** Each number's average and spread over a stretch of frames. */
+  function spreadOf(frames) {
+    const mean = new Float64Array(DIMS), spread = new Float64Array(DIMS);
+    for (const f of frames) for (let n = 0; n < DIMS; n++) mean[n] += f[n] / frames.length;
+    for (const f of frames) for (let n = 0; n < DIMS; n++) spread[n] += (f[n] - mean[n]) ** 2 / frames.length;
+    for (let n = 0; n < DIMS; n++) spread[n] = Math.sqrt(spread[n]) + MIN_SPREAD;
+    return { mean, spread };
+  }
+  const evened = (frame, { mean, spread }) => Float64Array.from({ length: DIMS }, (_, n) => (frame[n] - mean[n]) / spread[n]);
+  /** A take as the second look compares it: its own average off, its spread evened out. */
+  function fairTake(take) {
+    const raw = rawOf(take);
+    const stats = spreadOf(raw);
+    return raw.map(frame => evened(frame, stats));
   }
 
   const MAX_LIMIT = 20;
@@ -189,38 +253,54 @@
       this.items = templates.map(t => {
         const m = t.frames.length;
         // Two rows each, swapped every frame (nothing allocated while listening).
-        return { frames: t.frames, limit: t.limit, person: t.person ?? 0, cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m), nextCost: new Float64Array(m), nextLen: new Float64Array(m) };
+        return {
+          frames: t.frames, limit: t.limit, loose: t.loose ?? t.limit, person: t.person ?? 0,
+          cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m), nextCost: new Float64Array(m), nextLen: new Float64Array(m),
+          // Which frame (this.n) each path began on, so a close stretch can be looked at again.
+          start: new Float64Array(m), nextStart: new Float64Array(m),
+        };
       });
       this.hit = false;
+      /** Frames seen (counts on through reset()). */
+      this.n = 0;
       /** This frame's best fit per person (whose takes the templates are), for guessing who spoke. */
       this.personBest = new Float64Array(Math.max(1, people)).fill(Infinity);
+      /** And where that best stretch began. */
+      this.personStart = new Float64Array(Math.max(1, people));
+      /** Stretches that just finished under their template's `loose` fit: { person, start, end, score }. */
+      this.close = [];
     }
     step(frame) {
       const x = frame.v ?? frame;
       let best = Infinity;
+      this.n++;
       this.hit = false;
+      this.close.length = 0;
       this.personBest.fill(Infinity);
       for (const item of this.items) {
-        const { frames, cost, len, nextCost, nextLen } = item;
+        const { frames, cost, len, nextCost, nextLen, start, nextStart } = item;
         const m = frames.length;
         for (let j = 0; j < m; j++) {
           const d = distance(x, frames[j]);
-          if (j === 0) { nextCost[0] = d; nextLen[0] = 1; continue; }
+          if (j === 0) { nextCost[0] = d; nextLen[0] = 1; nextStart[0] = this.n; continue; }
           // Steps: both move (diagonal), only the sound moves, only the template moves.
-          let c = cost[j - 1], l = len[j - 1];
-          if (cost[j] / (len[j] + 1) < c / (l + 1)) { c = cost[j]; l = len[j]; }
-          if (nextCost[j - 1] / (nextLen[j - 1] + 1) < c / (l + 1)) { c = nextCost[j - 1]; l = nextLen[j - 1]; }
+          let c = cost[j - 1], l = len[j - 1], from = start[j - 1];
+          if (cost[j] / (len[j] + 1) < c / (l + 1)) { c = cost[j]; l = len[j]; from = start[j]; }
+          if (nextCost[j - 1] / (nextLen[j - 1] + 1) < c / (l + 1)) { c = nextCost[j - 1]; l = nextLen[j - 1]; from = nextStart[j - 1]; }
           nextCost[j] = c + d;
           nextLen[j] = l + 1;
+          nextStart[j] = from;
         }
         item.cost = nextCost; item.len = nextLen; item.nextCost = cost; item.nextLen = len;
+        item.start = nextStart; item.nextStart = start;
         const L = nextLen[m - 1];
         // The stretch must be roughly the name's own length (0.6× to 1.8×).
         if (L >= 0.6 * m && L <= 1.8 * m) {
           const score = nextCost[m - 1] / L;
           if (score < best) best = score;
-          if (score < this.personBest[item.person]) this.personBest[item.person] = score;
+          if (score < this.personBest[item.person]) { this.personBest[item.person] = score; this.personStart[item.person] = nextStart[m - 1]; }
           if (score < item.limit) this.hit = true;
+          if (score < item.loose) this.close.push({ person: item.person, start: nextStart[m - 1], end: this.n, score });
         }
       }
       return best;
@@ -280,30 +360,44 @@
    * A person whose recordings don't agree with each other is left out.
    * `keys`: each person's opaque key from the server, in the same order (no
    * names or ids), so a wake can say whose voice it most likely was.
+   *
+   * A stretch wakes it when it fits one of a person's takes under their limit
+   * (the first look), or comes within CHECK_LOOSE of it and passes the second
+   * look (fairTake: the same sound whatever the microphone). The first look
+   * alone is how it worked before; it still wakes on a strong match.
    */
   class Listener {
     constructor(people, slack = SLACK, keys = null) {
       const templates = [];
-      /** Per person kept: their key (or null), wake limit and typical fit between their own takes. */
+      /** Per person kept: their key (or null), wake limits and typical fits between their own takes, and their takes for the second look. */
       this.people = [];
       (Array.isArray(people) ? people : []).slice(0, MAX_PEOPLE).forEach((list, index) => {
         const own = (Array.isArray(list) ? list : []).slice(0, MAX_TAKES).filter(validTake);
         const typical = own.length >= 2 ? typicalFit(own) : null;
         const limit = own.length >= 2 ? limitFor(own, slack) : null;
         if (!limit || !Number.isFinite(limit) || !typical) return;
+        const fair = own.map(fairTake);
+        const fairTypical = typicalFit(fair);
+        // Takes the second look can't make sense of only ever wake by the first.
+        const fairLimit = fairTypical && Number.isFinite(fairTypical) ? Math.min(fairTypical * FAIR_SLACK, MAX_FAIR_LIMIT) : 0;
         const key = Array.isArray(keys) && typeof keys[index] === "string" && KEY_SHAPE.test(keys[index]) ? keys[index] : null;
         const person = this.people.length;
-        this.people.push({ key, limit, typical });
-        for (const frames of own) templates.push({ frames, limit, person });
+        this.people.push({ key, limit, typical, fair, fairLimit, fairTypical: fairTypical || Infinity, checkedAt: -Infinity, checkedScore: Infinity });
+        for (const frames of own) templates.push({ frames, limit, loose: limit * CHECK_LOOSE, person });
       });
       this.size = templates.length;
       this.matcher = new Matcher(templates, this.people.length);
       this.features = new Features();
       this.frames = [];
+      /** The last RING frames before the running average came off, by frame number (matcher.n). */
+      this.sound = new Array(RING).fill(null);
       this.peak = -120;
       this.holdOff = 0;
-      // Each person's best fit per 10 ms over the last GUESS_WINDOW frames (a ring).
-      this.recent = new Float64Array(Math.max(1, this.people.length) * GUESS_WINDOW).fill(Infinity);
+      // Each person's best fit per 10 ms over the last GUESS_WINDOW frames (a ring), and where that stretch began.
+      const count = Math.max(1, this.people.length);
+      this.recent = new Float64Array(count * GUESS_WINDOW).fill(Infinity);
+      this.recentStart = new Float64Array(count * GUESS_WINDOW);
+      this.recentEnd = new Float64Array(count * GUESS_WINDOW);
       this.at = 0;
       /** The guess taken when a taught voice woke it (push() returned true). */
       this.heard = null;
@@ -314,13 +408,27 @@
       this.features.push(samples, this.frames);
       let heard = false;
       const count = this.people.length;
+      const matcher = this.matcher;
       for (const frame of this.frames) {
         this.peak = Math.max(frame.db, this.peak - 0.3);
-        this.matcher.step(frame);
-        this.recent.set(this.matcher.personBest.subarray(0, count), this.at * count);
+        matcher.step(frame);
+        this.sound[matcher.n % RING] = frame.raw;
+        this.recent.set(matcher.personBest.subarray(0, count), this.at * count);
+        this.recentStart.set(matcher.personStart.subarray(0, count), this.at * count);
+        this.recentEnd.fill(matcher.n, this.at * count, (this.at + 1) * count);
         this.at = (this.at + 1) % GUESS_WINDOW;
         if (this.holdOff > 0) { this.holdOff--; continue; }
-        if (this.matcher.hit && this.peak > SPEECH_DB) {
+        if (this.peak <= SPEECH_DB) continue;
+        let wake = matcher.hit;
+        // Close stretches get the second look: at most once every 3 frames per person, unless a closer one comes.
+        for (const close of wake ? [] : matcher.close) {
+          const person = this.people[close.person];
+          if (matcher.n - person.checkedAt < 3 && close.score >= person.checkedScore) continue;
+          person.checkedAt = matcher.n;
+          person.checkedScore = close.score;
+          if (this.fairFit(close.person, close.start, close.end) < person.fairLimit) { wake = true; break; }
+        }
+        if (wake) {
           heard = true;
           this.heard = this.guess();
           this.reset();
@@ -329,34 +437,64 @@
       return heard;
     }
     /**
+     * The second look: person `p`'s takes against the stretch from frame
+     * `start` to `end` (matcher.n numbers), each with its own average off and
+     * its spread evened out. The best fit, or Infinity if the sound is gone.
+     */
+    fairFit(p, start, end) {
+      const n = this.matcher.n;
+      if (start < 1 || end > n || start <= n - RING + PAD || end - start < 2) return Infinity;
+      const stretch = [];
+      for (let k = start; k <= end; k++) { const frame = this.sound[k % RING]; if (frame) stretch.push(frame); }
+      if (stretch.length < 3) return Infinity;
+      const stats = spreadOf(stretch);
+      const matcher = new Matcher(this.people[p].fair.map(frames => ({ frames, limit: Infinity })));
+      let best = Infinity;
+      for (let k = start - PAD; k <= end; k++) {
+        const frame = this.sound[k % RING];
+        if (frame) best = Math.min(best, matcher.step(evened(frame, stats)));
+      }
+      return best;
+    }
+    /**
      * Whose voice said the name, from the last 2.5 s: call it when either
-     * listener wakes, before reset(). Null with nobody taught. `sure` only
-     * when that person fits under their own wake limit and clearly better
-     * than anyone else (GUESS_MARGIN); `key` is null if the server sent none.
-     * `scores` (each person's best fit) and `relative` (each over their own
-     * takes' typical fit) are for dev/wake-speaker-eval.mjs.
+     * listener wakes, before reset(). Null with nobody taught. Each person's
+     * closest stretch in that time gets the second look, and the guess is
+     * `sure` only when the best person's fit is under their own second-look
+     * limit and clearly better than anyone else's (GUESS_MARGIN); `key` is
+     * null if the server sent none. `scores` (each person's second-look fit),
+     * `relative` (each over their own takes' typical fit) and `limits` are for
+     * dev/wake-speaker-eval.mjs. `fit` is the anonymous summary the tablet
+     * reports with a wake turn (numbers only, never anyone's voice): the best
+     * person's second-look fit over their limit (under 1 wakes), their first
+     * look's over its limit, and how much worse the next person fit.
      */
     guess() {
       const count = this.people.length;
       if (!count) return null;
-      const scores = new Array(count).fill(Infinity);
+      const first = new Array(count).fill(Infinity);
+      const where = new Array(count).fill(null);
       for (let f = 0; f < GUESS_WINDOW; f++) {
         for (let p = 0; p < count; p++) {
-          const v = this.recent[f * count + p];
-          if (v < scores[p]) scores[p] = v;
+          const at = f * count + p;
+          if (this.recent[at] < first[p]) { first[p] = this.recent[at]; where[p] = [this.recentStart[at], this.recentEnd[at]]; }
         }
       }
-      const relative = scores.map((score, p) => score / this.people[p].typical);
+      const scores = where.map((stretch, p) => (stretch ? this.fairFit(p, stretch[0], stretch[1]) : Infinity));
+      const limits = this.people.map(person => person.fairLimit);
+      const relative = scores.map((score, p) => score / this.people[p].fairTypical);
       let best = -1, second = Infinity;
       scores.forEach((value, p) => {
         if (best < 0 || value < scores[best]) { if (best >= 0) second = Math.min(second, scores[best]); best = p; }
         else second = Math.min(second, value);
       });
-      if (!Number.isFinite(scores[best])) return { person: -1, key: null, sure: false, scores, relative };
+      if (!Number.isFinite(scores[best])) return { person: -1, key: null, sure: false, scores, relative, limits, fit: null };
       const person = this.people[best];
       const clear = !Number.isFinite(second) || second >= scores[best] * GUESS_MARGIN;
-      const sure = scores[best] <= person.limit && clear && person.key !== null;
-      return { person: best, key: person.key, sure, scores, relative };
+      const sure = scores[best] <= person.fairLimit && clear && person.key !== null;
+      const round = value => (Number.isFinite(value) ? Math.min(99, Math.round(value * 100) / 100) : 99);
+      const fit = { best: round(person.fairLimit > 0 ? scores[best] / person.fairLimit : Infinity), first: round(first[best] / person.limit), margin: round(second / scores[best]) };
+      return { person: best, key: person.key, sure, scores, relative, limits, fit };
     }
     reset() {
       this.matcher.reset();
