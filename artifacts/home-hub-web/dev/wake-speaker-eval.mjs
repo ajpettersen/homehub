@@ -71,7 +71,7 @@ function wakes(samples) {
   onMsg = m => {
     if (m.type !== "wake") return;
     const guess = vm.runInThisContext("voices ? voices.lastGuess : null");
-    out.push({ via: m.via, speaker: m.speaker, guess: guess ? { person: guess.person, scores: [...guess.scores], relative: [...guess.relative], limits: guess.limits ? [...guess.limits] : null, firstScores: guess.firstScores ? [...guess.firstScores] : null, firstLimits: guess.firstLimits ? [...guess.firstLimits] : null } : null });
+    out.push({ via: m.via, speaker: m.speaker, guess: guess ? { person: guess.person, scores: [...guess.scores], same: guess.same ? [...guess.same] : null, relative: [...guess.relative], limits: guess.limits ? [...guess.limits] : null, firstScores: guess.firstScores ? [...guess.firstScores] : null, firstLimits: guess.firstLimits ? [...guess.firstLimits] : null, stretchFirst: guess.stretchFirst ? [...guess.stretchFirst] : null } : null });
   };
   for (let off = 0; off < samples.length; off += R / 50) self.onmessage({ data: { type: "audio", samples: samples.slice(off, off + R / 50), rate: R, at: 0 } });
   return out;
@@ -206,8 +206,16 @@ console.log("taught:", taught.map((k, i) => `${label(k)} (${people[i].length} ta
  */
 function decide(g, margin, how) {
   if (!g || g.person < 0) return { person: -1, sure: false };
+  // Since 2026-12-20 voices.js compares everyone on the best person's stretch (`same`) and needs the
+  // first look to have found that stretch close (`stretchFirst`); `raw` is exactly its rule.
+  if (g.same && how === "raw") {
+    const p = g.person, second = Math.min(...g.same.filter((_, q) => q !== p).map(v => v ?? Infinity));
+    const near = (g.stretchFirst[p] ?? Infinity) <= g.firstLimits[p] * V.CHECK_LOOSE;
+    const sure = g.scores[p] <= g.limits[p] * V.GUESS_FIT && near && (!Number.isFinite(second) || second >= g.same[p] * margin);
+    return { person: p, sure };
+  }
   const values = how === "raw" ? g.scores : g.relative;
-  const order = values.map((v, p) => [v, p]).sort((a, b) => a[0] - b[0]);
+  const order = values.map((v, p) => [v ?? Infinity, p]).sort((a, b) => a[0] - b[0]);
   const [best, p] = order[0];
   if (!Number.isFinite(best)) return { person: -1, sure: false };
   const second = order[1]?.[0] ?? Infinity;

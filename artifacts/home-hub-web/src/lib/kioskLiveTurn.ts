@@ -1,3 +1,4 @@
+import { closesConversation } from "./kioskConversation.ts";
 import { EARLY_CHECK_MS, turnEnd, type TurnEnd } from "./kioskTurn.ts";
 
 // End of turn with live transcription (lib/kioskLiveTranscribe.ts): the words
@@ -41,6 +42,38 @@ const MAX_COMMITS = 16;
  * SIM_LIVE=1 SIM_BUSY=1.
  */
 export const BUSY_CUT_MS = 2_500;
+
+/** Words in front of a request that aren't it: greetings, fillers and the usual wake name as transcription spells it. */
+const LEAD_FILLERS = new Set([
+  "hey", "hi", "hello", "ok", "okay", "so", "um", "umm", "uh", "uhh", "er", "erm", "well", "oh", "yes", "yeah", "yep", "alright",
+  "homie", "homey", "homy", "hommie", "homi",
+]);
+const WAKE_SPELLINGS = new Set(["homie", "homey", "homy", "hommie", "homi"]);
+/** Commands whole in one or two words ("stop", "pause it", "next song"); anything else wants 3 words. */
+const SHORT_COMMAND = /^(?:stop|pause|play|resume|skip|next|previous|louder|quieter|softer|shuffle|cancel)(?: (?:it|that|this|now|please|song|track|music|timer|timers|alarm))?(?: please)?$/;
+
+/**
+ * Do these words make a request a busy room's turn can end on? Not when
+ * they're only a filler, a closing word or the wake name ("okay", "so",
+ * "hey Homie", "thanks"): those wait for the next part. A one- or two-word
+ * command ("stop", "pause it") counts; anything else needs 3 words once the
+ * fillers and the name in front are off.
+ */
+export function busyRequest(text: string): boolean {
+  if (closesConversation(text)) return false;
+  const words = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ,]+/g, " ").replace(/\s+/g, " ").trim();
+  // "Hey Jarvis, …" / "Daphne, …": one word set off by a comma in front may be a name (as kioskConversation reads it), or not ("Stop, Homie").
+  const unnamed = words.replace(/^(?:(?:hey|hi|ok|okay)\s+)?[a-z']{2,20}\s*,\s*/, "");
+  return [words, unnamed].some(version => {
+    const list = version.replace(/,/g, " ").split(" ").filter(Boolean);
+    while (list.length && LEAD_FILLERS.has(list[0])) list.shift();
+    // "…, Homie" at the end isn't part of it either.
+    while (list.length && WAKE_SPELLINGS.has(list[list.length - 1])) list.pop();
+    const rest = list.join(" ");
+    if (!rest || closesConversation(rest)) return false;
+    return SHORT_COMMAND.test(rest) || list.length >= 3;
+  });
+}
 
 export class LiveTurn {
   private commits = 0;
@@ -104,17 +137,19 @@ export class LiveTurn {
    * A busy room: the words of the first segments that read as a whole
    * request, once they are all back and the room has kept talking for
    * `cutMs` since the last of them was committed (`at`: step()'s clock).
-   * Only the first whole request counts, so a room that keeps pausing and
-   * talking can't keep moving it on. Null otherwise.
+   * A first part that's only a filler, a closing word or the wake name
+   * ("Okay.", "Hey Homie.") waits for the next one (busyRequest). Only the
+   * first whole request counts, so a room that keeps pausing and talking
+   * can't keep moving it on. Null otherwise.
    */
-  busyWords(at: number, cutMs = BUSY_CUT_MS): string | null {
+  busyWords(at: number, cutMs = BUSY_CUT_MS, isRequest: (words: string) => boolean = busyRequest): string | null {
     const parts: string[] = [];
     for (let n = 1; n <= this.commits; n++) {
       const text = this.texts.get(n);
       if (text === undefined) return null;
       parts.push(text);
       const words = parts.join(" ").replace(/\s+/g, " ").trim();
-      if (turnEnd(words) !== "finished") continue;
+      if (turnEnd(words) !== "finished" || !isRequest(words)) continue;
       const more = n < this.commits || this.talkedSinceCommit;
       const since = at - (this.committedAt.get(n) ?? Number.NaN);
       return more && since >= cutMs ? words : null;

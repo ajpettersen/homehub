@@ -23,13 +23,16 @@
 //     10 s cap. SIM_RULES=old leaves out the busy-room rules (lib/kioskTurn.ts askerGate,
 //     lib/kioskLiveTurn.ts busyWords) to compare; without SIM_BUSY the usual quiet turns show they don't
 //     cut anyone off.)
+//   SIM_BUSY=1 SIM_LEAD=1   (busy turns that start with a filler or the name and a pause, "Okay." …
+//     "what's the weather tomorrow", plus one- and two-word commands; SIM_FILLER_RULE=off ends on the
+//     filler as busyWords did before 2026-12-20 (lib/kioskLiveTurn.ts busyRequest))
 // 2026-12-14, SIM_BASE_MS=450 opus over 45 KB/s: the early try at 250 ms instead of 350 had the words
 // ~110 ms sooner but cut twice as many turns short (15 against 7 of 80), so it stays at 350.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { EARLY_CHECK_MS as CHECK_MS, EARLY_MIN_SPEECH_MS, askerGate, speechGate, turnEnd } from "../src/lib/kioskTurn.ts";
-import { BUSY_CUT_MS, LIVE_FINISHED_QUIET_MS, LIVE_HEDGE_MS, LiveTurn } from "../src/lib/kioskLiveTurn.ts";
+import { BUSY_CUT_MS, LIVE_FINISHED_QUIET_MS, LIVE_HEDGE_MS, LiveTurn, busyRequest } from "../src/lib/kioskLiveTurn.ts";
 const EARLY_CHECK_MS = Number(process.env.SIM_CHECK_MS ?? CHECK_MS);
 
 const R = 48000;
@@ -39,6 +42,13 @@ const BUSY = process.env.SIM_BUSY === "1";
 const BUSY_DBS = (process.env.SIM_BUSY_DB ?? "-6,-12").split(",").map(Number);
 const NEW_RULES = process.env.SIM_RULES !== "old";
 const BUSY_CUT = Number(process.env.SIM_BUSY_CUT_MS ?? BUSY_CUT_MS);
+const LEAD = process.env.SIM_LEAD === "1";
+const FILLER_RULE = process.env.SIM_FILLER_RULE === "off" ? () => true : busyRequest;
+// SIM_LEAD: a filler or the name, a pause, then the request; and short commands.
+const LEAD_ASKS = [
+  ["okay", "what's the weather tomorrow"], ["hey Homie", "set a timer for ten minutes"], ["so", "what's for dinner tonight"],
+  ["yes", "turn the music down"], ["um", "how many points does Emma have"], ["stop"], ["pause"], ["next song"],
+];
 // Other people in the kitchen, talking to each other (two voices taking turns).
 const CHATTER = [
   "can you pass me the salt", "did you finish your homework yet", "I think the game starts at seven",
@@ -224,7 +234,7 @@ function simulateLive(clip, pieces, ends, request, judge) {
     if (!speechSeen) continue;
     turn.step(talking, at - lastLoud, at);
     // A busy room: a whole request, then the room kept talking (the screen does this on wake turns).
-    if (NEW_RULES && (busyText = turn.busyWords(at, BUSY_CUT)) !== null) { endedAt = at; break; }
+    if (NEW_RULES && (busyText = turn.busyWords(at, BUSY_CUT, FILLER_RULE)) !== null) { endedAt = at; break; }
     const decision = turn.decision(at - lastLoud, LIVE_FINISHED_MS);
     if (decision === "end") { endedAt = at; break; }
     if (decision === "wait") quietOverride = UNFINISHED_SILENCE_MS;
@@ -254,15 +264,15 @@ const triesList = process.argv.slice(2).map(Number).filter(Boolean);
 if (BUSY) {
   for (const maxTries of LIVE ? [0] : triesList.length ? triesList : [2]) for (const when of ["during", "after"]) for (const db of BUSY_DBS) {
     const waits = [], lengths = []; let n = 0, whole = 0, missing = 0, mixed = 0, capped = 0, cut = 0;
-    for (const voice of VOICES) for (const pieces of ASKS) for (const level of [0.5, 0.06]) {
-      const r = simulate([pieces.join(" ")], voice, 0, level, maxTries, { when, db });
+    for (const voice of VOICES) for (const pieces of LEAD ? LEAD_ASKS : ASKS) for (const level of [0.5, 0.06]) {
+      const r = LEAD ? simulate(pieces, voice, 0.6, level, maxTries, { when, db }) : simulate([pieces.join(" ")], voice, 0, level, maxTries, { when, db });
       if (!r) continue;
       n++; waits.push(r.wait); lengths.push(r.endedAt);
       if (r.whole) whole++; if (r.missing) missing++; if (r.chatter) mixed++; if (r.capped) capped++; if (r.busy) cut++;
     }
     waits.sort((a, b) => a - b); lengths.sort((a, b) => a - b);
     const q = (list, p) => Math.round(list[Math.min(list.length - 1, Math.floor(p * list.length))]);
-    console.log(`${NEW_RULES ? "busy-room rules" : "old rules"}, ${LIVE ? "live" : `early tries ${maxTries}`}, others talking ${when} at ${db} dB: clean ${whole}/${n}, request cut short ${missing}, others' words in it ${mixed}, ran to the 10 s cap ${capped}${LIVE && NEW_RULES ? `, ended by the busy cut ${cut}` : ""} | turn length median ${(q(lengths, 0.5) / 1000).toFixed(1)} s | words after the request median ${q(waits, 0.5)} ms, 90% ${q(waits, 0.9)} ms`);
+    console.log(`${NEW_RULES ? `busy-room rules${LEAD ? (FILLER_RULE === busyRequest ? " (fillers wait)" : " (fillers end it)") : ""}` : "old rules"}${LEAD ? ", filler first" : ""}, ${LIVE ? "live" : `early tries ${maxTries}`}, others talking ${when} at ${db} dB: clean ${whole}/${n}, request cut short ${missing}, others' words in it ${mixed}, ran to the 10 s cap ${capped}${LIVE && NEW_RULES ? `, ended by the busy cut ${cut}` : ""} | turn length median ${(q(lengths, 0.5) / 1000).toFixed(1)} s | words after the request median ${q(waits, 0.5)} ms, 90% ${q(waits, 0.9)} ms`);
   }
   process.exit(0);
 }

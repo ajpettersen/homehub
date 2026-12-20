@@ -75,7 +75,7 @@ assert.ok(LIVE_HEDGE_MS > 0 && LIVE_HEDGE_MS <= 1_000);
 
 // A busy room (wake turns): the request is in, everyone else keeps talking.
 {
-  const { BUSY_CUT_MS } = await import("../src/lib/kioskLiveTurn.ts");
+  const { BUSY_CUT_MS, busyRequest } = await import("../src/lib/kioskLiveTurn.ts");
   const commits = [];
   const turn = new LiveTurn(n => commits.push(n));
   turn.step(true, 0, 0);
@@ -106,6 +106,25 @@ assert.ok(LIVE_HEDGE_MS > 0 && LIVE_HEDGE_MS <= 1_000);
   slow.segment(2, "What's for dinner?");
   assert.equal(slow.busyWords(9_000), null);
   assert.ok(BUSY_CUT_MS >= 2_000, "longer than a request's own pause");
+  // A first part that's only a filler, a closing word or the wake name waits for the next part.
+  for (const filler of ["Okay.", "Yes.", "So.", "Hey Homie.", "Thanks!", "Okay, thanks.", "Um, okay."]) {
+    const t = new LiveTurn(() => undefined);
+    t.step(true, 0, 0); t.step(false, 400, 1_000); t.segment(1, filler);
+    t.step(true, 0, 1_100);
+    assert.equal(t.busyWords(1_000 + BUSY_CUT_MS + 500), null, `"${filler}" alone isn't the request`);
+    t.step(false, 400, 2_000); t.segment(2, "Set a timer for ten minutes.");
+    t.step(true, 0, 2_100);
+    assert.equal(t.busyWords(2_000 + BUSY_CUT_MS - 20), null, `"${filler}": the room hasn't talked long enough since the request`);
+    assert.equal(t.busyWords(2_000 + BUSY_CUT_MS), `${filler} Set a timer for ten minutes.`, `"${filler}" then the request`);
+  }
+  // Real one- and two-word commands still end it; other short words want 3.
+  for (const [text, ends] of [["Stop.", true], ["Pause.", true], ["Hey Homie, stop.", true], ["Stop, Homie.", true], ["Pause it.", true], ["Next song.", true],
+    ["What time.", false], ["Hey Jarvis.", false], ["Thank you, Homie.", false], ["Got it.", false], ["What time is it?", true], ["Homie, turn it up.", true]]) {
+    assert.equal(busyRequest(text), ends, text);
+    const t = new LiveTurn(() => undefined);
+    t.step(true, 0, 0); t.step(false, 400, 1_000); t.segment(1, text); t.step(true, 0, 1_100);
+    assert.equal(t.busyWords(1_000 + BUSY_CUT_MS), ends ? text : null, text);
+  }
 }
 
 // At most 16 segments a turn (the server allows 20).

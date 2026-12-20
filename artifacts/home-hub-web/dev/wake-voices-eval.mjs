@@ -72,12 +72,26 @@ function kwsWakes(samples) {
   return n;
 }
 /** Wakes from the taught voices, as the tablet's worker counts them (voices.js Listener). */
+/** Time spent in Listener.push (not resampling or building it), the slowest 20 ms piece, and second looks, per clip set. */
+const load = { ms: 0, secs: 0, slowest: 0, looks: 0, pieces: [] };
 function voiceWakes(samples, people, slack) {
   const listener = new V.Listener(people, slack);
   const x = to16k(samples);
   let n = 0;
-  for (let off = 0; off < x.length; off += 320) if (listener.push(x.subarray(off, off + 320))) n++;
+  for (let off = 0; off < x.length; off += 320) {
+    const t = performance.now();
+    if (listener.push(x.subarray(off, off + 320))) n++;
+    const ms = performance.now() - t;
+    load.ms += ms; load.pieces.push(ms); if (ms > load.slowest) load.slowest = ms;
+  }
+  load.secs += x.length / 16000; load.looks += listener.looks ?? 0;
   return n;
+}
+function loadLine(what) {
+  const pieces = load.pieces.sort((a, b) => a - b);
+  const line = `    ${what}: push ${((100 * load.ms) / 1000 / load.secs).toFixed(2)}% of a core, 20 ms pieces p99 ${pieces[Math.floor(0.99 * pieces.length)].toFixed(2)} ms, slowest ${load.slowest.toFixed(1)} ms, second looks ${(load.looks / (load.secs / 60)).toFixed(0)} a minute`;
+  Object.assign(load, { ms: 0, secs: 0, slowest: 0, looks: 0, pieces: [] });
+  return line;
 }
 /**
  * How close one person's taught voice came in a clip: the best fit of `who`'s
@@ -272,9 +286,14 @@ console.log("takes kept per kid:", taught.map((k, i) => `${label(k)} ${people[i]
 for (const slack of SLACKS) {
   const t0 = performance.now();
   const hit = trials.map(t => voiceWakes(t.a, people, slack) > 0);
-  const falses = { tv: voiceWakes(tvAll, people, slack), kids: voiceWakes(chatter, people, slack) };
+  const clipsLoad = loadLine("test clips");
+  const tvWakes = voiceWakes(tvAll, people, slack);
+  const tvLoad = loadLine("TV");
+  const falses = { tv: tvWakes, kids: voiceWakes(chatter, people, slack) };
+  const kidsLoad = loadLine("taught kids' chatter");
   const secs = (trials.reduce((s, t) => s + t.a.length, 0) + tvAll.length + chatter.length) / R;
   report(`voices ×${slack} (${((performance.now() - t0) / 10 / secs).toFixed(1)}% core)`, hit, falses);
+  console.log([clipsLoad, tvLoad, kidsLoad].join("\n"));
   // How close each taught kid's own voice came, per condition (median and best of fit ÷ limit; under 1 wakes).
   const ratios = {};
   trials.forEach(t => { if (!t.kid.taught) return; (ratios[t.cond] = ratios[t.cond] ?? []).push(closest(t.a, people, slack, taught.indexOf(t.kid))); });

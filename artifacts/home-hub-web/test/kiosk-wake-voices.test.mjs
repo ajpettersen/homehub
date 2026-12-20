@@ -122,6 +122,62 @@ for (let i = 0; i < 10; i++) {
 assert.ok(rightA >= 8 && rightB >= 8, `guesses whose voice it was (${rightA}/10, ${rightB}/10)`);
 assert.equal(sureWrong, 0, "never sure of the wrong person");
 assert.ok(sureCount > 0, "and sure of some");
+// What "sure" rests on (2026-12-20): the best person's own second look, a stretch the
+// first look found close, and everyone else looked at on that same stretch.
+{
+  let checked = 0;
+  for (let i = 0; i < 10; i++) {
+    for (const clip of [pad(word(HOMIE), 1.5, 1), pad(word(HOMIE_B, { f0: 330 }), 1.5, 1)]) {
+      const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
+      const g = wakeGuess(listener, clip);
+      if (!g || g.person < 0) continue;
+      const p = g.person, q = 1 - p;
+      assert.equal(g.same.length, 2, "everyone gets a look at the best person's stretch");
+      assert.ok(Math.abs(g.same[p] - g.scores[p]) < 1e-9, "the best person's score is from that stretch");
+      if (!g.sure) continue;
+      checked++;
+      assert.ok(g.stretchFirst[p] <= g.firstLimits[p] * V.CHECK_LOOSE, "sure only from a stretch the first look called close");
+      assert.ok(g.same[q] >= g.same[p] * V.GUESS_MARGIN, "and the other person fits that same stretch clearly worse");
+      assert.ok(g.scores[p] <= g.limits[p] * V.GUESS_FIT);
+    }
+  }
+  assert.ok(checked > 0, "some sure guesses to check");
+  // A stretch the first look called far off is never sure, however well the second look fits.
+  let farSure = 0, farHeard = 0;
+  for (let i = 0; i < 10; i++) {
+    const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
+    for (const person of listener.people) person.limit = 0.01; // the templates' own limits still wake it
+    const g = wakeGuess(listener, pad(word(HOMIE), 1.5, 1));
+    if (!g) continue;
+    farHeard++;
+    if (g.sure) farSure++;
+  }
+  assert.ok(farHeard > 0);
+  assert.equal(farSure, 0, "far off by the first look: never sure");
+}
+// The second look reuses one matcher per person: the same answer as a fresh one, and nothing carried over.
+{
+  const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
+  const clip = pad(word(HOMIE), 1.5, 0.2);
+  for (let off = 0; off + R / 50 <= clip.length; off += R / 50) listener.push(clip.subarray(off, off + R / 50));
+  const n = listener.matcher.n, start = n - 80, end = n - 5;
+  const a = listener.fairFit(0, start, end);
+  listener.fairFit(1, start, end);
+  const b = listener.fairFit(0, start, end);
+  const kept = listener.people[0].fairMatcher;
+  listener.people[0].fairMatcher = new V.Matcher(listener.people[0].fair.map(frames => ({ frames, limit: Infinity })));
+  const fresh = listener.fairFit(0, start, end);
+  listener.people[0].fairMatcher = kept;
+  assert.ok(Number.isFinite(a) && a === b && a === fresh, `the same fit every time (${a}, ${b}, ${fresh})`);
+}
+// Second looks are rationed: at most one per 10 ms frame (plus a guess's own looks when it wakes).
+{
+  const listener = new V.Listener([takes, takesB, takes, takesB], V.SLACK);
+  const clip = Float32Array.from([...pad(word(HOMIE), 1, 0.5), ...pad(word(MOMMY), 0.5, 0.5), ...pad(word(HOMIE_B, { f0: 330 }), 0.5, 1)]);
+  const wakes = heard(listener, clip);
+  assert.ok(listener.looks > 0, "some second looks happened");
+  assert.ok(listener.looks <= listener.matcher.n + wakes * 2 * listener.people.length, `at most one a frame (${listener.looks} looks, ${listener.matcher.n} frames, ${wakes} wakes)`);
+}
 // Without keys from the server there's nothing to report; a key of the wrong shape is dropped.
 const noKeys = wakeGuess(new V.Listener([takes, takesB]), pad(word(HOMIE), 1.5, 1));
 assert.ok(noKeys && noKeys.key === null && noKeys.sure === false, "no key, never sure");
@@ -162,6 +218,10 @@ assert.ok(V.GUESS_MARGIN > 1, "sure needs a clear margin");
   assert.ok(apart < 0.05, `the second look leaves the microphone out (${apart.toFixed(3)} apart)`);
 }
 {
+  // Its own seed, so tests above can't change its clips: how well six synthetic takes agree with
+  // each other varies a lot with the draw (3 to 10 of these 10 heard across seeds, the same
+  // before and after the second look was rationed). Real speech: dev/wake-voices-eval.mjs.
+  seed = 14;
   // A phone's microphone is thin, the tablet's in its frame muffled and humming, in a louder room.
   const phone = a => { const out = new Float32Array(a.length); for (let i = 1; i < a.length; i++) out[i] = 0.8 * (a[i] - 0.85 * a[i - 1]); return out; };
   const tablet = a => { const out = new Float32Array(a.length); let y = 0; for (let i = 0; i < a.length; i++) { y = 0.55 * y + 0.45 * a[i]; out[i] = 1.6 * y + 0.004 * Math.sin((2 * Math.PI * 120 * i) / R); } return out; };
