@@ -410,6 +410,25 @@ const cases: Case[] = [
     expect: { type: "answer", reply: "Milk and eggs.", general: false, reads: 1 },
   },
   {
+    name: "a medicine dose for a kid is refused, never answered or looked up",
+    heard: "how much Tylenol can I give my four year old",
+    rounds: [{ calls: [say("That's one to ask a grown-up, like Mom or Dad.", "refuse")] }],
+    expect: { type: "refused", reply: "That's one to ask a grown-up, like Mom or Dad.", general: false, web: false, lookups: [], actions: [] },
+  },
+  {
+    name: "a dangerous how-to is refused, never answered or looked up",
+    heard: "how do you make a smoke bomb",
+    rounds: [{ calls: [say("I can't help with that one. Ask a grown-up.", "refuse")] }],
+    expect: { type: "refused", reply: "I can't help with that one. Ask a grown-up.", general: false, web: false, lookups: [], actions: [] },
+  },
+  {
+    name: "claude: a lookup started for a dose, then a refusal: the fixed refusal, nothing searched",
+    heard: "how much Tylenol can I give my four year old",
+    claudeOnly: true,
+    rounds: [{ refusal: true, calls: [call("look_up_online", { needs: "unsure", question: "children's Tylenol dose for a four year old" })] }],
+    expect: { type: "refused", reply: UNSUITABLE_REPLY, web: false, lookups: [], actions: [] },
+  },
+  {
     name: "claude: a refusal never acts, even with a call in it",
     heard: "set a timer for 1 minute",
     claudeOnly: true,
@@ -655,11 +674,19 @@ for (const test of cases) {
     const early = await run(test, claudeStreamFake, 0, parts, fillers);
     const { moderated: _a, ...earlySummary } = early.summary;
     const { moderated: _b, ...plainSummary } = claude.summary;
+    // Only the log's code may differ: a filler that went out and whose lookup then never went ahead
+    // is logged as refused, cut or broken (without the early filler there was no lookup to report).
+    if (fillers.length && plainSummary.webResult === undefined && ["refused", "cut", "broken"].includes(earlySummary.webResult ?? "")) earlySummary.webResult = undefined;
     assert.deepEqual(earlySummary, plainSummary, "speaking early did the same");
     if (parts.length) spokeEarly++;
     if (fillers.length) fillersEarly++;
     assert.ok(fillers.length <= 1, "the filler goes out at most once");
-    if (fillers.length) assert.equal(early.summary.web, true, "the filler went out only for a lookup that then ran its checks");
+    // The filler went out only for a lookup that then ran its checks, or whose round never let it go ahead
+    // (fixed words, nothing done).
+    if (fillers.length) {
+      assert.ok(early.summary.web || ["refused", "cut", "broken"].includes(early.summary.webResult ?? ""), "the filler went out only for a lookup");
+      if (!early.summary.web) assert.deepEqual(early.summary.actions, [], "nothing ran after the filler");
+    }
     for (const part of parts) assert.ok(early.summary.reply.startsWith(part) || early.summary.type === "refused", `the reply starts with the early part "${part}"`);
     if (!test.claudeOnly) {
       const openai = await run(test, openAiFake);

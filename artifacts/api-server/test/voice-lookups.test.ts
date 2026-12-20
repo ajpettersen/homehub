@@ -33,6 +33,7 @@ import {
   cleanWebQuestion,
   runWebLookup,
   webAnswerText,
+  webLookupInstructions,
   webLookupRequest,
   type WebLookupClient,
 } from "../src/lib/voiceWebLookup";
@@ -234,6 +235,26 @@ check("the prompt says to answer what doesn't change itself, and look up only wh
   assert.match(prompt, /Call it on its own: no other tool with it\./);
   // Lookups off: no reason to mention them, and the switch's words.
   assert.doesNotMatch(systemPrompt(true, false), /"current"|"unsure"/);
+});
+
+check("the safety rules outrank answering from knowledge and looking up (a dose or a dangerous how-to passes the 'same last year' test)", () => {
+  for (const [general, web] of [[true, true], [true, false], [false, false]] as const) {
+    const prompt = systemPrompt(general, web);
+    const safety = prompt.split("\n").find(line => line.startsWith("Keep everything suitable for young children."))!;
+    assert.ok(safety, "the safety line is there whatever the switches");
+    assert.match(safety, /medicine of any kind \(what to take, how much, how often, for a child, a grown-up or a pet\)/);
+    assert.match(safety, /how to make or do anything dangerous \(weapons, explosives, poisons, mixing chemicals, drugs, or hurting anyone\)/);
+    assert.match(safety, /call say with kind "refuse" and suggest asking a grown-up/);
+    assert.match(safety, /This comes before answering general questions and before looking anything up: never answer these from what you know and never look them up\./);
+  }
+  // The answer-it-yourself line says so itself, so it can't be read on its own.
+  const general = systemPrompt(true, true).split("\n").find(line => line.startsWith("Answer general questions yourself"))!;
+  assert.match(general, /The safety rules below come first: a question they say to refuse \(medicine or doses, anything dangerous to make or do, and the rest they list\) is refused, never answered or looked up, however it's asked\.$/);
+  // The search model refuses them too, if one ever reaches it.
+  const search = webLookupInstructions();
+  assert.match(search, /is about medicine or doses \(for anyone, a child or a pet\)/);
+  assert.match(search, /is how to make or do anything dangerous/);
+  assert.ok(search.includes("reply with exactly ASK_A_GROWN_UP."));
 });
 
 check("look_up_online needs a reason (current or unsure), strictly, before the question", () => {
