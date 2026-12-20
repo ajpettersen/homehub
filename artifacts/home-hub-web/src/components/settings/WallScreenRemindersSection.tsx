@@ -235,7 +235,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
             <div
               role="group"
               aria-labelledby="reminder-repeats-label"
-              className={`grid w-full rounded-lg border border-border bg-background p-1 text-sm font-semibold sm:inline-grid sm:w-auto ${modes.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+              className="flex w-full rounded-lg border border-border bg-background p-1 text-[13px] font-semibold sm:inline-flex sm:w-auto sm:text-sm"
             >
               {modes.map(mode => (
                 <button
@@ -243,7 +243,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                   type="button"
                   aria-pressed={draft.mode === mode}
                   onClick={() => setDraft({ ...draft, mode })}
-                  className={`min-h-9 rounded-md px-2 py-1.5 sm:px-3 ${draft.mode === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                  className={`min-h-9 flex-auto whitespace-nowrap rounded-md px-1.5 py-1.5 sm:flex-none sm:px-3 ${draft.mode === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
                 >
                   {REPEAT_MODE_LABELS[mode]}
                 </button>

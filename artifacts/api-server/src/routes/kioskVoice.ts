@@ -1477,16 +1477,16 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       return { action, reply: action.reply, ok: true };
     case "reminder.add": {
       // "…on Day 3": the next date this week whose school rotation day is 3, then an ordinary one-off reminder.
-      let toAdd = action;
       if (action.rotationDay !== undefined) {
         const found = await rotationReminderDay(action.rotationDay, action.time, scope, today, timeZone, nowTime);
         if (!found.ok) return { action: { ...action, done: false }, reply: found.reply, ok: false };
-        toAdd = { ...action, day: found.day };
+        // This request's own parsed action: from here on it's an ordinary one-off N days ahead.
+        action.day = found.day;
       }
       // fromAi: the AI step already moderated its title (lib/voiceAi.ts) before asking for this.
-      const result = await addReminder(toAdd, scope, today, fromAi, voiceGuess);
+      const result = await addReminder(action, scope, today, fromAi, voiceGuess);
       return {
-        action: result.ok ? { ...toAdd, done: true, reminderId: result.id, onDate: result.onDate } : { ...toAdd, done: false },
+        action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
         reply: result.reply,
         ok: result.ok,
         ...("noName" in result && result.noName ? { noName: result.noName } : {}),
