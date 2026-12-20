@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "wouter";
 import { personStyle } from "@/lib/personColors";
 import { BellRing, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { getLocalDateOnly } from "@/lib/dateOnly";
+import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import {
+  DAY_NAMES,
+  REMINDER_PRESETS as PRESETS,
+  REPEAT_MODE_LABELS,
+  type RepeatMode,
+  repeatModeOf,
+  rotationChoices as rotationChoicesFor,
+  scheduleBody,
+  scheduleLabel,
+} from "@/lib/reminderSchedule";
 
 interface Reminder {
   id: string;
@@ -13,6 +24,8 @@ interface Reminder {
   time: string;
   days: number;
   onDate: string | null;
+  /** School rotation days it repeats on ([3] = every Day 3), or null (migration 0141). */
+  rotationDays?: number[] | null;
   enabled: boolean;
   /** "screen": a kid added it at the wall screen; "voice": said to the wall screen. */
   source?: "app" | "screen" | "voice";
@@ -23,29 +36,16 @@ interface Member { id: string | number; name: string; color?: string | null; rol
 
 // Sunday = bit 0 … Saturday = bit 6, matching the server.
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const PRESETS: Array<{ label: string; days: number }> = [
-  { label: "Every day", days: 127 },
-  { label: "School nights", days: 0b0011111 }, // Sun–Thu
-  { label: "School days", days: 0b0111110 }, // Mon–Fri
-  { label: "Weekends", days: 0b1000001 },
-];
 
-type Draft = { title: string; familyMemberId: string; time: string; mode: "repeat" | "once"; days: number; onDate: string };
-const emptyDraft = (): Draft => ({ title: "", familyMemberId: "", time: "07:30", mode: "repeat", days: 127, onDate: getLocalDateOnly() });
+/** GET /api/reminders/rotation-days: whether rotation reminders can be saved yet, whether HomeHub knows the day, and how many Days. */
+interface RotationInfo { ready: boolean; known: boolean; cycle: number }
+
+type Draft = { title: string; familyMemberId: string; time: string; mode: RepeatMode; days: number; rotationDays: number[]; onDate: string };
+const emptyDraft = (): Draft => ({ title: "", familyMemberId: "", time: "07:30", mode: "repeat", days: 127, rotationDays: [], onDate: getLocalDateOnly() });
 
 function timeLabel(time: string): string {
   const [hour, minute] = time.split(":").map(Number);
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
-}
-
-export function scheduleLabel(reminder: Pick<Reminder, "days" | "onDate">): string {
-  if (reminder.onDate) {
-    return `Once, ${new Date(`${reminder.onDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`;
-  }
-  const preset = PRESETS.find(item => item.days === reminder.days);
-  if (preset) return preset.label;
-  return DAY_NAMES.filter((_, index) => reminder.days & (1 << index)).join(", ");
 }
 
 async function errorFrom(response: Response, fallback: string): Promise<string> {
@@ -60,6 +60,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rotation, setRotation] = useState<RotationInfo | null>(null);
   const people = members.filter(member => member.role !== "pet");
   const memberById = new Map(members.map(member => [String(member.id), member]));
 
@@ -73,6 +74,16 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // Only parents see the form; a failed check just leaves "Rotation day" out.
+  useEffect(() => {
+    if (!canEdit) return;
+    let cancelled = false;
+    fetch(`/api/reminders/rotation-days?timezone=${encodeURIComponent(getResolvedTimeZone())}`)
+      .then(response => (response.ok ? response.json() as Promise<RotationInfo> : null))
+      .then(info => { if (!cancelled && info) setRotation(info); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [canEdit]);
 
   const send = async (url: string, method: string, body?: unknown) => {
     setBusy(true);
@@ -100,8 +111,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
       title: draft.title,
       familyMemberId: draft.familyMemberId || null,
       time: draft.time,
-      days: draft.mode === "repeat" ? draft.days : 0,
-      onDate: draft.mode === "once" ? draft.onDate : null,
+      ...scheduleBody(draft.mode, draft),
     };
     const saved = editingId
       ? await send(`/api/reminders/${encodeURIComponent(editingId)}`, "PATCH", body)
@@ -115,10 +125,21 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
       title: reminder.title,
       familyMemberId: reminder.familyMemberId ?? "",
       time: reminder.time,
-      mode: reminder.onDate ? "once" : "repeat",
+      mode: repeatModeOf(reminder),
       days: reminder.days || 127,
+      rotationDays: reminder.rotationDays ?? [],
       onDate: reminder.onDate ?? getLocalDateOnly(),
     });
+  };
+
+  // "Rotation day" is offered once the server can save it (or for one that already repeats on one).
+  const modes: RepeatMode[] = rotation?.ready || draft?.mode === "rotation" ? ["repeat", "rotation", "once"] : ["repeat", "once"];
+  // As many Days as the school uses when its calendar shows it, else 1–6.
+  const rotationChoices = rotationChoicesFor(rotation?.cycle, draft?.rotationDays);
+  const toggleRotationDay = (day: number) => {
+    if (!draft) return;
+    const has = draft.rotationDays.includes(day);
+    setDraft({ ...draft, rotationDays: has ? draft.rotationDays.filter(item => item !== day) : [...draft.rotationDays, day].sort((a, b) => a - b) });
   };
 
   return (
@@ -210,19 +231,52 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
           </label>
 
           <div className="space-y-2">
-            <div className="inline-flex rounded-lg border border-border bg-background p-1 text-sm font-semibold">
-              {(["repeat", "once"] as const).map(mode => (
+            <span id="reminder-repeats-label" className="block text-sm font-semibold">Repeats on</span>
+            <div
+              role="group"
+              aria-labelledby="reminder-repeats-label"
+              className={`grid w-full rounded-lg border border-border bg-background p-1 text-sm font-semibold sm:inline-grid sm:w-auto ${modes.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+            >
+              {modes.map(mode => (
                 <button
                   key={mode}
                   type="button"
+                  aria-pressed={draft.mode === mode}
                   onClick={() => setDraft({ ...draft, mode })}
-                  className={`rounded-md px-3 py-1.5 ${draft.mode === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                  className={`min-h-9 rounded-md px-2 py-1.5 sm:px-3 ${draft.mode === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
                 >
-                  {mode === "repeat" ? "Repeats" : "Just once"}
+                  {REPEAT_MODE_LABELS[mode]}
                 </button>
               ))}
             </div>
-            {draft.mode === "repeat" ? (
+            {draft.mode === "rotation" ? (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {rotationChoices.map(day => {
+                    const on = draft.rotationDays.includes(day);
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => toggleRotationDay(day)}
+                        className={`h-9 rounded-full px-3 text-sm font-bold ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}
+                      >
+                        Day {day}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {rotation && !rotation.known ? (
+                    <>
+                      HomeHub doesn't know your school's rotation day yet, so these won't go off until it's set in{" "}
+                      <Link href="/settings/calendar#school" className="font-semibold text-primary underline underline-offset-2">Settings → Calendars &amp; weather → School → Rotation day</Link>.
+                    </>
+                  ) : "Only on school days."}
+                </p>
+              </>
+            ) : draft.mode === "repeat" ? (
               <>
                 <div className="flex gap-1.5">
                   {DAY_LETTERS.map((letter, index) => {
@@ -256,7 +310,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
           </div>
 
           <div className="flex gap-2">
-            <Button type="submit" disabled={busy || !draft.title.trim() || (draft.mode === "repeat" && draft.days === 0)}>
+            <Button type="submit" disabled={busy || !draft.title.trim() || (draft.mode === "repeat" && draft.days === 0) || (draft.mode === "rotation" && draft.rotationDays.length === 0)}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {editingId ? "Save" : "Add reminder"}
             </Button>

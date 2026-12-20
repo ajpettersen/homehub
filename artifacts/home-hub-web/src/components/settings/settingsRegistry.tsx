@@ -209,6 +209,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     legacy: ["school-calendar", "recess", "lunch"],
     items: [
       { label: "School calendar", keywords: ["no school", "late start", "early release", "district", "ical"], find: "School calendar" },
+      { label: "Rotation day", keywords: ["rotation", "day 1", "day 3", "specials", "today is day"], find: "Rotation day" },
       { label: "Recess times", keywords: ["recess", "outside"], find: "Recess times" },
       { label: "School breakfast", keywords: ["breakfast", "menu", "nutrislice"], find: "School breakfast" },
     ],
