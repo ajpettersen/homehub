@@ -3719,9 +3719,10 @@ existing web push, to parents' devices only (approved family accounts linked
 to a parent, still signed in somewhere): a broken connection, the wall tablet
 hot and cooled down, thermostat alerts and back to normal, doorbell rings,
 kids' grocery/reward asks (grouped, one per kind per device per 30
-minutes), get-ready ideas from the calendar (see below) and a home due for
+minutes), get-ready ideas from the calendar (see below), a home due for
 its photo check-up (see Home check → Reminders; an alert may carry
-`between`, a daytime window on the parent's clock). Per-parent
+`between`, a daytime window on the parent's clock) and, for household admins
+only, the AI features' cost running high (see "AI usage and cost"). Per-parent
 switches and quiet hours (`parent_alert_settings`, migration 0121; no row =
 connections, tablet, thermostats, calendar ideas and home checks on,
 doorbell and kids off, quiet 22:00–06:30; a switch whose column isn't
@@ -3760,6 +3761,82 @@ name only, never what they typed. Log kinds and counts only.
   never names. Before 0138 the switch reads as on and saving leaves it out.
   Fake Ring modes `battery_low` / `battery_dead`. Test: `test:ring-battery`,
   plus `test:parent-alerts`.
+
+## AI usage and cost (Settings → Advanced → AI usage and cost)
+
+What the paid AI calls cost, and a phone alert when it runs high (owner's ask,
+2026-12-20, before more families use HomeHub). `lib/aiUsageRules.ts` (prices,
+wording, limits), `lib/aiUsage.ts` (adding up, totals, when an alert is due),
+`lib/aiUsageScope.ts`, `lib/aiUsageReport.ts`, `routes/aiUsage.ts`; in
+`lib/integrations-openai-ai-server`, `src/usage.ts`; web
+`components/settings/AiUsageSection.tsx`, `lib/aiUsageView.ts`; migration 0140.
+
+- **Counted where the calls leave, not at each call site.** Every OpenAI
+  HTTP call goes through one of the shared library's three clients (the main
+  one, and the picture and audio helpers' own), each built with a wrapped
+  `fetch` (`countingFetch`): for a successful POST to chat completions, Responses,
+  transcription or images it finds `model` and `usage` (built-in web
+  searches are counted from the output). A JSON answer is the same Response
+  with a copy read on the side (2 MB at most); a streamed one is handed on
+  through a pass-through body read only as the caller reads, so nothing is
+  buffered and **stopping a streamed call (its signal, or cancelling the
+  body) stops OpenAI at once**. Never go back to `response.clone()` for
+  streams: a tee keeps the upstream open until the whole answer is made. It
+  never changes what a request or answer says and can't throw into a call.
+  Realtime speech reports from `response.done` (`realtime.ts`), live
+  transcription its seconds of audio (`liveTranscribe.ts`), and the two
+  Anthropic call sites (`voiceBrain.ts`, `homeCheckModel.ts`) call
+  `reportAnthropicUsage`. Moderation is free and skipped. **A new OpenAI
+  call through the shared client is counted by itself; a new Anthropic call
+  site, a new socket or a new provider must report** (`test:ai-usage-rules`
+  fails on an OpenAI client without the wrapped fetch or an Anthropic call
+  site that doesn't report). A streamed chat
+  completion only says what it used when asked with
+  `stream_options: { include_usage: true }`.
+- **Which part of the app** comes from the **route that matched, as written
+  in the code** (`req.route.path`, read when a call is first counted;
+  `featureForPath`: "ai/chat", "kiosk/voice", "workouts"; parameters and
+  ids dropped, anything odd is "other"), never from the address someone
+  asked for, so a made-up path can't become a name or a row. The request is
+  carried by `AsyncLocalStorage` from a middleware on `/api` only until its
+  response closes (a timer or database connection made during a request
+  keeps its scope alive, and a body can hold a password being used once); jobs name
+  themselves with `withAiFeature` (the calendar sorting, people and
+  get-ready passes do); outside any of that it's "background". Speech is
+  always "kiosk/speech".
+- **`ai_usage_hourly`**: one row per hour, provider, model and feature:
+  calls, tokens, seconds, `micro_usd` (millionths of a dollar at list price
+  when recorded) and `unpriced_calls`. No household, person or content.
+  Held in memory and saved every 5 s; kept 400 days. Before 0140 nothing is
+  kept, the card says so, and nothing is alerted.
+- **Prices** are `LIST_PRICES` (OpenAI's pricing page and Anthropic's model
+  table, checked 2026-12-20; pictures are a flat estimate). A model with no
+  price, or an answer with no usage, is counted as **unpriced, never as
+  free**, and the card says how many. When a model changes in the code, add
+  its price; `AI_PRICES_JSON` in Railway overrides or adds one without a
+  deploy. Estimates only: the providers' bills are the real numbers.
+- **The alert** is a parent alert (`aiUsage`, "AI cost running high", on by
+  default, column `parent_alert_settings.ai_usage` in 0140): estimated
+  dollars in the last 24 hours at or over `AI_ALERT_DAY_USD` (default 5), or
+  in the last 30 days over `AI_ALERT_MONTH_USD` (default 60). Once per UTC
+  day for the day line, once a week for the month line, held by quiet hours.
+  **Household admins only** (`adminsOnly`; the switch shows only to them),
+  and only the household named by `AI_USAGE_ALERT_HOUSEHOLD_ID`, else the
+  first household there is: another family on the same server never hears
+  the owner's bill, and its admins aren't shown the switch. **Set
+  `AI_USAGE_ALERT_HOUSEHOLD_ID` before a second family is added** (a wrong
+  but real id would show that family the bill; the card's numbers are every
+  family's calls added together). The words are amounts and the part of the app. HomeHub
+  sends no email, so it needs notifications on the owner's phone.
+- `GET /api/ai-usage`: an admin parent of that household only; read-only
+  (Harper's key can read it as the owner). Never under `/api/kiosk`.
+- It watches cost; it doesn't cap it. `/ai/chat`, meal planning and the
+  workout coach still have no daily cap of their own.
+- Tests: `test:ai-usage-rules` (rules, plus the real OpenAI client against a
+  local stand-in), `test:ai-usage` (a database with 0140; dated 2001 so real
+  rows are never touched in its first half; its last part writes test
+  households and current-hour usage, so a dev database only: it refuses to
+  run on Railway), web `test:ai-usage-view`.
 
 ## Get-ready ideas from the calendar (Home → For you)
 

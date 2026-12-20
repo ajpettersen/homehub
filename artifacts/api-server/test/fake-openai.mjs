@@ -157,9 +157,11 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
       return json(res, 200, { id: "chatcmpl-fake", object: "chat.completion", model: request.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ events }) } }] });
     }
     const pieces = FAKE_RECIPE.match(/.{1,4}/gs) ?? [];
+    // What it "used", like the real one says (about 4 characters a token), for the AI usage card.
+    const usage = { prompt_tokens: Math.ceil(body.length / 4), completion_tokens: pieces.length, total_tokens: Math.ceil(body.length / 4) + pieces.length, prompt_tokens_details: { cached_tokens: 0 } };
     if (!request.stream) {
       await sleep((pieces.length / CHAT_TOKENS_PER_SECOND) * 1000);
-      return json(res, 200, { id: "chatcmpl-fake", object: "chat.completion", model: request.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: FAKE_RECIPE } }] });
+      return json(res, 200, { id: "chatcmpl-fake", object: "chat.completion", model: request.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: FAKE_RECIPE } }], usage });
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const piece of pieces) {
@@ -167,6 +169,8 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
       await sleep(1000 / CHAT_TOKENS_PER_SECOND);
     }
     res.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model: request.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+    // Only when asked, as the real one does.
+    if (request.stream_options?.include_usage) res.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model: request.model, choices: [], usage })}\n\n`);
     res.end("data: [DONE]\n\n");
     return;
   }

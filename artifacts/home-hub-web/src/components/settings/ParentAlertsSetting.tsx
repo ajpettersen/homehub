@@ -6,13 +6,15 @@ import { getResolvedTimeZone } from "@/lib/dateOnly";
 // (api-server lib/parentAlerts.ts). Parents only: the server answers 403 to
 // everyone else and the section stays away.
 
-type Kind = "connections" | "tabletHeat" | "thermostats" | "doorbell" | "kidsAsks" | "calendarIdeas" | "homeChecks" | "ringBattery";
+type Kind = "connections" | "tabletHeat" | "thermostats" | "doorbell" | "kidsAsks" | "calendarIdeas" | "homeChecks" | "ringBattery" | "aiUsage";
 type ParentAlerts = Record<Kind, boolean> & {
   quietHours: boolean;
   quietStart: string;
   quietEnd: string;
   timezone: string | null;
   available: boolean;
+  /** A household admin: the only people the AI cost alert ever goes to. */
+  admin?: boolean;
   householdTimezone: string;
 };
 
@@ -24,7 +26,7 @@ export async function readParentAlerts(): Promise<ParentAlerts> {
   return response.json();
 }
 
-const KINDS: { kind: Kind; label: string; help: string }[] = [
+const KINDS: { kind: Kind; label: string; help: string; adminOnly?: boolean }[] = [
   { kind: "thermostats", label: "Thermostat alerts", help: "Too cold, too hot or not reporting, and when it's back to normal. Comes through quiet hours too." },
   { kind: "connections", label: "Something needs signing in again", help: "Spotify, Sonos, Ring, a thermostat or a calendar stops working." },
   { kind: "tabletHeat", label: "Wall tablet running hot", help: "When its battery gets too warm in the frame, and when it cools down." },
@@ -32,6 +34,7 @@ const KINDS: { kind: Kind; label: string; help: string }[] = [
   { kind: "ringBattery", label: "Ring camera batteries", help: "When a Ring camera's battery gets down to 20%, once until it's charged. Ring is checked about once an hour. Not sent during quiet hours." },
   { kind: "kidsAsks", label: "Kids' asks", help: "A grocery or reward ask waiting for you. At most one of each every 30 minutes." },
   { kind: "calendarIdeas", label: "Get-ready ideas from the calendar", help: "The evening before a trip or a big day, when there's something to get ready. Says how many, never what; add them on Home." },
+  { kind: "aiUsage", label: "AI cost running high", adminOnly: true, help: "When HomeHub's AI features pass your line for a day or for 30 days. The amounts are in Settings → Advanced → AI usage and cost. Not sent during quiet hours." },
   { kind: "homeChecks", label: "Home checks", help: "When a home is due for its photo check-up. You pick how often on its Home check card in Maintenance. Daytime only." },
 ];
 
@@ -94,7 +97,7 @@ export function ParentAlertsSetting() {
         body: JSON.stringify({
           connections: next.connections, tabletHeat: next.tabletHeat, thermostats: next.thermostats,
           doorbell: next.doorbell, kidsAsks: next.kidsAsks, calendarIdeas: next.calendarIdeas, homeChecks: next.homeChecks,
-          ringBattery: next.ringBattery,
+          ringBattery: next.ringBattery, aiUsage: next.aiUsage,
           quietHours: next.quietHours, quietStart: next.quietStart, quietEnd: next.quietEnd, timezone: next.timezone,
         }),
       });
@@ -121,7 +124,7 @@ export function ParentAlertsSetting() {
   return (
     <div className="space-y-4" data-testid="parent-alerts-setting">
       <ul className="divide-y divide-border rounded-xl border border-border bg-background/60">
-        {KINDS.map(({ kind, label, help }) => (
+        {KINDS.filter(entry => !entry.adminOnly || draft.admin).map(({ kind, label, help }) => (
           <li key={kind} className="flex items-start justify-between gap-3 px-3 py-3">
             <div className="min-w-0">
               <p className="text-sm font-bold text-foreground">{label}</p>

@@ -2,7 +2,7 @@ import type React from "react";
 import type { UserProfile } from "@workspace/api-client-react";
 
 import {
-  AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, Gauge, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -29,6 +29,7 @@ import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSec
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { MergeDuplicatesSection } from "@/components/settings/MergeDuplicatesSection";
 import { AiMemorySection } from "@/components/settings/AiMemorySection";
+import { AiUsageSection } from "@/components/settings/AiUsageSection";
 import { AppearanceAndTabsSection } from "@/components/settings/AppearanceSection";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { OpenWallScreenCard } from "@/components/settings/OpenWallScreenCard";
@@ -264,7 +265,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "notifications", group: "account", title: "Notifications", description: "What reaches your phone, quiet hours and reminder times",
     keywords: ["push", "phone", "alerts", "notify"], icon: Bell, legacy: ["notifications"],
     items: [
-      { label: "What to tell me", keywords: ["thermostat", "doorbell", "ring", "tablet", "hot", "sign in", "connection", "grocery ask", "reward ask", "home check", "reminder", "battery", "camera battery"], find: "What to tell me" },
+      { label: "What to tell me", keywords: ["thermostat", "doorbell", "ring", "tablet", "hot", "sign in", "connection", "grocery ask", "reward ask", "home check", "reminder", "battery", "camera battery", "ai cost", "bill"], find: "What to tell me" },
       { label: "Quiet hours", keywords: ["night", "do not disturb", "sleep", "quiet"], find: "Quiet hours" },
       { label: "Notifications on this phone", keywords: ["push", "alerts", "turn on"], find: "This phone" },
       { label: "Household reminder schedule", keywords: ["schedule", "times", "quiet"] },
@@ -283,6 +284,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       <AccordionSection icon={<Brain className="w-4 h-4" />} title="AI memory"
         summary={<span className="text-xs text-muted-foreground">What the assistant has learned about your family</span>} defaultOpen={false}>
         <AiMemorySection />
+      </AccordionSection>
+    ) },
+  { id: "ai-usage", group: "advanced", title: "AI usage and cost", description: "What the AI features have cost lately, and when you're alerted",
+    keywords: ["cost", "bill", "spend", "usage", "tokens", "openai", "anthropic", "claude", "price", "money", "budget", "expensive"], icon: Gauge, show: familyAdmin,
+    render: () => (
+      <AccordionSection icon={<Gauge className="w-4 h-4" />} title="AI usage and cost"
+        summary={<span className="text-xs text-muted-foreground">What the AI features have cost lately, and when you're alerted</span>} defaultOpen={false}>
+        <AiUsageSection />
       </AccordionSection>
     ) },
   { id: "setup", group: "advanced", title: "Setup", description: "Start here, step by step, or add missing starter lists, chores and tasks",

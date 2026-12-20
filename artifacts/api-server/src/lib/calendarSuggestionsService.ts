@@ -18,6 +18,7 @@ import {
   todoItemsTable,
 } from "@workspace/db";
 import { openai } from "@workspace/integrations-openai-ai-server";
+import { withAiFeature } from "./aiUsageScope";
 import { choreKids, createSuggester, eventKey, undoOutcome, storedIdeas, type IdeaEvent, type IdeaFor, type IdeaPerson, type SuggestionStore } from "./calendarSuggestions";
 import type { SortingClient } from "./calendarSorting";
 import { getWallScreenCalendar, type ScreenCalendarEvent } from "./calendarSortingService";
@@ -78,10 +79,11 @@ const peopleCache = new Map<number, IdeaPerson[]>();
 const client: SortingClient = {
   chat: {
     completions: {
-      create: (body, options) => openai.chat.completions.create(
+      // Named for the AI usage card, whichever request needed the calendar (lib/aiUsageScope.ts).
+      create: (body, options) => withAiFeature("calendar-ideas", () => openai.chat.completions.create(
         body as unknown as Parameters<typeof openai.chat.completions.create>[0] & { stream?: false },
         options,
-      ) as unknown as ReturnType<SortingClient["chat"]["completions"]["create"]>,
+      )) as unknown as ReturnType<SortingClient["chat"]["completions"]["create"]>,
     },
   },
 };

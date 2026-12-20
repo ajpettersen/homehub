@@ -41,6 +41,7 @@
 // (Haiku 5.5 has none; a declined request gets the screen's fixed
 // "ask a grown-up" reply, which is what a kids' screen should say).
 import Anthropic from "@anthropic-ai/sdk";
+import { reportAnthropicUsage } from "./aiUsageReport";
 
 /** One tool call from a round, with its arguments parsed (null if they weren't valid JSON). */
 export interface BrainCall {
@@ -499,6 +500,8 @@ export function claudeBrain(client: MessagesClient, settings: {
           let json = new Map<number, string>();
           if (streaming) ({ message, json } = await streamRound(watch));
           else message = await client.messages.create({ ...body(), stream: false }, { timeout: settings.timeoutMs, maxRetries: 0 });
+          // What it used, for the AI usage card: numbers only (lib/aiUsage.ts).
+          reportAnthropicUsage((message as { model?: string }).model ?? settings.model, message.usage);
           const usage = usageOf(message);
           const stop = String(message.stop_reason);
           // A refusal can cut a tool call off part-way: never run that turn's tools.
@@ -548,6 +551,7 @@ export function claudeBrain(client: MessagesClient, settings: {
           messages: [{ role: "user", content: "(warming up)" }],
           stream: false,
         }, { timeout: Math.max(settings.timeoutMs, PREWARM_TIMEOUT_MS), maxRetries: 0 });
+        reportAnthropicUsage((message as { model?: string }).model ?? settings.model, message.usage);
         return usageOf(message) ?? null;
       } catch (err) {
         // Nothing was likely written: the next start of talking may try again a little later.

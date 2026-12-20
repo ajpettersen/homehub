@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { countingFetch } from "./usage";
 
 if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL) {
   throw new Error(
@@ -15,4 +16,6 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
 export const openai = new OpenAI({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+  // Every answer's token counts are reported to whoever listens (./usage.ts).
+  fetch: countingFetch(),
 });

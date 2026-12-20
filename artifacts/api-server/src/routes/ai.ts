@@ -934,7 +934,7 @@ router.post("/ai/extract-recipe-image", async (req, res) => {
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
       send({ stage: "reading" });
-      const stream = await openai.chat.completions.create({ ...params, stream: true }, requestOptions) as any;
+      const stream = await openai.chat.completions.create({ ...params, stream: true, stream_options: { include_usage: true } }, requestOptions) as any;
       const deadline = setTimeout(() => abort.abort(), 90_000);
       try {
       let lastSent = 0;
