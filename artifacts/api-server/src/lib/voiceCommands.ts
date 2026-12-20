@@ -49,7 +49,9 @@ export type VoiceAction =
   // day: how many days from today (0 today, 1 tomorrow … REMINDER_DAYS_AHEAD).
   // who: who it's for, as said (lib/voiceReminderWho.ts turns it into family members);
   // missing or empty means nobody was named, and the screen asks "Who's the reminder for?".
-  | { type: "reminder.add"; title: string; day: number; time: string; who?: ReminderWho; toDo?: boolean }
+  // rotationDay: "…on Day 3": the route turns it into `day`, the next date this week whose school
+  // rotation day is 3 (still one-off; voice never makes a repeating reminder).
+  | { type: "reminder.add"; title: string; day: number; time: string; who?: ReminderWho; toDo?: boolean; rotationDay?: number }
   | { type: "chore.complete"; choreName: string; person: string | null }
   // "Add Takis to the grocery list for Holden": an ask that waits for a parent
   // in the app, exactly like a kid's typed Grocery ask. Never touches a list.
@@ -998,6 +1000,25 @@ const WEEKDAY = "(sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
 const OTHER_DAY = /\b(next month|every ?day|every|each|weekly|daily|weekdays|weekends|on the \d+(st|nd|rd|th)?|in (\d+|two|three) weeks|(january|february|march|april|june|july|august|september|october|november|december) \d+)\b/;
 const FAR_REPLY = "From the wall screen I can set one-off reminders for today and the next six days. You can set others, and repeating ones, in the HomeHub app.";
 
+// School rotation days ("Day 3", 1–6; lib/schoolRotation.ts). "Remind me I have Wings on Day 3", "…next Day 3 at
+// 7:30": a one-off reminder on the next Day 3 this week, which the route works out. Never a repeating one: that's
+// a parent's, in the app (owner's rule: no new wall-screen powers without his yes).
+const ROTATION_NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6 };
+// "On Day 3", "next Day 3", "for rotation day three", or "Day 3" first thing: never "plan the day 2 of the trip".
+const ROTATION_SAID = /(?:^ |\b(?:on|for|by|next|this|coming|it'?s|it is|is|rotation|school|specials) )(?:(?:the|a|this|next|coming|rotation|school|specials) )*day (?:number )?(one|two|three|four|five|six|[1-6])\b(?! (?:days?|weeks?|minutes?|hours?|of)\b| ?(?:am|pm|a\.m|p\.m|o'?clock)\b|:\d)/;
+// "Every Day 3", "each rotation day 3", "whenever it's Day 3", "on Day 3s": a repeat, which is a parent's to set.
+const ROTATION_REPEATS = /\b(?:every|each|any|all|whenever|every time|each time)(?: (?:it'?s|it is|there'?s|there is|we have|i have|he has|she has|they have))?(?: (?:other|single|the|a))? (?:(?:rotation|school|specials) )?day (?:number )?(?:one|two|three|four|five|six|[1-6])\b(?! ?(?:am|pm|a\.m|p\.m|o'?clock)\b|:\d)|\bday (?:number )?(?:[1-6]'?s|ones|twos|threes|fours|fives|sixes)\b/;
+export const ROTATION_REPEAT_REPLY = "I can only set one-off reminders. A parent can make one repeat on a rotation day in the HomeHub app.";
+export const ROTATION_AND_DAY_REPLY = "Say a day or a rotation day, not both, like \"remind me on Day 3 at 7:30 to bring my gym shoes\".";
+/** No rotation day is known this week (no "Day N" school calendar events, no parent's "today is Day N"). */
+export function rotationUnknownReply(day: number): string {
+  return `I don't know when Day ${day} is this week.`;
+}
+/** The rotation day is known, but that Day isn't in the next week (or only today's, and its time has passed). */
+export function rotationNotThisWeekReply(day: number): string {
+  return `The next Day ${day} isn't this week. From the wall screen I can set reminders for the next six days.`;
+}
+
 /**
  * Which day was said, as days from today: "tomorrow", "the day after
  * tomorrow", "in 3 days", "Friday", "on Friday", "this Friday", "next Friday"
@@ -1087,7 +1108,7 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
   const PEOPLE = "(?:the |all the |all of |both )?[a-z']+(?:(?:,| and|,? &| plus)(?: the| all the)? [a-z']+){0,5}";
   // Transcription often drops the commas: "holden brody and daphne".
   const LOOSE = "[a-z']+(?: [a-z']+){1,4} and [a-z']+";
-  const AFTER = "(?=to |about |that |at |in |on |next |tomorrow|today|tonight|this |the day |(sun|mon|tues|wednes|thurs|fri|satur)day)";
+  const AFTER = "(?=to |about |that |at |in |on |next |tomorrow|today|tonight|this |the day |day |(?:i|we) (?!to )|(sun|mon|tues|wednes|thurs|fri|satur)day)";
   for (const shape of text.startsWith("remind ") ? [PEOPLE, LOOSE] : []) {
     const named = new RegExp(`^ (${shape}) ${AFTER}`).exec(rest);
     const said = shape === LOOSE && named ? named[1].replace(/\b(?<!\b(?:the|all|both|of|and)) (?!and\b)/g, ", ") : named?.[1];
@@ -1099,9 +1120,20 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
     }
   }
 
+  // "On Day 3": taken out before anything reads a time or a day ("three" isn't 3 o'clock).
+  if (ROTATION_REPEATS.test(rest)) return { type: "refused", reply: ROTATION_REPEAT_REPLY };
+  const rotation = ROTATION_SAID.exec(rest);
+  let rotationDay: number | undefined;
+  if (rotation) {
+    rotationDay = ROTATION_NUMBER[rotation[1]];
+    rest = rest.replace(rotation[0], " ");
+  }
   if (OTHER_DAY.test(rest)) return { type: "refused", reply: FAR_REPLY };
   const namedDay = saidDay(rest, context.weekday);
-  if (namedDay === "far") return { type: "refused", reply: FAR_REPLY };
+  if (namedDay === "far") return { type: "refused", reply: rotationDay ? ROTATION_AND_DAY_REPLY : FAR_REPLY };
+  if (rotationDay && (namedDay !== null || /\b(tomorrow|today|tonight|this (morning|afternoon|evening))\b/.test(rest))) {
+    return { type: "refused", reply: ROTATION_AND_DAY_REPLY };
+  }
   let day = namedDay?.days ?? 0;
   if (namedDay?.matched) rest = rest.replace(namedDay.matched, " ");
   const daySaid = namedDay !== null || /\b(tomorrow|today|tonight|this (morning|afternoon|evening))\b/.test(rest);
@@ -1119,6 +1151,7 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
   let time: string | null = null;
 
   const relative = /\bin (\d+(?:\.\d+)?|a|an|half an?|a couple of|a few) ?(hours?|hrs?|minutes?|mins?)( and a half)?\b/.exec(rest);
+  if (relative && rotationDay) return { type: "refused", reply: ROTATION_AND_DAY_REPLY };
   if (relative) {
     const duration = parseDuration(relative[0].replace(/^in /, ""));
     if (!duration) return null;
@@ -1139,7 +1172,8 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
         if (saidMorning) clock.meridiem = "am";
         else if (saidAfternoon) clock.meridiem = "pm";
       }
-      time = resolveClockTime(clock, day === 0 ? "today" : "tomorrow", nowMinutes, saidTonight);
+      // A rotation day is found later (usually not today): read the hour like a day ahead's (7–11 morning, 1–6 afternoon).
+      time = resolveClockTime(clock, day === 0 && !rotationDay ? "today" : "tomorrow", nowMinutes, saidTonight);
       rest = rest.replace(clock.matched, " ");
     }
   }
@@ -1157,6 +1191,11 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
   }
   // No time: ask (answerToReminderTime in lib/voiceReminderWho.ts finishes it from the answer).
   if (!time) return { type: "not_understood", reply: REMINDER_TIME_REPLY };
+  // Which date is Day N (and whether today's time has passed) is the route's to work out.
+  if (rotationDay) {
+    const titled = (title.charAt(0).toUpperCase() + title.slice(1)).slice(0, REMINDER_TITLE_MAX);
+    return { type: "reminder.add", title: titled, day: 0, time, who: who ?? NOBODY_NAMED, rotationDay, ...(toDo ? { toDo: true } : {}) };
+  }
   if (day === 0 && nowMinutes !== null && toMinutes(time)! <= nowMinutes) {
     // No day said and the time has passed: the next one, tomorrow, like a kid's preset.
     if (!daySaid) day = 1;
@@ -1713,10 +1752,13 @@ export function whichTimerReply(timers: ContextTimer[]): string {
 }
 
 /** "tomorrow ", "on Friday ", or "" for today. onDate "YYYY-MM-DD" names the day for reminders further than tomorrow. */
-function reminderWhen(day: number, onDate?: string): string {
-  if (day === 1) return "tomorrow ";
-  if (day > 1 && onDate) return `on ${capitalize(WEEKDAY_NAMES[new Date(`${onDate}T12:00:00Z`).getUTCDay()])} `;
-  return "";
+function reminderWhen(day: number, onDate?: string, rotationDay?: number): string {
+  const when = day === 1 ? "tomorrow"
+    : day > 1 && onDate ? `on ${capitalize(WEEKDAY_NAMES[new Date(`${onDate}T12:00:00Z`).getUTCDay()])}`
+      : rotationDay ? "today" : "";
+  // "On Tuesday, Day 3, at 7:30 AM": which date the rotation day turned out to be.
+  if (rotationDay) return `${when}, Day ${rotationDay}, `;
+  return when ? `${when} ` : "";
 }
 
 /** "Holden", "Holden and Daphne", "Holden, Brody and Daphne". */
@@ -1732,18 +1774,18 @@ export function joinNames(names: string[]): string {
  * Names and titles are household text: this is moderated before it's said
  * (never an isOwnLine shape).
  */
-export function reminderReply(title: string, day: number, time: string, onDate?: string, whom: string[] | null = null, toDo = false): string {
+export function reminderReply(title: string, day: number, time: string, onDate?: string, whom: string[] | null = null, toDo = false, rotationDay?: number): string {
   const who = whom && whom.length > 0 ? joinNames(whom) : "everyone";
   const what = toDo ? ` to ${title.charAt(0).toLowerCase()}${title.slice(1)}.` : `: ${title}.`;
-  return `Okay, I'll remind ${who} ${reminderWhen(day, onDate)}at ${speakTime(time)}${what}`;
+  return `Okay, I'll remind ${who} ${reminderWhen(day, onDate, rotationDay)}at ${speakTime(time)}${what}`;
 }
 
 /** Asked after a reminder with nobody named was saved for the family (lib/voiceReminderWho.ts). */
 export const REMINDER_WHO_QUESTION = "Who's the reminder for?";
 
 /** Saved for the family for now; the answer to the question moves it to that person. */
-export function reminderSavedAskWho(title: string, day: number, time: string, onDate?: string): string {
-  return `Okay, ${reminderWhen(day, onDate)}at ${speakTime(time)}: ${title}. ${REMINDER_WHO_QUESTION}`;
+export function reminderSavedAskWho(title: string, day: number, time: string, onDate?: string, rotationDay?: number): string {
+  return `Okay, ${reminderWhen(day, onDate, rotationDay)}at ${speakTime(time)}: ${title}. ${REMINDER_WHO_QUESTION}`;
 }
 
 function capitalize(text: string): string {
