@@ -175,6 +175,16 @@
    * closest stretch meanwhile waits its turn rather than being dropped).
    */
   const CHECK_EVERY = 3;
+  /**
+   * Whether a second look alone may wake the screen. Off since 2026-12-21:
+   * in the owner's kitchen it woke on ordinary talk, 6 times in 2.5 minutes,
+   * every one by a taught voice and none a request. The logged fits show why:
+   * the person it matched best was still 1.16 to 1.55 times over their own
+   * limit, so someone else's much looser limit (takes that don't agree with
+   * each other) let it through. The tests' synthetic takes agree too well to
+   * show that. Second looks still help guess() say whose voice it was.
+   */
+  const SECOND_LOOK_WAKES = false;
 
   /**
    * A stored take back to frames before the running average came off, up to
@@ -390,11 +400,13 @@
    *
    * A stretch wakes it when it fits one of a person's takes under their limit
    * (the first look), or comes within CHECK_LOOSE of it and passes the second
-   * look (fairTake: the same sound whatever the microphone). The first look
+   * look (fairTake: the same sound whatever the microphone), when
+   * `secondLookWakes` is on (it's off: see SECOND_LOOK_WAKES). The first look
    * alone is how it worked before; it still wakes on a strong match.
    */
   class Listener {
-    constructor(people, slack = SLACK, keys = null) {
+    constructor(people, slack = SLACK, keys = null, secondLookWakes = SECOND_LOOK_WAKES) {
+      this.secondLookWakes = secondLookWakes;
       const templates = [];
       /** Per person kept: their key (or null), wake limits and typical fits between their own takes, and their takes for the second look. */
       this.people = [];
@@ -483,7 +495,7 @@
             while (person.checks.length && person.checks[0][0] <= matcher.n - GUESS_WINDOW) person.checks.shift();
             // [when, second-look fit, the stretch, and the first look's fit of it]
             person.checks.push([matcher.n, fit, start, end, score]);
-            if (fit < person.fairLimit) wake = true;
+            if (this.secondLookWakes && fit < person.fairLimit) wake = true;
           }
         }
         if (wake) {
@@ -600,5 +612,5 @@
     }
   }
 
-  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, GUESS_FIT, CHECK_LOOSE, CHECK_EVERY, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
+  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, GUESS_FIT, CHECK_LOOSE, CHECK_EVERY, SECOND_LOOK_WAKES, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
 })(typeof self !== "undefined" ? self : globalThis);

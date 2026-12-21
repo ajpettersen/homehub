@@ -178,6 +178,19 @@ assert.ok(sureCount > 0, "and sure of some");
   assert.ok(listener.looks > 0, "some second looks happened");
   assert.ok(listener.looks <= listener.matcher.n + wakes * 2 * listener.people.length, `at most one a frame (${listener.looks} looks, ${listener.matcher.n} frames, ${wakes} wakes)`);
 }
+// A second look alone doesn't wake the screen (off since 2026-12-21: it woke on ordinary
+// talk in the owner's kitchen when one person's takes disagreed, so their limit was loose).
+{
+  assert.equal(V.SECOND_LOOK_WAKES, false);
+  const loose = on => {
+    const listener = new V.Listener([takes], V.SLACK, null, on);
+    for (const item of listener.matcher.items) { item.limit = 0; item.loose = Infinity; } // the first look never says yes
+    for (const person of listener.people) person.fairLimit = Infinity; // the second always does
+    return heard(listener, pad(word(HOMIE), 1.5, 1));
+  };
+  assert.equal(loose(undefined), 0, "off: a second look never wakes it, however loose the limit");
+  assert.ok(loose(true) > 0, "on: it would (so this test can tell)");
+}
 // Without keys from the server there's nothing to report; a key of the wrong shape is dropped.
 const noKeys = wakeGuess(new V.Listener([takes, takesB]), pad(word(HOMIE), 1.5, 1));
 assert.ok(noKeys && noKeys.key === null && noKeys.sure === false, "no key, never sure");
