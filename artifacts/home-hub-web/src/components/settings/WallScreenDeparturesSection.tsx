@@ -143,8 +143,8 @@ export function DeparturesSection({ canEdit, members }: { canEdit: boolean; memb
 
       {draft ? (
         <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
-            <label className="text-sm">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto]">
+            <label className="text-sm sm:col-span-2 lg:col-span-1">
               <span className="mb-1 block text-xs font-semibold text-muted-foreground">Name</span>
               <Input value={draft.name} maxLength={40} onChange={event => setDraft({ ...draft, name: event.target.value })} placeholder="School bus" />
             </label>

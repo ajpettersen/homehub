@@ -40,7 +40,7 @@ export function VoiceSettingRow({ label, htmlFor, labelId, description, descript
       ) : (
         <div className="flex flex-col gap-2 @lg:flex-row @lg:items-center @lg:gap-6">
           {words}
-          {children && <div className="flex w-full shrink-0 items-center gap-2 @lg:w-72 @lg:justify-end">{children}</div>}
+          {children && <div className="flex w-full shrink-0 items-center gap-2 @lg:w-76 @lg:justify-end">{children}</div>}
         </div>
       )}
       {below}

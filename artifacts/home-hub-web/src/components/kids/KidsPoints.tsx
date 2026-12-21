@@ -437,7 +437,7 @@ function SavingFor({ kid, rewards, onSaved }: { kid: ChildPoints; rewards: Rewar
           {progress >= 1 && <p className="mt-1 text-xs text-muted-foreground">Enough saved: ask for it at the wall screen.</p>}
         </>
       )}
-      <label className={`${goal ? "mt-2" : ""} flex items-center gap-2 text-xs font-semibold text-muted-foreground`}>
+      <label className={`${goal ? "mt-2" : ""} flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-muted-foreground`}>
         <span className="shrink-0">{goal ? "Change" : "Saving for"}</span>
         <NativeSelect
           value={goal?.rewardId ?? ""}
@@ -449,7 +449,7 @@ function SavingFor({ kid, rewards, onSaved }: { kid: ChildPoints; rewards: Rewar
               onError: err => setError(errorText(err, "Couldn't save. Please try again.")),
             });
           }}
-          className="flex-1"
+          className="flex-[1_1_9rem]"
           aria-label={`What ${kid.name} is saving for`}
         >
           <option value="">Nothing yet</option>

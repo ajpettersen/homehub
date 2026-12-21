@@ -209,8 +209,8 @@ export function NotificationScheduleSection({ canManageSchedule }: { canManageSc
       <div>
         <label htmlFor="notification-timezone" className="text-sm font-bold text-foreground">Household time zone</label>
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">This is the clock used for reminders on every family device.</p>
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-          <NativeSelect id="notification-timezone" value={timezone} onChange={event => setTimezone(event.target.value)} data-testid="select-notification-timezone" className="sm:flex-1">
+        <div className="mt-2 flex flex-col gap-2 xl:flex-row">
+          <NativeSelect id="notification-timezone" value={timezone} onChange={event => setTimezone(event.target.value)} data-testid="select-notification-timezone" className="xl:flex-1">
             {timeZones.map(zone => <option key={zone} value={zone}>{getTimeZoneLabel(zone)}</option>)}
           </NativeSelect>
           <button type="button" onClick={() => setTimezone(deviceTimeZone)} data-testid="button-use-device-timezone" className="min-h-11 rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-foreground hover:bg-muted">
