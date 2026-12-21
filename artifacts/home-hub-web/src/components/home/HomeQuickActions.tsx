@@ -10,6 +10,7 @@ import {
   useGetProperties, getGetPropertiesQueryKey,
 } from "@workspace/api-client-react";
 import { mainShoppingList, shoppingListLabel } from "@/lib/shoppingLists";
+import { NativeSelect } from "@/components/ui/native-select";
 
 type Action = "grocery" | "todo" | "list";
 interface Done { text: string; href: string }
@@ -125,14 +126,14 @@ function QuickForm({ label, placeholder, busy, error, lists, listId, setListId, 
         className="min-h-11 min-w-0 flex-1 basis-full rounded-xl lg:basis-48 border border-border bg-background px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:text-sm"
       />
       {lists && lists.length > 1 && setListId && (
-        <select
+        <NativeSelect
           value={listId}
           onChange={event => setListId(event.target.value)}
           aria-label="Which list"
-          className="min-h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-2 text-base lg:max-w-[12rem] lg:flex-none lg:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+          className="flex-1 text-base lg:max-w-[12rem] lg:flex-none lg:text-sm"
         >
           {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
-        </select>
+        </NativeSelect>
       )}
       <button type="submit" disabled={busy || !text.trim()} className="ml-auto min-h-11 rounded-xl lg:ml-0 bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
         {busy ? "Adding…" : "Add"}

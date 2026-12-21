@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Settings → Notifications → "What to tell me": a parent's own phone alerts
 // (api-server lib/parentAlerts.ts). Parents only: the server answers 403 to
@@ -143,15 +144,15 @@ export function ParentAlertsSetting() {
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
             <label className="flex items-center gap-2">
               From
-              <select value={draft.quietStart} disabled={locked} data-testid="select-quiet-start" onChange={event => save({ quietStart: event.target.value })} className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50">
+              <NativeSelect value={draft.quietStart} disabled={locked} data-testid="select-quiet-start" onChange={event => save({ quietStart: event.target.value })}>
                 {startOptions.map(value => <option key={value} value={value}>{timeLabel(value)}</option>)}
-              </select>
+              </NativeSelect>
             </label>
             <label className="flex items-center gap-2">
               to
-              <select value={draft.quietEnd} disabled={locked} data-testid="select-quiet-end" onChange={event => save({ quietEnd: event.target.value })} className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50">
+              <NativeSelect value={draft.quietEnd} disabled={locked} data-testid="select-quiet-end" onChange={event => save({ quietEnd: event.target.value })}>
                 {endOptions.map(value => <option key={value} value={value}>{timeLabel(value)}</option>)}
-              </select>
+              </NativeSelect>
             </label>
           </div>
         )}

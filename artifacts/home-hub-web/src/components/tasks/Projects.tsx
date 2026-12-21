@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Bone } from "@/components/brand/PageSkeleton";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { NativeSelect } from "@/components/ui/native-select";
 import { formatDateOnly, getLocalDateOnly } from "@/lib/dateOnly";
 
 const STEP_MAX = 200;
@@ -326,9 +327,9 @@ export function ProjectDialog({ item, listId, asProject = false, open, onOpenCha
                   </div>
                   <div>
                     <label htmlFor="project-owner" className="mb-1 block text-sm font-medium">Owner</label>
-                    <select
+                    <NativeSelect
                       id="project-owner"
-                      className="flex min-h-11 w-full rounded-xl border border-input bg-background px-3 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      className="w-full"
                       value={item.assigneeId ?? ""}
                       onChange={(e) => saveItem({ assigneeId: e.target.value || null }, "Could not change the owner.")}
                     >
@@ -337,7 +338,7 @@ export function ProjectDialog({ item, listId, asProject = false, open, onOpenCha
                       {item.assigneeId && !adults.some(member => member.id === item.assigneeId) && (
                         <option value={item.assigneeId}>{item.assigneeName ?? "Someone"}</option>
                       )}
-                    </select>
+                    </NativeSelect>
                   </div>
                 </div>
               </div>

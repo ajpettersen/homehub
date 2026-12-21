@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Check, Loader2, Merge } from "lucide-react";
 import { getGetFamilyMembersQueryKey, getGetMeQueryKey, useGetMe } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
 
@@ -109,7 +110,6 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
     void preview(String(keepId), String(dropId));
   };
 
-  const select = "h-11 w-full rounded-xl border border-border bg-background px-3 text-sm font-medium";
   const chip = (member: Pick<Member, "name" | "color">) => (
     <span className="inline-flex items-center gap-2 font-semibold">
       <span className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold" style={personStyle(member.color)}>{member.name.charAt(0).toUpperCase()}</span>
@@ -149,18 +149,18 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
         <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr_auto] sm:items-end">
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-muted-foreground">Merge away</span>
-            <select className={select} value={drop} onChange={event => setDrop(event.target.value)}>
+            <NativeSelect className="w-full" value={drop} onChange={event => setDrop(event.target.value)}>
               <option value="">Choose…</option>
               {members.filter(member => String(member.id) !== keep).map(member => <option key={member.id} value={String(member.id)}>{member.name} ({member.role})</option>)}
-            </select>
+            </NativeSelect>
           </label>
           <ArrowRight className="mx-auto mb-3 hidden h-5 w-5 text-muted-foreground sm:block" aria-hidden="true" />
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-muted-foreground">Keep</span>
-            <select className={select} value={keep} onChange={event => setKeep(event.target.value)}>
+            <NativeSelect className="w-full" value={keep} onChange={event => setKeep(event.target.value)}>
               <option value="">Choose…</option>
               {members.filter(member => String(member.id) !== drop).map(member => <option key={member.id} value={String(member.id)}>{member.name} ({member.role})</option>)}
-            </select>
+            </NativeSelect>
           </label>
           <Button type="button" className="h-11" onClick={() => void preview()} disabled={!keep || !drop || busy !== null}>
             {busy === "preview" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Preview"}

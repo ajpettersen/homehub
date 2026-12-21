@@ -17,6 +17,7 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { NewPropertyForm, PropertyRow } from "@/components/settings/PropertiesSettings";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { LinkYourselfNotice } from "@/components/settings/AccountsSettings";
+import { NativeSelect } from "@/components/ui/native-select";
 
 /** Settings → Account & household → Properties (moved out of pages/Settings.tsx unchanged). */
 export function PropertiesPanel({ canManageProperties }: { canManageProperties: boolean }) {
@@ -90,14 +91,14 @@ export function PropertiesPanel({ canManageProperties }: { canManageProperties: 
             <div className="rounded-xl border border-border bg-muted/20 p-3">
               <label htmlFor="default-property" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Default maintenance property</label>
               <p className="mb-2 mt-0.5 text-xs text-muted-foreground">This property opens first on the maintenance page.</p>
-              <select
+              <NativeSelect
                 id="default-property"
                 value={defaultPropertyId ?? ""}
                 onChange={event => setTabPreference("properties", "defaultProperty", event.target.value)}
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-bold focus:border-primary focus:outline-none"
+                className="w-full"
               >
                 {properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
-              </select>
+              </NativeSelect>
             </div>
           )}
           {canManageProperties && addingProperty && (

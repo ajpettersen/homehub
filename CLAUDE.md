@@ -3986,6 +3986,13 @@ section as one entry there, never in `pages/Settings.tsx`.
   narrowed (kiosk-voice PUT takes only `speechVoice` and `defaultPlace`,
   kiosk-coloring only `{enabled}`). Don't bring a switch back without the
   owner's say-so.
+- **Dropdowns** (owner, 2026-12-21, PR #281) are `NativeSelect`
+  (`components/ui/native-select.tsx`) everywhere in the signed-in app, never
+  a bare `<select>` with its own classes. It carries the shared look (pill
+  corners, 44 px, chevron, focus ring, dark pickers); pass only layout
+  classes. `size="sm"` in tight list rows (still 44 px on phones), `md:h-10`
+  beside a plain `Input`, `border-2 border-border` in the forms with heavier
+  fields.
 - **Scrolling** (#223): from 1024 px (`settingsColumns` in `Shell.tsx`) the
   group menu and the sections each scroll on their own inside a
   full-height layout; under 1024 px the page scrolls as one. (A sticky menu

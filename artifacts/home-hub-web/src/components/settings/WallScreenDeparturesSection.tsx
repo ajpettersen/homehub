@@ -3,6 +3,7 @@ import { Bus, CalendarClock, Loader2, Pencil, Plus, Trash2, X } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { NativeSelect } from "@/components/ui/native-select";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { personStyle } from "@/lib/personColors";
 import { SchoolTodaySwitch } from "./SchoolTodaySwitch";
@@ -142,8 +143,8 @@ export function DeparturesSection({ canEdit, members }: { canEdit: boolean; memb
 
       {draft ? (
         <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
-            <label className="text-sm">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto]">
+            <label className="text-sm sm:col-span-2 lg:col-span-1">
               <span className="mb-1 block text-xs font-semibold text-muted-foreground">Name</span>
               <Input value={draft.name} maxLength={40} onChange={event => setDraft({ ...draft, name: event.target.value })} placeholder="School bus" />
             </label>
@@ -153,10 +154,10 @@ export function DeparturesSection({ canEdit, members }: { canEdit: boolean; memb
             </label>
             <label className="text-sm">
               <span className="mb-1 block text-xs font-semibold text-muted-foreground">Show it</span>
-              <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={draft.windowMinutes}
+              <NativeSelect className="w-full md:h-10" value={draft.windowMinutes}
                 onChange={event => setDraft({ ...draft, windowMinutes: Number(event.target.value) })}>
                 {[...new Set([...WINDOWS, draft.windowMinutes])].sort((a, b) => a - b).map(minutes => <option key={minutes} value={minutes}>{minutes} min before</option>)}
-              </select>
+              </NativeSelect>
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Days">
@@ -189,11 +190,11 @@ export function DeparturesSection({ canEdit, members }: { canEdit: boolean; memb
             )}
             <div className="flex flex-wrap items-center gap-2">
               <Input type="date" className="w-auto" value={special.date} min={getLocalDateOnly()} onChange={event => setSpecial({ ...special, date: event.target.value })} />
-              <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={special.none ? "none" : "time"}
+              <NativeSelect className="md:h-10" value={special.none ? "none" : "time"}
                 onChange={event => setSpecial({ ...special, none: event.target.value === "none" })}>
                 <option value="none">No departure</option>
                 <option value="time">Leaves at…</option>
-              </select>
+              </NativeSelect>
               {!special.none && <Input type="time" className="w-auto" value={special.time} onChange={event => setSpecial({ ...special, time: event.target.value })} />}
               <Button type="button" variant="outline" size="sm" disabled={!special.date || draft.exceptions.length >= 60}
                 onClick={() => setDraft({

@@ -6,6 +6,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, BookOpen, BookmarkPlus, ChefHat, ExternalLink, Loader2, Pencil, ThumbsDown, ThumbsUp, Trash2, Check } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { NativeSelect } from "@/components/ui/native-select";
 import type { KitchenInventoryItem } from "@/hooks/useKitchenInventory";
 import { getMatchedInventoryNames } from "@/lib/inventory-utils";
 import { cleanItemName } from "@/lib/ingredients";
@@ -147,15 +148,15 @@ export function MealDetailDialog({
             <div className="grid grid-cols-2 gap-2">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Day
-                <select value={moveDay} onChange={e => { setMoveDay(Number(e.target.value)); setMoveConflict(null); }} className="mt-1 block min-h-11 w-full rounded-xl border border-border bg-background px-2 text-sm font-semibold normal-case tracking-normal text-foreground">
+                <NativeSelect value={moveDay} onChange={e => { setMoveDay(Number(e.target.value)); setMoveConflict(null); }} className="mt-1 block w-full font-semibold">
                   {DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}
-                </select>
+                </NativeSelect>
               </label>
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Meal
-                <select value={moveSlot} onChange={e => { setMoveSlot(e.target.value as MealSlot); setMoveConflict(null); }} className="mt-1 block min-h-11 w-full rounded-xl border border-border bg-background px-2 text-sm font-semibold normal-case tracking-normal text-foreground">
+                <NativeSelect value={moveSlot} onChange={e => { setMoveSlot(e.target.value as MealSlot); setMoveConflict(null); }} className="mt-1 block w-full font-semibold">
                   {MEAL_SLOTS.map(s => <option key={s} value={s}>{SLOT_LABEL[s]}</option>)}
-                </select>
+                </NativeSelect>
               </label>
             </div>
             {moveConflict ? (

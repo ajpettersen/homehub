@@ -22,6 +22,7 @@ import {
 } from "@workspace/api-client-react";
 import { AlertTriangle, Check, DollarSign, Gift, Minus, Pencil, Plus, Star, Trash2, Undo2, Wallet, X } from "lucide-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { NativeSelect } from "@/components/ui/native-select";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
 // Kids → Points: each kid's balance and history, the rewards parents set up,
@@ -436,9 +437,9 @@ function SavingFor({ kid, rewards, onSaved }: { kid: ChildPoints; rewards: Rewar
           {progress >= 1 && <p className="mt-1 text-xs text-muted-foreground">Enough saved: ask for it at the wall screen.</p>}
         </>
       )}
-      <label className={`${goal ? "mt-2" : ""} flex items-center gap-2 text-xs font-semibold text-muted-foreground`}>
+      <label className={`${goal ? "mt-2" : ""} flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-muted-foreground`}>
         <span className="shrink-0">{goal ? "Change" : "Saving for"}</span>
-        <select
+        <NativeSelect
           value={goal?.rewardId ?? ""}
           disabled={setGoal.isPending}
           onChange={event => {
@@ -448,12 +449,12 @@ function SavingFor({ kid, rewards, onSaved }: { kid: ChildPoints; rewards: Rewar
               onError: err => setError(errorText(err, "Couldn't save. Please try again.")),
             });
           }}
-          className="min-h-11 min-w-0 flex-1 truncate rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+          className="flex-[1_1_9rem]"
           aria-label={`What ${kid.name} is saving for`}
         >
           <option value="">Nothing yet</option>
           {rewards.map(reward => <option key={reward.id} value={reward.id}>{reward.title} ({pts(reward.cost)})</option>)}
-        </select>
+        </NativeSelect>
       </label>
       {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
     </div>

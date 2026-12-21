@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { ROUTINE_ICON_KEYS, ROUTINE_ICON_SET, routineIcon } from "@/components/kiosk/routineIcons";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
@@ -189,9 +190,9 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm font-semibold">
               <span>Kid</span>
-              <select value={draft.memberId} onChange={event => setDraft({ ...draft, memberId: event.target.value })} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <NativeSelect value={draft.memberId} onChange={event => setDraft({ ...draft, memberId: event.target.value })} className="w-full md:h-10">
                 {kids.map(kid => <option key={kid.id} value={String(kid.id)}>{kid.name}</option>)}
-              </select>
+              </NativeSelect>
             </label>
             <label className="space-y-1 text-sm font-semibold">
               <span>Name</span>

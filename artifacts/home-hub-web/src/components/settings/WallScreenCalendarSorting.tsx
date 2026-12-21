@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Briefcase, Home, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { NativeSelect } from "@/components/ui/native-select";
 import { personColor, personStyle } from "@/lib/personColors";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
@@ -201,15 +202,16 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                     <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2 pl-7 text-xs text-muted-foreground">
                       <label className="flex items-center gap-2">
                         Travel time
-                        <select
-                          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                        <NativeSelect
+                          size="sm"
+                          className="md:text-xs"
                           value={event.travelMinutes ?? 0}
                           disabled={busy !== null}
                           aria-label={`Travel time to "${event.title}"`}
                           onChange={change => void setSeries(event, { travelMinutes: Number(change.target.value) || null })}
                         >
                           {TRAVEL_CHOICES.map(minutes => <option key={minutes} value={minutes}>{minutes ? `${minutes} min` : "None"}</option>)}
-                        </select>
+                        </NativeSelect>
                       </label>
                       <label className="flex items-center gap-2">
                         <input

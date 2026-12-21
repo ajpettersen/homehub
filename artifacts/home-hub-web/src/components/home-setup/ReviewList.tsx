@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, ChevronDown, Pencil } from "lucide-react";
 import type { Area, ChoreFrequency, ChoreProposal, MaintenanceProposal, RoutineProposal, SetupKid } from "@/lib/homeSetupApi";
 import { CHORE_FREQUENCY_LABEL, dayLabel, frequencyDaysLabel, frequencyDaysOptions, inputClass, timeLabel } from "./SetupControls";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // The proposed list: grouped, each item can be unticked or edited. Things the
 // household already has are listed apart and never added.
@@ -79,6 +80,8 @@ function AlreadyHave({ items }: { items: Array<{ key: string; title: string; exi
 }
 
 const fieldLabel = "block text-xs font-bold text-muted-foreground";
+// As tall and heavy as inputClass, which it sits beside.
+const reviewSelect = "mt-1 h-13 w-full border-2 border-border pl-4 text-base font-medium";
 
 export function MaintenanceReview({ items, setItems, today }: {
   items: MaintenanceProposal[]; setItems: (items: MaintenanceProposal[]) => void; today: string;
@@ -98,11 +101,11 @@ export function MaintenanceReview({ items, setItems, today }: {
                   <label className={fieldLabel}>Name
                     <input value={item.title} maxLength={120} onChange={event => change(item.key, { title: event.target.value })} className={`${inputClass} mt-1`} />
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <label className={fieldLabel}>How often
-                      <select value={item.frequencyDays} onChange={event => change(item.key, { frequencyDays: Number(event.target.value) })} className={`${inputClass} mt-1`}>
+                      <NativeSelect value={item.frequencyDays} onChange={event => change(item.key, { frequencyDays: Number(event.target.value) })} className={reviewSelect}>
                         {frequencyDaysOptions(item.frequencyDays).map(([days, label]) => <option key={days} value={days}>{label}</option>)}
-                      </select>
+                      </NativeSelect>
                     </label>
                     <label className={fieldLabel}>First due
                       <input type="date" value={item.nextDueDate} min={today} onChange={event => event.target.value && change(item.key, { nextDueDate: event.target.value })} className={`${inputClass} mt-1`} />
@@ -152,9 +155,9 @@ export function ChoresReview({ chores, setChores, routines, setRoutines, kids, t
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <label className={fieldLabel}>How often
-                        <select value={chore.frequency} onChange={event => change(chore.key, { frequency: event.target.value as ChoreFrequency })} className={`${inputClass} mt-1`}>
+                        <NativeSelect value={chore.frequency} onChange={event => change(chore.key, { frequency: event.target.value as ChoreFrequency })} className={reviewSelect}>
                           {Object.entries(CHORE_FREQUENCY_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                        </select>
+                        </NativeSelect>
                       </label>
                       <label className={fieldLabel}>Stars
                         <input type="number" inputMode="numeric" min={0} max={1000} value={chore.points}

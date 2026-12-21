@@ -5,6 +5,7 @@ import { getGetPeopleQueryKey, useCreatePerson, type Person } from "@workspace/a
 import { Baby, Check, Monitor, Moon, Phone, Plus, ShieldAlert } from "lucide-react";
 import { CATEGORY_LABELS, type PersonCategory } from "./categories";
 import { tonightSummary, useSitterCheckIn } from "./SitterCheckIn";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Babysitter info: what a sitter needs (instructions + phone numbers), written
 // here and shown on the wall screen's Babysitter tab only while a parent has
@@ -409,9 +410,9 @@ export function BabysitterInfoEditor({ people }: { people: Person[] }) {
           <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
             <input aria-label="New contact name" maxLength={120} value={quick.name} onChange={event => setQuick(q => ({ ...q, name: event.target.value }))} placeholder="Name" className={input} />
             <input aria-label="New contact phone" inputMode="tel" maxLength={40} value={quick.phone} onChange={event => setQuick(q => ({ ...q, phone: event.target.value }))} placeholder="Phone" className={input} />
-            <select aria-label="New contact group" value={quick.category} onChange={event => setQuick(q => ({ ...q, category: event.target.value as PersonCategory }))} className={input}>
+            <NativeSelect aria-label="New contact group" value={quick.category} onChange={event => setQuick(q => ({ ...q, category: event.target.value as PersonCategory }))} className="w-full">
               {(Object.keys(CATEGORY_LABELS) as PersonCategory[]).map(category => <option key={category} value={category}>{CATEGORY_LABELS[category]}</option>)}
-            </select>
+            </NativeSelect>
             <button type="submit" disabled={createPerson.isPending || !quick.name.trim() || !quick.phone.trim()} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold hover:bg-muted disabled:opacity-50">
               <Plus className="h-4 w-4" /> Add & pick
             </button>

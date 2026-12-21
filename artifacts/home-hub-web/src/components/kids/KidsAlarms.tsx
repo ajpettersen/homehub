@@ -6,6 +6,7 @@ import { AlarmClock, AlertTriangle, ChevronRight, Loader2, Moon, Pencil } from "
 import { connectionsChanged } from "@/lib/connectionHealth";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { NativeSelect } from "@/components/ui/native-select";
 
 interface HatchAlarm {
   id: string; kind: "wake" | "bedtime"; name: string; enabled: boolean; wakeTime: string | null; days: string;
@@ -267,17 +268,17 @@ function OwnerPicker({ device, people }: { device: HatchDevice; people: Person[]
     <div className="mb-4">
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={id} className="text-sm font-bold text-foreground">Whose light?</label>
-        <select
+        <NativeSelect
           id={id}
           value={device.owner ? String(device.owner.id) : ""}
           disabled={save.isPending}
           onChange={event => save.mutate(event.target.value ? Number(event.target.value) : null)}
-          className="min-h-11 min-w-0 max-w-full flex-1 rounded-xl border-2 border-border bg-background px-3 text-sm font-semibold focus:border-primary focus:outline-none disabled:opacity-50 sm:flex-none"
+          className="flex-1 font-medium sm:flex-none"
         >
           <option value="">Nobody picked</option>
           {kids.length > 0 && <optgroup label="Kids">{kids.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</optgroup>}
           {grownUps.length > 0 && <optgroup label="Grown-ups">{grownUps.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</optgroup>}
-        </select>
+        </NativeSelect>
         {save.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
       </div>
       {save.isError && <p role="alert" className="mt-1 text-sm font-semibold text-destructive">{save.error.message}</p>}

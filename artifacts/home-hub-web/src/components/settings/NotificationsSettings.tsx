@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Home, Bell, BellOff, Smartphone, Loader2 } from "lucide-react";
 import { disableWebPush, enableWebPush, getCurrentWebPushSubscription, isStandaloneWebApp, supportsWebPush } from "@/lib/webPush";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Settings → Account → Notifications: the household schedule and this phone.
 
@@ -208,11 +209,11 @@ export function NotificationScheduleSection({ canManageSchedule }: { canManageSc
       <div>
         <label htmlFor="notification-timezone" className="text-sm font-bold text-foreground">Household time zone</label>
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">This is the clock used for reminders on every family device.</p>
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-          <select id="notification-timezone" value={timezone} onChange={event => setTimezone(event.target.value)} data-testid="select-notification-timezone" className="min-h-11 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
+        <div className="mt-2 flex flex-col gap-2 xl:flex-row">
+          <NativeSelect id="notification-timezone" value={timezone} onChange={event => setTimezone(event.target.value)} data-testid="select-notification-timezone" className="xl:flex-1">
             {timeZones.map(zone => <option key={zone} value={zone}>{getTimeZoneLabel(zone)}</option>)}
-          </select>
-          <button type="button" onClick={() => setTimezone(deviceTimeZone)} data-testid="button-use-device-timezone" className="min-h-11 rounded-lg border border-border bg-background px-3 py-2 text-xs font-bold text-foreground hover:bg-muted">
+          </NativeSelect>
+          <button type="button" onClick={() => setTimezone(deviceTimeZone)} data-testid="button-use-device-timezone" className="min-h-11 rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-foreground hover:bg-muted">
             Use this device time zone
           </button>
         </div>
@@ -221,7 +222,7 @@ export function NotificationScheduleSection({ canManageSchedule }: { canManageSc
         <div className="rounded-xl border border-border bg-background/60 p-3">
           <label htmlFor="due-reminder-time" className="text-sm font-bold text-foreground">Due-date reminder time</label>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Dated Tasks, chores, and recurring maintenance reminders use this time. Default: 8:00 AM.</p>
-          <input id="due-reminder-time" type="time" value={dueReminderTime} onChange={event => setDueReminderTime(event.target.value)} required data-testid="input-due-reminder-time" className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+          <input id="due-reminder-time" type="time" value={dueReminderTime} onChange={event => setDueReminderTime(event.target.value)} required data-testid="input-due-reminder-time" className="mt-2 min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
         </div>
       </div>
       <button type="submit" disabled={updatePreferences.isPending} data-testid="button-save-notification-schedule" className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:w-auto">

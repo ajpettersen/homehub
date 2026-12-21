@@ -24,6 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
 import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered, MoreHorizontal } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { NativeSelect } from "@/components/ui/native-select";
 import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
@@ -620,21 +621,21 @@ function ChoreForm({
                   </Link>
                 </div>
               ) : (
-                <select id="chore-property" value={chosenPropertyId} onChange={e => setPropertyId(e.target.value)} className={fieldInput} required>
+                <NativeSelect id="chore-property" value={chosenPropertyId} onChange={e => setPropertyId(e.target.value)} className="h-12 w-full border-2 border-border font-medium" required>
                   {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
+                </NativeSelect>
               )}
             </div>
 
             {/* Assignee */}
             <div>
               <label htmlFor="chore-assignee" className={fieldLabel}>Assign to</label>
-              <select id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className={`${fieldInput} disabled:opacity-60`} required={isPaid} disabled={parentOnly}>
+              <NativeSelect id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className="h-12 w-full border-2 border-border font-medium" required={isPaid} disabled={parentOnly}>
                 <option value="">{isPaid ? "Choose a child" : "Anyone"}</option>
                 {kids.length > 1 && <option value={EVERY_KID}>Everyone (each kid does it)</option>}
                 {(canPost || upForGrabs) && kids.length > 0 && <option value={UP_FOR_GRABS}>Up for grabs (a kid takes it)</option>}
                 {eligibleAssignees.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
+              </NativeSelect>
               {parentOnly && (
                 <p className="mt-1.5 text-xs text-muted-foreground">Only a parent changes who it's for, how often it repeats, or its reward.</p>
               )}
@@ -647,10 +648,10 @@ function ChoreForm({
                 <div className="mt-2 space-y-1.5">
                   <label htmlFor="chore-grab-limit" className="flex items-center justify-between gap-2 text-sm font-semibold text-foreground">
                     How many kids can take it
-                    <select id="chore-grab-limit" value={grabLimit} disabled={parentOnly} onChange={e => setGrabLimit(Number(e.target.value))}
-                      className="min-h-11 rounded-xl border-2 border-border bg-background px-3 text-sm font-bold focus:outline-none focus:border-primary">
+                    <NativeSelect id="chore-grab-limit" value={grabLimit} disabled={parentOnly} onChange={e => setGrabLimit(Number(e.target.value))}
+                      className="border-2 border-border font-medium">
                       {Array.from({ length: Math.min(10, Math.max(kids.length, grabLimit)) }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
-                    </select>
+                    </NativeSelect>
                   </label>
                   <p className="text-xs text-muted-foreground">Shows on the wall screen. A kid taps it, picks their name, and it becomes theirs for today.</p>
                 </div>

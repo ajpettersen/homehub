@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { VoiceSettingRow, voiceSelectClass } from "./VoiceSettingRow";
+import { VoiceSettingRow } from "./VoiceSettingRow";
+import { NativeSelect } from "@/components/ui/native-select";
 
 /**
  * Settings → Voice: where "play X" goes from the wall screen when nobody names
@@ -77,10 +78,10 @@ export function WallScreenDefaultPlace() {
         <p className="flex h-11 items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
       ) : (
         <>
-          <select id="music-by-voice" className={voiceSelectClass} value={value ?? ""} disabled={saving} onChange={event => void choose(event.target.value)}>
+          <NativeSelect id="music-by-voice" className="w-full" value={value ?? ""} disabled={saving} onChange={event => void choose(event.target.value)}>
             <option value="">Ask which room</option>
             {options.map(option => <option key={option} value={option}>{option}</option>)}
-          </select>
+          </NativeSelect>
           {saving && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-label="Saving" />}
         </>
       )}

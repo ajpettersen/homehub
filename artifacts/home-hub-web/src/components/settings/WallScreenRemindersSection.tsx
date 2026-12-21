@@ -5,6 +5,7 @@ import { BellRing, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { NativeSelect } from "@/components/ui/native-select";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import {
   DAY_NAMES,
@@ -240,14 +241,14 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
 
           <label className="block space-y-1 text-sm font-semibold">
             <span>For</span>
-            <select
+            <NativeSelect
               value={draft.familyMemberId}
               onChange={event => setDraft({ ...draft, familyMemberId: event.target.value })}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              className="w-full md:h-10"
             >
               <option value="">Everyone</option>
               {people.map(member => <option key={member.id} value={String(member.id)}>{member.name}</option>)}
-            </select>
+            </NativeSelect>
           </label>
 
           {/* Sized to the form, not the window: the form is as narrow on a portrait tablet (sidebar showing) as on a phone. */}

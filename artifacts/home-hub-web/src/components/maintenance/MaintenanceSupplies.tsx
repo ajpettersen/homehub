@@ -8,6 +8,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   SupplyApiError,
   countAfterUse,
@@ -248,10 +249,10 @@ export function SupplyForm({
         </label>
         <label className="block">
           <span className={labelClass}>For</span>
-          <select value={propertyId} onChange={e => setPropertyId(e.target.value)} className={inputClass}>
+          <NativeSelect value={propertyId} onChange={e => setPropertyId(e.target.value)} className="w-full border-2 border-border font-medium md:h-10">
             <option value="">Whole household</option>
             {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          </NativeSelect>
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
@@ -550,28 +551,30 @@ export function TaskSupplyControls({
         <p className="text-xs text-muted-foreground">Add a supply under Supplies below to count what this task uses.</p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <NativeSelect
             value={link?.supplyId ?? ""}
             disabled={busy}
             aria-label="Supply this task uses"
             onChange={event => void setLink(event.target.value || null, link?.uses ?? 1)}
-            className="min-h-9 max-w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-bold focus:border-primary focus:outline-none"
+            size="sm"
+            className="md:text-xs"
           >
             <option value="">None</option>
             {choices.map(s => <option key={s.id} value={s.id}>{s.name}{s.partNumber ? ` (${s.partNumber})` : ""}</option>)}
-          </select>
+          </NativeSelect>
           {link && (
             <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               uses
-              <select
+              <NativeSelect
                 value={link.uses}
                 disabled={busy}
                 aria-label="How many each time"
                 onChange={event => void setLink(link.supplyId, Number(event.target.value))}
-                className="min-h-9 rounded-lg border border-border bg-background px-2 py-1.5 text-xs font-bold focus:border-primary focus:outline-none"
+                size="sm"
+                className="md:text-xs"
               >
                 {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
-              </select>
+              </NativeSelect>
               each time{linked ? ` · ${countLabel(linked.quantity, linked.unit)} left` : ""}
             </label>
           )}

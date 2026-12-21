@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { NativeSelect } from "@/components/ui/native-select";
 
 interface SchoolMorningSettings { enabled: boolean; startTime: string | null; startLeadMin: number | null }
 
@@ -96,13 +97,13 @@ export function WallScreenSchoolMorningSection() {
         <label htmlFor="school-morning-lead" className="block text-sm font-bold">Start before the bus</label>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           Start
-          <select id="school-morning-lead" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm"
+          <NativeSelect id="school-morning-lead"
             value={settings.startLeadMin ?? (settings.startTime ? "" : DEFAULT_LEAD)} disabled={busy || !settings.enabled}
             onChange={event => { const minutes = Number(event.target.value); if (minutes) void save({ ...settings, startLeadMin: minutes }); }}>
             {settings.startLeadMin === null && settings.startTime && <option value="">at {clock(settings.startTime)}</option>}
             {[...new Set([...LEADS, ...(settings.startLeadMin ? [settings.startLeadMin] : [])])].sort((x, y) => x - y)
               .map(minutes => <option key={minutes} value={minutes}>{leadLabel(minutes)}</option>)}
-          </select>
+          </NativeSelect>
           before the bus
         </div>
         <p className="text-xs text-muted-foreground">

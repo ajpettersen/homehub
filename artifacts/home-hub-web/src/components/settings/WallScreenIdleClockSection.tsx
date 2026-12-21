@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { NativeSelect } from "@/components/ui/native-select";
 
 /** Minutes the screen stays awake after the last touch (the server takes any whole number 1–120). */
 const CHOICES = [5, 10, 15, 20, 30, 45, 60, 90, 120];
@@ -64,10 +65,9 @@ export function WallScreenIdleClockSection() {
       <div className="space-y-2">
         <label htmlFor="idle-clock-minutes" className="block text-sm font-bold">Back to the clock after no one has touched it for</label>
         <div className="flex items-center gap-3">
-          <select id="idle-clock-minutes" value={minutes} disabled={busy} onChange={event => void save(Number(event.target.value))}
-            className="h-11 rounded-lg border border-border bg-background px-3 text-sm">
+          <NativeSelect id="idle-clock-minutes" value={minutes} disabled={busy} onChange={event => void save(Number(event.target.value))}>
             {choices.map(choice => <option key={choice} value={choice}>{label(choice)}</option>)}
-          </select>
+          </NativeSelect>
           {busy && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>
         <p className="text-xs text-muted-foreground">A picture frame set to come up after no one touches the screen takes the clock's place.</p>

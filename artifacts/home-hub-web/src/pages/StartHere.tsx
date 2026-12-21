@@ -9,6 +9,7 @@ import {
 import { PERSON_COLORS } from "@/lib/personColors";
 import { settingsLink } from "@/lib/settingsLinks";
 import { START_STEPS, ageOn, freeColor, isStartStep, nextStep, openingStep, stepState, type StartFacts, type StartStep, type StepState } from "@/lib/startHere";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Start here (survey, 2026-12-15): one guided pass over the first things to
 // set up: your home, the kids with their ages (then the chores quick setup),
@@ -158,10 +159,10 @@ function HomeStep({ homes, canAdd, onAdded }: { homes: Array<{ id: string; name:
           <label className="sr-only" htmlFor="start-home-name">Home name</label>
           <input id="start-home-name" value={name} onChange={event => setName(event.target.value)} maxLength={80} placeholder={homes.length ? "Add another (the cabin…)" : "Home"} className={input} />
           <label className="sr-only" htmlFor="start-home-type">Kind</label>
-          <select id="start-home-type" value={type} onChange={event => setType(event.target.value as "house" | "cabin")} className={`${input} sm:w-36`}>
+          <NativeSelect id="start-home-type" value={type} onChange={event => setType(event.target.value as "house" | "cabin")} className="w-full sm:w-36">
             <option value="house">House</option>
             <option value="cabin">Cabin</option>
-          </select>
+          </NativeSelect>
           <button type="submit" disabled={create.isPending || !name.trim()} className={primary}>{create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Add</button>
         </form>
       ) : <p className="text-sm text-muted-foreground">A parent adds homes.</p>}

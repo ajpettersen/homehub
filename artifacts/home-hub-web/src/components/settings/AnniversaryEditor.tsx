@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Heart, Loader2 } from "lucide-react";
+import { Heart, Loader2 } from "lucide-react";
 import { defaultPartners, monthDay } from "@/lib/familyDates";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // The couple's wedding anniversary (People → Your family): one per household,
 // linked to the two parents (GET/PUT /api/household/anniversary, migration
@@ -96,13 +97,10 @@ export function AnniversaryEditor({ state, parents }: { state: ReturnType<typeof
           {[0, 1].map(index => (
             <label key={index} className={fieldLabel}>
               {index === 0 ? "Parent" : "And"}
-              <span className="relative block">
-                <select value={pair[index]} onChange={event => setPair(current => index === 0 ? [event.target.value, current[1]] : [current[0], event.target.value])}
-                  className={`${fieldBox} appearance-none truncate pr-10`}>
-                  {parents.map(parent => <option key={parent.id} value={String(parent.id)}>{parent.name}</option>)}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-4 top-1/2 mt-0.5 h-4 w-4 -translate-y-1/2 text-muted-foreground opacity-70" aria-hidden="true" />
-              </span>
+              <NativeSelect value={pair[index]} onChange={event => setPair(current => index === 0 ? [event.target.value, current[1]] : [current[0], event.target.value])}
+                className="mt-1 block w-full border-2 border-border pl-4 font-medium">
+                {parents.map(parent => <option key={parent.id} value={String(parent.id)}>{parent.name}</option>)}
+              </NativeSelect>
             </label>
           ))}
           <p className="text-xs text-muted-foreground @lg:col-span-3">Shows on both your profiles. The wall screen says when it's coming, never which year.</p>
