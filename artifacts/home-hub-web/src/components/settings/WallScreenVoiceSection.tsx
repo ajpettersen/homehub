@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { WallScreenWakeSection } from "./WallScreenWakeSection";
 import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
-import { VoiceSettingRow, voiceSelectClass } from "./VoiceSettingRow";
+import { VoiceSettingRow } from "./VoiceSettingRow";
 
 /** `speechVoice` is the choice: one of `voices` (OpenAI's), or `tabletVoice` (the wall screen app's own). */
 type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: string };
@@ -182,15 +183,15 @@ export function WallScreenVoiceSection() {
           <p className="flex h-11 items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
         ) : (
           <>
-            <select
+            <NativeSelect
               id="speaking-voice"
-              className={voiceSelectClass}
+              className="w-full"
               value={speechVoice}
               aria-describedby="speaking-voice-hint"
               onChange={event => void chooseVoice(event.target.value)}
             >
               {choices.map(voice => <option key={voice} value={voice}>{optionLabel(voice)}</option>)}
-            </select>
+            </NativeSelect>
             <Button
               type="button"
               variant="outline"

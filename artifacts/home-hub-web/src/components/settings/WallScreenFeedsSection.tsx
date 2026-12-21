@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, CloudSun, Loader2, MapPin, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { WallScreenCalendarSorting } from "./WallScreenCalendarSorting";
 import { connectionsChanged } from "@/lib/connectionHealth";
 
@@ -11,7 +12,6 @@ const KIND_OPTIONS: Array<{ value: CalendarKind; label: string }> = [
   { value: "work", label: "Work" },
   { value: "mixed", label: "Mixed: let AI decide" },
 ];
-const selectClass = "h-11 rounded-md border border-input bg-background px-3 text-sm";
 
 interface Feeds {
   calendars: Array<{ label: string; host: string; kind: CalendarKind }>;
@@ -182,15 +182,15 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
                 <p className="truncate text-xs text-muted-foreground">{calendar.host}</p>
               </div>
               {!feeds.calendarsFromEnv && (
-                <select
-                  className={`${selectClass} max-w-[9.5rem]`}
+                <NativeSelect
+                  className="max-w-[9.5rem] sm:max-w-none"
                   value={calendar.kind}
                   aria-label={`What ${calendar.label} has`}
                   disabled={busy !== null}
                   onChange={event => void setCalendarKind(index, event.target.value as CalendarKind)}
                 >
                   {KIND_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
+                </NativeSelect>
               )}
               {!feeds.calendarsFromEnv && (
                 <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${calendar.label}`} onClick={() => removeCalendar(index, calendar.label)} disabled={busy !== null}>
@@ -208,9 +208,9 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
         <form className="grid gap-2 rounded-xl border border-dashed border-border p-4" onSubmit={event => { event.preventDefault(); void addCalendar(); }}>
           <Input value={label} onChange={event => setLabel(event.target.value)} placeholder="Name, like Family or Soccer" aria-label="Calendar name" maxLength={40} className="h-11" />
           <Input value={url} onChange={event => setUrl(event.target.value)} placeholder="https://… or webcal://…" aria-label="Calendar link" className="h-11" autoComplete="off" spellCheck={false} />
-          <select className={selectClass} value={kind} aria-label="What this calendar has" onChange={event => setKind(event.target.value as CalendarKind)}>
+          <NativeSelect className="w-full" value={kind} aria-label="What this calendar has" onChange={event => setKind(event.target.value as CalendarKind)}>
             {KIND_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select>
+          </NativeSelect>
           <Button type="submit" className="h-11 justify-self-start" disabled={busy !== null || !label.trim() || !url.trim()}>
             {busy === "add" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
             {busy === "add" ? "Checking the calendar…" : "Add calendar"}

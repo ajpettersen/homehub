@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, KeyRound, Link as LinkIcon, Loader2, Plus, Search, Trash2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface FantasyTeamOption { id: number; name: string; abbrev: string; owners: string[] }
@@ -442,15 +443,15 @@ function LeagueCard({ league, members, suggestion, onSuggestionDone, onChanged }
           </p>
           {holder && <p className="text-xs text-muted-foreground">It's picked for {holder.name} now.</p>}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <select
+            <NativeSelect
               value={whose}
               onChange={event => setWhose(event.target.value)}
-              className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm sm:flex-1"
+              className="w-full sm:flex-1"
               aria-label={`Whose team is ${suggestedTeam.name}`}
             >
               <option value="">Choose a person…</option>
               {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-            </select>
+            </NativeSelect>
             <div className="flex gap-2">
               <Button type="button" size="sm" onClick={() => void saveOne()} disabled={busy !== null || !whose}>
                 {busy === "one" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Save
@@ -470,10 +471,10 @@ function LeagueCard({ league, members, suggestion, onSuggestionDone, onChanged }
                 <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: member.color }} />
                 <span className="truncate text-sm">{member.name}</span>
               </span>
-              <select
+              <NativeSelect
                 value={picks[member.id] ?? ""}
                 onChange={event => setPicks({ ...picks, [member.id]: event.target.value })}
-                className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm sm:flex-1"
+                className="w-full sm:flex-1"
                 aria-label={`${member.name}'s team`}
               >
                 <option value="">No team</option>
@@ -482,7 +483,7 @@ function LeagueCard({ league, members, suggestion, onSuggestionDone, onChanged }
                     {team.name}{team.owners.length ? ` (${team.owners.join(", ")})` : ""}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           ))}
           <Button type="button" size="sm" onClick={() => void savePicks()} disabled={busy !== null || league.teams.length === 0}>

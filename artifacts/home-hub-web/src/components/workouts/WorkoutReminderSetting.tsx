@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { NativeSelect } from "@/components/ui/native-select";
 
 type ReminderSetting = { enabled: boolean; remindAt: string; available: boolean };
 
@@ -90,15 +91,14 @@ export function WorkoutReminderSetting() {
       {draft.enabled && (
         <label className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
           If not checked off by
-          <select
+          <NativeSelect
             value={draft.remindAt}
             disabled={saving}
             data-testid="select-workout-reminder-time"
             onChange={event => save({ enabled: true, remindAt: event.target.value })}
-            className="min-h-10 rounded-lg border border-border bg-background px-2 text-sm font-bold"
           >
             {timeOptions.map(value => <option key={value} value={value}>{timeLabel(value)}</option>)}
-          </select>
+          </NativeSelect>
           on the day it's planned
         </label>
       )}

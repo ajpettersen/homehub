@@ -1,5 +1,6 @@
 import React, { useState, useId } from "react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useGetFamilyMembers,
   useGetMaintenanceTasks,
@@ -154,21 +155,18 @@ export function TaskForm({ initial, members, onSave, onCancel, saving, creationO
       </div>
       <div>
         <label htmlFor="task-assignee" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5 block">Assign to</label>
-        <div className="relative">
-          <select
-            id="task-assignee"
-            value={form.assigneeId}
-            onChange={e => set("assigneeId", e.target.value)}
-            data-testid="select-settings-assign"
-            className="w-full appearance-none rounded-lg border border-border bg-background px-3 py-2 text-sm font-bold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary shadow-sm"
-          >
-            <option value="">Anyone</option>
-            {members.map(m => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground opacity-70" />
-        </div>
+        <NativeSelect
+          id="task-assignee"
+          value={form.assigneeId}
+          onChange={e => set("assigneeId", e.target.value)}
+          data-testid="select-settings-assign"
+          className="w-full font-bold"
+        >
+          <option value="">Anyone</option>
+          {members.map(m => (
+            <option key={m.id} value={m.id}>{m.name}</option>
+          ))}
+        </NativeSelect>
       </div>
       <textarea value={form.description} onChange={e => set("description", e.target.value)}
         placeholder="Notes (optional)…" rows={2}

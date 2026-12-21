@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Pencil, Trash2, X, Check, ChevronDown, Cake, Heart, Camera } from "lucide-react";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Pencil, Trash2, X, Check, Cake, Heart, Camera } from "lucide-react";
 import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "@/components/settings/SettingsShared";
 import { PersonAvatar } from "@/components/PersonAvatar";
@@ -43,19 +44,16 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
       </div>
       <div>
         <label htmlFor="member-role" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Role</label>
-        <div className="relative">
-          <select
-            id="member-role"
-            value={form.role}
-            onChange={e => set("role", e.target.value as Role)}
-            className="w-full appearance-none rounded-xl border-2 border-border bg-background px-4 py-2.5 text-sm font-bold capitalize text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-          >
-            {roleOptions.map(r => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground opacity-70" />
-        </div>
+        <NativeSelect
+          id="member-role"
+          value={form.role}
+          onChange={e => set("role", e.target.value as Role)}
+          className="w-full border-2 border-border pl-4 font-medium capitalize"
+        >
+          {roleOptions.map(r => (
+            <option key={r} value={r}>{r}</option>
+          ))}
+        </NativeSelect>
         {lockAdultRole && <p className="mt-1.5 text-xs text-muted-foreground">This adult’s role is protected while their approved account is active.</p>}
         {roleOptions === MANUAL_MEMBER_ROLES && (
           <p className="mt-1.5 text-xs text-muted-foreground">

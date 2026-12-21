@@ -16,12 +16,13 @@ import {
   useRevokeHouseholdInvite,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Check, ChevronDown, UserCog, Link as LinkIcon, Copy, Loader2, KeyRound } from "lucide-react";
+import { Plus, Check, UserCog, Link as LinkIcon, Copy, Loader2, KeyRound } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { Link } from "wouter";
 import { settingsLink } from "@/lib/settingsLinks";
 import { AccordionSection, Role } from "@/components/settings/SettingsShared";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Settings → Family & people → accounts: linking, passwords, invites and merging duplicates.
 
@@ -192,19 +193,16 @@ export function FamilyLinkingSection({ familyMembers }: { familyMembers: any[] }
                   <p className="mt-0.5 text-xs text-muted-foreground">{request.requesterEmail} · Requested {new Date(request.createdAt).toLocaleDateString()}</p>
                   <label className="mt-3 block text-xs font-bold text-muted-foreground">
                     Link to a family member (optional)
-                    <div className="relative mt-1.5">
-                      <select
-                        value={selectedMember}
-                        onChange={event => setMemberLinks(current => ({ ...current, [request.id]: event.target.value }))}
-                        className="w-full appearance-none rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary shadow-sm"
-                      >
-                        <option value="">Create a new adult member automatically</option>
-                        {familyMembers
-                          .filter(member => member.role === "parent" && !member.hasLinkedAccount)
-                          .map(member => <option key={member.id} value={member.id}>Link legacy adult: {member.name}</option>)}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground opacity-70" />
-                    </div>
+                    <NativeSelect
+                      value={selectedMember}
+                      onChange={event => setMemberLinks(current => ({ ...current, [request.id]: event.target.value }))}
+                      className="mt-1.5 block w-full"
+                    >
+                      <option value="">Create a new adult member automatically</option>
+                      {familyMembers
+                        .filter(member => member.role === "parent" && !member.hasLinkedAccount)
+                        .map(member => <option key={member.id} value={member.id}>Link legacy adult: {member.name}</option>)}
+                    </NativeSelect>
                   </label>
                   <button
                     type="button"
@@ -519,16 +517,16 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
                   ) : account.role === "family" ? (
                     <label className="flex items-center gap-2 text-xs font-bold text-muted-foreground">
                       Role
-                      <select
+                      <NativeSelect
+                        size="sm"
                         value="family"
                         disabled={isSelf || updateAccount.isPending}
                         title={isSelf ? "You cannot demote your own active administrator account" : undefined}
                         onChange={event => { if (event.target.value === "cleaner") void save(account.clerkId, { role: "cleaner" }); }}
-                        className="rounded-lg border border-border bg-background py-1.5 pl-3 pr-8 text-sm font-bold text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <option value="family">Family</option>
                         <option value="cleaner">Cleaner</option>
-                      </select>
+                      </NativeSelect>
                     </label>
                   ) : (
                     <p className="text-xs font-semibold text-muted-foreground">Cleaner account — promotion requires an adult link below.</p>
@@ -539,7 +537,8 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
                   {account.role === "family" && !account.linkedFamilyMemberId && unlinkedParents.length > 0 && (
                     <label className="text-xs font-bold text-amber-700">
                       Link to a parent
-                      <select
+                      <NativeSelect
+                        size="sm"
                         defaultValue=""
                         disabled={updateAccount.isPending}
                         onChange={event => {
@@ -548,13 +547,13 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
                             queryClient.invalidateQueries({ queryKey: getGetFamilyMembersQueryKey() }),
                           );
                         }}
-                        className="mt-1 block w-full rounded-lg border border-amber-300 bg-background px-3 py-1.5 text-sm text-foreground"
+                        className="mt-1 block w-full border-amber-300"
                       >
                         <option value="">Choose an unlinked legacy adult…</option>
                         {familyMembers
                           .filter(member => member.role === "parent" && !member.hasLinkedAccount)
                           .map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-                      </select>
+                      </NativeSelect>
                     </label>
                   )}
                   {account.role === "family" && !account.linkedFamilyMemberId && (
@@ -563,16 +562,17 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
                   {account.role !== "family" && (
                     <label className="text-xs font-bold text-muted-foreground">
                       Promote to family with legacy adult
-                      <select
+                      <NativeSelect
+                        size="sm"
                         value={memberLinks[account.clerkId] ?? ""}
                         disabled={updateAccount.isPending}
                         onChange={event => setMemberLinks(current => ({ ...current, [account.clerkId]: event.target.value }))}
-                        className="mt-1 block w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground"
+                        className="mt-1 block w-full"
                       >
                         <option value="">Choose an unlinked legacy adult…</option>
                         {familyMembers.filter(member => member.role === "parent" && !member.hasLinkedAccount)
                           .map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-                      </select>
+                      </NativeSelect>
                       <button
                         type="button"
                         disabled={!memberLinks[account.clerkId] || updateAccount.isPending}

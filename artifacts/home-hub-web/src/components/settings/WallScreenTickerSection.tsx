@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { NIGHT_CLOCK } from "@/lib/kioskFrame";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Settings → Wall screen → Ticker. Since 2026-12-15 the ticker shows only the
 // Bible verse of the day (Berean Standard Bible), from the end of the night
@@ -138,7 +139,7 @@ export function WallScreenTickerSection() {
   }
 
   const leagueLabel = (id: string) => leagues.find(entry => entry.id === id)?.label ?? id;
-  const chip = (active: boolean) => `min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors disabled:opacity-70 ${active ? "border-primary/50 bg-primary/10 text-foreground" : "border-border bg-background text-muted-foreground hover:bg-muted"}`;
+  const chip = (active: boolean) => `min-h-11 rounded-xl border px-3 text-sm font-semibold transition-colors disabled:opacity-70 ${active ? "border-primary/50 bg-primary/10 text-foreground" : "border-border bg-background text-muted-foreground hover:bg-muted"}`;
   const sportsOn = settings.kinds.sports !== false;
   const addTeam = () => {
     const picked = teams?.find(team => team.id === teamId);
@@ -200,16 +201,16 @@ export function WallScreenTickerSection() {
           </ul>
           {adding ? (
             <div className="flex flex-wrap items-center gap-2">
-              <select aria-label="League" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" value={league} onChange={event => setLeague(event.target.value)}>
+              <NativeSelect aria-label="League" value={league} onChange={event => setLeague(event.target.value)}>
                 <option value="">League…</option>
                 {leagues.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
-              </select>
+              </NativeSelect>
               {league && !teams && !teamsError && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
               {teams && (
-                <select aria-label="Team" className="min-h-11 max-w-[16rem] rounded-lg border border-border bg-background px-3 text-sm" value={teamId} onChange={event => setTeamId(event.target.value)}>
+                <NativeSelect aria-label="Team" className="max-w-[16rem]" value={teamId} onChange={event => setTeamId(event.target.value)}>
                   <option value="">Team…</option>
                   {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
-                </select>
+                </NativeSelect>
               )}
               <button type="button" disabled={!teamId || busy || settings.teams.length >= 12} onClick={addTeam} className={chip(true)}>Add</button>
               <button type="button" onClick={() => { setAdding(false); setLeague(""); }} className={chip(false)}>Cancel</button>

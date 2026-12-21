@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
-/** The page's dropdowns: Speaking voice and Music by voice (dark lists and arrows in dark mode). */
-export const voiceSelectClass = "h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm dark:[color-scheme:dark]";
-
 /**
  * One setting on Settings → Voice: its name and one line on the left, the
  * control on the right. Rows stack when the card is narrow (phones), except
