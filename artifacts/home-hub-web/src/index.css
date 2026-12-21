@@ -129,6 +129,25 @@ html[data-density="compact"] body {
   }
 }
 
+/* The app's dropdowns (components/ui/native-select.tsx). The arrow is drawn in the
+   theme's own muted text colour, since an image file couldn't follow the themes. */
+@layer components {
+  .native-select {
+    appearance: none;
+    background-image:
+      linear-gradient(45deg, transparent calc(50% - 1.05px), hsl(var(--muted-foreground)) calc(50% - 0.45px), hsl(var(--muted-foreground)) calc(50% + 0.45px), transparent calc(50% + 1.05px)),
+      linear-gradient(-45deg, transparent calc(50% - 1.05px), hsl(var(--muted-foreground)) calc(50% - 0.45px), hsl(var(--muted-foreground)) calc(50% + 0.45px), transparent calc(50% + 1.05px));
+    background-position: right 19px center, right 14.8px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+  /* The browser's own list of choices goes dark too. */
+  .dark .native-select { color-scheme: dark; }
+  @media (forced-colors: active) {
+    .native-select { appearance: auto; }
+  }
+}
+
 /* The theme's two soft colours washed across the top of the app's pages. */
 .theme-wash {
   background-image:
