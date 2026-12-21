@@ -37,6 +37,11 @@ export const ANY_WAKE_BURST = 20;
 export const VOICE_WAKE_BURST = 3;
 export const VOICE_WAKES_OFF_MS = 60 * 60_000;
 
+/** A pause's end, if it's still ahead and no further off than any pause it gives; else 0. */
+const stillPaused = (until: number, now: number) => (until > now && until <= now + LONGEST_PAUSE_MS ? until : 0);
+/** Within the last `ms`. A time ahead of the clock (it was set back) isn't. */
+const within = (at: number, ms: number, now: number) => at <= now && now - at < ms;
+
 let kept: Kept | null = null;
 const falseWakeListeners = new Set<() => void>();
 
@@ -46,10 +51,10 @@ function read(now: number): Kept {
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "null") as Partial<Record<keyof Kept, unknown>> | null;
     if (!saved || typeof saved !== "object") return none;
-    const until = (value: unknown) => (typeof value === "number" && value > now && value <= now + LONGEST_PAUSE_MS ? value : 0);
+    const until = (value: unknown) => (typeof value === "number" ? stillPaused(value, now) : 0);
     const wakes = (Array.isArray(saved.wakes) ? saved.wakes : []).flatMap((item: unknown): Wake[] => {
       const { at, outcome, voice } = (item ?? {}) as Partial<Record<keyof Wake, unknown>>;
-      if (typeof at !== "number" || !(at <= now) || now - at >= KEEP_MS) return [];
+      if (typeof at !== "number" || !within(at, KEEP_MS, now)) return [];
       if (outcome !== "pending" && outcome !== "false" && outcome !== "real") return [];
       return [{ at, outcome, voice: voice === true }];
     });
@@ -76,7 +81,7 @@ export function onFalseWake(listener: () => void): () => void {
 /** The name was heard; `voice`: only by a taught voice, not the keyword listener. */
 export function wakeHeard(now = Date.now(), voice = false): void {
   const all = state(now);
-  all.wakes = [...all.wakes.filter(wake => now - wake.at < KEEP_MS), { at: now, outcome: "pending" as const, voice }].slice(-KEEP_MAX);
+  all.wakes = [...all.wakes.filter(wake => within(wake.at, KEEP_MS, now)), { at: now, outcome: "pending" as const, voice }].slice(-KEEP_MAX);
   save();
 }
 
@@ -102,7 +107,7 @@ export function wakeTurnWas(outcome: "false" | "real"): boolean {
  */
 export function wakePauseDue(limit: number, windowMs: number, now = Date.now()): boolean {
   const all = state(now);
-  const recent = all.wakes.filter(wake => now - wake.at < windowMs);
+  const recent = all.wakes.filter(wake => within(wake.at, windowMs, now));
   if (recent.filter(wake => wake.outcome === "false").length < limit && recent.length < ANY_WAKE_BURST) return false;
   all.wakes = [];
   save();
@@ -111,7 +116,7 @@ export function wakePauseDue(limit: number, windowMs: number, now = Date.now()):
 
 /** Enough false wakes by taught voices in the window that those should stop waking it. */
 export function voicesOffDue(windowMs: number, now = Date.now()): boolean {
-  return state(now).wakes.filter(wake => wake.voice && wake.outcome === "false" && now - wake.at < windowMs).length >= VOICE_WAKE_BURST;
+  return state(now).wakes.filter(wake => wake.voice && wake.outcome === "false" && within(wake.at, windowMs, now)).length >= VOICE_WAKE_BURST;
 }
 
 /** Remember a pause across reloads: all listening, or only the taught voices. */
@@ -122,11 +127,19 @@ export function keepWakePause(what: "all" | "voices", until: number, now = Date.
   save();
 }
 
-/** When a pause ends (ms), or 0 when there's none now. */
+/** When a pause ends (ms), or 0 when there's none now. Checked against the clock each time, which may have been set since. */
 export function wakePausedUntil(what: "all" | "voices", now = Date.now()): number {
   const all = state(now);
-  const until = what === "all" ? all.pausedUntil : all.voicesOffUntil;
-  return until > now ? until : 0;
+  return stillPaused(what === "all" ? all.pausedUntil : all.voicesOffUntil, now);
+}
+
+/**
+ * How long until a pause the page holds should be lifted: null when it holds
+ * none (0). One that ended before anyone started waiting for it (kept over a
+ * reload, over a moment later) is 0, not null: it still has to be lifted.
+ */
+export function pauseLeftMs(until: number, now = Date.now()): number | null {
+  return until === 0 ? null : Math.max(0, until - now);
 }
 
 /** Tests only: forget everything, or (`reload`) only what this page holds, as a page load does. */

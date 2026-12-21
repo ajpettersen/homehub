@@ -105,10 +105,11 @@ function loadLine(what) {
   return line;
 }
 /**
- * How close one person's taught voice came in a clip: the best fit of `who`'s
- * takes divided by their wake limit (under 1 wakes), as the tablet's
- * voiceBestRatio reports it for the person who fits best. Read from the
- * listener's guess (the second look) every 0.2 s, which covers its 2.5 s.
+ * How close one person's taught voice came in a clip: the best second-look fit
+ * of `who`'s takes divided by guess()'s limit for them. A figure for comparing
+ * microphones, not what wakes it (that's closeness() in voices.js, which the
+ * tablet reports as voiceBestRatio). Read from the listener's guess every
+ * 0.2 s, which covers its 2.5 s.
  */
 function closest(samples, people, slack, who) {
   const listener = new V.Listener(people, slack);

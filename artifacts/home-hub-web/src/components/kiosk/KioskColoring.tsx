@@ -2,6 +2,7 @@ import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, Palette, Pencil, Printer, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { startKioskDrawing } from "@/lib/kioskDrawing";
 import { useSpeakToText } from "./KidRequests";
 import { KIOSK_TEXT } from "./kioskSizes";
 
@@ -91,6 +92,8 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
   const input = useRef<HTMLInputElement>(null);
   const shown = useRef(true);
   const busy = useRef(false);
+  /** Lets the page reload for a new version again (lib/kioskDrawing.ts): the drawing is over, or nobody is on this section any more. */
+  const drawingOver = useRef<() => void>(() => {});
   const speak = useSpeakToText(words => { setText(words); setProblem(null); });
 
   const loadPages = useCallback(() => {
@@ -107,6 +110,8 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
     const words = subject.trim();
     if (!words || busy.current) return;
     busy.current = true;
+    const over = startKioskDrawing();
+    drawingOver.current = over;
     setDrawing(true);
     setProblem(null);
     try {
@@ -128,6 +133,7 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
       if (shown.current) setProblem("No connection. Try again in a moment.");
     } finally {
       busy.current = false;
+      over();
       if (shown.current) setDrawing(false);
     }
   }, []);
@@ -144,7 +150,7 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
     };
     startVoiceAsk();
     voiceListeners.add(startVoiceAsk);
-    return () => { shown.current = false; voiceListeners.delete(startVoiceAsk); };
+    return () => { shown.current = false; drawingOver.current(); voiceListeners.delete(startVoiceAsk); };
   }, [draw, loadPages]);
 
   const trimmed = text.trim();

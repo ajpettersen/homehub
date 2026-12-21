@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { kioskChiming, kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
-import { VOICE_WAKES_OFF_MS, keepWakePause, onFalseWake, voicesOffDue, wakeHeard, wakePauseDue, wakePausedUntil } from "@/lib/kioskWakeBurst";
+import { VOICE_WAKES_OFF_MS, keepWakePause, onFalseWake, pauseLeftMs, voicesOffDue, wakeHeard, wakePauseDue, wakePausedUntil } from "@/lib/kioskWakeBurst";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 import { noteWakeSpeaker } from "@/lib/kioskWakeSpeaker";
@@ -220,14 +220,16 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
   }, [config?.quietStart, config?.quietEnd]);
 
   useEffect(() => {
-    if (pausedUntil <= Date.now()) return;
-    const timer = window.setTimeout(() => setPausedUntil(0), pausedUntil - Date.now());
+    const left = pauseLeftMs(pausedUntil);
+    if (left === null) return;
+    const timer = window.setTimeout(() => setPausedUntil(0), left);
     return () => window.clearTimeout(timer);
   }, [pausedUntil]);
   useEffect(() => {
     workerRef.current?.postMessage({ type: "voices", off: voicesOffUntil > 0 });
-    if (voicesOffUntil === 0) return;
-    const timer = window.setTimeout(() => setVoicesOffUntil(0), Math.max(0, voicesOffUntil - Date.now()));
+    const left = pauseLeftMs(voicesOffUntil);
+    if (left === null) return;
+    const timer = window.setTimeout(() => setVoicesOffUntil(0), left);
     return () => window.clearTimeout(timer);
   }, [voicesOffUntil]);
 

@@ -1,6 +1,7 @@
 // New version pickup (src/lib/kioskVersionReload.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { kioskDrawing, startKioskDrawing } from "../src/lib/kioskDrawing.ts";
 import { LONG_WAIT_IDLE_MS, LONG_WAIT_MS, READY_IDLE_MS, RELOAD_COOLDOWN_MS, newBuildOut, runningBuild, shouldReloadForBuild, talkWasUsed } from "../src/lib/kioskVersionReload.ts";
 
 assert.equal(runningBuild(null, "abc"), "abc", "the first build seen is the one running");
@@ -11,7 +12,7 @@ assert.equal(newBuildOut("abc", "def"), true);
 assert.equal(newBuildOut(null, "def"), false, "development (no id): never");
 assert.equal(newBuildOut("abc", null), false, "a server that doesn't say: never");
 
-const idle = { timerRinging: false, talking: false, cameraOpen: false, pinPadOpen: false, cooking: false, popupUp: false };
+const idle = { timerRinging: false, talking: false, cameraOpen: false, pinPadOpen: false, cooking: false, drawing: false, popupUp: false };
 const now = 10_000_000;
 const ask = (over = {}) => shouldReloadForBuild({ running: "abc", latest: "def", busy: idle, lastUsed: now - READY_IDLE_MS, outSince: now, now, lastReloadAt: null, ...over });
 assert.equal(ask(), true);
@@ -58,4 +59,22 @@ for (const kind of ["idle", "starting", "listening", "thinking", "error"]) asser
 const page = readFileSync(new URL("../src/pages/Kiosk.tsx", import.meta.url), "utf8");
 assert.ok(/if \(!onTalk\) lastUsed\.current = /.test(page));
 assert.ok(/lastUsed: lastUsed\.current, outSince: newBuildSince\.current/.test(page));
+// A coloring page being drawn (up to a minute, and one of the day's pages) keeps the page where it is.
+assert.equal(kioskDrawing(), false);
+const first = startKioskDrawing();
+assert.equal(kioskDrawing(), true);
+first();
+assert.equal(kioskDrawing(), false);
+const second = startKioskDrawing();
+first();
+assert.equal(kioskDrawing(), true, "an old drawing's end never ends a newer one");
+second(); second();
+assert.equal(kioskDrawing(), false);
+assert.ok(/drawing: kioskDrawing\(\)/.test(page));
+assert.ok(/if \(kioskDrawing\(\)\) lastUsed\.current = Date\.now\(\);/.test(page), "waiting for one is use, so the finished page isn't whisked away");
+const coloring = readFileSync(new URL("../src/components/kiosk/KioskColoring.tsx", import.meta.url), "utf8");
+const draw = coloring.slice(coloring.indexOf("const draw = useCallback("), coloring.indexOf("useEffect("));
+assert.ok(draw.indexOf("const over = startKioskDrawing();") > 0 && draw.indexOf("const over = startKioskDrawing();") < draw.indexOf('fetch("/api/kiosk/coloring"'), "from before it's asked for");
+assert.ok(/finally \{[^}]*over\(\);/.test(draw), "until it worked or didn't");
+assert.ok(/return \(\) => \{[^}]*drawingOver\.current\(\);/.test(coloring), "or the section is left");
 console.log("kiosk version reload tests passed");

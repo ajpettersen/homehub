@@ -1,7 +1,7 @@
 // The "woke too often" pause counts only false wakes (src/lib/kioskWakeBurst.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANY_WAKE_BURST, VOICE_WAKES_OFF_MS, VOICE_WAKE_BURST, keepWakePause, onFalseWake, resetWakeBurst, voicesOffDue, wakeHeard, wakePauseDue, wakePausedUntil, wakeTurnWas } from "../src/lib/kioskWakeBurst.ts";
+import { ANY_WAKE_BURST, VOICE_WAKES_OFF_MS, VOICE_WAKE_BURST, keepWakePause, onFalseWake, pauseLeftMs, resetWakeBurst, voicesOffDue, wakeHeard, wakePauseDue, wakePausedUntil, wakeTurnWas } from "../src/lib/kioskWakeBurst.ts";
 
 const MIN = 60_000;
 const WINDOW = 10 * MIN;
@@ -133,6 +133,25 @@ wakeHeard(T); wakeTurnWas("false");
 assert.equal(wakePauseDue(1, WINDOW, T), true, "storage blocked: this page's memory still works");
 delete globalThis.localStorage;
 
+// The clock is set back a day while a page is open: neither its pauses nor its wakes last until it catches up.
+resetWakeBurst();
+for (let i = 0; i < 3; i++) { wakeHeard(T + i * MIN, true); wakeTurnWas("false"); }
+keepWakePause("all", T + 17 * MIN, T + 2 * MIN);
+keepWakePause("voices", T + 62 * MIN, T + 2 * MIN);
+assert.equal(wakePausedUntil("all", T + 3 * MIN), T + 17 * MIN);
+assert.equal(wakePausedUntil("voices", T + 3 * MIN), T + 62 * MIN);
+const dayBack = T - 24 * 60 * MIN;
+assert.equal(wakePausedUntil("all", dayBack), 0);
+assert.equal(wakePausedUntil("voices", dayBack), 0);
+assert.equal(voicesOffDue(WINDOW, dayBack), false);
+assert.equal(wakePauseDue(1, WINDOW, dayBack), false);
+
+// A pause kept over a reload that runs out before the page starts waiting for it is still lifted (at once), not forgotten.
+assert.equal(pauseLeftMs(0, T), null, "no pause: nothing to wait for");
+assert.equal(pauseLeftMs(T + 5 * MIN, T), 5 * MIN);
+assert.equal(pauseLeftMs(T, T), 0);
+assert.equal(pauseLeftMs(T - 1, T), 0, "over already: lift it now");
+
 // ---- Every quiet end of a wake turn reports, closing by hand included ----
 const voice = readFileSync(new URL("../src/components/kiosk/KioskVoice.tsx", import.meta.url), "utf8");
 const close = voice.slice(voice.indexOf("const close = useCallback("), voice.indexOf("closeRef.current = close;"));
@@ -140,4 +159,8 @@ assert.ok(/if \(fromWake\.current && followUps\.current === 0 && open\) wakeTurn
 for (const [, before] of voice.matchAll(/([\s\S]{0,160})closeRef\.current\(\);/g)) assert.ok(/wakeTurn\(/.test(before), "a turn that ends quietly says how its wake went");
 const hook = readFileSync(new URL("../src/components/kiosk/KioskWake.tsx", import.meta.url), "utf8");
 assert.ok(/useState\(\(\) => wakePausedUntil\("all"\)\)/.test(hook) && /useState\(\(\) => wakePausedUntil\("voices"\)\)/.test(hook), "a pause is picked up again after a reload");
+for (const [until, lift] of [["pausedUntil", "setPausedUntil(0)"], ["voicesOffUntil", "setVoicesOffUntil(0)"]]) {
+  const effect = hook.slice(hook.indexOf(`const left = pauseLeftMs(${until});`));
+  assert.ok(effect.startsWith("const left") && new RegExp(`^[^\\n]*\\n\\s*if \\(left === null\\) return;\\n[^\\n]*setTimeout\\(\\(\\) => ${lift.replace(/[()]/g, "\\$&")}, left\\)`).test(effect), `${until} is always lifted`);
+}
 console.log("kiosk wake burst checks passed");

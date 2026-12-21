@@ -179,14 +179,15 @@ for (const guessOf of [wakeGuess, laterGuess]) {
   listener.people[0].fairMatcher = kept;
   assert.ok(Number.isFinite(a) && a === b && a === fresh, `the same fit every time (${a}, ${b}, ${fresh})`);
 }
-// Second looks are rationed: at most one per 10 ms frame, forwards and then perhaps backwards (plus a guess's own when it wakes).
+// Second looks are rationed: at most one per 10 ms frame, then perhaps backwards (plus a guess's own when it wakes).
 {
   const listener = new V.Listener([takes, takesB, takes, takesB], V.SLACK);
   const clip = Float32Array.from([...pad(word(HOMIE), 1, 0.5), ...pad(word(MOMMY), 0.5, 0.5), ...pad(word(HOMIE_B, { f0: 330 }), 0.5, 1)]);
   const wakes = heard(listener, clip);
   assert.ok(listener.looks > 0, "some second looks happened");
-  assert.ok(listener.looks <= 2 * listener.matcher.n + wakes * 3 * listener.people.length, "one a frame, both ways at most");
-  assert.ok(listener.looks <= 2 * listener.matcher.n / V.CHECK_EVERY * listener.people.length + wakes * 3 * listener.people.length, `rationed per person (${listener.looks} looks, ${listener.matcher.n} frames, ${wakes} wakes)`);
+  assert.ok(listener.looks <= listener.matcher.n + wakes * 2 * listener.people.length, "one a frame at most");
+  assert.ok(listener.looks <= V.LOOKS_SAVED + listener.matcher.n * V.LOOKS_A_SECOND / 100 + wakes * 2 * listener.people.length, "and no more than LOOKS_A_SECOND a second for long");
+  assert.ok(listener.looks <= listener.matcher.n / V.CHECK_EVERY * listener.people.length + wakes * 2 * listener.people.length, `rationed per person (${listener.looks} looks, ${listener.matcher.n} frames, ${wakes} wakes)`);
 }
 // What a second look may wake on (2026-12-21: the owner's kitchen woke it 14 times in 13 minutes; takes that
 // disagree make a person's limit loose enough for ordinary talk).
@@ -195,7 +196,7 @@ for (const guessOf of [wakeGuess, laterGuess]) {
   const listener = new V.Listener([takes], V.SLACK);
   const person = listener.people[0];
   const back = 3;
-  listener.fairFit = () => back;
+  listener.backFit = () => back;
   const near = (fit, { first = person.limit * 1.1, second = 2 } = {}) => listener.closeness(0, 1, 60, first, fit, second);
   assert.ok(near(back * V.BACKWARDS * 0.99) < 1, "clearly nearer the name than the name backwards: wakes");
   assert.ok(near(back * V.BACKWARDS * 1.01) > 1);
@@ -204,6 +205,19 @@ for (const guessOf of [wakeGuess, laterGuess]) {
   assert.ok(near(back * V.FIRST_BACKWARDS * 1.01, { first: person.limit * 0.9 }) > 1, "but not nothing");
   assert.equal(near(Infinity), Infinity);
   assert.ok(V.BACKWARDS < V.FIRST_BACKWARDS && V.FIRST_BACKWARDS < 1);
+  // Its backwards takes, one at a time: it stops at the first that fits this well, which can only mean no.
+  {
+    const asked = [];
+    const quick = new V.Listener([takes], V.SLACK);
+    quick.fairFit = () => 1;
+    quick.replay = matcher => { matcher.items[0].best = [9, 1.5, 1, 9, 9, 9][quick.people[0].backMatchers.indexOf(matcher)]; asked.push(matcher); };
+    const first = quick.people[0].limit * 1.1;
+    assert.ok(quick.closeness(0, 1, 60, first, 1, 2) >= 1, "a stretch that fits a backwards take as well as the name: no");
+    assert.equal(asked.length, 2, "decided by the second backwards take, the rest not looked at");
+    asked.length = 0;
+    assert.equal(quick.closeness(0, 1, 60, first, 1, 2, true), 1 / (1 * V.BACKWARDS), "exact: every take");
+    assert.equal(asked.length, 6);
+  }
   // However loose someone's limits are, neither look wakes it by itself.
   person.limit = person.fairLimit = 1e6;
   assert.ok(near(back * V.FIRST_BACKWARDS * 1.01) > 1, "a loose limit isn't a yes");
@@ -229,16 +243,25 @@ for (const guessOf of [wakeGuess, laterGuess]) {
 {
   const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
   listener.mayWake = false;
+  // Nor does it look backwards meanwhile (what keeps the listener cheap while they're off), except for a guess.
+  const backFit = listener.backFit.bind(listener);
+  let backwards = 0, guessing = false;
+  listener.backFit = (...args) => { if (!guessing) backwards++; return backFit(...args); };
+  const guess = listener.guess.bind(listener);
+  listener.guess = () => { guessing = true; try { return guess(); } finally { guessing = false; } };
   let named = 0;
   for (let i = 0; i < 5; i++) {
     assert.equal(heard(listener, pad(word(HOMIE), 1.5, 0.3)), 0, "off: never wakes it");
     if (listener.guess()?.key === KEY_A) named++;
   }
   assert.ok(named >= 4, `and still knows whose voice it was (${named}/5)`);
+  assert.equal(backwards, 0, "no backwards looks while off");
+  assert.ok(listener.looks > 0, "but still second looks, for the guess");
   listener.mayWake = true;
   let back = 0;
   for (let i = 0; i < 5; i++) back += heard(listener, pad(word(HOMIE), 1.5, 1)) > 0 ? 1 : 0;
   assert.ok(back >= 3, `on again: it wakes (${back}/5)`);
+  assert.ok(backwards > 0, "and looks backwards again");
 }
 // Without keys from the server there's nothing to report; a key of the wrong shape is dropped.
 const noKeys = wakeGuess(new V.Listener([takes, takesB]), pad(word(HOMIE), 1.5, 1));

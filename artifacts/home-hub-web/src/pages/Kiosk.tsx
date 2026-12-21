@@ -33,6 +33,7 @@ import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebP
 import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
 import { allMorningRoutinesDone, inMorningWindow, morningKids, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
 import { KioskPopups, useOpenPopups } from "@/components/kiosk/KioskPopups";
+import { kioskDrawing } from "@/lib/kioskDrawing";
 import { RELOADED_AT_KEY, newBuildOut, runningBuild, shouldReloadForBuild, talkWasUsed } from "@/lib/kioskVersionReload";
 import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
@@ -652,11 +653,13 @@ export default function Kiosk() {
   useEffect(() => {
     if (!newBuildOut(runningBuildId.current, readySummary?.buildId)) newBuildSince.current = null;
     else newBuildSince.current ??= Date.now();
+    // Someone waiting for a coloring page doesn't touch the screen; they still get to see and print it.
+    if (kioskDrawing()) lastUsed.current = Date.now();
     let lastReloadAt: number | null = null;
     try { const saved = Number(localStorage.getItem(RELOADED_AT_KEY)); lastReloadAt = Number.isFinite(saved) && saved > 0 ? saved : null; } catch { /* blocked */ }
     const reload = shouldReloadForBuild({
       running: runningBuildId.current, latest: readySummary?.buildId,
-      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, popupUp: popupsUp || dueReminders.length > 0 },
+      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, drawing: kioskDrawing(), popupUp: popupsUp || dueReminders.length > 0 },
       lastUsed: lastUsed.current, outSince: newBuildSince.current, now: now.getTime(), lastReloadAt,
     });
     if (!reload) return;
