@@ -10,8 +10,16 @@ const KEY_SHAPE = /^[A-Za-z0-9_-]{16,64}$/;
 
 /**
  * How close the taught voices came on that wake, for the server log (numbers
- * only, never a voice): the best person's second-look fit over their limit
- * (under 1 wakes), their first look's, and how much worse the next person fit.
+ * only, never a voice):
+ *  - voiceBestRatio: how near anyone's second look came to waking it
+ *    (voices.js closeness()). A wake by a taught voice is under 1, but under
+ *    1 doesn't mean a taught voice woke it: guess() also measures stretches
+ *    push() never looked at, and runs while the taught voices are turned off.
+ *    Whether one did is `voiceWakeCount`. Before 2026-12-21's PR #282 this
+ *    was the best person's second-look fit over their own limit, so older
+ *    values can't be compared with newer ones.
+ *  - voiceFirstRatio: the best person's first look over their limit.
+ *  - voiceMargin: how much worse the next person fit the same stretch.
  */
 export interface WakeVoiceFit { voiceBestRatio: number; voiceFirstRatio: number; voiceMargin: number }
 

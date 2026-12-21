@@ -1012,7 +1012,14 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   }, [finish, handleClip, phase.kind, releaseMic, resumeMusic, showPendingTab, timeZone]);
   listenRef.current = listen;
 
+  const phaseKind = useRef(phase.kind);
+  phaseKind.current = phase.kind;
   const close = useCallback(() => {
+    // Woken, and someone closed Talk before anything came of it: a false wake (lib/kioskWakeBurst.ts).
+    // Turns that end by themselves have reported already, so this changes nothing for them; a failed
+    // request (the error card) still counts as neither.
+    const open = phaseKind.current === "starting" || phaseKind.current === "listening" || phaseKind.current === "thinking";
+    if (fromWake.current && followUps.current === 0 && open) wakeTurnWas("false");
     cancelled.current = true;
     run.current += 1;
     inFlight.current?.abort();

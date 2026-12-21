@@ -9,7 +9,7 @@ const sent = [];
 import { createRequire } from "node:module"; globalThis.require = createRequire(import.meta.url); globalThis.module = { exports: {} }; globalThis.__dirname = process.argv[2]; globalThis.__filename = process.argv[2] + "/x.js";
 for (const k of ["readFileSync", "openSync", "existsSync", "statSync"]) { const orig = fs[k]; fs[k] = (p, ...a) => orig(typeof p === "string" && p.startsWith("file://") ? new URL(p).pathname : p, ...a); }
 globalThis.self = globalThis;
-globalThis.location = { href: "file://" + dir + "/worker.js" };
+globalThis.location = { href: "file://" + dir + "/worker.js", search: "" };
 globalThis.postMessage = m => sent.push(m) && onMsg(m);
 let onMsg = () => {};
 globalThis.importScripts = (...urls) => { for (const u of urls) vm.runInThisContext(fs.readFileSync(new URL(u).pathname, "utf8"), { filename: u }); };

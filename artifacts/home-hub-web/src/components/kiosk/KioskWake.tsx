@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { kioskChiming, kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
-import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
+import { VOICE_WAKES_OFF_MS, keepWakePause, onFalseWake, pauseLeftMs, voicesOffDue, wakeHeard, wakePauseDue, wakePausedUntil } from "@/lib/kioskWakeBurst";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 import { noteWakeSpeaker } from "@/lib/kioskWakeSpeaker";
@@ -63,6 +63,7 @@ const NOTE_SHOW_MS = 8_000;
  * listening, so they can't use up the day's Talk budget; a tap still works.
  * Only false wakes count (lib/kioskWakeBurst.ts), so a family talking to
  * Homie never trips it; 20 wakes of any kind in 10 minutes still do.
+ * Three false wakes by taught voices turn just those off for an hour.
  */
 const WAKE_BURST = 6;
 const WAKE_BURST_WINDOW_MS = 10 * 60_000;
@@ -152,14 +153,28 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
   const stopRef = useRef(onStop);
   stopRef.current = onStop;
   const nameRef = useRef<string | null>(null);
-  const [pausedUntil, setPausedUntil] = useState(0);
+  // Both pauses outlast a reload (lib/kioskWakeBurst.ts keeps them): a new version mustn't start the wakes again.
+  const [pausedUntil, setPausedUntil] = useState(() => wakePausedUntil("all"));
+  /** Until then taught voices don't wake it; the keyword listener still does. */
+  const [voicesOffUntil, setVoicesOffUntil] = useState(() => wakePausedUntil("voices"));
+  const voicesOff = useRef(voicesOffUntil > 0);
+  voicesOff.current = voicesOffUntil > 0;
+  const workerRef = useRef<Worker | null>(null);
+  const pauseFor = (ms: number) => {
+    const until = Date.now() + ms;
+    keepWakePause("all", until);
+    setPausedUntil(until);
+  };
   /** The latest wake's lift (above 1 is Eager, with the tighter burst rule). */
   const burstLift = useRef(1);
   useEffect(() => onFalseWake(() => {
-    const eager = burstLift.current > 1;
-    if (wakePauseDue(eager ? EAGER_WAKE_BURST : WAKE_BURST, WAKE_BURST_WINDOW_MS)) {
-      setPausedUntil(Date.now() + (eager ? EAGER_WAKE_BURST_PAUSE_MS : WAKE_BURST_PAUSE_MS));
+    if (!voicesOff.current && voicesOffDue(WAKE_BURST_WINDOW_MS)) {
+      const until = Date.now() + VOICE_WAKES_OFF_MS;
+      keepWakePause("voices", until);
+      setVoicesOffUntil(until);
     }
+    const eager = burstLift.current > 1;
+    if (wakePauseDue(eager ? EAGER_WAKE_BURST : WAKE_BURST, WAKE_BURST_WINDOW_MS)) pauseFor(eager ? EAGER_WAKE_BURST_PAUSE_MS : WAKE_BURST_PAUSE_MS);
   }), []);
 
   // What to listen for. Rechecked every few minutes, so Settings changes
@@ -205,10 +220,18 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
   }, [config?.quietStart, config?.quietEnd]);
 
   useEffect(() => {
-    if (pausedUntil <= Date.now()) return;
-    const timer = window.setTimeout(() => setPausedUntil(0), pausedUntil - Date.now());
+    const left = pauseLeftMs(pausedUntil);
+    if (left === null) return;
+    const timer = window.setTimeout(() => setPausedUntil(0), left);
     return () => window.clearTimeout(timer);
   }, [pausedUntil]);
+  useEffect(() => {
+    workerRef.current?.postMessage({ type: "voices", off: voicesOffUntil > 0 });
+    const left = pauseLeftMs(voicesOffUntil);
+    if (left === null) return;
+    const timer = window.setTimeout(() => setVoicesOffUntil(0), left);
+    return () => window.clearTimeout(timer);
+  }, [voicesOffUntil]);
 
   // The name's lines plus "stop" (heard only while a timer rings), one spotter for both.
   const keywords = config?.enabled && config.keywords ? (config.stopKeywords ? `${config.keywords}\n${config.stopKeywords}` : config.keywords) : null;
@@ -248,6 +271,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       void context?.close().catch(() => undefined);
       context = null;
       worker?.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
       worker = null;
     };
     const fail = (message: string) => {
@@ -275,6 +299,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       for (const track of media.getAudioTracks()) track.onended = () => fail("The microphone stopped.");
 
       worker = new Worker(`${ASSET_BASE}worker.js${ASSET_VERSION}`);
+      workerRef.current = worker;
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
         const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string; speaker?: unknown; voiceFit?: unknown };
@@ -295,18 +320,19 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
           stopRef.current?.();
         } else if (message.type === "wake") {
           if (pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
+          const byVoice = message.via === "voice";
+          // Sent just before it was told the taught voices are off.
+          if (byVoice && voicesOff.current) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
-          wakeHeard();
+          wakeHeard(Date.now(), byVoice);
           // The backstop (lib/kioskWakeBurst.ts: so many wakes of any kind) is checked on every wake.
-          if (wakePauseDue(Number.POSITIVE_INFINITY, WAKE_BURST_WINDOW_MS)) {
-            setPausedUntil(Date.now() + WAKE_BURST_PAUSE_MS);
-          }
+          if (wakePauseDue(Number.POSITIVE_INFINITY, WAKE_BURST_WINDOW_MS)) pauseFor(WAKE_BURST_PAUSE_MS);
           // Checked once Talk says how this wake went (a false one may tip it).
           burstLift.current = lift;
           // Chime first, before anything else happens.
           const heardAt = performance.now();
           void playChime("wake");
-          noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null, message.via === "voice");
+          noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null, byVoice);
           // Whose taught voice it most likely was (an opaque key), for this wake's Talk turn only.
           noteWakeSpeaker(heardAt, message.speaker, message.voiceFit);
           wakeRef.current();
@@ -314,7 +340,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       };
       const taught = voicesText ? JSON.parse(voicesText) as { voices: number[][][][]; keys: string[] } : { voices: [], keys: [] };
       noteTaughtVoices(taught.voices.length);
-      worker.postMessage({ type: "keywords", keywords, lift, paths, voices: taught.voices, voiceKeys: taught.keys });
+      worker.postMessage({ type: "keywords", keywords, lift, paths, voices: taught.voices, voiceKeys: taught.keys, voicesOff: voicesOff.current });
 
       // Capture runs at the microphone's own rate; the worker brings it down to 16 kHz.
       context = new AudioContext();

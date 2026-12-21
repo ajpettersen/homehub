@@ -50,7 +50,7 @@ const REAL_ONLY = process.env.WAKE_EVAL_SPEAKERS === "real";
 globalThis.require = createRequire(import.meta.url); globalThis.module = { exports: {} };
 globalThis.__dirname = dir; globalThis.__filename = dir + "/x.js";
 for (const k of ["readFileSync", "openSync", "existsSync", "statSync"]) { const o = fs[k]; fs[k] = (p, ...a) => o(typeof p === "string" && p.startsWith("file://") ? new URL(p).pathname : p, ...a); }
-globalThis.self = globalThis; globalThis.location = { href: "file://" + dir + "/worker.js" };
+globalThis.self = globalThis; globalThis.location = { href: "file://" + dir + "/worker.js", search: "" };
 let onMsg = () => {};
 globalThis.postMessage = m => onMsg(m);
 globalThis.importScripts = (...urls) => { for (const u of urls) vm.runInThisContext(fs.readFileSync(new URL(u).pathname, "utf8"), { filename: u }); };

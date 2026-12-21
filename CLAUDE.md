@@ -162,7 +162,12 @@ pieces in `kioskLayout.tsx` (`Card`, `GLASS`, `FitList`, `PagedList`,
 summary's `buildId` is a hash of the built `index.html` (production only;
 `HOMEHUB_FAKE_BUILD_ID` outside it), and the screen reloads when it changes,
 only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
-2 minutes untouched), at most once per 10 minutes. Taps are swallowed for
+2 minutes untouched), at most once per 10 minutes. A wake that came to
+nothing, and the tap that closes it, don't restart the 2 minutes; after a
+new build has waited 30 minutes, 30 untouched seconds are enough (PR #282:
+false wakes closed by hand kept the tablet on a broken build). It never
+reloads while a coloring page is being drawn (`kioskDrawing()`), and
+waiting for one counts as use. Taps are swallowed for
 0.7 s after pairing, so the pairing tap can't land on Home
 (`test:kiosk-ghost-tap`). Railway env vars:
 
@@ -1628,8 +1633,11 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   6 Sitter) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
   voice's own plays and pauses, and what lowering the music for Talk found),
   and on wake turns `voiceBestRatio`, `voiceFirstRatio`, `voiceMargin`
-  (taught voices' closeness, ratios only, never a voiceprint; under 1 woke)
-  and `busyCut`.
+  (taught voices' closeness, ratios only, never a voiceprint) and
+  `busyCut`. `voiceBestRatio` is how near any taught voice came to waking
+  it (`closeness()`): a taught-voice wake is always under 1, but under 1
+  alone doesn't mean one woke it (`voiceWakeCount` does). Values from before
+  2026-12-21 (PR #282) meant something else and aren't comparable.
 - **The page can't hold the listener up.** `capture.js` hands every 20 ms
   piece straight to the worker through its own `MessageChannel` (the page
   still gets a copy for Talk) and the page only sends `pause` when Talk, the
@@ -1661,7 +1669,13 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   family mid-use (2026-12-13). A real request doesn't count, but doesn't
   clear the false ones either: a TV whose lines sometimes get answered
   would then never trip it. Backstop: 20 wakes of any kind in 10 minutes
-  pause it for 15. A failed request counts as neither. Browsers signed in to HomeHub (a parent's computer) never listen.
+  pause it for 15. A failed request counts as neither. Closing Talk by hand
+  right after a wake counts as false (PR #282: on 2026-12-21 the family
+  closed 10 false wakes that way and the pause never tripped). Three false
+  taught-voice wakes in 10 minutes turn off only taught voices, for an
+  hour. Both pauses are kept in localStorage (`homehub.kiosk.wakeBurst`,
+  capped at 60 minutes on read and in memory), so a reload doesn't clear
+  them. Browsers signed in to HomeHub (a parent's computer) never listen.
 - **Taught voices** (Settings → Voice → Teach Homie a voice, the owner's ask
   2026-12-13; `public/kiosk-wake/voices.js`, `lib/voiceTeach.ts`,
   `WallScreenTeachVoiceSection.tsx`, `lib/wakeVoices.ts`,
@@ -1690,30 +1704,30 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   hold-off; the worker also ignores more than 8 people, 8 takes or malformed
   frames. Its wakes go through the same false-wake rules;
   `/command` logs `voiceWakeCount` and `taughtVoices` (numbers).
-  **A second look** (2026-12-20, PR #274): the takes are recorded on a phone
-  or computer and heard by the tablet's own microphone, and the running
-  average taken off every frame (mostly the half second before the name)
-  made the same voice look different on each (production: 0 voice wakes
-  with 4 taught, 2026-12-18 to -20). A stretch under 1.3× a person's limit
-  (`CHECK_LOOSE`) is compared again with each side's own average off and
-  spread evened out (`fairTake`), waking under 1.2× that person's typical
-  fit compared the same way (`FAIR_SLACK`, cap 8). Second looks are rationed
-  (one per 10 ms frame for everyone, one per person every 3 frames,
-  `CHECK_EVERY`; a cached matcher per person): about half a percent of a Mac
-  core with 8 people, as before. The stored numbers give back the frames
-  before the average came off up to a constant (`rawOf`), so existing takes
-  work without re-teaching. `dev/wake-voices-eval.mjs WAKE_VOICES_CROSS=1`
-  (takes through a phone microphone, clips through the framed tablet's at
-  48 kHz): 11 → 40 of 120 taught clips, with the spotter at 10 19 → 46, no
-  new TV or chatter false wakes. On one shared microphone the kids' own
-  chatter woke it 9 times in 2.9 minutes against 2: the accepted cost.
-  **The second look no longer wakes it** (2026-12-21, `SECOND_LOOK_WAKES`
-  false): in the owner's kitchen it woke on ordinary talk 6 times in 2.5
-  minutes, all by a taught voice, none a request. In every one the closest
-  person was 1.16–1.55× over their own limit (`voiceBestRatio`), so another
-  person's looser limit (takes that disagree) let it through; the eval's
-  `say` takes agree too well to show that. Sensitivity doesn't touch taught
-  voices. Second looks still feed the "who's asking" guess.
+  **When a taught voice may wake it** (PR #282, 2026-12-21). The takes are
+  recorded on a phone or computer and heard by the tablet's own microphone,
+  so stretches are compared with each side's own average off and spread
+  evened out (`fairTake`, the "second look"; `rawOf` recovers that from
+  stored takes, so nobody re-records). A taught voice wakes the screen only
+  when a stretch fits the name clearly better than the same takes played
+  backwards (`closeness()` in `voices.js`: under 0.6 of it with two takes
+  agreeing, or under 0.75 when the first look already said yes). **Never go
+  back to a limit from how well a person's takes agree:** a child's don't,
+  and ordinary talk passed. PR #274 (a 1.2× limit) woke the kitchen 14 times
+  in 13 minutes; #279 switched it off. Sensitivity doesn't touch taught
+  voices. Before changing what may wake it, run `dev/wake-voices-eval.mjs`
+  with `WAKE_VOICES_FAMILY=1` (families' everyday talk and name-like lines
+  through the tablet's microphone), and `WAKE_FAMILY_SEED=<n>` for fresh
+  recordings. On those: everyday talk 855 false wakes an hour (#274) → 32
+  (first look only) → 2.4, heard 239 → 134 → 108 of 336; name-like lines
+  1,665 → 112 → 25 an hour; phone-taught and tablet-heard 41 → 11 → 35 of
+  120, no TV or chatter false wakes. People whose takes vary a lot are
+  heard less (shouts, across the room): a missed wake beats constant false
+  ones. Second looks are rationed (one per 10 ms frame, one per person
+  every 3 frames, `CHECK_EVERY`, and 25 a second with 50 saved,
+  `LOOKS_A_SECOND` / `LOOKS_SAVED`). Each backwards look stops at the first
+  take that already says no, and none is made while taught voices are off:
+  with 8 people whose takes disagree, talk took 12–13% of a Mac core.
   **`worker.js`, `voices.js` and `capture.js` are asked for with `?v=`** (a
   hash of the three, `VITE_KIOSK_WAKE_VERSION` in `vite.config.ts`): files in
   `public/` are cached for a day, so without it a fix reached the tablet up

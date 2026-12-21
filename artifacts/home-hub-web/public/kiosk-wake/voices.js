@@ -149,18 +149,42 @@
   // speech recognisers do with a whole utterance), which leaves out the
   // microphone, the frame and the room's steady sound. The takes' numbers
   // as stored give that back exactly (rawOf), so no one has to record again.
-  // Same eval, phone to tablet: 40 of 120 heard (11 before), and with the
-  // keyword listener at 10, 46 (19 before), no more false wakes on TV or the
-  // kids' chatter (0 and 0 alone). The cost: where the takes and the clips
-  // come through the same microphone, the kids' own chatter ("Mommy, can I…",
-  // "Hold me…") woke it 9 times in 2.9 minutes against 2 (54 of 120 heard
-  // against 52); a looser or tighter CHECK_LOOSE or FAIR_SLACK, or adding
-  // each frame's change, didn't separate those without losing the gain.
+  //
+  // What the second look may wake on. At first (PR #274, 2026-12-20) it was
+  // any fit under 1.2 times the person's typical fit between their own takes.
+  // The next morning the owner's kitchen woke it 14 times in 13 minutes. Takes
+  // that don't agree with each other (a child's, most likely) make that limit
+  // so loose that ordinary talk passes: dev/wake-voices-eval.mjs
+  // WAKE_VOICES_FAMILY=1 has such families, and there it woke about 900 times
+  // an hour of everyday talk, and even the first look alone 19 to 32 times.
+  // So how much the takes disagree no longer decides it. A stretch has to fit
+  // the name clearly better than it fits the same takes played backwards: the
+  // same voice and the same sounds in the wrong order, which is what other
+  // talk by that person is. Ordinary talk fits both about alike (typically
+  // 0.97 of it; 0.77 or less once in a hundred looks); half the time the name
+  // was said, it fit at 0.67 or less. See BACKWARDS, SECOND_TAKE and
+  // FIRST_BACKWARDS. On ten families recorded afresh after those were chosen,
+  // everyday talk woke it 2.4 times an hour (32 by the first look alone), and
+  // lines written to sound like the name ("it's foamy", "show me") 25 times
+  // (112). The cost: those families' names were heard 184 times of 560,
+  // against 231, mostly shouts and from across the room; tidier takes gain
+  // instead (phone to tablet: 35 of 120, against 11).
   /** A stretch is looked at again when its fit is under this many times the person's limit. */
   const CHECK_LOOSE = 1.3;
-  /** The second look wakes under this many times the person's typical fit between their own takes, compared the same way. */
+  /** The second look alone wakes when its best fit is under this share of the fit of the person's takes backwards… */
+  const BACKWARDS = 0.6;
+  /** …and a second take of theirs fits under this too (one odd take isn't enough). Unrelated sounds fit at 2.5–3.5. */
+  const SECOND_TAKE = 2.4;
+  /**
+   * A stretch the first look says yes to needs only this share. The first
+   * look's own limits run loose too when takes disagree, so its yes isn't
+   * enough by itself (on the first six families: 19 false wakes an hour
+   * without this, 5 at 0.85, 1 at 0.75).
+   */
+  const FIRST_BACKWARDS = 0.75;
+  /** For guess() only: how close counts as close for this person, in times their typical fit between their own takes… */
   const FAIR_SLACK = 1.2;
-  /** And never above this, however much the takes disagree (kid-like voices' typical fit was 3.9–6.2). */
+  /** …and never above this, however much the takes disagree. */
   const MAX_FAIR_LIMIT = 8;
   /** Frames of sound kept for second looks (6 s: the guess's 2.5 s plus the longest stretch). */
   const RING = 600;
@@ -176,16 +200,16 @@
    */
   const CHECK_EVERY = 3;
   /**
-   * Whether a second look alone may wake the screen. Off since 2026-12-21:
-   * in the owner's kitchen it woke on ordinary talk, 6 times in 2.5 minutes,
-   * every one by a taught voice and none a request. The logged fits show why:
-   * the person it matched best was still 1.16 to 1.55 times over their own
-   * limit, so someone else's much looser limit (takes that don't agree with
-   * each other) let it through. The tests' synthetic takes agree too well to
-   * show that. Second looks still help guess() say whose voice it was.
+   * And no more than this many a second for long: what isn't used is saved up,
+   * to LOOKS_SAVED, so the name after a quiet moment gets every look it can
+   * and only long talk by people whose takes disagree is held back. With 8
+   * such people, talk on the same microphone took 20–30% of a Mac core
+   * (60–80 looks a second); 12–13% with this. The ten eval families heard
+   * exactly as many names, also said straight after 6 s of talk (20 a second
+   * missed one of 400).
    */
-  const SECOND_LOOK_WAKES = false;
-
+  const LOOKS_A_SECOND = 25;
+  const LOOKS_SAVED = 50;
   /**
    * A stored take back to frames before the running average came off, up to
    * one unknown constant per number (which the second look removes anyway).
@@ -235,7 +259,7 @@
    * lists of frames): the same sum the live matcher keeps, at its best moment.
    */
   function bestFit(tpl, against) {
-    const m = new Matcher([{ frames: tpl, limit: Infinity }]);
+    const m = new Matcher([{ frames: tpl }]);
     let best = Infinity;
     for (const x of against) best = Math.min(best, m.step(x));
     return best;
@@ -269,8 +293,8 @@
    * Live matching: every template is followed at once (open-start dynamic
    * time warping, so the name may begin at any moment), and step() returns
    * the best average distance of a template that just finished, or Infinity.
-   * `hit` is true when one finished under its own limit. About 60 frames ×
-   * 12 numbers per template per 10 ms.
+   * Each item's `best` is its closest since reset(). About 60 frames × 12
+   * numbers per template per 10 ms.
    */
   class Matcher {
     constructor(templates, people = 1) {
@@ -278,13 +302,12 @@
         const m = t.frames.length;
         // Two rows each, swapped every frame (nothing allocated while listening).
         return {
-          frames: t.frames, limit: t.limit, loose: t.loose ?? 0, person: t.person ?? 0,
+          frames: t.frames, loose: t.loose ?? 0, person: t.person ?? 0, best: Infinity,
           cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m), nextCost: new Float64Array(m), nextLen: new Float64Array(m),
           // Which frame (this.n) each path began on, so a close stretch can be looked at again.
           start: new Float64Array(m), nextStart: new Float64Array(m),
         };
       });
-      this.hit = false;
       /** Frames seen (counts on through reset()). */
       this.n = 0;
       /** This frame's best fit per person (whose takes the templates are), for guessing who spoke. */
@@ -298,7 +321,6 @@
       const x = frame.v ?? frame;
       let best = Infinity;
       this.n++;
-      this.hit = false;
       this.close.length = 0;
       this.personBest.fill(Infinity);
       for (const item of this.items) {
@@ -323,14 +345,14 @@
           const score = nextCost[m - 1] / L;
           if (score < best) best = score;
           if (score < this.personBest[item.person]) { this.personBest[item.person] = score; this.personStart[item.person] = nextStart[m - 1]; }
-          if (score < item.limit) this.hit = true;
+          if (score < item.best) item.best = score;
           if (score < item.loose) this.close.push({ person: item.person, start: nextStart[m - 1], end: this.n, score });
         }
       }
       return best;
     }
     reset() {
-      for (const item of this.items) { item.cost.fill(Infinity); item.len.fill(0); }
+      for (const item of this.items) { item.cost.fill(Infinity); item.len.fill(0); item.best = Infinity; }
     }
   }
 
@@ -398,15 +420,15 @@
    * `keys`: each person's opaque key from the server, in the same order (no
    * names or ids), so a wake can say whose voice it most likely was.
    *
-   * A stretch wakes it when it fits one of a person's takes under their limit
-   * (the first look), or comes within CHECK_LOOSE of it and passes the second
-   * look (fairTake: the same sound whatever the microphone), when
-   * `secondLookWakes` is on (it's off: see SECOND_LOOK_WAKES). The first look
-   * alone is how it worked before; it still wakes on a strong match.
+   * A stretch that comes within CHECK_LOOSE of a person's limit (the first
+   * look) gets a second look (fairTake: the same sound whatever the
+   * microphone), and only that wakes it (closeness(): clearly nearer the name
+   * than the name backwards, a little less so when the first look said yes).
    */
   class Listener {
-    constructor(people, slack = SLACK, keys = null, secondLookWakes = SECOND_LOOK_WAKES) {
-      this.secondLookWakes = secondLookWakes;
+    constructor(people, slack = SLACK, keys = null) {
+      /** False while the page has turned these wakes off (worker.js "voices"): push() is never true, guess() still works. */
+      this.mayWake = true;
       const templates = [];
       /** Per person kept: their key (or null), wake limits and typical fits between their own takes, and their takes for the second look. */
       this.people = [];
@@ -417,19 +439,19 @@
         if (!limit || !Number.isFinite(limit) || !typical) return;
         const fair = own.map(fairTake);
         const fairTypical = typicalFit(fair);
-        // Takes the second look can't make sense of only ever wake by the first.
         const fairLimit = fairTypical && Number.isFinite(fairTypical) ? Math.min(fairTypical * FAIR_SLACK, MAX_FAIR_LIMIT) : 0;
         const key = Array.isArray(keys) && typeof keys[index] === "string" && KEY_SHAPE.test(keys[index]) ? keys[index] : null;
         const person = this.people.length;
-        // checks: the second looks of the last GUESS_WINDOW frames, as [frame, fit, start, end, first look's fit].
-        // fairMatcher: the second look's matcher over their takes, made once and reset for each look.
+        // checks: the second looks of the last GUESS_WINDOW frames, as [frame, fit, start, end, first look's fit, closeness].
+        // fairMatcher: the second look's matcher over their takes, made once and reset for each look; backMatchers: one for each take backwards.
         // pending: the closest close stretch not looked at again yet.
         this.people.push({
           key, limit, typical, fair, fairLimit, fairTypical: fairTypical || Infinity,
-          fairMatcher: new Matcher(fair.map(frames => ({ frames, limit: Infinity }))),
+          fairMatcher: new Matcher(fair.map(frames => ({ frames }))),
+          backMatchers: fair.map(frames => new Matcher([{ frames: frames.slice().reverse() }])),
           checkedAt: -Infinity, pending: null, checks: [],
         });
-        for (const frames of own) templates.push({ frames, limit, loose: limit * CHECK_LOOSE, person });
+        for (const frames of own) templates.push({ frames, loose: limit * CHECK_LOOSE, person });
       });
       this.size = templates.length;
       this.matcher = new Matcher(templates, this.people.length);
@@ -443,6 +465,8 @@
       this.spread = new Float64Array(DIMS);
       /** Second looks taken (for dev/wake-voices-eval.mjs). */
       this.looks = 0;
+      /** Second looks it may still take now (LOOKS_A_SECOND). */
+      this.budget = LOOKS_SAVED;
       this.peak = -120;
       this.holdOff = 0;
       // Each person's best fit per 10 ms over the last GUESS_WINDOW frames (a ring), and where that stretch began.
@@ -464,6 +488,7 @@
       for (const frame of this.frames) {
         this.peak = Math.max(frame.db, this.peak - 0.3);
         matcher.step(frame);
+        this.budget = Math.min(LOOKS_SAVED, this.budget + LOOKS_A_SECOND / 100);
         this.sound[matcher.n % RING] = frame.raw;
         this.recent.set(matcher.personBest.subarray(0, count), this.at * count);
         this.recentStart.set(matcher.personStart.subarray(0, count), this.at * count);
@@ -471,34 +496,33 @@
         this.at = (this.at + 1) % GUESS_WINDOW;
         if (this.holdOff > 0) { this.holdOff--; continue; }
         if (this.peak <= SPEECH_DB) continue;
-        let wake = matcher.hit;
-        if (!wake) {
-          // Each person's closest close stretch waits for its second look.
-          for (const close of matcher.close) {
-            const person = this.people[close.person];
-            if (!person.pending || close.score < person.pending.score) person.pending = close;
-          }
-          // One second look this frame: whoever waiting came closest (for their limit), CHECK_EVERY frames after their last.
-          let pick = -1, closest = Infinity;
-          for (let p = 0; p < count; p++) {
-            const person = this.people[p];
-            if (!person.pending || matcher.n - person.checkedAt < CHECK_EVERY) continue;
-            const ratio = person.pending.score / person.limit;
-            if (ratio < closest) { closest = ratio; pick = p; }
-          }
-          if (pick >= 0) {
-            const person = this.people[pick];
-            const { start, end, score } = person.pending;
-            person.pending = null;
-            person.checkedAt = matcher.n;
-            const fit = this.fairFit(pick, start, end);
-            while (person.checks.length && person.checks[0][0] <= matcher.n - GUESS_WINDOW) person.checks.shift();
-            // [when, second-look fit, the stretch, and the first look's fit of it]
-            person.checks.push([matcher.n, fit, start, end, score]);
-            if (this.secondLookWakes && fit < person.fairLimit) wake = true;
-          }
+        // Each person's closest close stretch waits for its second look.
+        for (const close of matcher.close) {
+          const person = this.people[close.person];
+          if (!person.pending || close.score < person.pending.score) person.pending = close;
         }
-        if (wake) {
+        // One second look this frame, if there's budget: whoever waiting came closest (for their limit), CHECK_EVERY frames after their last.
+        if (this.budget < 1) continue;
+        let pick = -1, closest = Infinity;
+        for (let p = 0; p < count; p++) {
+          const person = this.people[p];
+          if (!person.pending || matcher.n - person.checkedAt < CHECK_EVERY) continue;
+          const ratio = person.pending.score / person.limit;
+          if (ratio < closest) { closest = ratio; pick = p; }
+        }
+        if (pick < 0) continue;
+        const person = this.people[pick];
+        const { start, end, score } = person.pending;
+        person.pending = null;
+        person.checkedAt = matcher.n;
+        this.budget--;
+        const fit = this.fairFit(pick, start, end);
+        // While these wakes are off it only looks for guess(), which works out its own closeness.
+        const near = this.mayWake ? this.closeness(pick, start, end, score, fit, this.secondTake) : Infinity;
+        while (person.checks.length && person.checks[0][0] <= matcher.n - GUESS_WINDOW) person.checks.shift();
+        // [when, second-look fit, the stretch, the first look's fit of it, and how near it came to waking it]
+        person.checks.push([matcher.n, fit, start, end, score, near]);
+        if (this.mayWake && near < 1) {
           heard = true;
           this.heard = this.guess();
           this.reset();
@@ -507,14 +531,61 @@
       return heard;
     }
     /**
+     * How near a looked-at stretch came to waking it: under 1 does. `first` is
+     * the first look's fit, `fit` and `second` the second look's best and
+     * second-best takes of person `p`. Call it right after fairFit() of the
+     * same stretch. Unless `exact`, it stops as soon as the answer is no: a
+     * figure of 1 or more may then be lower than the full one (or Infinity).
+     */
+    closeness(p, start, end, first, fit, second, exact = false) {
+      if (!Number.isFinite(fit)) return Infinity;
+      const saidYes = first < this.people[p].limit;
+      // Two takes must agree unless the first look said yes.
+      const agree = saidYes ? 0 : second / SECOND_TAKE;
+      if (agree >= 1 && !exact) return Infinity;
+      const share = saidYes ? FIRST_BACKWARDS : BACKWARDS;
+      // One backwards take that fits this well already says it's ordinary talk.
+      const back = this.backFit(p, start, end, exact ? -Infinity : fit / share);
+      return Math.max(agree, fit / (back * share));
+    }
+    /**
      * The second look: person `p`'s takes against the stretch from frame
      * `start` to `end` (matcher.n numbers), each with its own average off and
-     * its spread evened out. The best fit, or Infinity if the sound is gone.
+     * its spread evened out. The best fit, or Infinity if the sound is gone;
+     * `secondTake` is then the next take's.
      */
     fairFit(p, start, end) {
-      const n = this.matcher.n;
-      if (start < 1 || end > n || start <= n - RING + PAD || end - start < 2) return Infinity;
+      this.secondTake = Infinity;
+      if (!this.evenOut(start, end)) return Infinity;
       this.looks++;
+      const matcher = this.people[p].fairMatcher;
+      this.replay(matcher, start, end);
+      let best = Infinity, second = Infinity;
+      for (const { best: fit } of matcher.items) {
+        if (fit < best) { second = best; best = fit; }
+        else if (fit < second) second = fit;
+      }
+      this.secondTake = second;
+      return best;
+    }
+    /** The same stretch (already evened out by fairFit()) against their takes backwards, one at a time until one fits under `enough`. */
+    backFit(p, start, end, enough) {
+      let best = Infinity;
+      for (const matcher of this.people[p].backMatchers) {
+        this.replay(matcher, start, end);
+        best = Math.min(best, matcher.items[0].best);
+        if (best <= enough) break;
+      }
+      return best;
+    }
+    replay(matcher, start, end) {
+      matcher.reset();
+      for (let k = start - PAD; k <= end; k++) if (this.sound[k % RING]) matcher.step(this.evened[k % RING]);
+    }
+    /** The stretch's frames (and PAD before it), its own average off and its spread evened out, into `evened`. False if the sound is gone. */
+    evenOut(start, end) {
+      const n = this.matcher.n;
+      if (start < 1 || end > n || start <= n - RING + PAD || end - start < 2) return false;
       // The stretch's own average and spread (as spreadOf, without allocating).
       const { mean, spread } = this;
       mean.fill(0); spread.fill(0);
@@ -525,24 +596,20 @@
         count++;
         for (let d = 0; d < DIMS; d++) mean[d] += frame[d];
       }
-      if (count < 3) return Infinity;
+      if (count < 3) return false;
       for (let d = 0; d < DIMS; d++) mean[d] /= count;
       for (let k = start; k <= end; k++) {
         const frame = this.sound[k % RING];
         if (frame) for (let d = 0; d < DIMS; d++) spread[d] += (frame[d] - mean[d]) ** 2 / count;
       }
       for (let d = 0; d < DIMS; d++) spread[d] = Math.sqrt(spread[d]) + MIN_SPREAD;
-      const matcher = this.people[p].fairMatcher;
-      matcher.reset();
-      let best = Infinity;
       for (let k = start - PAD; k <= end; k++) {
         const frame = this.sound[k % RING];
         if (!frame) continue;
         const x = this.evened[k % RING];
         for (let d = 0; d < DIMS; d++) x[d] = (frame[d] - mean[d]) / spread[d];
-        best = Math.min(best, matcher.step(x));
       }
-      return best;
+      return true;
     }
     /**
      * Whose voice said the name, from the last 2.5 s: call it when either
@@ -559,10 +626,12 @@
      * second look), `same` (each on the best person's stretch), `relative`,
      * `limits`, `firstScores` and `firstLimits` are for
      * dev/wake-speaker-eval.mjs. `fit` is the anonymous summary the tablet
-     * reports with a wake turn (numbers only, never anyone's voice): the best
-     * person's second-look fit over their limit (under 1 wakes), their
-     * closest first look over its limit, and how much worse the next person
-     * fit the same stretch.
+     * reports with a wake turn (numbers only, never anyone's voice): how near
+     * anyone's second look came to waking it (closeness(): a wake by a taught
+     * voice is always under 1, but under 1 isn't always one: this also looks
+     * at stretches push() never did, and works while `mayWake` is false), the
+     * best person's closest first look over its limit, and how much worse the
+     * next person fit the same stretch.
      */
     guess() {
       const count = this.people.length;
@@ -578,10 +647,16 @@
       // Each person's best second look, the stretch it was on, and the first look's fit of that stretch.
       const since = this.matcher.n - GUESS_WINDOW;
       const scores = new Array(count).fill(Infinity), stretches = new Array(count).fill(null), stretchFirst = new Array(count).fill(Infinity);
+      let nearest = Infinity;
       for (let p = 0; p < count; p++) {
-        if (where[p]) { scores[p] = this.fairFit(p, where[p][0], where[p][1]); stretches[p] = where[p]; stretchFirst[p] = first[p]; }
-        for (const [at, fit, start, end, firstFit] of this.people[p].checks) {
-          if (at > since && fit < scores[p]) { scores[p] = fit; stretches[p] = [start, end]; stretchFirst[p] = firstFit; }
+        if (where[p]) {
+          scores[p] = this.fairFit(p, where[p][0], where[p][1]); stretches[p] = where[p]; stretchFirst[p] = first[p];
+          nearest = Math.min(nearest, this.closeness(p, where[p][0], where[p][1], first[p], scores[p], this.secondTake, true));
+        }
+        for (const [at, fit, start, end, firstFit, near] of this.people[p].checks) {
+          if (at <= since) continue;
+          nearest = Math.min(nearest, near);
+          if (fit < scores[p]) { scores[p] = fit; stretches[p] = [start, end]; stretchFirst[p] = firstFit; }
         }
       }
       const limits = this.people.map(person => person.fairLimit);
@@ -601,7 +676,7 @@
       const sure = scores[best] <= person.fairLimit * GUESS_FIT && near && clear && person.key !== null;
       // Rounded down, so under 1 always means it was close enough to wake.
       const round = value => (Number.isFinite(value) ? Math.min(99, Math.floor(value * 100 + 1e-9) / 100) : 99);
-      const fit = { best: round(person.fairLimit > 0 ? scores[best] / person.fairLimit : Infinity), first: round(first[best] / person.limit), margin: round(second / same[best]) };
+      const fit = { best: round(nearest), first: round(first[best] / person.limit), margin: round(second / same[best]) };
       return { person: best, key: person.key, sure, scores, same, relative, limits, firstScores, firstLimits, stretchFirst, fit };
     }
     reset() {
@@ -612,5 +687,5 @@
     }
   }
 
-  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, GUESS_FIT, CHECK_LOOSE, CHECK_EVERY, SECOND_LOOK_WAKES, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
+  root.HomeHubVoices = { Listener, SLACK, GUESS_MARGIN, GUESS_FIT, CHECK_LOOSE, CHECK_EVERY, LOOKS_A_SECOND, LOOKS_SAVED, BACKWARDS, SECOND_TAKE, FIRST_BACKWARDS, oddOneOut, RATE, DIMS, Features, template, limitFor, typicalFit, bestFit, Matcher, SPEECH_DB, rawOf, fairTake, MEAN_KEEP };
 })(typeof self !== "undefined" ? self : globalThis);

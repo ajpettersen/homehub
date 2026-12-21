@@ -33,7 +33,8 @@ import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebP
 import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
 import { allMorningRoutinesDone, inMorningWindow, morningKids, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
 import { KioskPopups, useOpenPopups } from "@/components/kiosk/KioskPopups";
-import { RELOADED_AT_KEY, runningBuild, shouldReloadForBuild } from "@/lib/kioskVersionReload";
+import { kioskDrawing } from "@/lib/kioskDrawing";
+import { RELOADED_AT_KEY, newBuildOut, runningBuild, shouldReloadForBuild, talkWasUsed } from "@/lib/kioskVersionReload";
 import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { doorbellPopups, leavePopups, rainPopups, routinePopups, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
@@ -429,7 +430,16 @@ export default function Kiosk() {
     setTabReset(next.reset);
   };
 
-  const touch = () => { lastTouch.current = Date.now(); lastTap.current = lastTouch.current; };
+  // For the version reload only (lib/kioskVersionReload.ts): a tap on an open Talk isn't use of the screen
+  // (closing a false wake is one), an answer is. Listening for a follow-up, only its button is Talk.
+  const lastUsed = useRef(Date.now());
+  const talkOpen = useRef<"no" | "sheet" | "button">("no");
+  const touch = (target?: EventTarget | null) => {
+    lastTouch.current = Date.now();
+    lastTap.current = lastTouch.current;
+    const onTalk = talkOpen.current === "sheet" || (talkOpen.current === "button" && target instanceof Element && !!target.closest("[data-kiosk-talk]"));
+    if (!onTalk) lastUsed.current = lastTouch.current;
+  };
 
   // Chores checked off here moments ago: they stay where they were, with Undo, for UNDO_SHOW_MS.
   const [recentDone, setRecentDone] = useState<Array<{ chore: KioskChore; index: number; until: number }>>([]);
@@ -532,6 +542,9 @@ export default function Kiosk() {
     // A section this screen doesn't have (fantasy off): stay put rather than land somewhere else.
     onShowTab: next => openTarget(next, true),
   });
+  talkOpen.current = voice.phase.kind === "idle" ? "no" : "followUp" in voice.phase && voice.phase.followUp !== undefined ? "button" : "sheet";
+  const talkUsed = talkWasUsed(voice.phase);
+  useEffect(() => { if (talkUsed) lastUsed.current = Date.now(); }, [talkUsed]);
   // Hearing its name opens Talk, like tapping it. Not while Talk or any PIN pad is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
   // While an answer is up (or being said) the name still works: it interrupts and starts over.
@@ -612,7 +625,7 @@ export default function Kiosk() {
     setKidsSection("chores");
   }, [frameAsleep]);
   // A new deploy (summary.buildId changed): reload to pick it up, but only when nobody is using the screen
-  // (lib/kioskVersionReload.ts): no ringing timer, Talk, camera, PIN pad, cooking or pop-up, and 2 minutes untouched.
+  // (lib/kioskVersionReload.ts): no ringing timer, Talk, camera, PIN pad, cooking or pop-up, and 2 minutes unused.
   const runningBuildId = useRef<string | null>(null);
   runningBuildId.current = runningBuild(runningBuildId.current, readySummary?.buildId);
   const popupsUp = useOpenPopups(popupItems, now).length > 0;
@@ -636,13 +649,18 @@ export default function Kiosk() {
     setKidsSection("chores");
     setTabReset(count => count + 1);
   }, [idleAsleep]);
+  const newBuildSince = useRef<number | null>(null);
   useEffect(() => {
+    if (!newBuildOut(runningBuildId.current, readySummary?.buildId)) newBuildSince.current = null;
+    else newBuildSince.current ??= Date.now();
+    // Someone waiting for a coloring page doesn't touch the screen; they still get to see and print it.
+    if (kioskDrawing()) lastUsed.current = Date.now();
     let lastReloadAt: number | null = null;
     try { const saved = Number(localStorage.getItem(RELOADED_AT_KEY)); lastReloadAt = Number.isFinite(saved) && saved > 0 ? saved : null; } catch { /* blocked */ }
     const reload = shouldReloadForBuild({
       running: runningBuildId.current, latest: readySummary?.buildId,
-      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, popupUp: popupsUp || dueReminders.length > 0 },
-      lastTouch: lastTouch.current, now: now.getTime(), lastReloadAt,
+      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, drawing: kioskDrawing(), popupUp: popupsUp || dueReminders.length > 0 },
+      lastUsed: lastUsed.current, outSince: newBuildSince.current, now: now.getTime(), lastReloadAt,
     });
     if (!reload) return;
     try { localStorage.setItem(RELOADED_AT_KEY, String(Date.now())); } catch { /* blocked: the cooldown is then per page */ }
@@ -704,7 +722,7 @@ export default function Kiosk() {
     <DotLabels.Provider value={dotPeople}>
     <ChoreActionsContext.Provider value={choreActions}>
     <ExitContext.Provider value={onExit}>
-    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} style={backdropIsPhoto(summary) ? photoGlassVars() as React.CSSProperties : undefined} onPointerDown={event => { touch(); noteTap({ x: event.clientX, y: event.clientY }); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
+    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} style={backdropIsPhoto(summary) ? photoGlassVars() as React.CSSProperties : undefined} onPointerDown={event => { touch(event.target); noteTap({ x: event.clientX, y: event.clientY }); unlockKioskAudio(); goFullscreen(); }} onKeyDown={() => touch()}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
       {/* Snow or rain falling behind Home's cards while it's snowing or raining now (Settings → Wall screen → Snow and rain). */}
       {tab === "home" && !morningShowing && <WeatherEffect code={summary.weather?.code} enabled={summary.weatherEffects !== false} dark={isDark} />}

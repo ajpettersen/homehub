@@ -47,10 +47,14 @@ importScripts(BASE + "voices.js" + self.location.search, BASE + "sherpa-onnx-kws
 /* global HomeHubVoices */
 // The taught voices' matcher (none until the page sends some).
 let voices = null;
+// The page turns taught voices' wakes off for a while after a few that came to nothing
+// (lib/kioskWakeBurst.ts). They still say whose voice a wake by the keyword spotter was.
+let voicesOff = false;
 
 function buildVoices(people, keys) {
   try {
     const listener = new HomeHubVoices.Listener(people, HomeHubVoices.SLACK, keys);
+    listener.mayWake = !voicesOff;
     voices = listener.size ? listener : null;
   } catch (err) {
     voices = null;
@@ -257,6 +261,7 @@ self.onmessage = event => {
     wantedKeywords = message.keywords;
     paths = Number.isInteger(message.paths) && message.paths >= 4 && message.paths <= 32 ? message.paths : 8;
     maxLift = typeof message.lift === "number" && message.lift >= 1 && message.lift <= 16 ? message.lift : 1;
+    voicesOff = message.voicesOff === true;
     buildVoices(Array.isArray(message.voices) ? message.voices : null, Array.isArray(message.voiceKeys) ? message.voiceKeys : null);
     if (runtimeReady) build(wantedKeywords);
   } else if (message.type === "audio") {
@@ -266,6 +271,9 @@ self.onmessage = event => {
     if (voices) voices.reset();
   } else if (message.type === "listener" && message.port) {
     direct(message.port, message.rate);
+  } else if (message.type === "voices") {
+    voicesOff = message.off === true;
+    if (voices) voices.mayWake = !voicesOff;
   } else if (message.type === "pause") {
     // Coming back from a pause starts the name afresh, as "reset" does.
     if (paused && !message.paused && spotter && stream) spotter.reset(stream);
