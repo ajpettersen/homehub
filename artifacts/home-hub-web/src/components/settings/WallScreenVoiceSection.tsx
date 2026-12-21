@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, Loader2, Play, Square, Tablet } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Play, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { WallScreenWakeSection } from "./WallScreenWakeSection";
 import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
+import { VoiceSettingRow, voiceSelectClass } from "./VoiceSettingRow";
 
 /** `speechVoice` is the choice: one of `voices` (OpenAI's), or `tabletVoice` (the wall screen app's own). */
 type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: string };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 // A word or two on how each of OpenAI's voices sounds, so parents know which to try first.
 const VOICE_NOTES: Record<string, string> = {
   marin: "Warm and natural",
@@ -23,7 +24,11 @@ const VOICE_NOTES: Record<string, string> = {
   verse: "Lively",
 };
 
-/** Settings → Voice: the wake name, the screen's speaking voice, and where music plays by voice. What Talk answers is fixed. */
+/**
+ * Settings → Voice → Wake name & voice: the screen's speaking voice (a dropdown
+ * with Test), where music plays by voice, the wake name, and taught voices.
+ * What Talk answers is fixed, so it isn't explained here.
+ */
 export function WallScreenVoiceSection() {
   const [wakeSaves, setWakeSaves] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +42,6 @@ export function WallScreenVoiceSection() {
   const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
   // Bumped whenever a sample starts or stops, so a slow one that was cancelled never plays.
   const sampleRun = useRef(0);
-  const radios = useRef<Array<HTMLButtonElement | null>>([]);
 
   const releasePlayer = () => {
     if (!player.current) return;
@@ -71,12 +75,14 @@ export function WallScreenVoiceSection() {
     return () => { cancelled = true; };
   }, []);
 
-  // The last choice wins: quick arrow presses each save, and an older save
-  // finishing late never undoes a newer one.
+  // The last choice wins: quick arrow presses on the dropdown each save, and an
+  // older save finishing late never undoes a newer one.
   const saveRun = useRef(0);
   const savedVoice = useRef<string | null>(null);
   const chooseVoice = async (voice: string) => {
     if (voice === speechVoice) return;
+    // A sample of the voice before mustn't keep talking over the new choice.
+    stopSample();
     const run = ++saveRun.current;
     setSpeechVoice(voice);
     setVoiceSaving(voice);
@@ -145,154 +151,69 @@ export function WallScreenVoiceSection() {
     }
   };
 
-  // Every choice in order: the tablet's own voice first (when offered), then OpenAI's.
-  const choices = tabletVoice ? [tabletVoice, ...voices] : voices;
+  // Every choice in order: OpenAI's (the recommended one first), then the tablet's own voice when offered.
+  const choices = tabletVoice ? [...voices, tabletVoice] : [...voices];
+  // A saved choice the server no longer lists still shows, rather than the list pretending another is picked.
+  if (speechVoice && !choices.includes(speechVoice)) choices.unshift(speechVoice);
   const recommended = voices[0];
-
-  // Arrow keys move between voices (one tab stop for the whole list), like a radio group should.
-  const onRadioKey = (event: KeyboardEvent, index: number) => {
-    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    const next = (index + step + choices.length) % choices.length;
-    radios.current[next]?.focus();
-    void chooseVoice(choices[next]);
-  };
-
-  const radioMark = (voice: string, chosen: boolean) => (
-    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
-      {voiceSaving === voice ? <Loader2 className="h-3 w-3 animate-spin" /> : chosen && <Check className="h-3 w-3" />}
-    </span>
-  );
+  const tabletChosen = speechVoice !== null && speechVoice === tabletVoice;
+  const busy = sample !== null && sample.voice === speechVoice ? sample.state : null;
+  const voiceName = speechVoice ? capitalize(speechVoice) : "";
+  // Names only, so the closed dropdown never cuts one off; the line under "Speaking voice" says how the picked one sounds.
+  const optionLabel = (voice: string) => voice === tabletVoice
+    ? "Tablet's own voice"
+    : `${capitalize(voice)}${voice === recommended ? " (recommended)" : ""}`;
+  const voiceLine = tabletChosen
+    ? "Free but more robotic. It plays on the tablet only (wall screen app 12 or later)."
+    : speechVoice && VOICE_NOTES[speechVoice] ? `${VOICE_NOTES[speechVoice]}.` : "How Homie sounds on the wall screen.";
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-3">
-        <div className="space-y-1">
-          <h4 className="text-sm font-semibold">Speaking voice</h4>
-          <p className="text-xs text-muted-foreground">
-            The voice the wall screen uses for answers, reminders and timers. OpenAI's voices are AI voices, spoken a little
-            quicker than their usual pace (a small cost per new line, with a daily limit); press Sample to hear one. If one
-            isn't available, the tablet's own voice speaks instead.
-          </p>
-        </div>
-        {speechVoice === null && !error && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+    <div className="@container -my-3 divide-y divide-border">
+      <VoiceSettingRow
+        label="Speaking voice"
+        htmlFor="speaking-voice"
+        descriptionId="speaking-voice-hint"
+        description={voiceLine}
+        below={voiceError && <p role="alert" className="text-sm font-semibold text-destructive">{voiceError}</p>}
+      >
+        {error ? (
+          <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>
+        ) : speechVoice === null ? (
+          <p className="flex h-11 items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+        ) : (
+          <>
+            <select
+              id="speaking-voice"
+              className={voiceSelectClass}
+              value={speechVoice}
+              aria-describedby="speaking-voice-hint"
+              onChange={event => void chooseVoice(event.target.value)}
+            >
+              {choices.map(voice => <option key={voice} value={voice}>{optionLabel(voice)}</option>)}
+            </select>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 w-24 shrink-0 gap-1.5 px-3"
+              disabled={tabletChosen}
+              onClick={() => void playSample(speechVoice)}
+              aria-label={busy === "loading" ? `Cancel the ${voiceName} sample`
+                : busy === "playing" ? `Stop the ${voiceName} sample`
+                : tabletChosen ? "Test (plays on the tablet only)" : `Test the ${voiceName} voice`}
+            >
+              {busy === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : busy === "playing" ? <Square className="h-3.5 w-3.5" /> : <Play className="h-4 w-4" />}
+              {busy === "loading" ? "Cancel" : busy === "playing" ? "Stop" : "Test"}
+            </Button>
+            {voiceSaving && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-label="Saving" />}
+          </>
         )}
-        {speechVoice !== null && choices.length > 0 && (
-          <div role="radiogroup" aria-label="Speaking voice" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {choices.map((voice, index) => {
-              const chosen = voice === speechVoice;
-              const playing = sample?.voice === voice;
-              if (voice === tabletVoice) {
-                // Android's own voice, made on the tablet: no sample to fetch from the server.
-                return (
-                  <div
-                    key={voice}
-                    className={`flex items-center gap-2 rounded-xl border p-2 pl-3 sm:col-span-2 ${chosen ? "border-primary bg-primary/5" : "border-border"}`}
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      ref={element => { radios.current[index] = element; }}
-                      aria-checked={chosen}
-                      aria-label="Tablet's own voice"
-                      tabIndex={chosen ? 0 : -1}
-                      onKeyDown={event => onRadioKey(event, index)}
-                      onClick={() => void chooseVoice(voice)}
-                      className="flex min-h-10 flex-1 items-center gap-3 py-1 text-left text-sm disabled:opacity-70"
-                    >
-                      {radioMark(voice, chosen)}
-                      <span className="flex min-w-0 flex-col">
-                        <span className="font-medium">Tablet's own voice</span>
-                        <span className="text-xs text-muted-foreground">
-                          Made on the tablet, so it starts talking sooner and costs nothing, but sounds more robotic. Needs the
-                          wall screen app 12 or later; anywhere else {capitalize(recommended ?? "the first voice")} speaks.
-                        </span>
-                      </span>
-                    </button>
-                    <Tablet aria-hidden="true" className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
-                  </div>
-                );
-              }
-              return (
-                <div
-                  key={voice}
-                  className={`flex items-center gap-2 rounded-xl border p-2 pl-3 ${chosen ? "border-primary bg-primary/5" : "border-border"}`}
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    ref={element => { radios.current[index] = element; }}
-                    aria-checked={chosen}
-                    aria-label={voice === recommended ? `${capitalize(voice)}, recommended` : capitalize(voice)}
-                    tabIndex={chosen ? 0 : -1}
-                    onKeyDown={event => onRadioKey(event, index)}
-                    onClick={() => void chooseVoice(voice)}
-                    className="flex min-h-10 flex-1 items-center gap-3 text-left text-sm disabled:opacity-70"
-                  >
-                    {radioMark(voice, chosen)}
-                    <span className="flex min-w-0 flex-col">
-                      <span className="font-medium">
-                        {capitalize(voice)}
-                        {voice === recommended && <span className="ml-2 text-xs font-normal text-muted-foreground">Recommended</span>}
-                      </span>
-                      {VOICE_NOTES[voice] && <span className="text-xs text-muted-foreground">{VOICE_NOTES[voice]}</span>}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void playSample(voice)}
-                    aria-label={playing
-                      ? sample?.state === "loading" ? `Cancel the ${capitalize(voice)} sample` : `Stop the ${capitalize(voice)} sample`
-                      : `Play ${withArticle(capitalize(voice))} sample`}
-                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    {playing
-                      ? sample?.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-3.5 w-3.5" />
-                      : <Play className="h-4 w-4" />}
-                    {playing ? sample?.state === "loading" ? "Cancel" : "Stop" : "Sample"}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {voiceError && <p role="alert" className="text-sm font-semibold text-destructive">{voiceError}</p>}
-      </section>
+      </VoiceSettingRow>
 
-      <section className="space-y-4">
-      <h4 className="text-sm font-semibold">Talk</h4>
-      <p className="text-sm text-muted-foreground">
-        Tap Talk on the wall screen to set timers, play music, check off chores, add a reminder or ask about the week.
-        Simple commands are handled on their own. Anything else goes to AI, which sees the week's calendar, meals, chores,
-        reminders, weather and music, so it can answer things like "do we need to leave soon?". When asked, it can also read
-        the grocery list, maintenance due soon, the cookbook, rental guests' dates, the message board, Hatch alarms, kids'
-        points and routines. It never sees babysitter info, codes, anyone's own to-dos or workouts, cameras, accounts or money.
-        It can only do those same wall screen actions. What people say is only remembered for two minutes, for follow-up questions.
-      </p>
-      <p className="text-sm text-muted-foreground">
-        It also answers general questions ("how do you spell necessary") and looks up today's facts online, like store hours or scores,
-        with short, kid-friendly answers; nothing from the web can start a timer, play music or change anything. It can say when cabin
-        guests arrive.
-      </p>
-      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
-      </section>
+      <WallScreenDefaultPlace />
 
-      <section className="space-y-4">
-        <h4 className="text-sm font-semibold">Music by voice</h4>
-        <WallScreenDefaultPlace />
-      </section>
+      <WallScreenWakeSection onSaved={() => setWakeSaves(n => n + 1)} />
 
-      <section className="space-y-4">
-        <h4 className="text-sm font-semibold">Wake name</h4>
-        <WallScreenWakeSection onSaved={() => setWakeSaves(n => n + 1)} />
-      </section>
-
-      <section className="space-y-4">
-        <h4 className="text-sm font-semibold">Teach Homie a voice</h4>
-        <WallScreenTeachVoiceSection refreshKey={wakeSaves} />
-      </section>
+      <WallScreenTeachVoiceSection refreshKey={wakeSaves} />
     </div>
   );
 }
