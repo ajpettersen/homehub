@@ -1707,6 +1707,13 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   48 kHz): 11 → 40 of 120 taught clips, with the spotter at 10 19 → 46, no
   new TV or chatter false wakes. On one shared microphone the kids' own
   chatter woke it 9 times in 2.9 minutes against 2: the accepted cost.
+  **The second look no longer wakes it** (2026-12-21, `SECOND_LOOK_WAKES`
+  false): in the owner's kitchen it woke on ordinary talk 6 times in 2.5
+  minutes, all by a taught voice, none a request. In every one the closest
+  person was 1.16–1.55× over their own limit (`voiceBestRatio`), so another
+  person's looser limit (takes that disagree) let it through; the eval's
+  `say` takes agree too well to show that. Sensitivity doesn't touch taught
+  voices. Second looks still feed the "who's asking" guess.
   Measured with `dev/wake-voices-eval.mjs` (10 taught kid-like voices, 6
   takes each with pitch nudged ±3–5%; tested on "Homie, what time is it?"
   close, quiet, far, shouted, over loud music and across the kitchen; false
