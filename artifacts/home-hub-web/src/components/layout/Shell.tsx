@@ -302,8 +302,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
             {!location.startsWith("/settings") && <ConnectionsBanner problems={connectionProblems} loaded={connectionsLoaded} />}
             {children}
           </div>
+          {/* Room under the page for the phone tab bar, so the last row scrolls clear of it (the page's 1rem padding is the gap). */}
           <div
-            className="h-[calc(6.5rem+env(safe-area-inset-bottom))] shrink-0 md:hidden"
+            className="h-[var(--phone-tab-bar)] shrink-0 md:hidden"
             aria-hidden="true"
           />
           {/* Room under the page for the assistant's button, so it never hides the last row or button. */}
@@ -322,8 +323,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             id="phone-more"
             role="dialog"
             aria-label="More pages"
-            className="fixed inset-x-2 z-50 rounded-2xl border border-border bg-card p-3 shadow-xl md:hidden"
-            style={{ bottom: `calc(max(env(safe-area-inset-bottom), 0.75rem) + ${compactNav ? "56px" : "64px"} + 0.5rem)` }}
+            className="fixed inset-x-2 bottom-[calc(var(--phone-tab-bar)+0.5rem)] z-50 rounded-2xl border border-border bg-card p-3 shadow-xl md:hidden"
           >
             <div className="mb-2 flex items-center justify-between px-1">
               <p className="text-sm font-bold text-foreground">More</p>
@@ -357,10 +357,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </>
       )}
 
-      {/* ── Phone bottom tab bar: the wall screen's first tabs, then More ── */}
+      {/* ── Phone bottom tab bar: the wall screen's first tabs, then More ──
+          Docked like an iPhone app's: full width and flush with the bottom, its frosted
+          background running under the home indicator (the safe area is padding inside
+          the bar, not a gap below it). Its height is --phone-tab-bar (index.css). */}
       <nav
-        className="fixed inset-x-2 z-40 flex items-stretch overflow-hidden rounded-2xl border border-border bg-card shadow-lg md:hidden"
-        style={{ bottom: "max(env(safe-area-inset-bottom), 0.75rem)" }}
+        className="fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t border-border bg-card/90 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur-xl md:hidden"
         aria-label="Primary navigation"
       >
         {phoneTabs.map((item) => {
@@ -371,7 +373,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               href={item.href}
               data-testid={`nav-${item.label.toLowerCase()}`}
               aria-current={isActive ? "page" : undefined}
-              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${isActive ? "text-primary" : "text-muted-foreground"}`}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "h-14" : "h-16"} transition-colors ${isActive ? "text-primary" : "text-muted-foreground"}`}
             >
               <span className="relative">
                 <item.icon className="w-6 h-6" />
@@ -388,7 +390,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             aria-expanded={moreOpen}
             aria-controls="phone-more"
             data-testid="nav-more"
-            className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${moreOpen || moreActive ? "text-primary" : "text-muted-foreground"}`}
+            className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "h-14" : "h-16"} transition-colors ${moreOpen || moreActive ? "text-primary" : "text-muted-foreground"}`}
           >
             <span className="relative">
               <MoreHorizontal className="w-6 h-6" />
