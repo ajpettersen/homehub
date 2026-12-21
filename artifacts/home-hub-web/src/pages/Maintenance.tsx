@@ -1007,7 +1007,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
     <div className={`space-y-6 ${!isEmbedded ? "animate-in fade-in duration-300" : ""}`}>
       {/* Floats at the bottom: whoever tapped is scrolled down to the task or supply. */}
       {notice && (
-        <div className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-50 mx-auto flex max-w-md items-start justify-between gap-3 rounded-xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium shadow-lg md:bottom-6" role="status" data-testid="supply-notice">
+        <div className="fixed inset-x-3 bottom-[calc(var(--phone-tab-bar)+0.5rem)] z-50 mx-auto flex max-w-md items-start justify-between gap-3 rounded-xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium shadow-lg md:bottom-6" role="status" data-testid="supply-notice">
           <span>{notice}</span>
           <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="-m-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>

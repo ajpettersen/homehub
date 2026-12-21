@@ -12,7 +12,7 @@ assert.deepEqual(laptop, box(876, 534, 1260, 764));
 const phone = promptBox(375, 812);
 assert.equal(phone.left, 12);
 assert.equal(phone.right, 363);
-assert.ok(phone.bottom < 812 - 100);
+assert.ok(phone.bottom <= 812 - 65, "clear of the 65 px tab bar");
 
 assert.equal(overlaps(box(0, 0, 10, 10), box(10, 0, 20, 10)), false, "touching edges don't overlap");
 assert.equal(overlaps(box(0, 0, 10, 10), box(5, 5, 20, 20)), true);

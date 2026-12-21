@@ -67,7 +67,7 @@ export function useUndo(onError?: (message: string) => void) {
     <div
       key={pending.id}
       role="status"
-      className="fixed inset-x-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl animate-in fade-in slide-in-from-bottom-2 bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+4.75rem)] md:bottom-6"
+      className="fixed inset-x-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl animate-in fade-in slide-in-from-bottom-2 bottom-[calc(var(--phone-tab-bar)+0.5rem)] md:bottom-6"
       data-testid="undo-bar"
     >
       <span className="min-w-0 flex-1 truncate text-sm font-medium">{pending.label}</span>

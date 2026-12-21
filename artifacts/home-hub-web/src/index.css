@@ -148,6 +148,14 @@ html[data-density="compact"] body {
 .app-plain.theme-wash { background-image: none; }
 :root:not(.dark) .app-solid { --background: var(--app-background); }
 
+/* The phone tab bar's height (components/layout/Shell.tsx): docked at the
+   bottom, its top hairline, its 4rem tabs (3.5rem when compact) and the
+   iPhone's home-indicator strip under them. The page's bottom spacer and
+   anything that sits just above the bar (the More sheet, Undo lines, a
+   sticky Done bar) are measured from it. Only phones show the bar. */
+:root { --phone-tab-bar: calc(4rem + 1px + env(safe-area-inset-bottom, 0px)); }
+html[data-density="compact"] { --phone-tab-bar: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px)); }
+
 /* Branded loading (components/brand/): the splash's glow and bar, and the
    skeletons' shine, all in the theme's colours. Still for reduced motion. */
 @keyframes hh-splash-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.04); opacity: 0.9; } }

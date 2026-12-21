@@ -636,14 +636,14 @@ function undoText(crossed: Crossed[]): string {
  * "Marked read. Undo" under the list, so the rows above never move under a
  * second tap. Sticky: with "Show more" open the list is taller than a phone,
  * so it stays at the bottom of the screen while the list is in view, and
- * settles under the list at its end. On phones it rests just above the tab
- * bar (fixed, so its height is repeated here; the page's 1 rem padding adds
- * to the offset). From 768 px it clears the
+ * settles under the list at its end. On phones it rests 8 px above the tab
+ * bar (its height is --phone-tab-bar; the page's 1 rem padding adds to the
+ * offset, hence the minus). From 768 px it clears the
  * assistant's "Ask HomeHub" button, which floats over the column's corner
  * until Home's column steps aside for it at 1024 px.
  */
 function UndoLine({ undo, onUndo }: { undo: { crossed: Crossed[]; failed?: string }; onUndo: (crossed: Crossed[]) => void }) {
-  const phoneBottom = "bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+3.75rem)]";
+  const phoneBottom = "bottom-[calc(var(--phone-tab-bar)-0.5rem)]";
   return (
     <p className={`sticky ${phoneBottom} z-10 flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 text-sm text-foreground shadow-lg md:bottom-12 lg:bottom-4`} role="status">
       {undo.failed ?? undoText(undo.crossed)}

@@ -3733,6 +3733,16 @@ needs a parent:
   `test:calendar-week`), inside the server's 14 days ahead. It rolls over at
   local midnight on the page's minute clock. Home's Today and the wall
   screen keep their Monday weeks.
+- **The phone tab bar is docked** (2026-12-21, PR #277, the owner's iPhone
+  report): full width and flush with the bottom, a top hairline, the frosted
+  card background running under the home indicator
+  (`env(safe-area-inset-bottom)` is padding inside the bar). Its height is
+  `--phone-tab-bar` (`index.css`: 4rem tabs, 3.5rem compact, + 1px + the safe
+  area). The page's bottom spacer is that height, and anything that sits just
+  above the bar (the More sheet, Undo bars, notices, sticky Done/Undo lines)
+  is `var(--phone-tab-bar) + 0.5rem` (sticky ones minus the page's 1rem
+  padding). Use the variable, never a repeated number. Settings stays under
+  More (the bar holds Home, Calendar, Kids, Kitchen, Ask and More).
 - **The main home** is one rule, `mainHome()` (`lib/mainHome.ts` on the
   web, `test:main-home`): a home typed house, else one not named like a
   getaway (cabin, lake, rental, up north…), else the oldest. Maintenance,
