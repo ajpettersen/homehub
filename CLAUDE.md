@@ -1383,6 +1383,13 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   `NOT_UNDERSTOOD_REPLY`), with one example only when it sounded like a
   question (`notUnderstoodReply`; the family's survey, 2026-12-15). Don't grow
   it back into a list of abilities.
+- **Settings → Voice → Wake name & voice is short** (owner, 2026-12-21: "a
+  ton of text for no reason"; PR #278): one row per setting
+  (`VoiceSettingRow`). Speaking voice is a dropdown with Test (the
+  `/kiosk-voice/sample` call; disabled for the tablet's own voice, which has
+  no sample), then Music by voice, the wake name, and Teach Homie a voice
+  behind "Show people". Explanations fold behind "How the wake name works";
+  no Talk section. Keep the page short.
 - The screen speaks (replies, reminders, timers) in an OpenAI voice picked
   in Settings → Voice (`speech_voice`, migration 0054; `lib/voiceSpeech.ts`,
   `routes/kioskSpeech.ts`, `lib/kioskAudio.ts`). OpenAI's read-aloud models
