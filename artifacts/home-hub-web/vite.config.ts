@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -29,10 +31,29 @@ if (!basePath) {
 // crash report says which build it was running. Empty locally.
 const buildId = (process.env.RAILWAY_GIT_COMMIT_SHA ?? '').slice(0, 12);
 
+// The wall screen's wake-listening files live in public/ under fixed names and
+// are cached for a day, so a fix to one wouldn't reach the tablet until
+// tomorrow. They're asked for with this (a hash of what's in them), which
+// changes when any of them does. The big speech model files beside them never
+// change, so they keep their plain, cached names.
+const kioskWakeVersion = ['worker.js', 'voices.js', 'capture.js']
+  .reduce(
+    (hash, name) =>
+      hash.update(
+        fs.readFileSync(
+          path.resolve(import.meta.dirname, 'public/kiosk-wake', name),
+        ),
+      ),
+    createHash('sha256'),
+  )
+  .digest('hex')
+  .slice(0, 12);
+
 export default defineConfig({
   base: basePath,
   define: {
     'import.meta.env.VITE_BUILD_ID': JSON.stringify(buildId),
+    'import.meta.env.VITE_KIOSK_WAKE_VERSION': JSON.stringify(kioskWakeVersion),
   },
   plugins: [
     react(),

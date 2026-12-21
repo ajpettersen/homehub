@@ -1714,6 +1714,10 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   person's looser limit (takes that disagree) let it through; the eval's
   `say` takes agree too well to show that. Sensitivity doesn't touch taught
   voices. Second looks still feed the "who's asking" guess.
+  **`worker.js`, `voices.js` and `capture.js` are asked for with `?v=`** (a
+  hash of the three, `VITE_KIOSK_WAKE_VERSION` in `vite.config.ts`): files in
+  `public/` are cached for a day, so without it a fix reached the tablet up
+  to a day late (2026-12-21). The model files keep their plain names.
   Measured with `dev/wake-voices-eval.mjs` (10 taught kid-like voices, 6
   takes each with pitch nudged ±3–5%; tested on "Homie, what time is it?"
   close, quiet, far, shouted, over loud music and across the kitchen; false

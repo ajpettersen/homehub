@@ -12,6 +12,8 @@ interface VoicesApi {
 }
 
 const ASSET_BASE = `${import.meta.env.BASE_URL}kiosk-wake/`;
+/** The same version the wall screen asks for (vite.config.ts), so both sides measure sound with the same code. */
+const ASSET_VERSION = `?v=${import.meta.env.VITE_KIOSK_WAKE_VERSION}`;
 /** Longest take, and how long after the voice stops a take ends by itself. */
 const TAKE_MAX_MS = 3_000;
 const QUIET_END_MS = 600;
@@ -28,7 +30,7 @@ export function loadVoices(): Promise<VoicesApi> {
   if (existing) return Promise.resolve(existing);
   loading ??= new Promise<VoicesApi>((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = `${ASSET_BASE}voices.js`;
+    script.src = `${ASSET_BASE}voices.js${ASSET_VERSION}`;
     script.async = true;
     script.onload = () => {
       const api = (window as unknown as { HomeHubVoices?: VoicesApi }).HomeHubVoices;
@@ -58,7 +60,7 @@ export class TeachMicrophone {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined") throw new Error("unsupported");
     this.media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
     this.context = new AudioContext();
-    await this.context.audioWorklet.addModule(`${ASSET_BASE}capture.js`);
+    await this.context.audioWorklet.addModule(`${ASSET_BASE}capture.js${ASSET_VERSION}`);
     const source = this.context.createMediaStreamSource(this.media);
     this.node = new AudioWorkletNode(this.context, "homehub-wake-capture");
     this.node.port.onmessage = event => {
