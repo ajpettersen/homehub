@@ -109,19 +109,28 @@ function wakeGuess(listener, samples) {
   for (let off = 0; off < samples.length; off += R / 50) if (listener.push(samples.subarray(off, off + R / 50))) return listener.heard;
   return undefined;
 }
-let rightA = 0, rightB = 0, sureWrong = 0, sureCount = 0;
-for (let i = 0; i < 10; i++) {
-  const a = wakeGuess(new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]), pad(word(HOMIE), 1.5, 1));
-  const b = wakeGuess(new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]), pad(word(HOMIE_B, { f0: 330 }), 1.5, 1));
-  if (a?.key === KEY_A) rightA++;
-  if (b?.key === KEY_B) rightB++;
-  for (const [guess, key] of [[a, KEY_A], [b, KEY_B]]) {
-    if (guess?.sure) { sureCount++; if (guess.key !== key) sureWrong++; }
-  }
+/** The guess once the whole name is over, as when the keyword listener is the one that woke it (up to 0.7 s later). */
+function laterGuess(listener, samples) {
+  listener.mayWake = false;
+  heard(listener, samples);
+  return listener.guess();
 }
-assert.ok(rightA >= 8 && rightB >= 8, `guesses whose voice it was (${rightA}/10, ${rightB}/10)`);
-assert.equal(sureWrong, 0, "never sure of the wrong person");
-assert.ok(sureCount > 0, "and sure of some");
+// At a taught voice's own wake (which can come just before the name is quite over) and after the whole name.
+for (const guessOf of [wakeGuess, laterGuess]) {
+  let rightA = 0, rightB = 0, sureWrong = 0, sureCount = 0;
+  for (let i = 0; i < 10; i++) {
+    const a = guessOf(new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]), pad(word(HOMIE), 1.5, 1));
+    const b = guessOf(new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]), pad(word(HOMIE_B, { f0: 330 }), 1.5, 1));
+    if (a?.key === KEY_A) rightA++;
+    if (b?.key === KEY_B) rightB++;
+    for (const [guess, key] of [[a, KEY_A], [b, KEY_B]]) {
+      if (guess?.sure) { sureCount++; if (guess.key !== key) sureWrong++; }
+    }
+  }
+  assert.ok(rightA >= 8 && rightB >= 8, `guesses whose voice it was (${guessOf.name}: ${rightA}/10, ${rightB}/10)`);
+  assert.equal(sureWrong, 0, "never sure of the wrong person");
+  if (guessOf === laterGuess) assert.ok(sureCount > 0, "and sure of some");
+}
 // What "sure" rests on (2026-12-20): the best person's own second look, a stretch the
 // first look found close, and everyone else looked at on that same stretch.
 {
@@ -129,7 +138,7 @@ assert.ok(sureCount > 0, "and sure of some");
   for (let i = 0; i < 10; i++) {
     for (const clip of [pad(word(HOMIE), 1.5, 1), pad(word(HOMIE_B, { f0: 330 }), 1.5, 1)]) {
       const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
-      const g = wakeGuess(listener, clip);
+      const g = laterGuess(listener, clip);
       if (!g || g.person < 0) continue;
       const p = g.person, q = 1 - p;
       assert.equal(g.same.length, 2, "everyone gets a look at the best person's stretch");
@@ -146,8 +155,8 @@ assert.ok(sureCount > 0, "and sure of some");
   let farSure = 0, farHeard = 0;
   for (let i = 0; i < 10; i++) {
     const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
-    for (const person of listener.people) person.limit = 0.01; // the templates' own limits still wake it
-    const g = wakeGuess(listener, pad(word(HOMIE), 1.5, 1));
+    for (const person of listener.people) person.limit = 0.01;
+    const g = laterGuess(listener, pad(word(HOMIE), 1.5, 1));
     if (!g) continue;
     farHeard++;
     if (g.sure) farSure++;
@@ -165,36 +174,60 @@ assert.ok(sureCount > 0, "and sure of some");
   listener.fairFit(1, start, end);
   const b = listener.fairFit(0, start, end);
   const kept = listener.people[0].fairMatcher;
-  listener.people[0].fairMatcher = new V.Matcher(listener.people[0].fair.map(frames => ({ frames, limit: Infinity })));
+  listener.people[0].fairMatcher = new V.Matcher(listener.people[0].fair.map(frames => ({ frames })));
   const fresh = listener.fairFit(0, start, end);
   listener.people[0].fairMatcher = kept;
   assert.ok(Number.isFinite(a) && a === b && a === fresh, `the same fit every time (${a}, ${b}, ${fresh})`);
 }
-// Second looks are rationed: at most one per 10 ms frame (plus a guess's own looks when it wakes).
+// Second looks are rationed: at most one per 10 ms frame, forwards and then perhaps backwards (plus a guess's own when it wakes).
 {
   const listener = new V.Listener([takes, takesB, takes, takesB], V.SLACK);
   const clip = Float32Array.from([...pad(word(HOMIE), 1, 0.5), ...pad(word(MOMMY), 0.5, 0.5), ...pad(word(HOMIE_B, { f0: 330 }), 0.5, 1)]);
   const wakes = heard(listener, clip);
   assert.ok(listener.looks > 0, "some second looks happened");
-  assert.ok(listener.looks <= listener.matcher.n + wakes * 2 * listener.people.length, `at most one a frame (${listener.looks} looks, ${listener.matcher.n} frames, ${wakes} wakes)`);
+  assert.ok(listener.looks <= 2 * listener.matcher.n + wakes * 3 * listener.people.length, "one a frame, both ways at most");
+  assert.ok(listener.looks <= 2 * listener.matcher.n / V.CHECK_EVERY * listener.people.length + wakes * 3 * listener.people.length, `rationed per person (${listener.looks} looks, ${listener.matcher.n} frames, ${wakes} wakes)`);
 }
-// A second look alone doesn't wake the screen (off since 2026-12-21: it woke on ordinary
-// talk in the owner's kitchen when one person's takes disagreed, so their limit was loose).
+// What a second look may wake on (2026-12-21: the owner's kitchen woke it 14 times in 13 minutes; takes that
+// disagree make a person's limit loose enough for ordinary talk).
 {
-  assert.equal(V.SECOND_LOOK_WAKES, false);
-  const loose = on => {
-    const listener = new V.Listener([takes], V.SLACK, null, on);
-    for (const item of listener.matcher.items) { item.limit = 0; item.loose = Infinity; } // the first look never says yes
-    for (const person of listener.people) person.fairLimit = Infinity; // the second always does
-    return heard(listener, pad(word(HOMIE), 1.5, 1));
-  };
-  assert.equal(loose(undefined), 0, "off: a second look never wakes it, however loose the limit");
-  assert.ok(loose(true) > 0, "on: it would (so this test can tell)");
+  // A stretch as near to the name backwards as to the name is any talk; so is one only a single take fits.
+  const listener = new V.Listener([takes], V.SLACK);
+  const person = listener.people[0];
+  const back = 3;
+  listener.fairFit = () => back;
+  const near = (fit, { first = person.limit * 1.1, second = 2 } = {}) => listener.closeness(0, 1, 60, first, fit, second);
+  assert.ok(near(back * V.BACKWARDS * 0.99) < 1, "clearly nearer the name than the name backwards: wakes");
+  assert.ok(near(back * V.BACKWARDS * 1.01) > 1);
+  assert.ok(near(1, { second: V.SECOND_TAKE }) >= 1, "one take alone never does");
+  assert.ok(near(back * V.FIRST_BACKWARDS * 0.99, { first: person.limit * 0.9, second: 9 }) < 1, "the first look's yes needs less");
+  assert.ok(near(back * V.FIRST_BACKWARDS * 1.01, { first: person.limit * 0.9 }) > 1, "but not nothing");
+  assert.equal(near(Infinity), Infinity);
+  assert.ok(V.BACKWARDS < V.FIRST_BACKWARDS && V.FIRST_BACKWARDS < 1);
+  // However loose someone's limits are, neither look wakes it by itself.
+  person.limit = person.fairLimit = 1e6;
+  assert.ok(near(back * V.FIRST_BACKWARDS * 1.01) > 1, "a loose limit isn't a yes");
+}
+// Takes that don't agree at all (a different word each time) are close to nearly everything by the first look, and still don't wake it on other words.
+{
+  const WORDS = [HOMIE, MOMMY, [[300, 2200, 0.2, 1], [500, 1500, 0.1, 0.5], [700, 1100, 0.2, 1]], [[650, 1700, 0.25, 1], [350, 800, 0.2, 0.9]], [[400, 2000, 0.15, 1], [260, 1300, 0.1, 0.4], [600, 1000, 0.25, 1]], [[300, 700, 0.25, 1], [500, 1900, 0.2, 0.9]]];
+  const loose = WORDS.map(sounds => V.template(pad(word(sounds))));
+  assert.ok(loose.every(Boolean));
+  const listener = new V.Listener([loose], V.SLACK);
+  assert.equal(listener.people[0].limit, 20, "their limit is as loose as it gets");
+  const talk = [];
+  for (let i = 0; i < 150; i++) {
+    const sounds = Array.from({ length: 2 + Math.floor(rnd() * 3) }, () => [260 + rnd() * 520, 700 + rnd() * 1700, 0.07 + rnd() * 0.2, 0.3 + rnd() * 0.7]);
+    talk.push(...word(sounds, { f0: 180 + rnd() * 200 }), ...noise(0.05 + rnd() * 0.3));
+  }
+  const wakes = heard(listener, Float32Array.from(talk));
+  assert.ok(listener.looks > 100, `they do come close by the first look (${listener.looks} second looks)`);
+  assert.ok(wakes <= 1, `${wakes} wakes in ${(talk.length / R / 60).toFixed(1)} minutes of other words`);
 }
 // Turned off by the page for a while (lib/kioskWakeBurst.ts: three wakes that came to nothing):
 // taught voices don't wake it, but still say whose voice it was when the keyword listener does.
 {
-  const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B], true);
+  const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B]);
   listener.mayWake = false;
   let named = 0;
   for (let i = 0; i < 5; i++) {
@@ -262,7 +295,7 @@ assert.ok(V.GUESS_MARGIN > 1, "sure needs a clear margin");
     woke++;
     const { fit } = listener.heard;
     assert.ok(fit && [fit.best, fit.first, fit.margin].every(x => Number.isFinite(x) && x >= 0 && x <= 99 && Math.floor(x * 100 + 1e-9) / 100 === x), "a wake's fit is three ratios, rounded down");
-    assert.ok(fit.best < 1 || fit.first < 1, `under 1 is close enough to wake (${JSON.stringify(fit)})`);
+    assert.ok(fit.best < 1, `a wake by a taught voice is always under 1 (${JSON.stringify(fit)})`);
   }
   assert.ok(woke >= 7, `hears the name taught on another microphone (${woke}/10)`);
   let wrongThere = 0;
