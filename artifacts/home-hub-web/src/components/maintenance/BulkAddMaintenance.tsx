@@ -12,6 +12,7 @@ import {
   parseBulkMaintenance,
   spreadOffsetDays,
 } from "@/lib/maintenanceBulkParse";
+import { NativeSelect } from "@/components/ui/native-select";
 
 interface BulkAddMaintenanceProps {
   property: { id: string; name: string };
@@ -131,10 +132,10 @@ export function BulkAddMaintenance({ property, timezone, onClose, onCreated }: B
 
           <label className="flex flex-wrap items-center gap-2 text-sm font-bold">
             Tasks with no date are first due
-            <select value={dueMode} onChange={event => setDueMode(event.target.value as "spread" | "today")} disabled={submitting} className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm font-bold">
+            <NativeSelect value={dueMode} onChange={event => setDueMode(event.target.value as "spread" | "today")} disabled={submitting}>
               <option value="spread">spread over the next 8 weeks</option>
               <option value="today">all today</option>
-            </select>
+            </NativeSelect>
           </label>
 
           {tooMany && <p role="alert" className="text-sm font-medium text-destructive">That’s {parsed.length} lines. Add up to {MAX_BULK_MAINTENANCE_TASKS} at a time.</p>}

@@ -3,6 +3,7 @@ import { openingHome } from "@/lib/mainHome";
 import { RowBones } from "@/components/brand/PageSkeleton";
 import { personStyle } from "@/lib/personColors";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useGetMaintenanceTasks, getGetMaintenanceTasksQueryKey,
   useCompleteMaintenanceTask,
@@ -419,24 +420,24 @@ function AddTaskForm({
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Property</label>
-          <select
+          <NativeSelect
             value={propertyId}
             onChange={e => setPropertyId(e.target.value)}
             disabled={editing}
-            className="w-full bg-background border-2 border-border rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-primary disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full border-2 border-border font-medium"
           >
             {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          </NativeSelect>
         </div>
         <div>
           <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Category</label>
-          <select
+          <NativeSelect
             value={category}
             onChange={e => setCategory(e.target.value)}
-            className="w-full bg-background border-2 border-border rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-primary"
+            className="w-full border-2 border-border font-medium"
           >
             {CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
-          </select>
+          </NativeSelect>
         </div>
       </div>
 

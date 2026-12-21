@@ -85,6 +85,7 @@ function SwapHistoryButton({ workout, onSelect }: { workout: any; onSelect: (dra
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 import { STARTER_ROUTINES } from "./starterRoutines";
+import { NativeSelect } from "@/components/ui/native-select";
 
 const currentMonday = () => format(startOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd");
 
@@ -709,8 +710,8 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                   </div>
                   <div>
                     <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Session Duration (mins)</label>
-                    <select data-testid="select-workout-duration" value={preferences.sessionDurationMinutes} onChange={e => setPreferences({...preferences, sessionDurationMinutes: parseInt(e.target.value)})}
-                      className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary">{[15,20,25,30,45,60].map(minutes => <option key={minutes} value={minutes}>{minutes} minutes</option>)}</select>
+                    <NativeSelect data-testid="select-workout-duration" value={preferences.sessionDurationMinutes} onChange={e => setPreferences({...preferences, sessionDurationMinutes: parseInt(e.target.value)})}
+                      className="w-full">{[15,20,25,30,45,60].map(minutes => <option key={minutes} value={minutes}>{minutes} minutes</option>)}</NativeSelect>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Equipment</label>

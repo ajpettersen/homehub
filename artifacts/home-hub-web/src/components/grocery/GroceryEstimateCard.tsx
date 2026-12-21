@@ -15,6 +15,7 @@ import {
   type EstimateView,
 } from "@/lib/groceryEstimateApi";
 import { ReceiptScanner } from "./ReceiptScanner";
+import { NativeSelect } from "@/components/ui/native-select";
 
 export interface EstimateLine { name: string; storeId: string | null }
 
@@ -194,14 +195,14 @@ function PriceEditor({ lines, stores, onChanged }: { lines: EstimateLine[]; stor
       </p>
       {names.length > 0 ? (
         <form onSubmit={submit} className="flex items-stretch gap-2">
-          <select
+          <NativeSelect
             value={chosen}
             onChange={event => setName(event.target.value)}
             aria-label="Item"
-            className="min-h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-2 text-sm font-medium"
+            className="flex-1 font-medium"
           >
             {names.map(option => <option key={option} value={option}>{option}</option>)}
-          </select>
+          </NativeSelect>
           <div className="flex min-h-11 w-24 shrink-0 items-center rounded-xl border border-border bg-background px-2">
             <span className="text-sm text-muted-foreground">$</span>
             <input

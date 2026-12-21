@@ -3,6 +3,7 @@ import { Camera, ImagePlus, Loader2 } from "lucide-react";
 import { readImage } from "@/components/meals/ImagePicker";
 import { parsePrice, readReceipt, saveReceiptPrices } from "@/lib/groceryEstimateApi";
 import { ANY_STORE } from "./StoreTabs";
+import { NativeSelect } from "@/components/ui/native-select";
 
 interface Row { id: number; keep: boolean; name: string; price: string }
 
@@ -76,10 +77,10 @@ export function ReceiptScanner({ stores, onSaved }: { stores: Array<{ id: string
         </div>
         <label className="block text-xs font-bold text-muted-foreground">
           Store
-          <select value={storeId} onChange={event => setStoreId(event.target.value)} className="mt-1 block min-h-11 w-full rounded-xl border border-border bg-background px-2 text-sm font-medium text-foreground">
+          <NativeSelect value={storeId} onChange={event => setStoreId(event.target.value)} className="mt-1 block w-full font-medium">
             <option value="">{ANY_STORE}</option>
             {stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
-          </select>
+          </NativeSelect>
         </label>
         <ul className="space-y-1.5">
           {rows.map(row => (

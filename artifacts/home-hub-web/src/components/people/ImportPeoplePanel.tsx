@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { FileUp, X } from "lucide-react";
 import { parseContacts, type ImportedContact } from "@/lib/contactImport";
 import { CATEGORY_LABELS, CATEGORY_ORDER, type PersonCategory } from "./categories";
+import { NativeSelect } from "@/components/ui/native-select";
 
 // Add many people at once: paste a list ("Jane Smith, 612-555-0101" per line)
 // or pick a contact card file (.vcf) exported from a phone. The file is read
@@ -78,9 +79,9 @@ export function ImportPeoplePanel({ onClose, onAdded }: { onClose: () => void; o
         </label>
         <label className="flex items-center gap-2 text-sm font-semibold">
           Add to
-          <select value={category} onChange={event => setCategory(event.target.value as PersonCategory)} className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
+          <NativeSelect value={category} onChange={event => setCategory(event.target.value as PersonCategory)}>
             {CATEGORY_ORDER.map(option => <option key={option} value={option}>{CATEGORY_LABELS[option]}</option>)}
-          </select>
+          </NativeSelect>
         </label>
       </div>
 
