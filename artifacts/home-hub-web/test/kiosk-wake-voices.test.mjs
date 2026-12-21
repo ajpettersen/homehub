@@ -258,7 +258,11 @@ assert.ok(V.GUESS_MARGIN > 1, "sure needs a clear margin");
 
 // The tablet runs this same file next to the keyword listener.
 const worker = fs.readFileSync(new URL("worker.js", dir), "utf8");
-assert.match(worker, /importScripts\(BASE \+ "voices\.js"/);
+assert.match(worker, /importScripts\(BASE \+ "voices\.js" \+ self\.location\.search/, "with the page's version, never a day-old cached copy");
+for (const file of ["../src/components/kiosk/KioskWake.tsx", "../src/lib/voiceTeach.ts"]) {
+  const page = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.ok(!/\$\{ASSET_BASE\}[\w-]+\.js`/.test(page), `${file} asks for the listening files by version`);
+}
 assert.match(worker, /new HomeHubVoices\.Listener\(/);
 // The page gets only a key and "sure" with a wake, never scores or a person's number.
 assert.match(worker, /const speaker = guess && guess\.key \? \{ key: guess\.key, sure: guess\.sure === true \} : undefined;/);

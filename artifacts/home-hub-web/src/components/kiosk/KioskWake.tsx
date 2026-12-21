@@ -49,6 +49,8 @@ interface WakeConfig {
 }
 
 const ASSET_BASE = `${import.meta.env.BASE_URL}kiosk-wake/`;
+/** Changes when the listening files do (vite.config.ts), so a cached copy is never a day behind. worker.js passes it on to voices.js. */
+const ASSET_VERSION = `?v=${import.meta.env.VITE_KIOSK_WAKE_VERSION}`;
 const CONFIG_EVERY_MS = 5 * 60_000;
 /** After a wake, ignore the name for a moment (the Talk sheet and chime are starting). */
 const WAKE_COOLDOWN_MS = 2_500;
@@ -272,7 +274,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       if (stopped) { teardown(); return; }
       for (const track of media.getAudioTracks()) track.onended = () => fail("The microphone stopped.");
 
-      worker = new Worker(`${ASSET_BASE}worker.js`);
+      worker = new Worker(`${ASSET_BASE}worker.js${ASSET_VERSION}`);
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
         const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string; speaker?: unknown; voiceFit?: unknown };
@@ -317,7 +319,7 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
       // Capture runs at the microphone's own rate; the worker brings it down to 16 kHz.
       context = new AudioContext();
       try {
-        await context.audioWorklet.addModule(`${ASSET_BASE}capture.js`);
+        await context.audioWorklet.addModule(`${ASSET_BASE}capture.js${ASSET_VERSION}`);
       } catch {
         fail("The wake-word listener couldn't start.");
         return;

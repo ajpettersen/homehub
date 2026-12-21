@@ -42,7 +42,8 @@ self.Module = {
   },
 };
 
-importScripts(BASE + "voices.js", BASE + "sherpa-onnx-kws.js", BASE + "sherpa-onnx-wasm-kws-main.js");
+// voices.js with the page's ?v=…, so it's never an older copy than this file.
+importScripts(BASE + "voices.js" + self.location.search, BASE + "sherpa-onnx-kws.js", BASE + "sherpa-onnx-wasm-kws-main.js");
 /* global HomeHubVoices */
 // The taught voices' matcher (none until the page sends some).
 let voices = null;
