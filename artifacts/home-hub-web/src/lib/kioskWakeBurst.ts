@@ -7,13 +7,65 @@
 // get answered would otherwise never trip it. A generous limit on all wakes,
 // whatever came of them, stays as a backstop.
 //
+// Talk closed by hand before it did anything counts as false too. On
+// 2026-12-21 a loose taught voice woke the screen 14 times in 13 minutes and
+// the pause never came: the family kept tapping the X, and a closed turn
+// reported nothing.
+//
+// Wakes by a taught voice (public/kiosk-wake/voices.js) are held to less:
+// three that come to nothing and only the taught voices stop waking it, for
+// an hour. The name itself is still heard, as it is with nobody taught.
+//
 // KioskWake reports each wake (`wakeHeard`), KioskVoice reports how its turn
-// went (`wakeTurnWas`), and KioskWake asks `wakePauseDue` after a false one.
+// went (`wakeTurnWas`), and KioskWake asks after a false one. All of it is
+// kept in localStorage (times and fixed words only), so a reload neither ends
+// a pause nor forgets the wakes that led to it.
 
-type Wake = { at: number; outcome: "pending" | "false" | "real" };
+type Outcome = "pending" | "false" | "real";
+type Wake = { at: number; outcome: Outcome; voice: boolean };
+type Kept = { wakes: Wake[]; pausedUntil: number; voicesOffUntil: number };
 
-let wakes: Wake[] = [];
+const KEY = "homehub.kiosk.wakeBurst";
+const KEEP_MS = 60 * 60_000;
+const KEEP_MAX = 100;
+/** No pause is longer, so a kept time further off than this is a wrong clock, not a pause. */
+const LONGEST_PAUSE_MS = 60 * 60_000;
+
+/** Every wake, real or not, within the window that pauses it anyway: no family wakes it this often. */
+export const ANY_WAKE_BURST = 20;
+/** This many false wakes by taught voices within the window, and those stop waking it for a while. */
+export const VOICE_WAKE_BURST = 3;
+export const VOICE_WAKES_OFF_MS = 60 * 60_000;
+
+let kept: Kept | null = null;
 const falseWakeListeners = new Set<() => void>();
+
+/** What an earlier page left, with every time checked against the clock now (it may be old, edited or from a wrong clock). */
+function read(now: number): Kept {
+  const none: Kept = { wakes: [], pausedUntil: 0, voicesOffUntil: 0 };
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "null") as Partial<Record<keyof Kept, unknown>> | null;
+    if (!saved || typeof saved !== "object") return none;
+    const until = (value: unknown) => (typeof value === "number" && value > now && value <= now + LONGEST_PAUSE_MS ? value : 0);
+    const wakes = (Array.isArray(saved.wakes) ? saved.wakes : []).flatMap((item: unknown): Wake[] => {
+      const { at, outcome, voice } = (item ?? {}) as Partial<Record<keyof Wake, unknown>>;
+      if (typeof at !== "number" || !(at <= now) || now - at >= KEEP_MS) return [];
+      if (outcome !== "pending" && outcome !== "false" && outcome !== "real") return [];
+      return [{ at, outcome, voice: voice === true }];
+    });
+    return { wakes: wakes.slice(-KEEP_MAX), pausedUntil: until(saved.pausedUntil), voicesOffUntil: until(saved.voicesOffUntil) };
+  } catch {
+    return none; // Blocked, or not ours.
+  }
+}
+
+function state(now: number): Kept {
+  return (kept ??= read(now));
+}
+
+function save(): void {
+  try { globalThis.localStorage?.setItem(KEY, JSON.stringify(kept)); } catch { /* blocked: this page only */ }
+}
 
 /** Called after each false wake is reported (KioskWake checks the pause then). */
 export function onFalseWake(listener: () => void): () => void {
@@ -21,41 +73,64 @@ export function onFalseWake(listener: () => void): () => void {
   return () => { falseWakeListeners.delete(listener); };
 }
 
-/** The name was heard. */
-export function wakeHeard(now = Date.now()): void {
-  wakes = [...wakes.filter(wake => now - wake.at < 60 * 60_000), { at: now, outcome: "pending" }];
+/** The name was heard; `voice`: only by a taught voice, not the keyword listener. */
+export function wakeHeard(now = Date.now(), voice = false): void {
+  const all = state(now);
+  all.wakes = [...all.wakes.filter(wake => now - wake.at < KEEP_MS), { at: now, outcome: "pending" as const, voice }].slice(-KEEP_MAX);
+  save();
 }
 
 /**
  * How the turn after the latest wake went. "false": nobody spoke, what
  * followed wasn't words or was only a closing word (transcription makes
- * "Thank you." of noise), or nothing understood it (unclear, not for me).
- * "real": it was understood, answered or acted on. Returns true when it was
- * the latest wake's first report.
+ * "Thank you." of noise), nothing understood it (unclear, not for me), or
+ * someone closed Talk before it did anything. "real": it was understood,
+ * answered or acted on. Returns true when it was the latest wake's first report.
  */
 export function wakeTurnWas(outcome: "false" | "real"): boolean {
-  const latest = wakes.at(-1);
+  const latest = kept?.wakes.at(-1);
   if (!latest || latest.outcome !== "pending") return false;
   latest.outcome = outcome;
+  save();
   if (outcome === "false") falseWakeListeners.forEach(listener => listener());
   return true;
 }
-
-/** Every wake, real or not, within the window that pauses it anyway: no family wakes it this often. */
-export const ANY_WAKE_BURST = 20;
 
 /**
  * Enough false wakes in the window (or ANY_WAKE_BURST wakes of any kind)
  * that listening should pause.
  */
 export function wakePauseDue(limit: number, windowMs: number, now = Date.now()): boolean {
-  const recent = wakes.filter(wake => now - wake.at < windowMs);
+  const all = state(now);
+  const recent = all.wakes.filter(wake => now - wake.at < windowMs);
   if (recent.filter(wake => wake.outcome === "false").length < limit && recent.length < ANY_WAKE_BURST) return false;
-  wakes = [];
+  all.wakes = [];
+  save();
   return true;
 }
 
-/** Tests only. */
-export function resetWakeBurst(): void {
-  wakes = [];
+/** Enough false wakes by taught voices in the window that those should stop waking it. */
+export function voicesOffDue(windowMs: number, now = Date.now()): boolean {
+  return state(now).wakes.filter(wake => wake.voice && wake.outcome === "false" && now - wake.at < windowMs).length >= VOICE_WAKE_BURST;
+}
+
+/** Remember a pause across reloads: all listening, or only the taught voices. */
+export function keepWakePause(what: "all" | "voices", until: number, now = Date.now()): void {
+  const all = state(now);
+  if (what === "all") all.pausedUntil = until;
+  else all.voicesOffUntil = until;
+  save();
+}
+
+/** When a pause ends (ms), or 0 when there's none now. */
+export function wakePausedUntil(what: "all" | "voices", now = Date.now()): number {
+  const all = state(now);
+  const until = what === "all" ? all.pausedUntil : all.voicesOffUntil;
+  return until > now ? until : 0;
+}
+
+/** Tests only: forget everything, or (`reload`) only what this page holds, as a page load does. */
+export function resetWakeBurst(how: "all" | "reload" = "all"): void {
+  kept = null;
+  if (how === "all") { try { globalThis.localStorage?.removeItem(KEY); } catch { /* blocked */ } }
 }

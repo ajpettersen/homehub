@@ -407,6 +407,8 @@
   class Listener {
     constructor(people, slack = SLACK, keys = null, secondLookWakes = SECOND_LOOK_WAKES) {
       this.secondLookWakes = secondLookWakes;
+      /** False while the page has turned these wakes off (worker.js "voices"): push() is never true, guess() still works. */
+      this.mayWake = true;
       const templates = [];
       /** Per person kept: their key (or null), wake limits and typical fits between their own takes, and their takes for the second look. */
       this.people = [];
@@ -471,7 +473,7 @@
         this.at = (this.at + 1) % GUESS_WINDOW;
         if (this.holdOff > 0) { this.holdOff--; continue; }
         if (this.peak <= SPEECH_DB) continue;
-        let wake = matcher.hit;
+        let wake = this.mayWake && matcher.hit;
         if (!wake) {
           // Each person's closest close stretch waits for its second look.
           for (const close of matcher.close) {
@@ -495,7 +497,7 @@
             while (person.checks.length && person.checks[0][0] <= matcher.n - GUESS_WINDOW) person.checks.shift();
             // [when, second-look fit, the stretch, and the first look's fit of it]
             person.checks.push([matcher.n, fit, start, end, score]);
-            if (this.secondLookWakes && fit < person.fairLimit) wake = true;
+            if (this.mayWake && this.secondLookWakes && fit < person.fairLimit) wake = true;
           }
         }
         if (wake) {

@@ -191,6 +191,22 @@ assert.ok(sureCount > 0, "and sure of some");
   assert.equal(loose(undefined), 0, "off: a second look never wakes it, however loose the limit");
   assert.ok(loose(true) > 0, "on: it would (so this test can tell)");
 }
+// Turned off by the page for a while (lib/kioskWakeBurst.ts: three wakes that came to nothing):
+// taught voices don't wake it, but still say whose voice it was when the keyword listener does.
+{
+  const listener = new V.Listener([takes, takesB], V.SLACK, [KEY_A, KEY_B], true);
+  listener.mayWake = false;
+  let named = 0;
+  for (let i = 0; i < 5; i++) {
+    assert.equal(heard(listener, pad(word(HOMIE), 1.5, 0.3)), 0, "off: never wakes it");
+    if (listener.guess()?.key === KEY_A) named++;
+  }
+  assert.ok(named >= 4, `and still knows whose voice it was (${named}/5)`);
+  listener.mayWake = true;
+  let back = 0;
+  for (let i = 0; i < 5; i++) back += heard(listener, pad(word(HOMIE), 1.5, 1)) > 0 ? 1 : 0;
+  assert.ok(back >= 3, `on again: it wakes (${back}/5)`);
+}
 // Without keys from the server there's nothing to report; a key of the wrong shape is dropped.
 const noKeys = wakeGuess(new V.Listener([takes, takesB]), pad(word(HOMIE), 1.5, 1));
 assert.ok(noKeys && noKeys.key === null && noKeys.sure === false, "no key, never sure");
@@ -269,4 +285,8 @@ assert.match(worker, /const speaker = guess && guess\.key \? \{ key: guess\.key,
 // And for the server log, three ratios: how close the voices came, never whose.
 assert.match(worker, /const voiceFit = guess && guess\.fit \? \{ best: guess\.fit\.best, first: guess\.fit\.first, margin: guess\.fit\.margin \} : undefined;/);
 assert.ok(!/postMessage\([^)]*(?:scores|relative|person)/.test(worker), "no scores or person numbers leave the worker");
+// The page's word on whether taught voices may wake it reaches the listener, at the start and later.
+assert.match(worker, /listener\.mayWake = !voicesOff;/);
+assert.match(worker, /voicesOff = message\.voicesOff === true;\s*buildVoices\(/);
+assert.match(worker, /message\.type === "voices"\) \{\s*voicesOff = message\.off === true;\s*if \(voices\) voices\.mayWake = !voicesOff;/);
 console.log("kiosk-wake-voices: ok");
