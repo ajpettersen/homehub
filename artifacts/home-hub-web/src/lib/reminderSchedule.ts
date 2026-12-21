@@ -46,6 +46,31 @@ export function repeatModeOf(reminder: ReminderSchedule): RepeatMode {
   return reminder.onDate ? "once" : "repeat";
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A one-time reminder whose day is over: its date is before `today`, the
+ * browser's local day as YYYY-MM-DD (`getLocalDateOnly()`, never a UTC date,
+ * which is already tomorrow on a US evening). Today's stays until the day
+ * ends; weekday and rotation-day reminders never pass. A date that isn't
+ * YYYY-MM-DD counts as not past, so nothing is hidden by mistake.
+ */
+export function isPastOneOff(reminder: ReminderSchedule, today: string): boolean {
+  // Any weekday counts as repeating, as the server's own count of live reminders has it.
+  if (reminder.days > 0 || repeatModeOf(reminder) !== "once" || !reminder.onDate) return false;
+  if (!DATE_ONLY.test(reminder.onDate) || !DATE_ONLY.test(today)) return false;
+  return reminder.onDate < today;
+}
+
+/**
+ * What Calendar → Reminders lists: everything but one-time reminders whose
+ * day is over (owner, 2026-12-21). Display only: nothing is deleted, and
+ * GET /api/reminders still returns them.
+ */
+export function remindersToList<T extends ReminderSchedule>(reminders: T[], today: string): T[] {
+  return reminders.filter(reminder => !isPastOneOff(reminder, today));
+}
+
 /**
  * The Day chips to offer: as many as the school's rotation has when its
  * calendar shows it (`cycle`), else 1–6, never fewer than a Day already

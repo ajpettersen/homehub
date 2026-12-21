@@ -12,6 +12,7 @@ import {
   REPEAT_MODE_LABELS,
   type RepeatMode,
   repeatModeOf,
+  remindersToList,
   rotationChoices as rotationChoicesFor,
   scheduleBody,
   scheduleLabel,
@@ -48,6 +49,16 @@ function timeLabel(time: string): string {
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
 }
 
+/** The browser's local day (YYYY-MM-DD), checked every minute so it rolls over at midnight while the page stays open. */
+function useLocalDay(): string {
+  const [today, setToday] = useState(() => getLocalDateOnly());
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(getLocalDateOnly()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return today;
+}
+
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
   return body?.error ?? fallback;
@@ -63,6 +74,9 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
   const [rotation, setRotation] = useState<RotationInfo | null>(null);
   const people = members.filter(member => member.role !== "pet");
   const memberById = new Map(members.map(member => [String(member.id), member]));
+  // One-time reminders whose day is over fall off the list (they're kept, not deleted); today's stay until midnight.
+  const today = useLocalDay();
+  const listed = reminders ? remindersToList(reminders, today) : null;
 
   const load = useCallback(async () => {
     try {
@@ -152,15 +166,17 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
       </p>
 
       {reminders === null && !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
-      {reminders && reminders.length === 0 && !draft && (
-        <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">No reminders yet. Try "Brush teeth" on school nights at 7:30 PM.</p>
+      {reminders && listed && listed.length === 0 && !draft && (
+        <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">
+          {reminders.length > 0 ? "No reminders coming up." : "No reminders yet."} Try "Brush teeth" on school nights at 7:30 PM.
+        </p>
       )}
 
-      {reminders && reminders.length > 0 && (
+      {listed && listed.length > 0 && (
         // Narrow list (a phone, a portrait tablet): the switch and buttons go on their own line under the words,
         // so a title is never cut to a few letters. Wider: one line, as before.
         <ul className="@container divide-y divide-border rounded-xl border border-border">
-          {reminders.map(reminder => {
+          {listed.map(reminder => {
             const person = reminder.familyMemberId ? memberById.get(reminder.familyMemberId) : undefined;
             return (
               <li key={reminder.id} className={`grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 px-3 py-3 sm:px-4 @lg:flex ${reminder.enabled ? "" : "opacity-55"}`}>
