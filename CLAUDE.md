@@ -588,6 +588,12 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
   reminders are on today; the screen decides when each is due, chimes and
   speaks it (the browser's own speech), and remembers what it already said in
   localStorage so a reload doesn't repeat it.
+- **Past one-offs fall off the list** (owner, 2026-12-21, PR #276;
+  `remindersToList` in `lib/reminderSchedule.ts` on the web, test
+  `test:reminder-list`): Calendar → Reminders leaves out one-time reminders
+  whose date is before the browser's local day (today's stay until midnight;
+  weekday and rotation-day ones always show). Display only: nothing is
+  deleted and `GET /api/reminders` still returns them.
 - **Rotation-day reminders** (owner, 2026-12-20, for a kid's "Wings" every
   Day 3; PR #275, `lib/reminderRotations.ts`, `kiosk_reminder_rotations`,
   migration 0141): exactly one of weekdays, one date or rotation days
