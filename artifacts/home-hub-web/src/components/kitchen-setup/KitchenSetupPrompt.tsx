@@ -109,7 +109,7 @@ export function KitchenSetupPrompt() {
       hidden={inTheWay}
       aria-labelledby="kitchen-setup-prompt-title"
       data-testid="kitchen-setup-prompt"
-      className="fixed inset-x-3 z-20 mx-auto max-w-md rounded-2xl border border-border bg-card p-4 shadow-xl bottom-[calc(6.5rem+env(safe-area-inset-bottom))] md:inset-x-auto md:right-4 md:bottom-[5.5rem] md:w-[24rem] lg:right-5 lg:bottom-24"
+      className="fixed inset-x-3 z-20 mx-auto max-w-md rounded-2xl border border-border bg-card p-4 shadow-xl bottom-[calc(var(--phone-tab-bar)+0.5rem)] md:inset-x-auto md:right-4 md:bottom-[5.5rem] md:w-[24rem] lg:right-5 lg:bottom-24"
     >
       <div className="flex items-start gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">

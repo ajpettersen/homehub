@@ -150,8 +150,8 @@ export function TakePhotos({ check, onChanged, onDone }: Props) {
       <ListTools check={check} onChanged={onChanged} />
 
       {/* On a phone it rides above the tab bar while you walk the list; on a wider screen it's simply the last thing. */}
-      {/* The offset is the tab bar's own (Shell: 0.75rem or the safe area up, about 4.2rem tall) less the page's bottom padding, so the two bars sit 8px apart. */}
-      <div className="sticky bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+3.75rem)] z-20 rounded-2xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur md:static md:shadow-sm" data-testid="home-check-done-bar">
+      {/* The offset is the tab bar's height (--phone-tab-bar) less the page's 1rem bottom padding, plus 0.5rem, so the two bars sit 8px apart. */}
+      <div className="sticky bottom-[calc(var(--phone-tab-bar)-0.5rem)] z-20 rounded-2xl border border-border bg-card/95 px-4 py-3 shadow-lg backdrop-blur md:static md:shadow-sm" data-testid="home-check-done-bar">
         <div className="flex w-full items-center justify-between gap-3">
           <div className="min-w-0 text-sm">
             <p className="font-bold text-foreground" aria-live="polite">

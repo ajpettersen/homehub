@@ -11,7 +11,8 @@ export function promptBox(width: number, height: number): Box {
     const bottom = height - (width >= 1024 ? 96 : 88);
     return { left: right - 384, top: bottom - 230, right, bottom };
   }
-  const bottom = height - 104;
+  // 0.5rem above the phone tab bar (--phone-tab-bar: 4rem and a hairline, plus the safe area, unknown here).
+  const bottom = height - 73;
   return { left: 12, top: bottom - 230, right: width - 12, bottom };
 }
 
