@@ -67,7 +67,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: "family", title: "Family & people", description: "Who can sign in, admins, and links for a forgotten password", icon: Users },
   { id: "kids", title: "Kids", description: "The kids' ESPN fantasy teams", icon: Smile },
   { id: "wall-screen", title: "Wall screen", description: "The kitchen tablet: what it shows, how it looks, and the PIN", icon: Monitor },
-  { id: "voice", title: "Voice", description: "Homie's wake name, voice, and what it answers", icon: Mic },
+  { id: "voice", title: "Voice", description: "Homie's wake name, voice, and where music plays", icon: Mic },
   { id: "calendar", title: "Calendars & weather", description: "Family calendars, the forecast and school", icon: CalendarDays },
   { id: "music", title: "Music", description: "Spotify, Sonos speakers and playlists", icon: Music },
   // The id is older than the title: it held every linked service before the groups were sorted out.
@@ -183,16 +183,16 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["font", "clock", "time", "numbers", "digits", "lettering", "block", "typeface", "read", "night clock", "timer", "countdown"], icon: Clock3, show: familyAdmin,
     render: () => <AccordionSection icon={<Clock3 className="w-4 h-4" />} title="Clock font"><WallScreenClockFontSection /></AccordionSection> },
   // ── Voice
-  { id: "voice", group: "voice", title: "Wake name, voice & Talk", description: "Wake name, how Homie sounds, and where music plays by voice",
-    keywords: ["wake word", "talk", "ai", "microphone", "speech", "questions", "homie", "alexa"], icon: Mic, show: familyAdmin, legacy: ["voice"],
+  { id: "voice", group: "voice", title: "Wake name & voice", description: "How Homie sounds, where music plays, and the name that wakes it",
+    keywords: ["wake word", "talk", "tap to talk", "ai", "microphone", "speech", "questions", "homie", "alexa", "test", "sample", "teach"], icon: Mic, show: familyAdmin, legacy: ["voice"],
     items: [
       { label: "Wake name", keywords: ["hey homie", "wake word", "listen", "hands free"] },
       { label: "Wake name sensitivity", keywords: ["hear", "miss", "kids", "false wake", "eager"], find: "Sensitivity" },
       { label: "Stop listening at night", keywords: ["quiet hours", "night", "sleep"] },
-      { label: "Speaking voice", keywords: ["sound", "speech", "tts", "accent", "tablet's own voice", "android voice", "faster"] },
+      { label: "Speaking voice", keywords: ["sound", "speech", "tts", "accent", "tablet's own voice", "android voice", "faster", "test", "sample", "talk"] },
       { label: "Where music plays by voice", keywords: ["default room", "speaker", "play", "music"], find: "Music by voice" },
     ],
-    render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name, voice & Talk"><WallScreenVoiceSection /></AccordionSection> },
+    render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name & voice"><WallScreenVoiceSection /></AccordionSection> },
 
   // ── Calendars & weather
   { id: "calendars", group: "calendar", title: "Calendars", description: "The family's calendars on the wall screen and in the app",

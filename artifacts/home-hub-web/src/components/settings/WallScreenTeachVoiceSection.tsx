@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, Loader2, Mic, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Loader2, Mic, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TeachMicrophone, loadVoices, type VoiceTemplate } from "@/lib/voiceTeach";
+import { VoiceSettingRow } from "./VoiceSettingRow";
 
 type Person = {
   memberId: number;
@@ -27,12 +28,14 @@ type Recording = {
  * Settings → Voice → Teach Homie a voice. A parent records someone saying the
  * wake name a few times; each take becomes numbers in this browser
  * (lib/voiceTeach.ts) and only those numbers are saved, never the sound.
+ * The people list is folded until asked for, so the Voice page stays short.
  */
 export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<VoicesBody | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [recording, setRecording] = useState<Recording | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showPeople, setShowPeople] = useState(false);
   const mic = useRef<TeachMicrophone | null>(null);
   const abort = useRef<AbortController | null>(null);
   /** Bumped on Cancel or another person's Teach, so a take still finishing can't reopen a closed panel. */
@@ -143,94 +146,118 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
     }
   };
 
-  if (loadError) return <p role="alert" className="text-sm font-semibold text-destructive">{loadError}</p>;
-  if (!data) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
-  if (!data.wakeName) return <p className="text-sm text-muted-foreground">Save a wake name above first. Then you can record people saying it.</p>;
+  const heading = (description: string, below?: ReactNode, control?: ReactNode) => (
+    <VoiceSettingRow label="Teach Homie a voice" description={description} below={below}>{control}</VoiceSettingRow>
+  );
+  if (loadError) return heading("Record someone saying the wake name if the screen misses them.", <p role="alert" className="text-sm font-semibold text-destructive">{loadError}</p>);
+  if (!data) return heading("Record someone saying the wake name if the screen misses them.", <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>);
+  if (!data.wakeName) return heading("Save a wake name above first. Then you can record people saying it.");
 
   const wakeName = data.wakeName;
   const sameName = (a: string | null) => !!a && a.trim().toLowerCase() === wakeName.trim().toLowerCase();
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        If the wall screen misses someone (kids especially), record them saying "{wakeName}" a few times on this phone or
-        computer. The screen then listens for their voice too. The sound stays on this device: only a pattern of numbers
-        from each recording is saved, encrypted, and sent to your paired wall screen so it can recognise them. Delete it
-        any time.
-      </p>
-      <p className="text-sm text-muted-foreground">
-        Homie also uses these to guess who's asking when someone says "{wakeName}" and then asks for groceries, a
-        reminder, or "who am I?". A guess is only a label (Kitchen shows "by voice"), and when it isn't sure it asks.
-      </p>
-      <ul className="divide-y divide-border rounded-xl border border-border">
-        {data.people.map(person => {
-          const taught = person.takes > 0;
-          const current = taught && sameName(person.recordedFor);
-          const open = recording?.memberId === person.memberId ? recording : null;
-          return (
-            <li key={person.memberId} className="space-y-3 p-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{person.name}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {current ? `Taught · ${person.takes} recordings`
-                      : taught ? `Recorded saying "${person.recordedFor}" (not used, but kept until deleted). Record again for "${wakeName}".`
-                      : person.role === "child" ? "Not taught yet" : "Not taught (adults are usually heard fine)"}
+  const taughtCount = data.people.filter(person => person.takes > 0 && sameName(person.recordedFor)).length;
+  // Hiding the list never hides a recording under way: Cancel ends that first.
+  const toggle = recording ? null : (
+    <Button
+      type="button"
+      variant="outline"
+      className="h-11 gap-1.5 px-3"
+      aria-expanded={showPeople}
+      aria-controls="teach-voice-people"
+      onClick={() => setShowPeople(open => !open)}
+    >
+      {showPeople ? "Hide people" : "Show people"}
+      <ChevronDown aria-hidden="true" className={`h-4 w-4 transition-transform ${showPeople ? "rotate-180" : ""}`} />
+    </Button>
+  );
+  const taughtLine = taughtCount === 0 ? "No one taught yet." : `${taughtCount} of ${data.people.length} taught.`;
+  return heading(
+    `Record anyone the screen misses (kids especially). ${taughtLine}`,
+    <>
+      {(showPeople || recording) && <div id="teach-voice-people" className="space-y-2">
+        <div className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+          <p>
+            Record them saying "{wakeName}" a few times on this phone or computer. The screen then listens for their voice
+            too. The sound stays on this device: only a pattern of numbers from each recording is saved, encrypted, and sent
+            to your paired wall screen so it can recognise them. Delete it any time.
+          </p>
+          <p>
+            Homie also uses these to guess who's asking when someone says "{wakeName}" and then asks for groceries, a
+            reminder, or "who am I?". A guess is only a label (Kitchen shows "by voice"), and when it isn't sure it asks.
+          </p>
+        </div>
+        <ul className="divide-y divide-border rounded-xl border border-border">
+          {data.people.map(person => {
+            const taught = person.takes > 0;
+            const current = taught && sameName(person.recordedFor);
+            const open = recording?.memberId === person.memberId ? recording : null;
+            return (
+              <li key={person.memberId} className="space-y-3 px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{person.name}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {current ? `Taught · ${person.takes} recordings`
+                        : taught ? `Recorded saying "${person.recordedFor}" (not used, but kept until deleted). Record again for "${wakeName}".`
+                        : person.role === "child" ? "Not taught yet" : "Not taught (adults are usually heard fine)"}
+                    </span>
                   </span>
-                </span>
-                {!open && (
-                  <Button type="button" size="sm" variant={current ? "outline" : "default"} onClick={() => start(person.memberId)}>
-                    <Mic className="mr-2 h-4 w-4" /> {taught ? "Record again" : "Teach"}
-                  </Button>
-                )}
-                {taught && !open && (
-                  <Button type="button" size="sm" variant="ghost" aria-label={`Delete ${person.name}'s voice`} onClick={() => void remove(person)}>
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
-              {open && (
-                <div className="space-y-3 rounded-lg bg-muted/50 p-3">
-                  <p className="text-sm">
-                    Have {person.name} stand close and say <span className="font-semibold">"{wakeName}"</span> once after each tap, the way
-                    they'd call the screen. {TAKES} times.
-                  </p>
-                  <div className="flex items-center gap-1.5" aria-label={`${open.takes.length} of ${TAKES} recorded`}>
-                    {Array.from({ length: TAKES }, (_, index) => (
-                      <span key={index} className={`h-2.5 w-2.5 rounded-full ${index < open.takes.length ? "bg-primary" : "bg-border"}`} />
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {open.takes.length < TAKES ? (
-                      <Button type="button" onClick={() => void recordTake()} disabled={open.state !== "idle"}>
-                        {open.state === "listening" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mic className="mr-2 h-4 w-4" />}
-                        {open.state === "listening" ? `Listening… say "${wakeName}"` : `Record ${open.takes.length + 1} of ${TAKES}`}
-                      </Button>
-                    ) : (
-                      <Button type="button" onClick={() => void save()} disabled={open.state !== "idle"}>
-                        {open.state === "saving" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
-                        Save {person.name}'s voice
-                      </Button>
-                    )}
-                    <Button type="button" variant="ghost" onClick={stopRecording}>
-                      <X className="mr-2 h-4 w-4" /> Cancel
+                  {!open && (
+                    <Button type="button" size="sm" className="h-11 sm:h-9" variant={current ? "outline" : "default"} onClick={() => start(person.memberId)}>
+                      <Mic className="mr-2 h-4 w-4" /> {taught ? "Record again" : "Teach"}
                     </Button>
-                  </div>
-                  {open.note && (
-                    <p role={open.note.ok ? "status" : "alert"} className={`text-sm font-semibold ${open.note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
-                      {open.note.text}
-                    </p>
+                  )}
+                  {taught && !open && (
+                    <Button type="button" size="sm" className="h-11 w-11 sm:h-9 sm:w-9" variant="ghost" aria-label={`Delete ${person.name}'s voice`} onClick={() => void remove(person)}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
                   )}
                 </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                {open && (
+                  <div className="space-y-3 rounded-lg bg-muted/50 p-3">
+                    <p className="text-sm">
+                      Have {person.name} stand close and say <span className="font-semibold">"{wakeName}"</span> once after each tap, the way
+                      they'd call the screen. {TAKES} times.
+                    </p>
+                    <div className="flex items-center gap-1.5" aria-label={`${open.takes.length} of ${TAKES} recorded`}>
+                      {Array.from({ length: TAKES }, (_, index) => (
+                        <span key={index} className={`h-2.5 w-2.5 rounded-full ${index < open.takes.length ? "bg-primary" : "bg-border"}`} />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {open.takes.length < TAKES ? (
+                        <Button type="button" onClick={() => void recordTake()} disabled={open.state !== "idle"}>
+                          {open.state === "listening" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mic className="mr-2 h-4 w-4" />}
+                          {open.state === "listening" ? `Listening… say "${wakeName}"` : `Record ${open.takes.length + 1} of ${TAKES}`}
+                        </Button>
+                      ) : (
+                        <Button type="button" onClick={() => void save()} disabled={open.state !== "idle"}>
+                          {open.state === "saving" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
+                          Save {person.name}'s voice
+                        </Button>
+                      )}
+                      <Button type="button" variant="ghost" onClick={stopRecording}>
+                        <X className="mr-2 h-4 w-4" /> Cancel
+                      </Button>
+                    </div>
+                    {open.note && (
+                      <p role={open.note.ok ? "status" : "alert"} className={`text-sm font-semibold ${open.note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
+                        {open.note.text}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>}
       {message && (
         <p role={message.ok ? "status" : "alert"} className={`text-sm font-semibold ${message.ok ? "text-emerald-700 dark:text-emerald-300" : "text-destructive"}`}>
           {message.text}
         </p>
       )}
-    </div>
+    </>,
+    toggle,
   );
 }
