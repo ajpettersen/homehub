@@ -136,6 +136,7 @@ try {
   // The caller's zone is needed (UTC would be tomorrow on a US evening), and home must be true or false.
   await set(3, true, 400, "parent", null);
   await set(3, true, 400, "parent", "Not/AZone");
+  for (const notAPlace of ["UTC", "Etc/GMT-14", "+14:00"]) await set(3, true, 400, "parent", notAPlace);
   await expect("GET", "/home-today", "parent", 400);
   await expect("PUT", "/home-today/3", "parent", 400, { home: "yes", timezone: ZONE });
   assert.equal(Number((await admin.query(`SELECT count(*) AS n FROM kid_home_today`)).rows[0].n), 0, "nothing saved yet");

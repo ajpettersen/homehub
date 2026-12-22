@@ -256,8 +256,8 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         "Always send the household's timezone: today is the day on that clock. No school today for everyone is POST /api/departures/school-today instead. Ask before setting it: the family sees it on the wall screen.",
       ],
       endpoints: [
-        { method: "GET", path: "/api/home-today", summary: "The household's kids (oldest first) and whether each is home today, plus whether today is a school day.", query: { timezone: "America/Chicago" }, response: { today: "2026-12-22", schoolDay: true, kids: [{ id: "3", name: "Holden", color: "blue", home: true }, { id: "4", name: "Daphne", color: "pink", home: false }], canEdit: true, ready: true } },
-        { method: "PUT", path: "/api/home-today/:memberId", summary: "Mark a kid home today ({home: true}) or going to school after all ({home: false}). 404 for anyone who isn't a kid in the family; 503 before the database update.", body: { home: true, timezone: "America/Chicago" } },
+        { method: "GET", path: "/api/home-today", summary: "The household's kids (oldest first) and whether each is home today, plus whether today is a school day.", query: { timezone: "required: the household's own IANA zone, such as America/Chicago (UTC, Etc/GMT±N and offsets like +14:00 answer 400)" }, response: { today: "2026-12-22", schoolDay: true, kids: [{ id: "3", name: "Holden", color: "blue", home: true }, { id: "4", name: "Daphne", color: "pink", home: false }], canEdit: true, ready: true } },
+        { method: "PUT", path: "/api/home-today/:memberId", summary: "Mark a kid home today ({home: true}) or going to school after all ({home: false}). 404 for anyone who isn't a kid in the family; 503 before the database update. timezone is required and must be the household's own IANA zone, such as America/Chicago: today is that zone's date, so UTC, Etc/GMT±N and offsets like +14:00 answer 400.", body: { home: true, timezone: "America/Chicago" } },
       ],
     },
   ],

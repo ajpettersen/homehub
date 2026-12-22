@@ -13,7 +13,12 @@ import { VOICE_AI_TOOLS, describeHousehold, type VoiceAiContext } from "../src/l
 
 // --- The caller's zone: named only (a missing one isn't UTC here) ------------------------------------
 assert.equal(namedTimeZone("America/Chicago"), "America/Chicago");
-assert.equal(namedTimeZone("UTC"), "UTC");
+assert.equal(namedTimeZone("Asia/Tokyo"), "Asia/Tokyo");
+assert.equal(namedTimeZone("US/Central"), "America/Chicago", "an old alias: its place's canonical name");
+// Only a place's zone: UTC at 7 PM in Chicago is already tomorrow (security review, 2026-12-22).
+for (const notAPlace of ["UTC", "GMT", "Etc/UTC", "Etc/GMT-14", "etc/gmt+6", "+14:00", "-05:00", " +14:00", "Z"]) {
+  assert.equal(namedTimeZone(notAPlace), null, notAPlace);
+}
 assert.equal(namedTimeZone(undefined), null, "no zone: refused, since UTC is already tomorrow on a US evening");
 assert.equal(namedTimeZone(""), null);
 assert.equal(namedTimeZone("Not/AZone"), null);
@@ -24,7 +29,7 @@ assert.equal(namedTimeZone("x".repeat(101)), null);
 // 9:30 PM in Minneapolis on the 22nd is already the 23rd in UTC and Tokyo.
 const evening = new Date("2026-12-23T03:30:00Z");
 assert.equal(homeTodayDate("America/Chicago", evening), "2026-12-22");
-assert.equal(homeTodayDate("UTC", evening), "2026-12-23");
+assert.equal(homeTodayDate("Europe/London", evening), "2026-12-23");
 assert.equal(homeTodayDate("Asia/Tokyo", evening), "2026-12-23");
 // One minute either side of Minneapolis's midnight.
 assert.equal(homeTodayDate("America/Chicago", new Date("2026-12-23T05:59:00Z")), "2026-12-22");
