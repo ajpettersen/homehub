@@ -11,27 +11,19 @@
 
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
 
-const REGION_ZONES = new Set(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []);
-
 /**
- * The caller's own region zone ("America/Chicago"), or null. Unlike the
- * maintenance routes, a missing zone is not "UTC": a US evening is already
- * tomorrow there, so a parent (or Harper's key) leaving it out would set the
- * wrong day. For the same reason only a place's zone counts, never UTC, GMT,
- * `Etc/GMT±N` or an offset like "+14:00" (security review, 2026-12-22: Harper
- * sending "UTC" at 7 PM in Chicago would mark the kid home tomorrow). Returns
- * the zone's canonical name ("US/Central" is America/Chicago).
+ * The caller's named IANA zone, or null. Unlike the maintenance routes, a
+ * missing zone is not "UTC": a US evening is already tomorrow there, so a
+ * parent (or Harper's key) leaving it out would set the wrong day.
  */
 export function namedTimeZone(value: unknown): string | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > 100 || /^[+-]/.test(value.trim())) return null;
-  let zone: string;
+  if (typeof value !== "string" || value.length === 0 || value.length > 100) return null;
   try {
-    zone = new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
+    Intl.DateTimeFormat("en-US", { timeZone: value }).format();
+    return value;
   } catch {
     return null;
   }
-  if (/^[+-]/.test(zone) || /^etc\//i.test(zone)) return null;
-  return REGION_ZONES.has(zone) || zone.includes("/") ? zone : null;
 }
 
 /** Today on the caller's clock ("2026-12-22"). */

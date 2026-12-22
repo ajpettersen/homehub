@@ -79,28 +79,67 @@ export function HomeTodaySwitch({ embedded = false, version = 0 }: { embedded?: 
     ? `${joinNames(homeNames)} ${home.length === 1 ? "is" : "are"} home today: the wall screen skips their school morning, bus countdown and chore reminders on Home. Turns off at midnight.`
     : "Someone home sick or skipping school? Tap them. Just for today: the wall screen skips their school morning, bus countdown and chore reminders on Home.";
 
+  // Layout (app-ui-designer, PR #284): the title and its line read first, the chips after, side by
+  // side from 1024 px so the card stays short above Kids' tabs. Nothing appears or leaves under the
+  // chips: Undo sits in the title row and "going to school" leads the line, so the tabs below never
+  // jump, and a chip keeps its width when it turns on (a house badge, not a word), so a row of
+  // kids never re-wraps under a finger.
   return (
     <section
       aria-label="Home from school today"
-      className={embedded ? "space-y-2 border-t border-border pt-3" : `space-y-3 rounded-xl border p-4 ${home.length ? "border-amber-400/60 bg-amber-50/60 dark:bg-amber-500/10" : "border-border bg-card"}`}
+      className={embedded
+        ? "space-y-3 border-t border-border pt-3"
+        : `flex flex-col gap-3 rounded-xl border p-3 sm:p-4 lg:flex-row lg:items-center lg:gap-6 ${home.length ? "border-amber-400/60 bg-amber-50/60 dark:bg-amber-500/10" : "border-border bg-card"}`}
     >
-      <div className="flex items-center gap-2">
-        <House className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <h2 className="min-w-0 flex-1 text-sm font-semibold">Home from school today</h2>
-        {busyId && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-label="Saving" />}
+      <div className={embedded ? "space-y-1.5" : "min-w-0 space-y-1.5 lg:min-w-64 lg:flex-1"}>
+        <div className="flex items-center gap-2">
+          <House className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <h2 className="min-w-0 flex-1 text-sm font-semibold">Home from school today</h2>
+          {busyId && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-label="Saving" />}
+          {undo && data.canEdit && (
+            // 44 px to tap on a phone without making the title row taller (the negative margin).
+            <Button
+              type="button" variant="ghost"
+              className="-my-3 h-11 shrink-0 rounded-full px-3 text-xs font-semibold text-muted-foreground hover:text-foreground sm:-my-1.5 sm:h-8"
+              disabled={busyId !== null}
+              // `undo.home` is what Undo puts back, so true means the last tap sent them to school.
+              aria-label={undo.home ? `Undo: ${undo.name} going to school` : `Undo: ${undo.name} home today`}
+              onClick={() => { const kid = data.kids.find(item => item.id === undo.id); if (kid) void change(kid, undo.home, false); }}
+            >
+              <Undo2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" /> Undo
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground" aria-live="polite">
+          {/* Turning one on is already said in the line itself; turning one off isn't. */}
+          {undo?.home && data.canEdit && <span className="font-semibold text-foreground">{undo.name} is going to school today. </span>}
+          {summary}
+        </p>
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className={embedded ? "flex flex-wrap gap-2" : "flex flex-wrap gap-2 lg:max-w-[60%]"}>
         {(data.canEdit ? data.kids : home).map(kid => {
           const name = firstName(kid.name);
-          const content = (
-            <>
+          const avatar = (
+            <span className="relative shrink-0">
               <PersonAvatar memberId={kid.id} name={kid.name} color={kid.color} className="h-7 w-7 text-xs" decorative />
-              <span className="font-semibold">{name}</span>
-              {kid.home && <span className="rounded-full bg-amber-200/80 px-2 py-0.5 text-[11px] font-bold text-amber-950 dark:bg-amber-400/25 dark:text-amber-100">Home</span>}
-            </>
+              {kid.home && (
+                <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full bg-amber-600 text-white ring-2 ring-card dark:bg-amber-400 dark:text-amber-950" aria-hidden="true">
+                  <House className="h-2.5 w-2.5" strokeWidth={3} />
+                </span>
+              )}
+            </span>
           );
-          const look = `inline-flex min-h-11 items-center gap-2 rounded-full border px-2 pr-3 text-sm transition-colors ${kid.home ? "border-amber-500/70 bg-amber-100/70 text-foreground dark:border-amber-400/50 dark:bg-amber-500/15" : "border-border bg-background text-foreground"}`;
-          return data.canEdit ? (
+          if (!data.canEdit) {
+            // Nothing to tap here: no pill border, so it doesn't look like a button.
+            return (
+              <span key={kid.id} className="inline-flex items-center gap-2 py-1 pr-2 text-sm">
+                {avatar}
+                <span className="font-semibold">{name}</span>
+              </span>
+            );
+          }
+          return (
             <button
               key={kid.id}
               type="button"
@@ -108,30 +147,16 @@ export function HomeTodaySwitch({ embedded = false, version = 0 }: { embedded?: 
               aria-label={`${name} home today`}
               disabled={busyId !== null}
               onClick={() => void change(kid, !kid.home, true)}
-              className={`${look} hover:bg-muted disabled:opacity-60 ${kid.home ? "hover:bg-amber-100 dark:hover:bg-amber-500/25" : ""}`}
+              className={`inline-flex min-h-11 items-center gap-2 rounded-full border pl-2 pr-3.5 text-sm text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:cursor-default ${busyId === kid.id ? "opacity-60" : ""} ${kid.home
+                ? "border-amber-500/70 bg-amber-100/80 hover:bg-amber-100 dark:border-amber-400/50 dark:bg-amber-500/15 dark:hover:bg-amber-500/25"
+                : "border-border bg-background hover:bg-muted"}`}
             >
-              {content}
+              {avatar}
+              <span className="font-semibold">{name}</span>
             </button>
-          ) : (
-            <span key={kid.id} className={look}>{content}</span>
           );
         })}
       </div>
-      <p className="text-xs text-muted-foreground" aria-live="polite">{summary}</p>
-      {undo && data.canEdit && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {/* Turning one on is already said in the line above; turning one off isn't. */}
-          {undo.home && <span>{undo.name} is going to school today.</span>}
-          <Button
-            type="button" size="sm" variant="ghost" className="h-8 px-2"
-            disabled={busyId !== null}
-            onClick={() => { const kid = data.kids.find(item => item.id === undo.id); if (kid) void change(kid, undo.home, false); }}
-          >
-            <Undo2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" /> Undo
-          </Button>
-        </div>
-      )}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </section>
   );
 }
