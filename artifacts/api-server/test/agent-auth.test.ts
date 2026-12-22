@@ -174,6 +174,7 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "PUT /household/kiosk-calendar-sorting/events/:key": "wall screen settings",
   "POST /maintenance-supplies/:id/shopping-list": "maintenance supplies",
   "PUT /babysitter/tonight": "tonight's sitter check-in notes, as a parent sets them in the app (AJ, 2026-12-15); the wall screen only reads them",
+  "PUT /home-today/:memberId": "a kid staying home from school today, as a parent sets it in Kids or Calendar → Leaving (owner, 2026-12-22); the wall screen and voice only read it",
 };
 // Opened 2026-12-15: everything that was on the deny list before and isn't kept.
 const OPENED = [
@@ -225,7 +226,7 @@ if (process.env.AGENT_AUTH_LIST === "1") {
 for (const name of ["PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId"]) {
   ALLOWED_SENSITIVE[name] = "owner: Harper has owner access (Kids → Alarms; parents only, never the wall screen or voice)";
 }
-for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight", "PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId"]) {
+for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight", "PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId", "PUT /home-today/:memberId"]) {
   assert.ok(routes.has(name), `${name} not found`);
   assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
 }

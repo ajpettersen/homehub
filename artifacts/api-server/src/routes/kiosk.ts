@@ -62,6 +62,8 @@ import { reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
 import { loadAnniversary } from "../lib/anniversary";
 import { upcomingOccasions } from "../lib/occasions";
+import { homeTodayIds } from "../lib/kidHomeToday";
+import { homeTodayCounts } from "../lib/kidHomeTodayRules";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
 import { hasSchool, offDaysOf, screenRotationDay } from "../lib/schoolRotation";
@@ -298,6 +300,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // Chores' and rewards' pictures (lib/kidPictures.ts): a parent's pick, else guessed from the title.
     const pictures = loadPictureChoices(db, scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load chore pictures"); return new Map(); });
+    // Kids staying home from school today (migration 0142, routes/homeToday.ts): the screen drops their
+    // school morning, bus countdown and Home's chore nag (components/kiosk/homeToday.ts). Ids only.
+    const homeToday = homeTodayIds(scope.householdId, today).then(found => found.ids)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load Home today"); return [] as number[]; });
     // The couple's anniversary (migration 0122), for `occasions`; a problem here never takes the screen down.
     const anniversary = loadAnniversary(scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the anniversary"); return null; });
@@ -412,6 +418,11 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       kids: members.filter(member => member.role === "child").map(member => ({
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
+      // Which of those kids are home from school today (a parent's switch in the app), by id.
+      // Only on a school day: none on a weekend, a school day off or Calendar's one-tap "No school today" (homeTodayCounts).
+      homeToday: homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today })
+        ? await homeToday.then(ids => ids.filter(id => members.some(member => member.id === id && member.role === "child")).map(String))
+        : [],
       upForGrabs: (await upForGrabs).map(posting => ({ ...posting, icon: pictureFor(pictureChoices, "chore", posting.title) })),
       routines: await routines,
       // The message board, and who a note can be from (the household's people, oldest first; never pets).

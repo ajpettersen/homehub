@@ -45,6 +45,8 @@
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
     "test:reminder-rotations": "node ./test/run-test.mjs reminder-rotations.integration.ts",
+    "test:kid-home-today": "node ./test/run-test.mjs kid-home-today.test.ts",
+    "test:kid-home-today-routes": "node ./test/run-test.mjs kid-home-today.integration.ts",
     "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
     "test:voice-questions": "node ./test/run-test.mjs voice-questions.test.ts",
     "test:voice-reminder-check": "node ./test/run-test.mjs voice-reminder-check.test.ts",

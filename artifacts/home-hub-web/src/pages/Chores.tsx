@@ -30,6 +30,7 @@ import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsMoney } from "@/components/kids/KidsMoney";
 import { KidsPoints } from "@/components/kids/KidsPoints";
+import { HomeTodaySwitch } from "@/components/kids/HomeTodaySwitch";
 import { addDays, differenceInCalendarDays, isToday, parseISO } from "date-fns";
 import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { PersonAvatar } from "@/components/PersonAvatar";
@@ -1186,6 +1187,9 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
           </div>
         )}
       </div>
+
+      {/* A kid staying home from school today (wall screen: no school morning, bus or chore nag for them). */}
+      {!isEmbedded && <HomeTodaySwitch />}
 
       {/* Sections */}
       {!isEmbedded && <div role="tablist" aria-label="Kids sections" className="grid grid-cols-5 gap-1 rounded-2xl bg-muted/60 p-1">

@@ -53,6 +53,8 @@ export const ACTIVITY_KINDS = [
   "alarm.changed",
   // The Roborock vacuum, from Home or by voice at the wall screen (lib/vacuums.ts).
   "vacuum.started", "vacuum.paused", "vacuum.sent_home",
+  // A parent marked a kid as staying home from school today, or took it back (routes/homeToday.ts).
+  "kid.home_today",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -77,6 +79,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "alarm.changed",
   // When the vacuum runs says when the house is empty or busy, like the thermostats.
   "vacuum.started", "vacuum.paused", "vacuum.sent_home",
+  // A kid home from school says who's in the house today, like the thermostats.
+  "kid.home_today",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -124,6 +128,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "vacuum.started": "/",
   "vacuum.paused": "/",
   "vacuum.sent_home": "/",
+  "kid.home_today": "/kids",
 };
 
 /**
@@ -346,6 +351,8 @@ export function activityText(item: {
     }
     case "vacuum.paused": return n > 1 ? `paused ${item.detail ?? "the vacuum"} ${n} times` : `paused ${item.detail ?? "the vacuum"}`;
     case "vacuum.sent_home": return n > 1 ? `sent ${item.detail ?? "the vacuum"} home ${n} times` : `sent ${item.detail ?? "the vacuum"} home`;
+    // detail "on" (home today) or "off" (taken back); the date is always that day's.
+    case "kid.home_today": return item.detail === "off" ? `said ${who} is going to school today after all` : `said ${who} is home from school today`;
     default: return "did something";
   }
 }

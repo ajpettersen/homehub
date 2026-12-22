@@ -45,6 +45,8 @@ export interface TimeTileInput {
   isSchoolDay: (date: string) => boolean;
   /** The school calendar's late starts and early releases (summary.school.days). */
   schoolDays?: TimeTileSchoolDay[];
+  /** Every kid who'd go to school is home today (Home today, components/kiosk/homeToday.ts): not "School day". */
+  everyoneHome?: boolean;
   /** Today's School morning window, when there is one (schoolMorningView.ts). */
   morning: { start: Date; end: Date } | null;
   weather: { highF: number; lowF: number; forecast?: Array<{ date: string; highF: number; lowF: number }> } | null;
@@ -106,6 +108,7 @@ function schoolLine(input: TimeTileInput, date: string, key: string): Omit<TimeT
   const dow = new Date(`${date}T12:00:00`).getDay();
   if (dow === 0 || dow === 6) return null;
   if (!input.isSchoolDay(date)) return { key, icon: "noschool", text: "No school" };
+  if (input.everyoneHome && date === input.today) return { key, icon: "noschool", text: "Everyone's home today" };
   const special = input.schoolDays?.find(day => day.date === date && (day.kind === "late" || day.kind === "early"));
   if (special?.kind === "late") return { key, icon: "school", text: special.time ? `Late start · ${clockText(special.time)}` : "Late start" };
   if (special?.kind === "early") return { key, icon: "school", text: special.time ? `Early release · ${clockText(special.time)}` : "Early release" };

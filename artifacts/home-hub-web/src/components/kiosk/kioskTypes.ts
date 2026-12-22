@@ -78,6 +78,8 @@ export interface KioskSummary {
   money?: boolean;
   /** The household's kids, oldest first. Missing from older servers. */
   kids?: KioskKid[];
+  /** Ids of the kids a parent marked as staying home from school today (components/kiosk/homeToday.ts). Missing from older servers. */
+  homeToday?: string[];
   /** Kids' grocery requests waiting for a parent. */
   groceryRequests?: KioskGroceryRequest[];
   /** The family message board (missing from a server that predates it). */

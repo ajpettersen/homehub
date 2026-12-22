@@ -200,6 +200,8 @@ export interface VoiceAiContext {
   fantasy?: string[];
   /** Whether there's school today and tomorrow, from the school calendar (dates and kinds only), or null when none is set up. */
   schoolDays?: string | null;
+  /** First names of the kids a parent marked home from school today (routes/homeToday.ts). Read only: voice can't change it. */
+  homeToday?: string[];
   /** Names of the cameras a parent allowed on this screen. The model can't open one; it can only say how to ask. */
   cameras?: string[];
   /** The household's robot vacuums and the rooms each knows. Absent when none is connected. */
@@ -306,6 +308,9 @@ export function describeHousehold(context: VoiceAiContext): string {
     for (const line of context.fantasy.slice(0, 8)) lines.push(`- ${clip(line, 400)}`);
   }
   if (context.schoolDays) lines.push(`School (the school calendar): ${clip(context.schoolDays, 300)}`);
+  if (context.homeToday?.length) {
+    lines.push(`Home from school today (a parent set it in the HomeHub app; it can't be changed from here): ${context.homeToday.slice(0, 8).map(name => clip(name, 30)).join(", ")}.`);
+  }
   if (context.vacuums?.length) {
     lines.push(`Robot vacuum (the vacuum tool starts it, cleans rooms, pauses it or sends it home; household_info vacuum says how it's doing): ${context.vacuums.slice(0, 4).map(vacuum => `${clip(vacuum.name, 40)}, rooms: ${vacuum.rooms.length ? vacuum.rooms.slice(0, 24).map(room => clip(room, 40)).join(", ") : "not known yet"}`).join("; ")}.`);
   }

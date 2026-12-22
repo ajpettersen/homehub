@@ -29,11 +29,13 @@ export const COMING_UP_ROOM = 16;
 export const HOME_PILLS_MAX = 2;
 /** The Today card: padding, tonight's dinner (one row), the "Chores today" title, then whole chore rows. */
 const TODAY_PAD = { normal: 24, compact: 16 };
+/** GLASS's 1px border, top and bottom: left out, every sized Today card (portrait) came up 2px short of its last row. */
+const TODAY_BORDER = 2;
 export const TODAY_HEAD = 44;
 /** On a school morning or a short window the chores list can shrink to this many rows (plus "+N more"). */
 export const TODAY_MIN_ROWS = 2;
 export function todayCardHeight(compact: boolean, choreRows: number): number {
-  return TODAY_PAD[compact ? "compact" : "normal"] + KIOSK_ROW[compact ? "compact" : "normal"] + TODAY_HEAD + choreRows * CHORE_ROW;
+  return TODAY_PAD[compact ? "compact" : "normal"] + TODAY_BORDER + KIOSK_ROW[compact ? "compact" : "normal"] + TODAY_HEAD + choreRows * CHORE_ROW;
 }
 /** Portrait, the forecast card (when rain, snow or a big swing is coming) needs about this much width beside nothing else. */
 export const FORECAST_MIN_WIDTH = 400;
