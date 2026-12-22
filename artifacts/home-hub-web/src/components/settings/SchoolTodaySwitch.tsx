@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarOff, Clock, Loader2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { HomeTodaySwitch } from "@/components/kids/HomeTodaySwitch";
 
 // Calendar → Leaving for school: one tap for a snow day or a late start
 // (family survey, 2026-12-15). It writes today's special date on every
@@ -127,6 +128,8 @@ export function SchoolTodaySwitch({ canEdit, version, onChanged }: { canEdit: bo
       )}
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {/* One kid home (sick, an appointment): the others' school run stays. Not on a no-school day. */}
+      {state.kind !== "off" && <HomeTodaySwitch embedded version={version} />}
     </div>
   );
 }

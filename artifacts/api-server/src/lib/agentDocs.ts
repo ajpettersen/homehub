@@ -249,6 +249,17 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         { method: "PATCH", path: "/api/hatch/lights/:deviceId/alarms/:alarmId", summary: "Turn an alarm on or off, or change its time or days. Send only what changes, with seen: what you last read.", body: { seen: { enabled: true, wakeTime: "06:45", daysMask: 62 }, wakeTime: "06:30", timezone: "America/Chicago" }, response: { ok: true, alarm: { id: "1", kind: "wake", name: "School", enabled: true, wakeTime: "06:30", days: "Weekdays", daysMask: 62, editable: true } } },
       ],
     },
+    {
+      area: "Home today (a kid staying home from school)",
+      notes: [
+        "The same as the Home today switch on Kids and in Calendar → Leaving. For that kid, today only, the wall screen drops their school morning, bus countdown and Home's chore nag; the other kids are unchanged. It ends by itself at the household's midnight.",
+        "Always send the household's timezone: today is the day on that clock. No school today for everyone is POST /api/departures/school-today instead. Ask before setting it: the family sees it on the wall screen.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/home-today", summary: "The household's kids (oldest first) and whether each is home today, plus whether today is a school day.", query: { timezone: "America/Chicago" }, response: { today: "2026-12-22", schoolDay: true, kids: [{ id: "3", name: "Holden", color: "blue", home: true }, { id: "4", name: "Daphne", color: "pink", home: false }], canEdit: true, ready: true } },
+        { method: "PUT", path: "/api/home-today/:memberId", summary: "Mark a kid home today ({home: true}) or going to school after all ({home: false}). 404 for anyone who isn't a kid in the family; 503 before the database update.", body: { home: true, timezone: "America/Chicago" } },
+      ],
+    },
   ],
 };
 

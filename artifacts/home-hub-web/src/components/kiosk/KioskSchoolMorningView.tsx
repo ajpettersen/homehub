@@ -7,6 +7,7 @@ import { StarBadge } from "./StarBadge";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { SportsNewsButton } from "./KioskSportsNews";
 import { RoutineSteps, type KioskRoutine, type KioskRoutines } from "./KioskRoutines";
+import { kidsForSchool, type HomeToday } from "./homeToday";
 import { routineIcon } from "./routineIcons";
 import { WeatherPicture, weatherWord, type KioskWeather } from "./KioskWeather";
 import type { KioskSchoolDay } from "./kioskSchool";
@@ -54,6 +55,8 @@ export interface SchoolMorningViewProps {
   /** Today's school rotation day (1–6), or null/missing. */
   rotationDay?: number | null;
   kids: Array<{ name: string; color: string | null }>;
+  /** Kids a parent marked as staying home from school today: no column (homeToday.ts). Every kid still names menus. */
+  home?: HomeToday;
   kidRecesses: KidRecessTimes[] | undefined;
   routines: KioskRoutines;
   /** Today's reminders (the summary's): each kid's own show in their column. */
@@ -136,7 +139,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
 
   const columns = useMemo(() => {
     const recesses = props.kidRecesses ?? [];
-    const kids = morningKids(props.kids, routineList, recesses.filter(kid => kid.times.length).map(kid => kid.name));
+    const kids = morningKids(props.home ? kidsForSchool(props.kids, props.home) : props.kids, routineList, recesses.filter(kid => kid.times.length).map(kid => kid.name));
     const breakfasts = props.config.breakfasts ?? [];
     // A menu labelled with this kid's name, else one labelled with nobody's (shared).
     const menuFor = <M extends { label: string }>(menus: M[], name: string) => {
@@ -168,7 +171,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
       const done = !!kid.routine && routineDone(kid.routine) && dueBefore.every(reminder => reminder.doneToday);
       return { ...kid, departure, info, done };
     });
-  }, [props.kids, routineList, props.kidRecesses, props.config.breakfasts, props.reminders, props.inBanner, props.schoolDays, props.morning.departures, today, weather?.hourly]);
+  }, [props.kids, props.home, routineList, props.kidRecesses, props.config.breakfasts, props.reminders, props.inBanner, props.schoolDays, props.morning.departures, today, weather?.hourly]);
   // Show each kid's departure time only when the kids don't all leave together.
   const departureTimes = new Set(columns.map(column => column.departure?.time ?? ""));
   const showDepartures = departureTimes.size > 1;

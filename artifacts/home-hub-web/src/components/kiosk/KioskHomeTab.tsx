@@ -72,7 +72,7 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 export const HOME_FEEDS_WAIT_MS = 10_000;
 
-export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid }: {
+export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0 }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** While the School morning window lasts (and the view was left): its tile, in place of the School today card. */
   schoolMorningTile?: { open: () => void; line: string } | null;
@@ -91,6 +91,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   dueReminderIds: ReadonlySet<string>;
   /** A thermostat pop-up was tapped: open the thermostats, then call onThermostatsShown. */
   thermostatsWanted: boolean; onThermostatsShown: () => void;
+  /** Today's chores left off Home because their kid is home from school today (pages/Kiosk.tsx). */
+  choresSetAside?: number;
 }) {
   // Home shows and counts only today's chores (Kids → Chores lists them all). On a school day they wait for the
   // bus: the morning routine is the morning's list (owner, 2026-12-15; before, "All done" showed while routines weren't).
@@ -435,7 +437,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
   const schoolCard = showSchool && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={schoolHeight} rotationDay={summary.school?.rotationDay} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
-  const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} onOpenKid={onOpenKid} choresAfter={choresWait} waiting={waitingChores} />;
+  const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} onOpenKid={onOpenKid} choresAfter={choresWait} waiting={waitingChores} setAside={choresSetAside > 0} />;
 
   return (
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>

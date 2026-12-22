@@ -74,7 +74,7 @@ interface RoutineSummary { kidName: string; kidColor?: string | null; startsAt: 
  * (kids check off from Home), oldest kid first. Whole rows only; whatever
  * doesn't fit is "+N more" in the chores title, which opens Kids.
  */
-export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresAfter = null, waiting = 0 }: {
+export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresAfter = null, waiting = 0, setAside = false }: {
   summary: KioskSummary; compact: boolean; height: number; onOpen: (tab: Tab) => void;
   /** "+N more": Kids → Chores with the kid whose chore is first to be left off here (null: anyone's). */
   onOpenKid?: (name: string | null) => void;
@@ -82,6 +82,8 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
   choresAfter?: string | null;
   /** Before the bus: how many of today's chores are waiting for it. */
   waiting?: number;
+  /** Some of today's chores belong to a kid staying home today and aren't listed here: never "All done". */
+  setAside?: boolean;
 }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
@@ -185,7 +187,7 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><ListChecks className="h-[1.1rem] w-[1.1rem]" /></span>
             <span className="flex-1">Chores today</span>
             {chores.length === 0 ? (
-              <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
+              setAside ? null : <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
             ) : hidden > 0 ? (
               <button type="button" onClick={() => (onOpenKid ? onOpenKid(chores[shown.length]?.assigneeName ?? null) : onOpen("kids"))} className={`-mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
                 +{hidden} more <ChevronRight className="h-5 w-5" />
