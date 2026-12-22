@@ -1224,7 +1224,15 @@ const PAST_TENSE: Record<string, string> = {
   scooped: "scoop", changed: "change", picked: "pick", put: "put", read: "read",
 };
 
+/**
+ * A question is never a check-off: "how did John D. Rockefeller die" once
+ * matched "<name> did <chore>" (2026-12-22), and the screen said there was no
+ * such chore instead of answering. Questions go on to the reads and the AI.
+ */
+const CHORE_QUESTION = /^(?:how|how's|hows|what|what's|whats|who|who's|whos|why|when|where|which|whose|did|didn't|does|do|is|isn't|are|aren't|was|were|has|have|had|can|could|will|would|should|tell me)\b/;
+
 function parseChoreComplete(text: string): VoiceAction | null {
+  if (CHORE_QUESTION.test(text) || /\?\s*$/.test(text)) return null;
   const clean = (name: string) => name
     .replace(/\b(chore|as done|as finished|as complete|as completed|done|off|complete|completed|finished|now|already)\b/g, " ")
     .replace(/^\s*(the|my|our|her|his|their)\s+/, "")
