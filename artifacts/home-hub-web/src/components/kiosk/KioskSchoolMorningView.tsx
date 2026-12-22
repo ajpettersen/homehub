@@ -8,6 +8,7 @@ import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { SportsNewsButton } from "./KioskSportsNews";
 import { RoutineSteps, type KioskRoutine, type KioskRoutines } from "./KioskRoutines";
 import { kidsForSchool, type HomeToday } from "./homeToday";
+import { useBoxSize } from "./useTextFit";
 import { routineIcon } from "./routineIcons";
 import { WeatherPicture, weatherWord, type KioskWeather } from "./KioskWeather";
 import type { KioskSchoolDay } from "./kioskSchool";
@@ -189,6 +190,8 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // The countdown card's own width, so a lone kid's column lines up under it (below).
+  const [countdownBox, countdownSize] = useBoxSize<HTMLDivElement>();
   const states = columns.map(column => kidColumnState({ departure: column.departure, done: column.done, now }));
   // The type every column wears: the smallest any column needed (see TYPE).
   const [tiers, setTiers] = useState<Record<string, number>>({});
@@ -198,6 +201,11 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
   const perRow = columns.length > 2 && widthFor(columns.length) < TWO_PER_ROW_BELOW ? 2 : columns.length;
   const rows = perRow ? Math.ceil(columns.length / perRow) : 1;
   const narrow = areaSize.width > 0 && areaSize.width < NARROW_BELOW;
+  // One kid going (the others home today, homeToday.ts) on a landscape screen: their column sits under the
+  // countdown, as wide as it, with the photo beside it, rather than one card across the whole screen whose
+  // short steps leave most of every row empty glass.
+  const lone = columns.length === 1 && wide && !narrow;
+  const loneTracks = `${countdownSize.width ? `${countdownSize.width}px` : "minmax(0, 1.6fr)"} minmax(0, 1fr)`;
 
   // The date and clock are the header (owner, 2026-12-16: "make the time and date bigger"); a narrow screen
   // shortens the weekday and month ("Wed, Dec 16").
@@ -264,7 +272,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
       {header}
       {props.verse.length > 0 && <KioskTicker items={props.verse} size={compact ? "compact" : "normal"} />}
       <div className="flex shrink-0" style={{ gap: size.gap }}>
-        <div className="min-w-0 flex-[1.6]"><MorningCountdown morning={props.morning} glass={glass} compact={compact} narrow={narrow} height={size.hero} /></div>
+        <div ref={countdownBox} className="min-w-0 flex-[1.6]"><MorningCountdown morning={props.morning} glass={glass} compact={compact} narrow={narrow} height={size.hero} /></div>
         {weatherCard}
       </div>
       <div ref={area} className="min-h-0 flex-1">
@@ -274,7 +282,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
           </section>
         ) : (
           // Each column is as tall as its own content, at most its row: a short one lets the photo show below.
-          <div className="grid h-full items-start" style={{ gap: size.gap, gridTemplateColumns: `repeat(${perRow}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
+          <div className="grid h-full items-start" style={{ gap: size.gap, gridTemplateColumns: lone ? loneTracks : `repeat(${perRow}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
             {columns.map((column, i) => (
               <KidColumn key={column.name} name={column.name} color={column.color} routine={column.routine} info={column.info}
                 state={states[i]} sharedTier={sharedTier} onTier={reportTier} room={(areaSize.height - size.gap * (rows - 1)) / rows}
