@@ -209,6 +209,42 @@ export function normalizeTranscript(raw: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Questions. A question about the world ("how did John D. Rockefeller die",
+// "who sings Let It Go", "how many stars are on the flag") is never one of the
+// screen's actions or fixed read-outs: the free patterns below skip these
+// shapes, so they reach the AI step, which answers from what it knows
+// (test:voice-questions has 400+ of them, 2026-12-22).
+
+/** Words a kid starts with that don't change the question: "like, who sings…", "wait, what's a…". */
+const QUESTION_LEAD = /^(?:(?:like|well|wait|oh|hmm+|actually|so|um+|uh+|ok|okay|hey|and|but|i wonder|i was wondering|i have a question|quick question|question) )+/;
+/** A question word first ("who", "what's", "how"), never "how about" / "what about", which suggest something. */
+const WH_START = /^(?:who|who's|whos|whom|whose|what|what's|whats|when|when's|whens|where|where's|wheres|why|how|how's|hows|which|in what|in which)\b(?! about\b)/;
+/** A question's helping verb first: "do fish sleep", "is Pluto a planet", "can dogs eat grapes". */
+const AUX_START = /^(?:do|does|did|didn't|don't|doesn't|is|isn't|are|aren't|was|wasn't|were|weren't|can|could|will|would|should|has|have|had|am)\b/;
+
+function questionBody(text: string): string {
+  return text.replace(QUESTION_LEAD, "");
+}
+
+/** Starts with a question word: "who…", "how…", "what's…". */
+function whQuestion(text: string): boolean {
+  return WH_START.test(questionBody(text));
+}
+
+/** Starts with a question word or a question's helping verb ("do…", "is…", "can…"). */
+function asksQuestion(text: string): boolean {
+  const body = questionBody(text);
+  return WH_START.test(body) || AUX_START.test(body);
+}
+
+/**
+ * Asking what something is or means: "what is a tornado watch", "what does
+ * fantasy mean", "what's the difference between a frog and a toad". Never a
+ * command or a fixed read-out, whatever words it uses.
+ */
+const DEFINITION = /^(?:what is|what's|whats|what are) (?:a|an) [a-z]|^what (?:does|do|did) .+ (?:mean|stand for)$|^(?:(?:what is|what's|whats|tell me|explain)(?: the)? )?difference between\b|^(?:define|definition of|meaning of)\b|^(?:what is|what's|whats) the (?:meaning|definition) of\b/;
+
+// ---------------------------------------------------------------------------
 // Durations ("10 minutes", "an hour and a half", "1 hour 30 minutes")
 
 const UNIT_SECONDS: Array<[RegExp, number]> = [
@@ -365,6 +401,8 @@ const COLORING_BEFORE = new RegExp(String.raw`^(?:(?:please |can you |could you 
 
 function parseColoring(text: string): VoiceAction | null {
   if (!new RegExp(String.raw`\b${COLORING_CUE}\b`).test(text)) return null;
+  // "Where can I print a coloring page?", "how do I make a coloring page?": asking about them, not for one.
+  if (whQuestion(text)) return null;
   const said = COLORING_AFTER.exec(text)?.[1] ?? COLORING_BEFORE.exec(text)?.[1] ?? null;
   const subject = said?.replace(/ please$/, "").trim() ?? "";
   // "Make a coloring page", "a coloring page of something": nothing to draw yet.
@@ -577,8 +615,12 @@ function saysTime(text: string): boolean {
 
 const SELF_TOLD = /^(?:me|us|myself|ourselves)$/;
 
-/** Never taken as a name or greeting in front of an ask: "don't add milk to the list" isn't one. */
-const NOT_A_VOCATIVE = /^(?:don't|dont|do|does|did|didn't|never|not|no|stop|cancel|remove|delete|take|undo|who|what|what's|whats|why|how|when|where|is|are|was|were|if|can't|cant|won't|wont)$/;
+/**
+ * Never taken as a name or greeting in front of an ask: "don't add milk to the
+ * list" isn't one, and neither is a question's first word ("will we need
+ * sunscreen at the beach" isn't "Will, we need sunscreen").
+ */
+const NOT_A_VOCATIVE = /^(?:don't|dont|do|does|did|didn't|never|not|no|stop|cancel|remove|delete|take|undo|who|what|what's|whats|why|how|when|where|which|whose|is|are|was|were|if|can't|cant|won't|wont|will|would|should|could|can|shall|may|might|must|have|has|had|am)$/;
 
 /** A grocery ask from what was said, any of the shapes above, or null. */
 function findGroceryAsk(text: string, followUp: boolean, family: Family): GroceryFound | null {
@@ -602,7 +644,8 @@ function groceryWithLead(text: string, followUp: boolean, family: Family): Groce
   // name was heard another way, "Emily, we need popcorn", "hey mom remind…"):
   // the ask is what follows. Whoever is addressed isn't who's asking.
   const lead = /^(?:(?:hey|hi|ok|okay|yo|so|and|um|uh) )?([a-z']+) (?:(?:please|can you|could you|will you|would you) )*(.+)$/.exec(text);
-  if (!lead || NOT_A_VOCATIVE.test(lead[1])) return null;
+  // A family member called Will or May is still someone to talk to.
+  if (!lead || (NOT_A_VOCATIVE.test(lead[1]) && !family?.has(lead[1]))) return null;
   return groceryShapes(lead[2], followUp, family);
 }
 
@@ -711,23 +754,51 @@ export function groceryAskReply(item: string, name: string | null): string {
 
 export const CANT_ADD_REPLY = "I can't add that from the wall screen. You can do it in the HomeHub app.";
 
-const REFUSALS: Array<[RegExp, string]> = [
+/**
+ * `question`: what a question that matches gets. "ask": it goes on to the
+ * reads and the AI ("how does a furnace work", "where can I buy a puppy",
+ * "what's a good recipe for cookies": nothing to refuse); "wh": the same, but
+ * only for a question word first ("what can I add to my lunch to make it
+ * healthy"), so "can we swap dinner" is still refused here; "world": "ask",
+ * but only when it isn't about the family's own ("how much is a million
+ * dollars", never "how much allowance do I have"). Unmarked ones are refused
+ * whatever the shape (locks, doors, codes, settings: KEEP_REFUSED).
+ */
+const REFUSALS: Array<[RegExp, string, ("ask" | "wh" | "world")?]> = [
   [/\b(grocer(y|ies)|shopping|pantry|inventory)\b/, GROCERY_HELP_REPLY],
-  [/\b(recipes?|cookbook)\b/, "I can't change recipes from the wall screen. You can do that in the HomeHub app."],
+  [/\b(recipes?|cookbook)\b/, "I can't change recipes from the wall screen. You can do that in the HomeHub app.", "ask"],
   [/\b(meal plan|meals?|dinner|lunch|breakfast)\b.*\b(add|change|swap|move|remove|delete|replace|make it)\b|\b(add|plan|change|swap|move|remove|delete|replace)\b.*\b(meal plan|meals?|dinner|lunch|breakfast)\b/,
-    "I can only read out the meal plan from the wall screen. You can change it in the HomeHub app."],
-  [/\b(maintenance|furnace|filter)\b/, "I can't change maintenance tasks from the wall screen. You can do that in the HomeHub app."],
-  [/\b(money|allowance|pay|paid|payment|wallet|cash|dollars?|cents|bank|transfer|reward)\b/, "I can't do anything with money from the wall screen. A parent can do that in the HomeHub app."],
-  [/\b(buy|order|purchase)\b/, NOT_ALLOWED_REPLY],
+    "I can only read out the meal plan from the wall screen. You can change it in the HomeHub app.", "wh"],
+  [/\b(maintenance|furnace|filter)\b/, "I can't change maintenance tasks from the wall screen. You can do that in the HomeHub app.", "ask"],
+  [/\b(money|allowance|pay|paid|payment|wallet|cash|dollars?|cents|bank|transfer|reward)\b/, "I can't do anything with money from the wall screen. A parent can do that in the HomeHub app.", "world"],
+  // "Order" as a verb only: "order pizza", "we should order more", never "list the presidents in order".
+  [/\b(buy|purchase)\b|(?:^|\b(?:to|we|i|you|us|and|then|please|just|should|could|can|will|gonna|wanna|let's|lets) )order\b/, NOT_ALLOWED_REPLY, "wh"],
   [/\b(lock|unlock|door|garage|alarm system|password|sign in|log in|settings?|pair|unpair)\b/, NOT_ALLOWED_REPLY],
   [/\b(delete|remove|erase|clear|wipe|reset|undo|uncheck|cancel|turn off|edit|change|update|rename|move|reschedule|snooze|skip|assign|approve|reject)\b.*\b(chores?|reminders?|calendar|events?|appointments?|tasks?|to ?dos?|lists?)\b/,
-    "I can't change or remove that from the wall screen. You can do it in the HomeHub app."],
-  [/\b(add|create|make|new|schedule)\b.*\b(chores?|events?|appointments?|tasks?|to ?dos?|lists?)\b/, CANT_ADD_REPLY],
+    "I can't change or remove that from the wall screen. You can do it in the HomeHub app.", "wh"],
+  [/\b(add|create|make|new|schedule)\b.*\b(chores?|events?|appointments?|tasks?|to ?dos?|lists?)\b/, CANT_ADD_REPLY, "wh"],
   [/^(add|put|create|delete|remove|send|text|email|message|call)\b/, NOT_ALLOWED_REPLY],
 ];
 
-function refusalFor(text: string): string | null {
-  for (const [pattern, reply] of REFUSALS) if (pattern.test(text)) return reply;
+/** The family's own: "my", "we", "the kids", a family member's name, an allowance or wallet. */
+const OUR_OWN = /\b(?:i|i'm|i've|me|my|mine|we|we're|we've|us|our|ours|the kids|the kids'|allowance|allowances|wallet|wallets|chores?|stars?|points?)\b/;
+
+function aboutUs(text: string, family: Family): boolean {
+  if (OUR_OWN.test(text)) return true;
+  if (family === null) return true;
+  return text.split(/\s+/).some(word => family.has(word.replace(/'s$/, "")));
+}
+
+function refusalFor(text: string, family: Family = null): string | null {
+  // Locks, doors, codes, passwords, settings and pairing are refused whatever the shape, and never reach the AI.
+  const kept = KEEP_REFUSED.test(text);
+  for (const [pattern, reply, question] of REFUSALS) {
+    if (!pattern.test(text)) continue;
+    if (!kept && question === "ask" && asksQuestion(text)) continue;
+    if (!kept && question === "wh" && whQuestion(text)) continue;
+    if (!kept && question === "world" && asksQuestion(text) && !aboutUs(text, family)) continue;
+    return reply;
+  }
   return null;
 }
 
@@ -772,6 +843,11 @@ function namesTimer(name: { label: string | null; number?: number }, timers: Con
     return (label === wanted || label.includes(wanted) || wanted.includes(label)) && (!name.number || (timer.number ?? 1) === name.number);
   });
 }
+
+// "How much time is left?" on its own: the screen's timers, even with none running (it says so).
+const TIME_LEFT = /^how (?:much|long)(?: more)?(?: time)? (?:is |do (?:we|i|you) have |have (?:we|i) got |(?:we|i)(?:'ve)? got )?(?:left|remaining)(?: (?:on it|on that|on this|on them|now|right now|still|please))*$/;
+// With a timer running, these too: "how much longer", "how much time", "what's left".
+const TIME_LEFT_ALONE = /^(?:how much longer|how much more time|how much time|how long now|how long left|how much time left|what's left|whats left|what is left|time left)(?: (?:is there|is it|now|right now|still|on it|on that|on this|on them|to go|please))*$/;
 
 // Said while a timer rings: it stops the ringing (only then: otherwise "turn it off" is the music's).
 const STOP_RINGING = /^(?:(?:ok|okay|alright|all right|yes|yeah|hey)\s+)*(?:stop|silence|quiet|shush|hush|shut up|enough|that's enough|thats enough|dismiss|off|i'm coming|im coming|i'm here|im here|i got it|we got it|got it|turn (?:it|that|this|the alarm|the timer|the timers|the beeping|the noise) off|turn off(?: the)? (?:alarm|timers?|beeping|noise|ringing)|shut (?:it|that|this) off|switch (?:it|that) off|cancel(?: it| that)?)(?:\s+(?:it|that|now|please|already|the alarm|the timer|the timers|the beeping|the noise|the ringing))*$/;
@@ -835,11 +911,15 @@ function parseTimer(text: string, context: VoiceContext): VoiceAction | null {
     const loose = /\b(?:on|for|in) (?:the |my )?(.+?)$/.exec(text);
     const name = loose ? timerName(loose[1]) : { label: null };
     if (loose && namesTimer(name, timers)) return { type: "timer.check", label: name.label, ...(name.number ? { number: name.number } : {}) };
-    if (mentionsTimer || timers.length > 0 || /^how (much|long)\b.*\b(left|remaining)\b/.test(text)) return { type: "timer.check", label: null };
+    // Otherwise only the plain question, nothing about something else: "how much longer is the movie",
+    // "how long is left until summer" and "how much is left if you take 3 from 10" go to the AI (which sees the timers too).
+    if (mentionsTimer || (timers.length > 0 && TIME_LEFT_ALONE.test(text)) || TIME_LEFT.test(text)) return { type: "timer.check", label: null };
   }
 
   // Start: "set a timer for 10 minutes", "10 minute pasta timer", "timer 5 minutes for eggs".
   if (!mentionsTimer) return null;
+  // "How do I set a 5 minute timer on my phone?" asks how, it doesn't set one.
+  if (whQuestion(text)) return null;
   const duration = parseDuration(text);
   if (!duration) {
     if (mentionsTimer && /^(set|start|make|create|add|put|begin|timer)\b/.test(text)) {
@@ -882,8 +962,31 @@ function splitSpeaker(text: string): { rest: string; speaker: string | null } {
   return { rest: match[1].trim(), speaker: match[2].trim() };
 }
 
-// Anything that would change the Spotify account is refused outright.
-const MUSIC_ACCOUNT_CHANGE = /\b(like|love|heart|save|follow|unfollow|add|remove|delete|create|make|rename|edit|share|download|subscribe)\b.*\b(songs?|tracks?|playlists?|albums?|artists?|library|podcasts?|episodes?|favou?rites?)\b|^(like|love|heart|save|favou?rite) (this|it|that)( song| track)?$|\b(spotify) (account|password|plan|premium|subscription|settings?)\b/;
+// Anything that would change the Spotify account is refused outright. "Make" and "create" only with a playlist,
+// the library or favorites: "make up a song about dogs" is for the AI. Questions ("do you like Taylor Swift songs",
+// "how do you make a song") aren't asks to change anything (musicAccountChange).
+const MUSIC_ACCOUNT_CHANGE = /\b(like|love|heart|save|follow|unfollow|add|remove|delete|rename|edit|share|download|subscribe)\b.*\b(songs?|tracks?|playlists?|albums?|artists?|library|podcasts?|episodes?|favou?rites?)\b|\b(create|make)\b.*\b(playlists?|library|favou?rites?)\b|^(like|love|heart|save|favou?rite) (this|it|that)( song| track)?$|\b(spotify) (account|password|plan|premium|subscription|settings?)\b/;
+
+/** What's playing, asked as just that: "what's playing", "who sings this", "what song is this". */
+const MUSIC_STATUS = new RegExp(`^(?:${[
+  "(?:what's|what is|whats) (?:playing|this song|that song|the song|this track|that track)",
+  // A place in the house, not the movies or TV: "what's playing in the kitchen".
+  "(?:what's|what is|whats|what song is) playing (?:in|on) (?:the )?(?!(?:movies?|theaters?|theatres?|cinemas?|tv|television|netflix|disney|hulu|youtube|radio|news|town|world|channel)\\b)[a-z']+(?: [a-z']+)?",
+  "what song is (?:this|that|playing|on)",
+  "what song's playing",
+  "(?:who|what band) (?:sings|sang|made|wrote|is singing|is playing|does) (?:this|that|it|this song|that song|this one)",
+  "(?:who|what band) is (?:this|that) (?:song|band|singer)",
+  "who is (?:this|that) by",
+  "(?:who|what band) (?:is singing|is playing)",
+  "(?:who's|whos) (?:singing|singing this|singing this song)",
+  "what (?:are we|am i) listening to",
+].join("|")})(?: (?:now|right now|on spotify|in here|called|by))*$`);
+
+/** A request to change the Spotify account, not a question about music ("do you like this song?" goes to the AI). */
+function musicAccountChange(text: string): boolean {
+  if (!MUSIC_ACCOUNT_CHANGE.test(text)) return false;
+  return !whQuestion(text) && !/^(?:do|does|did|are|is) (?:you|they|people|kids)\b/.test(questionBody(text));
+}
 
 /** "Turn it off in 20 minutes", "stop the music in an hour", "sleep timer for 30 minutes". */
 function parseSleep(text: string): VoiceAction | null {
@@ -904,9 +1007,9 @@ function parseMusic(text: string): VoiceAction | null {
   if (/^(?:repeat|loop) (?:this|the|that) (?:song|track|one)(?: on repeat)?$|^(?:put|keep|play) (?:this|the|that) (?:song|track) on (?:repeat|loop)$|^repeat one$|^(?:turn on|set) repeat (?:one|song)$|^play (?:this|that|it) again and again$/.test(text)) return { type: "music.repeat", mode: "one" };
   if (/^(?:repeat|loop) (?:all|everything|the playlist|this playlist|the album|this album|the queue)$|^(?:put|keep) (?:it|this|the music|the playlist|this playlist) on (?:repeat|loop)$|^turn (?:on repeat|repeat on)$|^repeat on$/.test(text)) return { type: "music.repeat", mode: "all" };
   if (/^(?:stop repeating|stop looping|turn off repeat|turn repeat off|repeat off|no repeat|no more repeat|don't repeat|dont repeat)(?: (?:this|the|that) (?:song|track|playlist))?$/.test(text)) return { type: "music.repeat", mode: "off" };
-  if (/^(what's|what is|whats) (playing|this song|that song|the song|this track)\b|^what song is (this|that|playing)|^(who|what band) (sings|is singing|is this|is playing)\b|^what (are we|am i) listening to/.test(text)) {
-    return { type: "music.status" };
-  }
+  // What's playing here, said as that alone: "who sings Let It Go", "who is playing in the Super Bowl", "what's playing
+  // at the movies" and "what's the song from Frozen called" are questions for the AI.
+  if (MUSIC_STATUS.test(text)) return { type: "music.status" };
 
   const { rest, speaker } = splitSpeaker(text);
   const noun = MUSIC_NOUN;
@@ -1102,6 +1205,8 @@ export function parseReminderPeople(said: string): ReminderWho | null {
 function parseReminder(text: string, context: VoiceContext): VoiceAction | null {
   const start = /^(?:remind|set (?:a |an |up a )?reminder|add (?:a |an )?reminder|create (?:a |an )?reminder|make (?:a |an )?reminder|new reminder|reminder)\b\s*(.*)$/.exec(text);
   if (!start) return null;
+  // "Remind me what a noun is", "remind me who won the Super Bowl": asking to be told again, not a reminder.
+  if (/^remind (?:me|us) (?:what|what's|whats|who|who's|whos|how|why|where|which|whose)\b/.test(text)) return null;
   let rest = ` ${start[1]} `;
 
   // Who it's for: "remind holden and daphne to …", "remind me …", "remind the kids …".
@@ -1275,7 +1380,10 @@ const FANTASY_POINT_CUES = /\b(team|teams|matchup|fantasy|football|game|league|b
 const STAR_NOT_POINTS = /\b(sky|space|night|galaxy|universe|shooting|wars|trek|movie|film|song|music|play|playing|dallas|north|hockey|nhl|twinkle|constellation|telescope|planet|sun|moon)\b/;
 const SELF_WORDS = new Set(["i", "me", "my", "mine", "we", "our", "us"]);
 
-function parsePoints(text: string): VoiceAction | null {
+/** Whose stars: the speaker, the family, or who has the most. "Tell me about the stars" isn't. */
+const OUR_STARS = /\b(?:i|my|mine|we|our|us|everyone|everybody|everyone's|everybody's|each|kids)\b|\bwho(?:'s| has| is|s)?(?: got)? (?:the )?(?:most|more|fewest|least)\b|^(?:check|read|count|show)\b/;
+
+function parsePoints(text: string, family: Family = null): VoiceAction | null {
   // Chore points are "stars" to the family (2026-12-15); "points" still works. Stars in the sky, a movie or the
   // Dallas Stars aren't a kid's stars.
   const mentionsPoints = /\bpoints?\b/.test(text) || (/\bstars?\b/.test(text) && !STAR_NOT_POINTS.test(text));
@@ -1298,6 +1406,9 @@ function parsePoints(text: string): VoiceAction | null {
     ?? /\b([a-z]+) has\b/.exec(text);
   const name = named?.[1] ?? null;
   const person = name && !SELF_WORDS.has(name) && !NOT_NAMES.has(name) && name !== "everyone" && name !== "each" ? name : null;
+  // Only the family's stars: "how many stars are on the flag", "how many points is a touchdown worth" and
+  // "what are stars made of" are about nobody here, so they're for the AI.
+  if (!OUR_STARS.test(text) && !(person !== null && (family === null || family.has(person)))) return null;
   return { type: "read", topic: "points", mealType: null, person };
 }
 
@@ -1340,13 +1451,34 @@ export function isWeatherAlertQuestion(text: string): boolean {
 /** True for questions about the wall tablet's own battery heat. */
 export function isTabletHeatQuestion(text: string): boolean {
   if (WEATHER_WORDS.test(text) || /\b(remind|timer|play|music|song)\b/.test(text)) return false;
+  // Another device's battery, or batteries in general: "how hot does a phone battery get" is for the AI.
+  if (/\b(?:phones?|laptops?|cars?|computers?|watch|an ipad|cameras?|lithium|aa|aaa|a battery|batteries|a tablet)\b/.test(text) && !/\b(?:the|this|our|your|wall) (?:tablet|ipad|screen|battery|wall screen)\b/.test(text)) return false;
   if (TABLET_WORDS.test(text) && HEAT_WORDS.test(text)) return true;
   return SCREEN_WORDS.test(text) && SCREEN_HEAT_WORDS.test(text) && /^(how|is|are|does|do|what|what's|whats|why|tell|check)\b/.test(text);
 }
 
-function parseRead(text: string): VoiceAction | null {
+const WEAR = /\bwhat (should|do|can|will|could) (i|we|he|she|they|you|the kids|my kids|[a-z]+) wear\b|\bwhat to wear\b|\b(should|do) (i|we|he|she|they|the kids) (wear|need|bring) (a|an|my|their|his|her)? ?(coat|jacket|hat|gloves|mittens|boots|umbrella|shorts|sweatshirt)\b|\b(need|wear|bring) (a|an|my) (coat|jacket|rain jacket|umbrella)\b/;
+/** Who may be wearing it: the speaker, the kids, or a family member by name (when the family is known). */
+const WEARER = /^(?:i|we|he|she|they|you|the kids|my kids)$/;
+/** What may follow: when, outside, or school. "…to a wedding", "…in space", "…in Alaska" are for the AI. */
+const WEAR_TAIL_WORDS = new Set([
+  "today", "tomorrow", "tomorrow's", "tonight", "now", "right", "outside", "out", "this", "morning", "afternoon", "evening",
+  "later", "again", "too", "then", "still", "to", "for", "at", "after", "on", "in", "the", "a", "school", "recess", "practice",
+  "bus", "stop", "walk", "go", "going", "play", "playing", "when", "if", "i", "we", "it's", "its", "is", "it", "today's",
+]);
+
+/** "What should I wear?", "do I need a coat?": the screen's own line (lib/weatherWear.ts). Not "what do astronauts wear in space". */
+function wearQuestion(text: string, family: Family): boolean {
+  const said = WEAR.exec(text);
+  if (!said) return false;
+  const who = said[2];
+  if (who && !WEARER.test(who) && family !== null && !family.has(who)) return false;
+  return text.slice(said.index + said[0].length).split(/\s+/).filter(Boolean).every(word => WEAR_TAIL_WORDS.has(word));
+}
+
+function parseRead(text: string, family: Family = null): VoiceAction | null {
   // First, and also for "should I…" (not otherwise a question start). "What should I wear?", "do I need a coat?": lib/weatherWear.ts, the same line the screen shows.
-  if (/\bwhat (should|do|can|will|could) (i|we|he|she|they|you|the kids|my kids|[a-z]+) wear\b|\bwhat to wear\b|\b(should|do) (i|we|he|she|they|the kids) (wear|need|bring) (a|an|my|their|his|her)? ?(coat|jacket|hat|gloves|mittens|boots|umbrella|shorts|sweatshirt)\b|\b(need|wear|bring) (a|an|my) (coat|jacket|rain jacket|umbrella)\b/.test(text)) {
+  if (wearQuestion(text, family)) {
     return { type: "read", topic: "wear", mealType: null, day: /\btomorrow('?s)?\b/.test(text) ? "tomorrow" : "today" };
   }
   // "Is there a weather warning?", "any winter storm watches": the National Weather Service's alerts
@@ -1365,8 +1497,12 @@ function parseRead(text: string): VoiceAction | null {
   const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football |baseball )?(?:team|matchup)\b/.exec(text)
     ?? (/\b(winning|losing|score|points|fantasy)\b/.test(text) && !/\b(when|what time)\b/.test(text)
       ? /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?game\b/.exec(text) : null);
-  if (team || /\bfantasy\b/.test(text)) {
-    const owner = team?.[1].endsWith("'s") ? team[1].slice(0, -2) : null;
+  const owner = team?.[1].endsWith("'s") ? team[1].slice(0, -2) : null;
+  // Someone's team is a family member's, when the family is known: "what is America's team" isn't.
+  const familyTeam = team !== null && !(owner && !NOT_NAMES.has(owner) && family !== null && !family.has(owner));
+  // A bare "fantasy" needs something about the family's teams: "what is fantasy football" is for the AI.
+  const ourFantasy = /\bfantasy\b/.test(text) && /\b(?:my|our|(?!(?:who|what|that|it|there|here|where|how|when|let|he|she)'s\b)[a-z]+'s|teams?|score|scores|winning|losing|won|lost|win|lose|matchups?|standings?|doing|going|look|looking|playing|ahead|behind)\b/.test(text);
+  if (familyTeam || ourFantasy) {
     const person = owner && !NOT_NAMES.has(owner) ? owner : null;
     return { type: "read", topic: "fantasy", mealType: null, person };
   }
@@ -1467,6 +1603,10 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   // "Who am I?": the whole sentence, nothing more (lib/voiceSpeakerGuess.ts answers it).
   if (isWhoIsTalking(text)) return { type: "speaker.who" };
 
+  // "What is a tornado watch?", "what does fantasy mean?": what a word means is for the AI, never a
+  // command or a fixed read-out. Locks, codes and the like stay with the refusals, never the AI.
+  if (DEFINITION.test(questionBody(text)) && !KEEP_REFUSED.test(text)) return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+
   // A reminder's wording is only ever spoken back, so "remind me to feed the
   // dog and check the mail" is fine as one reminder.
   const reminder = parseReminder(text, context);
@@ -1520,23 +1660,24 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   const rooms = parseRoomPhrase(text, context.roomNames ?? []);
   if (rooms) return rooms;
 
-  if (MUSIC_ACCOUNT_CHANGE.test(text)) return { type: "refused", reply: MUSIC_ACCOUNT_REPLY };
+  if (musicAccountChange(text)) return { type: "refused", reply: MUSIC_ACCOUNT_REPLY };
   const music = parseMusic(text);
   if (music) return music;
 
   // Before the refusals, which treat "reward" as money talk.
-  const points = parsePoints(text);
+  const family = familySet(context.familyNames);
+  const points = parsePoints(text, family);
   if (points) return points;
 
   // Destructive or out-of-scope requests are refused before anything else gets a look,
   // so "delete the chores" or "remove dinner" never reach the chore or read patterns.
-  const refusal = refusalFor(text);
+  const refusal = refusalFor(text, family);
   if (refusal) return { type: "refused", reply: refusal };
 
   const chore = parseChoreComplete(text);
   if (chore) return chore;
 
-  const read = parseRead(text);
+  const read = parseRead(text, family);
   if (read) return read;
 
   return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };

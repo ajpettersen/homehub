@@ -46,6 +46,7 @@
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
     "test:reminder-rotations": "node ./test/run-test.mjs reminder-rotations.integration.ts",
     "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
+    "test:voice-questions": "node ./test/run-test.mjs voice-questions.test.ts",
     "test:voice-reminder-check": "node ./test/run-test.mjs voice-reminder-check.test.ts",
     "test:voice-reminder-who": "node ./test/run-test.mjs voice-reminder-who.test.ts",
     "test:voice-speaker-guess": "node ./test/run-test.mjs voice-speaker-guess.test.ts",
