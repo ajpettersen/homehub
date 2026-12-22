@@ -48,7 +48,7 @@ router.get("/home-today", async (req, res) => {
     }
     const timeZone = namedTimeZone(req.query.timezone);
     if (!timeZone) {
-      res.status(400).json({ error: "Send your timezone (an IANA name like America/Chicago)." });
+      res.status(400).json({ error: "Send the household's own timezone (an IANA place name like America/Chicago; not UTC or an offset)." });
       return;
     }
     res.set("Cache-Control", "no-store");
@@ -70,7 +70,7 @@ router.put("/home-today/:memberId", async (req, res) => {
     }
     const timeZone = namedTimeZone(req.body?.timezone);
     if (!timeZone) {
-      res.status(400).json({ error: "Send your timezone (an IANA name like America/Chicago)." });
+      res.status(400).json({ error: "Send the household's own timezone (an IANA place name like America/Chicago; not UTC or an offset)." });
       return;
     }
     const change = parseHomeTodayChange(req.body);
