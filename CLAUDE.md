@@ -1032,6 +1032,12 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   those too. Worst case per request is 3 rounds of 2,000 output tokens
   (about a third of a cent on Haiku; the daily caps still bound the total).
   To undo, remove `VOICE_BRAIN`.
+- **What the AI refuses** (2026-12-22): the family's own money (allowance,
+  wallets, accounts, cards, purchases, earnings) and money advice; facts
+  about money, prices or jobs are general questions. `say`'s `not_for_me` is
+  offered only after the follow-up note (`FOLLOW_UP_NOTE`); on a fresh turn
+  the loop turns it into "didn't catch that", never silence.
+  `test:voice-brain-live` is about 125 requests, about 6 cents.
 - **Claude speed** (2026-12-17, the owner's "max out speed" but keep it
   cheap on Haiku; `lib/voiceBrain.ts`, `lib/voiceAi.ts`):
   - **Speaking early.** Rounds are streamed (`VOICE_CLAUDE_STREAM`, on
@@ -1384,11 +1390,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   empty: AJ's choice, and since 2026-12-15 always on (the switch and
   `isGuestArrivalQuestion` are gone; the stays read sends only the property
   name, dates and whether the cleaning is done). No new action tools.
-- **Questions are never chore check-offs** (2026-12-22,
-  `CHORE_QUESTION` in `lib/voiceCommands.ts`): "how did John D. Rockefeller
-  die" matched "<name> did <chore>" and the screen said there was no such
-  chore. A free pattern that reads a statement must skip questions (a
-  question word first, or a "?"), so they reach the reads and the AI.
+- **Questions go to the AI, not the patterns** (2026-12-22, after "how did
+  John D. Rockefeller die" was answered "no chore called that";
+  `test:voice-questions`, phrases in `test/voice-questions.corpus.ts`): 506
+  ordinary questions must reach the AI step, heard plainly, with a timer
+  running, as a follow-up and after a lead word ("wait, …"); 19 about the
+  family's money and the locks/codes ones stay refused without it, 21 "did
+  you …" questions never act, and 127 household commands keep their action.
+  The free patterns skip question shapes (`whQuestion`, `asksQuestion`,
+  `asksAboutPast`, `DEFINITION`, `CHORE_QUESTION` in `lib/voiceCommands.ts`),
+  always judged on `questionBody` (lead words off). "What is a…", "what does
+  … mean" and "difference between" never go to a pattern. Refusals let
+  questions through per row (`REFUSALS`' third field); money (`MONEY_WORDS`)
+  only when the question isn't about the family's own (`OUR_OWN`: my/we, the
+  kids, a parent or grandparent, the babysitter or cleaner, "the" allowance,
+  wallet, account, card or cash, who has the most money, or a family name;
+  no names known = refused as before). `KEEP_REFUSED` rows never let anything
+  through. Stars, fantasy and what to wear are read only for the family; a
+  timer check needs a timer or "how much time is left"; "remind me what/who…"
+  isn't a reminder; thermostats skip houses and furnaces in general. A new
+  free pattern adds the questions it might grab to the corpus.
 - **"Didn't catch that"** is one short line ("Sorry, I didn't catch that.",
   `NOT_UNDERSTOOD_REPLY`), with one example only when it sounded like a
   question (`notUnderstoodReply`; the family's survey, 2026-12-15). Don't grow

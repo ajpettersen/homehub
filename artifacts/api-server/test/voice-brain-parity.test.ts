@@ -319,6 +319,20 @@ const cases: Case[] = [
     expect: { type: "not_for_me", reply: "", actions: [] },
   },
   {
+    // The prompt allows not_for_me only after the follow-up note; if a model picks it anyway on a turn someone
+    // started (a tap or the name), it's never silence: the usual "didn't catch that", from either brain.
+    name: "not_for_me on a fresh turn: it didn't catch that, never silence",
+    heard: "blah blah",
+    rounds: [{ calls: [say("", "not_for_me")] }],
+    expect: { type: "not_understood", reply: "Sorry, I didn't catch that.", actions: [] },
+  },
+  {
+    name: "a money fact is a general answer, not the family's money",
+    heard: "how much is a million dollars",
+    rounds: [{ calls: [say("A million dollars is a thousand thousand dollars.", "general")] }],
+    expect: { type: "answer", general: true, reply: "A million dollars is a thousand thousand dollars.", actions: [] },
+  },
+  {
     name: "not_for_me alongside an action: the action was meant",
     heard: "pause the music",
     rounds: [{ calls: [call("music_control", { command: "pause", speaker: null }), say("", "not_for_me")] }],

@@ -17,7 +17,8 @@ export const THERMOSTAT_CHANGE_REPLY = "I can't change the thermostat from here.
 
 const PLACES: Array<[RegExp, ThermostatPlace]> = [
   [/\b(cabin|lake house|lake place|up north)\b/, { kind: "cabin" }],
-  [/\b(house|home|inside|indoors|in here|in the house)\b/, { kind: "home" }],
+  // "Inside", but not "the inside of a volcano".
+  [/\b(house|home|inside(?! (?:of|a|an)\b)|indoors|in here|in the house)\b/, { kind: "home" }],
   [/\bupstairs\b/, { kind: "name", word: "upstairs" }],
   [/\bdownstairs\b/, { kind: "name", word: "downstairs" }],
   [/\bbasement\b/, { kind: "name", word: "basement" }],
@@ -25,9 +26,12 @@ const PLACES: Array<[RegExp, ThermostatPlace]> = [
 ];
 const THERMOSTAT_WORDS = /\b(thermostats?|furnace|heater|air conditioning|the ac|the a c|the heat)\b/;
 const TEMP_WORDS = /\b(cold|colder|chilly|freezing|frozen|warm|warmer|hot|hotter|temperature|temp|degrees)\b/;
-// The forecast, the tablet itself, food and water: someone else's question.
-const NOT_THIS = /\b(outside|out there|weather|forecast|tomorrow|tonight|this week|weekend|later|going to|gonna|will it|rain|snow|wind|tablet|battery|screen|wall screen|oven|water|pool|bath|shower|food|dinner|coffee|remind|timer|play|music|song)\b/;
+// The forecast, the tablet itself, food and water, the furnace's filter (maintenance): someone else's question.
+const NOT_THIS = /\b(filters?|outside|out there|weather|forecast|tomorrow|tonight|this week|weekend|later|going to|gonna|will it|rain|snow|wind|tablet|battery|screen|wall screen|oven|water|pool|bath|shower|food|dinner|coffee|remind|timer|play|music|song)\b/;
 const QUESTION = /^(is|are|how|how's|hows|what|what's|whats|check|tell|does|do|did|has|any|was)\b/;
+// About houses and furnaces in general, not this one: "how does a furnace work", "how warm should a house
+// be in the winter", "how hot is a house fire". The AI answers those.
+const GENERAL = /^how (?:do|does|did) .*\bwork\b|\b(?:a|an|any|most|other|people's) (?:house|houses|home|homes|cabin|cabins|furnace|furnaces|thermostat|thermostats|heater|heaters)\b|\bshould\b|\b(?:house|home) fires?\b|\bhow much (?:does|do|is|are) (?:a|an|it|new)\b|\bcost\b|\b(?:invented|invent|made of|made from)\b/;
 const CHANGE = /^(?:please )?(?:turn|set|change|raise|lower|bump|crank|put|make)\b.*\b(heat|thermostats?|temperature|temp|furnace|ac|air conditioning|degrees|warmer|cooler|colder|hotter)\b/;
 
 function placeIn(text: string): ThermostatPlace {
@@ -44,7 +48,7 @@ export function parseThermostatPhrase(text: string): { kind: "read"; place: Ther
   const place = placeIn(text);
   if (CHANGE.test(text) && (THERMOSTAT_WORDS.test(text) || place !== null || /\b(heat|temperature)\b/.test(text))) return { kind: "change" };
   const whatsItAt = /^(what's|whats|what is) it (at|like) (?:in |at )?(the )?/.test(text) && place !== null;
-  if (!QUESTION.test(text)) return null;
+  if (!QUESTION.test(text) || GENERAL.test(text)) return null;
   if (THERMOSTAT_WORDS.test(text) || whatsItAt || (place !== null && TEMP_WORDS.test(text))) return { kind: "read", place };
   return null;
 }

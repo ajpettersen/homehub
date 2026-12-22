@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { NOT_UNDERSTOOD_REPLY, ONE_AT_A_TIME_REPLY, parseVoiceCommand, voiceNeedsAi, type VoiceAction } from "../src/lib/voiceCommands";
 import {
   AI_UNAVAILABLE_REPLY,
+  FOLLOW_UP_NOTE,
   GENERAL_OFF_REPLY,
   UNSUITABLE_REPLY,
   VOICE_AI_MAX_ACTIONS,
@@ -844,6 +845,50 @@ check("in a follow-up, not_for_me ends quietly: nothing said, nothing moderated"
   assert.equal(seen.moderation.length, 0);
   const input = (seen.requests[0].body.input as Array<{ role?: string; content?: unknown }>).filter(item => item.role === "user");
   assert.match(String(input.at(-1)!.content), /^\(Heard in the few seconds after your last reply/);
+});
+
+check("not_for_me is only for follow-ups: the prompt and the say tool tie it to the follow-up note", async () => {
+  for (const [general, web] of [[true, true], [true, false], [false, false]] as const) {
+    const line = systemPrompt(general, web).split("\n").find(item => item.includes("not_for_me"))!;
+    assert.ok(line, "the not_for_me rule is there whatever the switches");
+    assert.match(line, /"not_for_me" is only for a message that starts with the note that it was heard without your name/);
+    assert.match(line, /Without that note, someone said your name or tapped the screen to ask you: never use "not_for_me" then; answer it, or use "unclear"/);
+  }
+  // Exactly one line of the prompt mentions not_for_me, so nothing else offers it on a fresh turn.
+  assert.equal(systemPrompt(true, true).split("\n").filter(item => item.includes("not_for_me")).length, 1);
+  const kind = (VOICE_AI_TOOLS.find(item => item.name === "say")!.parameters.properties as Record<string, { description?: string }>).kind;
+  assert.match(kind.description!, /not_for_me: only after the note that it was heard without your name/);
+  // The note the prompt points at is what a follow-up's message starts with, and a fresh turn has none.
+  assert.match(FOLLOW_UP_NOTE, /without your name/);
+  const follow = fakeClient({ rounds: [[say("Tacos.", "household")]] });
+  await runVoiceAi(follow.client, "what about tomorrow", { ...context, followUp: true }, [], runner().run);
+  const followInput = (follow.seen.requests[0].body.input as Array<{ role?: string; content?: unknown }>).filter(item => item.role === "user");
+  assert.ok(String(followInput.at(-1)!.content).startsWith(`${FOLLOW_UP_NOTE}\n`));
+  const fresh = fakeClient({ rounds: [[say("Tacos.", "household")]] });
+  await runVoiceAi(fresh.client, "what's for dinner", context, [], runner().run);
+  const freshInput = (fresh.seen.requests[0].body.input as Array<{ role?: string; content?: unknown }>).filter(item => item.role === "user");
+  assert.ok(!String(freshInput.at(-1)!.content).includes(FOLLOW_UP_NOTE));
+});
+
+check("the money rules are about the family's own money; money facts are general questions", () => {
+  for (const [general, web] of [[true, true], [true, false], [false, false]] as const) {
+    const lines = systemPrompt(general, web).split("\n");
+    const cant = lines.find(line => line.startsWith("Refuse with kind \"refuse\" and one friendly line anything the tools can't do"))!;
+    assert.match(cant, /doing anything with the family's money \(allowance, wallets, paying, buying or ordering\)/);
+    assert.doesNotMatch(cant, /calendar, money,/, "no bare \"money\" in the list");
+    const never = lines.find(line => line.startsWith("Some things are never available here"))!;
+    // Everything the household reads never give out, and the kept refusals, are still listed.
+    for (const kept of ["babysitter information and contacts", "door, lock or alarm codes", "Wi-Fi passwords", "people's phone numbers, addresses or emails", "grown-ups' own to-do lists and workouts", "what cameras show", "accounts and logins", "anything in Settings"]) {
+      assert.ok(never.includes(kept), kept);
+    }
+    assert.match(never, /the family's own money \(allowance, wallets, bank accounts, cards, purchases, what anyone in the family earns or spends\)/);
+    assert.doesNotMatch(never, /logins, money,/);
+    const world = lines.find(line => line.startsWith("Those two rules are about this family's own things"))!;
+    for (const example of ["How much is a million dollars", "what's a bank", "how much does a car cost", "what is a recipe", "how does a furnace work", "what is a chore"]) assert.ok(world.includes(example), example);
+    // Advice about someone's own money is still refused; facts aren't advice.
+    const safety = lines.find(line => line.startsWith("Keep everything suitable for young children."))!;
+    assert.match(safety, /legal, personal or money advice \(what someone should do about the law, their life or their own money; facts about money, prices or jobs aren't advice\): call say with kind "refuse"/);
+  }
 });
 
 check("not_for_me on a fresh turn (the name or a tap) still says it didn't understand", async () => {

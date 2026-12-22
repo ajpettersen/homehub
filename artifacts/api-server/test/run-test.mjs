@@ -63,6 +63,7 @@ const allowedTests = new Set([
     "reminders.test.ts",
     "departures.test.ts",
     "voice-commands.test.ts",
+    "voice-questions.test.ts",
     "voice-reminder-check.test.ts",
     "voice-reminder-who.test.ts",
     "voice-speaker-guess.test.ts",
