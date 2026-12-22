@@ -7,13 +7,15 @@
 // out what's playing, "how many stars are on the flag" read the kids'
 // stars, "how much is a million dollars" was refused as money. Each
 // question below must reach the AI step (voiceNeedsAi), heard plainly, with
-// a timer running and as a follow-up. Locks, codes, passwords, settings and
-// pairing stay refused without the AI, however they're asked. And the
-// household's own commands keep working (COMMANDS).
+// a timer running and as a follow-up, and after a lead word ("wait, …").
+// Locks, codes, passwords, settings and pairing stay refused without the
+// AI, however they're asked, and so does the family's own money
+// (FAMILY_MONEY). A question after a lead word never acts (NEVER_ACTIONS).
+// And the household's own commands keep working (COMMANDS).
 
 import assert from "node:assert/strict";
 import { parseVoiceCommand, stripWakeName, voiceNeedsAi, type VoiceAction, type VoiceContext } from "../src/lib/voiceCommands";
-import { COMMANDS, KEPT_REFUSED_QUESTIONS, QUESTIONS } from "./voice-questions.corpus";
+import { COMMANDS, FAMILY_MONEY, KEPT_REFUSED_QUESTIONS, NEVER_ACTIONS, QUESTIONS } from "./voice-questions.corpus";
 
 // A household like the owner's: rooms, cameras, a vacuum, the family's first names and a pet.
 const HOUSE: VoiceContext = {
@@ -66,11 +68,33 @@ for (const question of QUESTIONS) {
   }
 }
 
-// Locks, codes, passwords, settings and pairing: refused by the pattern, never sent to the AI.
-for (const question of KEPT_REFUSED_QUESTIONS) {
+// A lead word doesn't make a question a command: "wait, who invented pizza" is still the AI's.
+const LEADS = ["wait", "well", "oh", "hmm", "actually", "i wonder"];
+let leadMisses = 0;
+for (const question of QUESTIONS) {
+  for (const lead of LEADS) {
+    const { label } = outcome(`${lead} ${question}`, HOUSE);
+    if (label !== "ai") {
+      leadMisses += 1;
+      fail(`${JSON.stringify(`${lead} ${question}`)} should reach the AI, but became ${label}`);
+    }
+  }
+}
+
+// Locks, codes, passwords, settings and pairing, and the family's own money:
+// refused by the pattern, never sent to the AI.
+for (const question of [...KEPT_REFUSED_QUESTIONS, ...FAMILY_MONEY]) {
   for (const [name, context] of VARIANTS) {
     const { label } = outcome(question, context);
     if (label !== "refused") fail(`${JSON.stringify(question)} (${name}) should stay refused without the AI, but became ${label}`);
+  }
+}
+
+// Asking whether something happened never does it: the AI or a refusal, never a free action or read.
+for (const question of NEVER_ACTIONS) {
+  for (const [name, context] of VARIANTS) {
+    const { label } = outcome(question, context);
+    if (label !== "ai" && label !== "refused") fail(`${JSON.stringify(question)} (${name}) asks, but became ${label}`);
   }
 }
 
@@ -80,6 +104,6 @@ for (const [said, expected, timers] of COMMANDS) {
   if (label !== expected) fail(`${JSON.stringify(said)} should be ${expected}, but became ${label}`);
 }
 
-console.log(`voice-questions: ${QUESTIONS.length - grabbed} of ${QUESTIONS.length} questions reach the AI (plain, timer running, follow-up); ${KEPT_REFUSED_QUESTIONS.length} kept refused; ${COMMANDS.length} commands checked.`);
+console.log(`voice-questions: ${QUESTIONS.length - grabbed} of ${QUESTIONS.length} questions reach the AI (plain, timer running, follow-up); ${QUESTIONS.length * LEADS.length - leadMisses} of ${QUESTIONS.length * LEADS.length} after a lead word; ${KEPT_REFUSED_QUESTIONS.length + FAMILY_MONEY.length} kept refused; ${NEVER_ACTIONS.length} past-tense questions never act; ${COMMANDS.length} commands checked.`);
 assert.equal(failures, 0, `${failures} voice phrase(s) went the wrong way (listed above)`);
 console.log("voice-questions tests passed");

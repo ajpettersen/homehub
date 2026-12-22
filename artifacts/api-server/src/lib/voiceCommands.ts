@@ -231,6 +231,12 @@ function whQuestion(text: string): boolean {
   return WH_START.test(questionBody(text));
 }
 
+/** Asks whether something already happened: "did you set a timer…", "(wait,) did Holden feed the dog". Never a request to do it. */
+const PAST_START = /^(?:did|didn't|didnt|have (?:you|we|i|they)|haven't|hasn't|has|had|was|wasn't|were|weren't)\b/;
+function asksAboutPast(text: string): boolean {
+  return PAST_START.test(questionBody(text));
+}
+
 /** Starts with a question word or a question's helping verb ("do…", "is…", "can…"). */
 function asksQuestion(text: string): boolean {
   const body = questionBody(text);
@@ -242,7 +248,7 @@ function asksQuestion(text: string): boolean {
  * fantasy mean", "what's the difference between a frog and a toad". Never a
  * command or a fixed read-out, whatever words it uses.
  */
-const DEFINITION = /^(?:what is|what's|whats|what are) (?:a|an) [a-z]|^what (?:does|do|did) .+ (?:mean|stand for)$|^(?:(?:what is|what's|whats|tell me|explain)(?: the)? )?difference between\b|^(?:define|definition of|meaning of)\b|^(?:what is|what's|whats) the (?:meaning|definition) of\b/;
+const DEFINITION = /^(?:what is|what's|whats|what are) (?:a|an) (?!(?:good|best|better|great|fair|nice|easy|fun|quick|smart|safe|right|way|amount|lot|little|bit)\b)[a-z]|^what (?:does|do|did) .+ (?:mean|stand for)$|^(?:(?:what is|what's|whats|tell me|explain)(?: the)? )?difference between\b|^(?:define|definition of|meaning of)\b|^(?:what is|what's|whats) the (?:meaning|definition) of\b/;
 
 // ---------------------------------------------------------------------------
 // Durations ("10 minutes", "an hour and a half", "1 hour 30 minutes")
@@ -401,8 +407,8 @@ const COLORING_BEFORE = new RegExp(String.raw`^(?:(?:please |can you |could you 
 
 function parseColoring(text: string): VoiceAction | null {
   if (!new RegExp(String.raw`\b${COLORING_CUE}\b`).test(text)) return null;
-  // "Where can I print a coloring page?", "how do I make a coloring page?": asking about them, not for one.
-  if (whQuestion(text)) return null;
+  // "Where can I print a coloring page?", "how do I make a coloring page?", "did you make a coloring page?": asking about them, not for one.
+  if (whQuestion(text) || asksAboutPast(text)) return null;
   const said = COLORING_AFTER.exec(text)?.[1] ?? COLORING_BEFORE.exec(text)?.[1] ?? null;
   const subject = said?.replace(/ please$/, "").trim() ?? "";
   // "Make a coloring page", "a coloring page of something": nothing to draw yet.
@@ -754,6 +760,9 @@ export function groceryAskReply(item: string, name: string | null): string {
 
 export const CANT_ADD_REPLY = "I can't add that from the wall screen. You can do it in the HomeHub app.";
 
+/** Money talk: the money refusal's words (pay, salary, cards and accounts too). Not "bills": the Buffalo Bills. */
+const MONEY_WORDS = /\b(money|allowance|pay|paid|payment|paycheck|paychecks|salary|wallet|cash|dollars?|cents|bank|bank accounts?|account numbers?|credit cards?|debit cards?|mortgage|transfer|reward)\b/;
+
 /**
  * `question`: what a question that matches gets. "ask": it goes on to the
  * reads and the AI ("how does a furnace work", "where can I buy a puppy",
@@ -770,7 +779,7 @@ const REFUSALS: Array<[RegExp, string, ("ask" | "wh" | "world")?]> = [
   [/\b(meal plan|meals?|dinner|lunch|breakfast)\b.*\b(add|change|swap|move|remove|delete|replace|make it)\b|\b(add|plan|change|swap|move|remove|delete|replace)\b.*\b(meal plan|meals?|dinner|lunch|breakfast)\b/,
     "I can only read out the meal plan from the wall screen. You can change it in the HomeHub app.", "wh"],
   [/\b(maintenance|furnace|filter)\b/, "I can't change maintenance tasks from the wall screen. You can do that in the HomeHub app.", "ask"],
-  [/\b(money|allowance|pay|paid|payment|wallet|cash|dollars?|cents|bank|transfer|reward)\b/, "I can't do anything with money from the wall screen. A parent can do that in the HomeHub app.", "world"],
+  [MONEY_WORDS, "I can't do anything with money from the wall screen. A parent can do that in the HomeHub app.", "world"],
   // "Order" as a verb only: "order pizza", "we should order more", never "list the presidents in order".
   [/\b(buy|purchase)\b|(?:^|\b(?:to|we|i|you|us|and|then|please|just|should|could|can|will|gonna|wanna|let's|lets) )order\b/, NOT_ALLOWED_REPLY, "wh"],
   [/\b(lock|unlock|door|garage|alarm system|password|sign in|log in|settings?|pair|unpair)\b/, NOT_ALLOWED_REPLY],
@@ -780,13 +789,30 @@ const REFUSALS: Array<[RegExp, string, ("ask" | "wh" | "world")?]> = [
   [/^(add|put|create|delete|remove|send|text|email|message|call)\b/, NOT_ALLOWED_REPLY],
 ];
 
-/** The family's own: "my", "we", "the kids", a family member's name, an allowance or wallet. */
-const OUR_OWN = /\b(?:i|i'm|i've|me|my|mine|we|we're|we've|us|our|ours|the kids|the kids'|allowance|allowances|wallet|wallets|chores?|stars?|points?)\b/;
+/**
+ * The family's own: I/my/we, everyone, the kids, chores and stars; the
+ * grown-ups of the house (PARENT_OR_SELF's words plus grandparents, the
+ * babysitter and the cleaner); the house's allowance, wallet, account, card,
+ * cash or mortgage; who has the most money; or a family member's name.
+ * "The babysitter", never "a babysitter" or "babysitters", and not a bare
+ * "allowance": "how much do babysitters get paid" and "what's a fair
+ * allowance for a ten year old" are about the world. Not "the bills" (the
+ * Buffalo Bills) or "the money" ("what's the money in Japan called").
+ */
+const OUR_OWN = new RegExp([
+  String.raw`\b(?:i|i'm|i've|me|my|mine|myself|we|we're|we've|us|our|ours|everyone|everyone's|everybody|everybody's|all of us|the kids|the kids'|chores?|stars?|points?)\b`,
+  String.raw`\b(?:mom|mom's|mommy|mommy's|mama|mama's|dad|dad's|daddy|daddy's|papa|papa's|parents|parents'|grownups|grandma|grandma's|grandpa|grandpa's|grandparents|grandparents'|nana|nana's|the family|the family's|the house|the house's)\b`,
+  String.raw`\bthe (?:babysitter|babysitter's|sitter|sitter's|nanny|nanny's|cleaner|cleaner's|cleaners|cleaning lady)\b`,
+  String.raw`\bthe (?:allowance|allowances|wallet|wallets|bank account|bank accounts|account|accounts|account number|card|credit card|debit card|cash|savings|mortgage)\b`,
+  String.raw`\bwho(?:'s| has| is|s)?(?: got)? (?:the )?(?:most|more|less|least) (?:money|cash|dollars|allowance)\b(?!.*\b(?:in the world|in history|ever|on earth|alive|in america)\b)`,
+].join("|"));
 
+/** Judged without the lead words, so "I wonder how much money a dentist makes" is about the world. */
 function aboutUs(text: string, family: Family): boolean {
-  if (OUR_OWN.test(text)) return true;
+  const body = questionBody(text);
+  if (OUR_OWN.test(body)) return true;
   if (family === null) return true;
-  return text.split(/\s+/).some(word => family.has(word.replace(/'s$/, "")));
+  return body.split(/\s+/).some(word => family.has(word.replace(/'s$/, "")));
 }
 
 function refusalFor(text: string, family: Family = null): string | null {
@@ -918,8 +944,8 @@ function parseTimer(text: string, context: VoiceContext): VoiceAction | null {
 
   // Start: "set a timer for 10 minutes", "10 minute pasta timer", "timer 5 minutes for eggs".
   if (!mentionsTimer) return null;
-  // "How do I set a 5 minute timer on my phone?" asks how, it doesn't set one.
-  if (whQuestion(text)) return null;
+  // "How do I set a 5 minute timer on my phone?" asks how, and "did you set a timer for 10 minutes?" asks whether: neither sets one.
+  if (whQuestion(text) || asksAboutPast(text)) return null;
   const duration = parseDuration(text);
   if (!duration) {
     if (mentionsTimer && /^(set|start|make|create|add|put|begin|timer)\b/.test(text)) {
@@ -984,7 +1010,9 @@ const MUSIC_STATUS = new RegExp(`^(?:${[
 
 /** A request to change the Spotify account, not a question about music ("do you like this song?" goes to the AI). */
 function musicAccountChange(text: string): boolean {
-  if (!MUSIC_ACCOUNT_CHANGE.test(text)) return false;
+  // "Like, can you sing a song?": the lead word isn't "like this song". Without a question after it, "like this song" is.
+  const body = questionBody(text);
+  if (!MUSIC_ACCOUNT_CHANGE.test(body !== text && asksQuestion(text) ? body : text)) return false;
   return !whQuestion(text) && !/^(?:do|does|did|are|is) (?:you|they|people|kids)\b/.test(questionBody(text));
 }
 
@@ -1337,7 +1365,8 @@ const PAST_TENSE: Record<string, string> = {
 const CHORE_QUESTION = /^(?:how|how's|hows|what|what's|whats|who|who's|whos|why|when|where|which|whose|did|didn't|does|do|is|isn't|are|aren't|was|were|has|have|had|can|could|will|would|should|tell me)\b/;
 
 function parseChoreComplete(text: string): VoiceAction | null {
-  if (CHORE_QUESTION.test(text) || /\?\s*$/.test(text)) return null;
+  // Judged without the lead words, like every other question check: "wait, did you change the furnace filter" asks.
+  if (CHORE_QUESTION.test(questionBody(text)) || /\?\s*$/.test(text)) return null;
   const clean = (name: string) => name
     .replace(/\b(chore|as done|as finished|as complete|as completed|done|off|complete|completed|finished|now|already)\b/g, " ")
     .replace(/^\s*(the|my|our|her|his|their)\s+/, "")
@@ -1605,7 +1634,11 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
 
   // "What is a tornado watch?", "what does fantasy mean?": what a word means is for the AI, never a
   // command or a fixed read-out. Locks, codes and the like stay with the refusals, never the AI.
-  if (DEFINITION.test(questionBody(text)) && !KEEP_REFUSED.test(text)) return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+  const family = familySet(context.familyNames);
+  // The family's own money stays with the money refusal ("what is a wallet balance for Holden").
+  if (DEFINITION.test(questionBody(text)) && !KEEP_REFUSED.test(text) && !(MONEY_WORDS.test(text) && aboutUs(text, family))) {
+    return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+  }
 
   // A reminder's wording is only ever spoken back, so "remind me to feed the
   // dog and check the mail" is fine as one reminder.
@@ -1665,7 +1698,6 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (music) return music;
 
   // Before the refusals, which treat "reward" as money talk.
-  const family = familySet(context.familyNames);
   const points = parsePoints(text, family);
   if (points) return points;
 

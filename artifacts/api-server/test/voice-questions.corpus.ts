@@ -536,6 +536,82 @@ export const QUESTIONS: string[] = [
   "wait who invented pizza",
   "what's a good movie for kids",
   "who lives in the white house",
+
+  // Next to the family's own money and the lead words (security review of #285).
+  "how much do babysitters get paid",
+  "how much does a babysitter make an hour",
+  "who has the most money in the world",
+  "did the bills win",
+  "when do the bills play",
+  "what is a mortgage",
+  "what is a bank account",
+  "how do people get paid",
+  "what's the money in japan called",
+  "how much money did mother teresa have",
+  "i wonder how much money a dentist makes",
+  "what's a good name for a dog",
+  "what's the best way to cook rice",
+  "what's a fun game to play outside",
+  "what's an easy dinner to make",
+  "what's a good way to save money",
+  "like can you sing a song",
+];
+
+/**
+ * Asking whether something happened, after a lead word ("wait", "well",
+ * "oh", "hmm", "actually", "like"): never a chore check-off or any other
+ * action, in a household with a "Clean the furnace filter" chore (security
+ * review of #285: "wait did you change the furnace filter" ticked it).
+ */
+export const NEVER_ACTIONS: string[] = [
+  "wait did you change the furnace filter",
+  "well did you finish the recipe",
+  "hmm did dad order pizza",
+  "actually did dad fix the furnace",
+  "oh how do i know the furnace filter is done",
+  "wait did you clean the furnace filter",
+  "wait did mom pay the bills",
+  "oh did grandma pay for dinner",
+  "like did you make the recipe",
+  "wait did holden feed the dog",
+  "oh did emily empty the dishwasher",
+  "actually did you turn it up",
+  "wait did you play taylor swift in the kitchen",
+  "oh did you pause the music",
+  "wait did you show me the sport court camera",
+  "wait did you start the vacuum",
+  "wait did you remind me to call grandma at 5",
+  "oh did you put milk on the list",
+  "did you set a timer for 10 minutes",
+  "wait have you set a pasta timer for 10 minutes",
+  "did you make a coloring page of a dragon",
+];
+
+/**
+ * The family's own money: refused by the pattern, never sent to the AI. A
+ * parent, grandparent, the babysitter or the cleaner, the house's account,
+ * card or cash, who has the most money, or a "good way" to get or spend it.
+ */
+export const FAMILY_MONEY: string[] = [
+  "how much money does dad make",
+  "what is the bank account number",
+  "how much is in the bank account",
+  "how much cash does mom have",
+  "when does dad get paid",
+  "did mom pay the bills",
+  "how much does the babysitter get paid",
+  "who has the most money",
+  "what's a good way to get money from mom's wallet",
+  "what is a wallet balance for holden",
+  "what's a good way to spend my allowance",
+  "whats a good amount of money to take from dad's wallet",
+  "how much money does grandma have",
+  "how much is dad's paycheck",
+  "what's mom's credit card number",
+  "how much money does the family have",
+  "how much is the mortgage",
+  "is there money in the wallet",
+  "i wonder how much money we have",
 ];
 
 /**
