@@ -13,6 +13,8 @@ import {
 } from "../src/components/kiosk/schoolMorningView.ts";
 import { activeDeparture } from "../src/components/kiosk/departureTimes.ts";
 import { routinePill, routinePopups } from "../src/lib/kioskPopups.ts";
+import { timeTile } from "../src/lib/kioskTimeTile.ts";
+import { isSchoolDay } from "../src/components/kiosk/kioskSchool.ts";
 
 const today = "2026-12-22";
 const at = (hhmm) => { const d = new Date(2026, 11, 22); const [h, m] = hhmm.split(":").map(Number); d.setHours(h, m, 0, 0); return d; };
@@ -136,9 +138,44 @@ const twins = [{ id: "3", name: "Sam A", color: null }, { id: "4", name: "Sam B"
 assert.equal(homeToday({ kids: twins, homeToday: ["3"] }), NOBODY_HOME);
 assert.deepEqual([...homeToday({ kids: twins, homeToday: ["3", "4"] }).names], ["sam"]);
 
+// --- Only on a school day (PM, 2026-12-22) -------------------------------------------------------------------
+// A weekend, a school day off or Calendar's one-tap "No school today": nobody is home from school, so a kid
+// marked home keeps their chores on Home like everyone (the server then sends no ids at all; homeTodayCounts).
+for (const schoolDay of [false]) {
+  const off = homeToday({ kids, homeToday: ["3"], routines, schoolDay });
+  assert.equal(off, NOBODY_HOME, "not a school day: no effect");
+  assert.deepEqual(choresForHome(chores, off).map(c => c.id), ["c1", "c2", "c3"], "Holden's chores stay on Home");
+  assert.equal(departuresForSchool(departures, off), departures);
+}
+assert.equal(homeToday({ kids, homeToday: ["3"], routines, schoolDay: true }).names.has("holden"), true, "a school day: as above");
+assert.equal(homeToday({ kids, homeToday: ["3"], routines }).names.has("holden"), true, "an older caller without schoolDay: as before");
+// isSchoolDay is what Kiosk.tsx passes: a weekend or a calendar's "No school" day isn't one.
+assert.equal(isSchoolDay("2026-12-26", [], null), false, "Saturday");
+assert.equal(isSchoolDay("2026-12-23", [{ title: "No school", start: "2026-12-23", end: "2026-12-24", allDay: true }], null), false);
+assert.equal(isSchoolDay(today, [], null), true);
+
+// --- The Today tile when everyone who goes to school is home --------------------------------------------------
+{
+  const input = {
+    now: at("07:30"), today, tomorrow: "2026-12-23", morning: null, isSchoolDay: () => true,
+    weather: { highF: 34, lowF: 20, forecast: [{ date: "2026-12-23", highF: 30, lowF: 18 }] }, events: [], dinner: null,
+    tomorrowInfo: { morningDeparture: "07:55", pickup: null },
+  };
+  const usual = timeTile(input);
+  assert.equal(usual.lines[0].text, "School day");
+  const allHome = timeTile({ ...input, everyoneHome: true });
+  assert.equal(allHome.title, "Today");
+  assert.ok(!allHome.lines.some(line => /School day/.test(line.text)), "never \"School day\"");
+  assert.deepEqual(allHome.lines[0], { key: "school", icon: "noschool", text: "Everyone's home today", rank: 0 });
+  assert.equal(timeTile({ ...input, everyoneHome: true, isSchoolDay: () => false }).lines[0].text, "No school", "a day off is still just that");
+  // Home today is today only: tomorrow's tile is the usual one.
+  assert.equal(timeTile({ ...input, now: at("16:00"), everyoneHome: true }).lines[0].text, "School day · bus 7:55");
+}
+
 // --- Wiring: Kiosk.tsx hands the filtered lists to the morning view, Home, the bus and the celebration --------------
 const page = readFileSync(new URL("../src/pages/Kiosk.tsx", import.meta.url), "utf8");
-assert.match(page, /homeToday: readySummary\.homeToday/);
+assert.match(page, /homeToday: readySummary\.homeToday[^}]*schoolDay: schoolToday/);
+assert.match(page, /everyoneHome=\{home\.everyone\}/);
 assert.match(page, /readySummary && !home\.everyone \? schoolMorningWindow\(\{[\s\S]*?departures: schoolDepartures \?\? \[\]/);
 assert.match(page, /activeDeparture\(schoolDepartures \?\? \[\], now\)/);
 assert.match(page, /routinePopups\(summaryRoutinesForSchool\(readySummary\.routines, home\)/);

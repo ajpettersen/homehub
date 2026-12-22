@@ -51,7 +51,7 @@ import { rotationDaysOn } from "../lib/schoolRotation";
 import { departureTimeWithSchool, followsSchool } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn, schoolDayRanges, schoolDayReply, type SchoolDay } from "../lib/schoolCalendar";
-import { homeTodayNames } from "../lib/kidHomeToday";
+import { homeTodayNames, homeTodaySchoolDay } from "../lib/kidHomeToday";
 import { withHomeToday } from "../lib/kidHomeTodayRules";
 import { loadSeriesSettings } from "../lib/calendarSeriesSettings";
 import {
@@ -341,6 +341,13 @@ async function loadMeals(scope: KioskScope, today: string) {
 }
 
 /** The school calendar's days from today to a week ahead (lib/schoolCalendars.ts), or null days when none is set up. */
+/** Kids a parent marked home from school today (first names; read only), and only on a school day. */
+function homeTodayIfSchool(householdId: number, timeZone: string, today: string): Promise<string[]> {
+  return homeTodaySchoolDay(householdId, timeZone, today)
+    .then(school => school ? homeTodayNames(householdId, today) : [])
+    .catch(() => [] as string[]);
+}
+
 async function loadSchool(scope: KioskScope, today: string, timeZone: string, daysAhead = 7) {
   return loadSchoolCalendar(scope.householdId, timeZone, today, addMaintenanceDays(today, daysAhead))
     .catch(() => ({ days: null as SchoolDay[] | null, departureRules: {} as Record<string, boolean> }));
@@ -493,7 +500,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       const date = day === "tomorrow" ? addMaintenanceDays(today, 1) : today;
       const [school, home] = await Promise.all([
         loadSchool(scope, today, timeZone),
-        day === "today" ? homeTodayNames(scope.householdId, today).catch(() => []) : [],
+        day === "today" ? homeTodayIfSchool(scope.householdId, timeZone, today) : [],
       ]);
       // "Yes, there's school today. Holden is home today." (a parent's Home today switch; read only here).
       return withHomeToday(schoolDayReply(school.days, date, day), home);
@@ -1265,7 +1272,7 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
       ? `Today: ${schoolDayReply(school.days, today, "today")} Tomorrow: ${schoolDayReply(school.days, tomorrow, "tomorrow")} ${formatSchoolAhead(schoolDayRanges(school.days.filter(day => day.date > tomorrow)), today)}`
       : null),
     // Kids a parent marked home from school today (first names; read only).
-    homeTodayNames(scope.householdId, today).catch(() => [] as string[]),
+    homeTodayIfSchool(scope.householdId, timeZone, today),
   ]);
   const { generalQuestions, webLookups } = voiceSettings;
   return { family: family.names, pets: family.pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday };

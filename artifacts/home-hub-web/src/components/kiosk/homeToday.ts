@@ -16,6 +16,11 @@
 //     pop up. Their chores stay doable on Kids → Chores, their routines on
 //     Kids → Routines, and their reminders are unchanged.
 //
+// Only on a school day (`schoolDay`: isSchoolDay, components/kiosk/kioskSchool.ts):
+// on a weekend, a day off or Calendar's one-tap "No school today" (the server
+// then sends no ids, api-server homeTodayCounts) nobody is home from school,
+// and their chores are on Home like everyone's.
+//
 // Everything here is pure (the summary's lists in, the same lists minus the
 // kids at home out), so test/kiosk-home-today.test.mjs can check it. Names are
 // matched by first name, like the rest of the School morning code, except a
@@ -46,7 +51,10 @@ export function homeToday(input: {
   homeToday: unknown;
   routines?: Array<{ kidName: string; startsAt: string }>;
   recessNames?: string[];
+  /** isSchoolDay for today. Not a school day: nobody is home from school (missing: assumed one, for older callers). */
+  schoolDay?: boolean;
 }): HomeToday {
+  if (input.schoolDay === false) return NOBODY_HOME;
   const kids = input.kids ?? [];
   const ids = new Set(Array.isArray(input.homeToday) ? input.homeToday.filter((id): id is string => typeof id === "string") : []);
   const home = kids.filter(kid => ids.has(kid.id));

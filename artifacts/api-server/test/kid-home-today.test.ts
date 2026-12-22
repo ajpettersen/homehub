@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  homeOn, homeTodayDate, homeTodaySentence, namedTimeZone, parseHomeTodayChange, parseMemberId, pruneBefore, withHomeToday,
+  homeOn, homeTodayCounts, homeTodayDate, homeTodaySentence, namedTimeZone, parseHomeTodayChange, parseMemberId, pruneBefore, withHomeToday,
 } from "../src/lib/kidHomeTodayRules";
 import { VOICE_AI_TOOLS, describeHousehold, type VoiceAiContext } from "../src/lib/voiceAi";
 
@@ -54,6 +54,26 @@ assert.deepEqual(homeOn([{ memberId: 3, onDate: "2026-12-22" }], homeTodayDate("
 assert.equal(pruneBefore("2026-12-22"), "2026-12-20");
 assert.equal(pruneBefore("2027-01-01"), "2026-12-30");
 assert.equal(pruneBefore("2028-03-01"), "2028-02-28");
+
+// --- Only on a school day (PM, 2026-12-22) -----------------------------------------------------------------
+{
+  const day = "2026-12-22";
+  const bus = { id: 1, name: "School bus", time: "07:55", days: 62, enabled: true, exceptions: [] as Array<{ date: string; time: string | null; quick?: true }> };
+  const hockey = { id: 2, name: "Hockey", time: "16:30", days: 62, enabled: true, exceptions: [] as Array<{ date: string; time: string | null; quick?: true }> };
+  const counts = (calendarSchoolDay: boolean, departures = [bus, hockey], departureRules: Record<string, boolean> = {}) =>
+    homeTodayCounts({ calendarSchoolDay, departures, departureRules, today: day });
+  assert.equal(counts(true), true, "a school day");
+  assert.equal(counts(true, []), true, "no departures at all: the school calendar decides");
+  assert.equal(counts(false), false, "a weekend or a school day off: nobody is home from school");
+  // Calendar's one-tap "No school today" writes a quick special date with no time on the school run.
+  const tapped = { ...bus, exceptions: [{ date: day, time: null, quick: true as const }] };
+  assert.equal(counts(true, [tapped, hockey]), false, "the one-tap No school today");
+  assert.equal(counts(true, [{ ...bus, exceptions: [{ date: day, time: "09:55", quick: true as const }] }, hockey]), true, "a one-tap late start is still school");
+  assert.equal(counts(true, [{ ...bus, exceptions: [{ date: day, time: null }] }, hockey]), true, "a date a parent typed isn't the one tap");
+  assert.equal(counts(true, [{ ...tapped, exceptions: [{ date: "2026-12-21", time: null, quick: true as const }] }, hockey]), true, "yesterday's tap is over");
+  assert.equal(counts(true, [tapped, hockey], { 1: false }), true, "a departure a parent said doesn't follow school isn't the school run");
+  assert.equal(counts(true, [{ ...hockey, exceptions: [{ date: day, time: null, quick: true as const }] }], { 2: true }), false, "one a parent said follows school is");
+}
 
 // --- Input ------------------------------------------------------------------------------------------------
 assert.deepEqual(parseHomeTodayChange({ home: true }), { home: true });

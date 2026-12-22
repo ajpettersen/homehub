@@ -1,9 +1,7 @@
 import { Router } from "express";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
-import { HomeTodayNotReady, childOfHousehold, homeTodayKids, setHomeToday } from "../lib/kidHomeToday";
+import { HomeTodayNotReady, childOfHousehold, homeTodayKids, homeTodaySchoolDay, setHomeToday } from "../lib/kidHomeToday";
 import { homeTodayDate, namedTimeZone, parseHomeTodayChange, parseMemberId } from "../lib/kidHomeTodayRules";
-import { loadSchoolCalendar } from "../lib/schoolCalendars";
-import { schoolDayOn } from "../lib/schoolCalendar";
 import { recordForAccount } from "../lib/householdActivity";
 
 // "Home today" (Kids, and Calendar → Leaving): a parent marks one kid as
@@ -20,15 +18,11 @@ const router = Router();
 
 const NOT_READY = { error: "Home today needs a database update first (migration 0142).", code: "not_ready" };
 
-async function schoolToday(householdId: number, timeZone: string, today: string): Promise<boolean> {
-  const calendar = await loadSchoolCalendar(householdId, timeZone, today, today).catch(() => ({ days: null }));
-  return schoolDayOn(calendar.days, today).school;
-}
-
 async function json(householdId: number, timeZone: string, today: string, canEdit: boolean) {
   const [{ kids, ready }, schoolDay] = await Promise.all([
     homeTodayKids(householdId, today),
-    schoolToday(householdId, timeZone, today),
+    // Not on a weekend, a school day off or Calendar's one-tap "No school today": the app then doesn't offer it.
+    homeTodaySchoolDay(householdId, timeZone, today),
   ]);
   return {
     today,

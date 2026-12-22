@@ -72,7 +72,7 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 export const HOME_FEEDS_WAIT_MS = 10_000;
 
-export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0 }: {
+export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0, everyoneHome = false }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** While the School morning window lasts (and the view was left): its tile, in place of the School today card. */
   schoolMorningTile?: { open: () => void; line: string } | null;
@@ -93,6 +93,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   thermostatsWanted: boolean; onThermostatsShown: () => void;
   /** Today's chores left off Home because their kid is home from school today (pages/Kiosk.tsx). */
   choresSetAside?: number;
+  /** Every kid who'd go to school is home today: the Today tile doesn't say "School day". */
+  everyoneHome?: boolean;
 }) {
   // Home shows and counts only today's chores (Kids → Chores lists them all). On a school day they wait for the
   // bus: the morning routine is the morning's list (owner, 2026-12-15; before, "All done" showed while routines weren't).
@@ -276,6 +278,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     now, today, tomorrow,
     isSchoolDay: date => isSchoolDay(date, summary.calendar.events, summary.school),
     schoolDays: summary.school?.days,
+    everyoneHome,
     morning: morningSpan,
     weather: summary.weather,
     events: summary.calendar.events,

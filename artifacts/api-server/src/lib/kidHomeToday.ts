@@ -8,10 +8,12 @@
 // setHomeToday (test:kid-home-today checks).
 
 import { and, eq, inArray, lt } from "drizzle-orm";
-import { db, familyMembersTable, kidHomeTodayTable } from "@workspace/db";
+import { db, familyMembersTable, kidHomeTodayTable, kioskDeparturesTable } from "@workspace/db";
 import { isMissingTable } from "./dbErrors";
 import { KIDS_BY_AGE } from "./chorePoints";
-import { homeOn, pruneBefore } from "./kidHomeTodayRules";
+import { homeOn, homeTodayCounts, pruneBefore } from "./kidHomeTodayRules";
+import { loadSchoolCalendar } from "./schoolCalendars";
+import { schoolDayOn } from "./schoolCalendar";
 
 export class HomeTodayNotReady extends Error {
   constructor() {
@@ -34,6 +36,21 @@ export async function homeTodayIds(householdId: number, today: string): Promise<
     if (isMissingTable(err)) return { ids: [], ready: false };
     throw err;
   }
+}
+
+/**
+ * Whether today is a school day for Home today (`homeTodayCounts`): a weekday,
+ * not a day off on the school calendar, and not Calendar's one-tap "No school
+ * today". The app's GET and Homie read it this way; the wall screen's summary
+ * applies the same rule to what it has already loaded (routes/kiosk.ts).
+ */
+export async function homeTodaySchoolDay(householdId: number, timeZone: string, today: string): Promise<boolean> {
+  const [calendar, departures] = await Promise.all([
+    loadSchoolCalendar(householdId, timeZone, today, today).catch(() => ({ days: null, departureRules: {} })),
+    db.select().from(kioskDeparturesTable).where(eq(kioskDeparturesTable.householdId, householdId))
+      .catch(err => { if (isMissingTable(err)) return []; throw err; }),
+  ]);
+  return homeTodayCounts({ calendarSchoolDay: schoolDayOn(calendar.days, today).school, departures, departureRules: calendar.departureRules, today });
 }
 
 /** The household's kids, oldest first, with whether each is home today (the app's switch). */

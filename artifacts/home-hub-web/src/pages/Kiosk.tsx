@@ -287,18 +287,19 @@ export default function Kiosk() {
   const readySummary = state.kind === "ready" ? state.summary : null;
   // Home today (components/kiosk/homeToday.ts): kids a parent marked as staying home from school. Their
   // column, bus, morning routine and Home's chore nag leave the school morning; everyone else's stays.
+  const schoolToday = useMemo(() => !!readySummary && isSchoolDay(readySummary.today, readySummary.calendar.events, readySummary.school), [readySummary]);
   const home = useMemo(() => readySummary ? homeToday({
-    kids: readySummary.kids, homeToday: readySummary.homeToday, routines: routines.routines,
+    kids: readySummary.kids, homeToday: readySummary.homeToday, routines: routines.routines, schoolDay: schoolToday,
     recessNames: (readySummary.school?.kidRecesses ?? []).filter(kid => kid.times.length).map(kid => kid.name),
-  }) : NOBODY_HOME, [readySummary, routines.routines]);
+  }) : NOBODY_HOME, [readySummary, routines.routines, schoolToday]);
   const schoolDepartures = useMemo(() => departuresForSchool(readySummary?.departures, home), [readySummary, home]);
   const { mark: markRoutineStep, reload: reloadRoutines } = routines;
   const schoolRoutines = useMemo(() => ({ routines: routinesForSchool(routines.routines, home), mark: markRoutineStep, reload: reloadRoutines }), [routines.routines, markRoutineStep, reloadRoutines, home]);
   const morningWindow = useMemo(() => readySummary && !home.everyone ? schoolMorningWindow({
     config: readySummary.schoolMorning,
-    schoolDay: isSchoolDay(readySummary.today, readySummary.calendar.events, readySummary.school),
+    schoolDay: schoolToday,
     departures: schoolDepartures ?? [],
-  }) : null, [readySummary, home.everyone, schoolDepartures]);
+  }) : null, [readySummary, home.everyone, schoolDepartures, schoolToday]);
   const morningDay = readySummary?.today ?? "";
   const [morningAwayOn, setMorningAwayOn] = useState<string | null>(() => readMorningDay(MORNING_AWAY_KEY));
   const morningOn = inMorningWindow(morningWindow, now);
@@ -784,7 +785,7 @@ export default function Kiosk() {
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
         )}
-        {tab === "home" && !morningShowing && <HomeTab onOpenKid={name => { lastTouch.current = Date.now(); setChoreFocus({ name, at: Date.now() }); setKidsSection("chores"); setTab("kids"); }} morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={homeSummary} choresSetAside={choresSetAside} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
+        {tab === "home" && !morningShowing && <HomeTab onOpenKid={name => { lastTouch.current = Date.now(); setChoreFocus({ name, at: Date.now() }); setKidsSection("chores"); setTab("kids"); }} morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={homeSummary} choresSetAside={choresSetAside} everyoneHome={home.everyone} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
           <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} todayItems={{ reminders: summary.reminders, departures: summary.departures ?? [] }} /></div>

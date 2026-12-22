@@ -150,6 +150,19 @@ try {
   assert.deepEqual(await homeTodayNames(1, today), ["Holden"], "first names only, for Homie");
   assert.deepEqual(await homeTodayIds(2, today), { ids: [], ready: true }, "the neighbours see none of it");
   assert.deepEqual((await admin.query(`SELECT on_date::text AS d FROM kid_home_today`)).rows, [{ d: today }], "stored for the caller's today");
+  // Calendar's one-tap "No school today" (a quick special date with no time on the school run): not a school
+  // day, so the app doesn't offer the switch and the wall screen gets nobody (homeTodayCounts, test:kid-home-today).
+  const { homeTodaySchoolDay } = await import("../src/lib/kidHomeToday");
+  assert.equal((await get()).schoolDay, isWeekday(today));
+  assert.equal(await homeTodaySchoolDay(1, ZONE, today), isWeekday(today));
+  await admin.query(`INSERT INTO kiosk_departures (household_id, name, time, days, exceptions) VALUES (1, 'School bus', '07:55', 62, $1::jsonb)`,
+    [JSON.stringify([{ date: today, time: null, quick: true }])]);
+  assert.equal((await get()).schoolDay, false, "the one-tap No school today");
+  assert.equal(await homeTodaySchoolDay(1, ZONE, today), false);
+  await admin.query(`UPDATE kiosk_departures SET exceptions = $1::jsonb WHERE household_id = 1`, [JSON.stringify([{ date: today, time: "09:55", quick: true }])]);
+  assert.equal((await get()).schoolDay, isWeekday(today), "a one-tap late start is still a school day");
+  await admin.query(`DELETE FROM kiosk_departures WHERE household_id = 1`);
+
   // Tomorrow nobody is home: it ends at midnight.
   assert.deepEqual((await homeTodayIds(1, addDays(today, 1))).ids, []);
   // Another zone's today is its own: a screen on another clock reads its own date.

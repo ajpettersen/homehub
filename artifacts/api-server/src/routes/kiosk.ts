@@ -63,6 +63,7 @@ import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib
 import { loadAnniversary } from "../lib/anniversary";
 import { upcomingOccasions } from "../lib/occasions";
 import { homeTodayIds } from "../lib/kidHomeToday";
+import { homeTodayCounts } from "../lib/kidHomeTodayRules";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
 import { hasSchool, offDaysOf, screenRotationDay } from "../lib/schoolRotation";
@@ -418,7 +419,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
       // Which of those kids are home from school today (a parent's switch in the app), by id.
-      homeToday: await homeToday.then(ids => ids.filter(id => members.some(member => member.id === id && member.role === "child")).map(String)),
+      // Only on a school day: none on a weekend, a school day off or Calendar's one-tap "No school today" (homeTodayCounts).
+      homeToday: homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today })
+        ? await homeToday.then(ids => ids.filter(id => members.some(member => member.id === id && member.role === "child")).map(String))
+        : [],
       upForGrabs: (await upForGrabs).map(posting => ({ ...posting, icon: pictureFor(pictureChoices, "chore", posting.title) })),
       routines: await routines,
       // The message board, and who a note can be from (the household's people, oldest first; never pets).

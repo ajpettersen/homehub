@@ -10,6 +10,7 @@
 // set it.
 
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
+import { followsSchool, schoolTodayState, type DepartureException } from "./departures";
 
 const REGION_ZONES = new Set(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []);
 
@@ -52,6 +53,27 @@ export function homeOn(rows: Array<{ memberId: number; onDate: string }>, today:
  * so a parent whose clock is a day behind the screen's never deletes the
  * screen's today.
  */
+/**
+ * Whether Home today means anything today: only on a school day. A weekend, a
+ * day off on the school calendar (`calendarSchoolDay`: `schoolDayOn(...).school`)
+ * or Calendar's one-tap "No school today" (today's quick special date on the
+ * departures that follow the school calendar, as Calendar → Leaving reads it)
+ * isn't one, so nobody is "home from school": the wall screen gets no ids and
+ * the app doesn't offer the switch (PM, 2026-12-22).
+ */
+export function homeTodayCounts(input: {
+  calendarSchoolDay: boolean;
+  departures: Array<{ id: number; name: string; time: string; days: number; enabled: boolean; exceptions?: DepartureException[] | null }>;
+  departureRules: Record<string, boolean> | null | undefined;
+  today: string;
+}): boolean {
+  if (!input.calendarSchoolDay) return false;
+  const schoolRun = input.departures
+    .filter(departure => followsSchool(departure, input.departureRules))
+    .map(departure => ({ ...departure, exceptions: departure.exceptions ?? [] }));
+  return schoolTodayState(schoolRun, input.today).kind !== "off";
+}
+
 export function pruneBefore(today: string): string {
   return addMaintenanceDays(today, -2);
 }

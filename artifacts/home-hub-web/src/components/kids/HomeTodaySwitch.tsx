@@ -75,9 +75,11 @@ export function HomeTodaySwitch({ embedded = false, version = 0 }: { embedded?: 
   if (!data.canEdit && home.length === 0) return null;
 
   const homeNames = home.map(kid => firstName(kid.name));
-  const summary = home.length
-    ? `${joinNames(homeNames)} ${home.length === 1 ? "is" : "are"} home today: the wall screen skips their school morning, bus countdown and chore reminders on Home. Turns off at midnight.`
-    : "Someone home sick or skipping school? Tap them. Just for today: the wall screen skips their school morning, bus countdown and chore reminders on Home.";
+  const summary = !data.schoolDay
+    ? "No school today, so the wall screen ignores this. It clears at midnight."
+    : home.length
+      ? `${joinNames(homeNames)} ${home.length === 1 ? "is" : "are"} home today: the wall screen skips their school morning, bus and chore reminders until midnight.`
+      : "Just for today: the wall screen skips their school morning, bus and chore reminders.";
 
   // Layout (app-ui-designer, PR #284): the title and its line read first, the chips after, side by
   // side from 1024 px so the card stays short above Kids' tabs. Nothing appears or leaves under the
