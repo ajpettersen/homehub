@@ -554,6 +554,26 @@ waiting for one counts as use. Taps are swallowed for
 - **Chores wait for the bus** (`choresWaitUntil`): on a school day Home's
   Today card shows each kid's morning routine and "Chores after the bus · N
   waiting" until the last morning departure.
+- **Home today** (owner, 2026-12-22, "if a kid is staying home from
+  school what does the routine do?"; `kid_home_today`, migration 0142,
+  `lib/kidHomeToday.ts`, `lib/kidHomeTodayRules.ts`, `routes/homeToday.ts`;
+  web `components/kids/HomeTodaySwitch.tsx`, `components/kiosk/homeToday.ts`):
+  a parent taps a kid as home from school on Kids or in Calendar → Leaving for
+  school (`PUT /api/home-today/:memberId`, parents and Harper's key; the
+  caller's own region zone, never UTC or an offset; only today's local date
+  counts, so it ends at midnight). It counts only on a school day
+  (`homeTodayCounts`: not a weekend, a school-calendar day off or the one-tap
+  "No school today"). For that kid, today: no School morning column (no view
+  when every school kid is home), off shared departures and none of their own
+  counting down or taking over, no morning-routine pop-up, nothing on Home's
+  Today, School today card or pills (never "All done" while their chores are
+  set aside; "Everyone's home today" on the Today tile when all are).
+  "Everyone's ready!" and "Chores after the bus" count only the kids going.
+  Kids → Chores and Routines and their reminders are unchanged. The summary
+  carries only `homeToday` (member ids). Homie reads it and can never set it
+  (`test:kid-home-today`). Adults-only Activity `kid.home_today`. Before 0142
+  reads skip it and writes answer 503. Tests: `test:kid-home-today`,
+  `test:kid-home-today-routes`, web `test:kiosk-home-today`.
 - **School days** are decided in one place, `isSchoolDay`
   (`components/kiosk/kioskSchool.ts`): a weekday, no all-day "no school" or
   break event on the family calendar, and the school calendar's days off
