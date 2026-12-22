@@ -1384,6 +1384,11 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   empty: AJ's choice, and since 2026-12-15 always on (the switch and
   `isGuestArrivalQuestion` are gone; the stays read sends only the property
   name, dates and whether the cleaning is done). No new action tools.
+- **Questions are never chore check-offs** (2026-12-22,
+  `CHORE_QUESTION` in `lib/voiceCommands.ts`): "how did John D. Rockefeller
+  die" matched "<name> did <chore>" and the screen said there was no such
+  chore. A free pattern that reads a statement must skip questions (a
+  question word first, or a "?"), so they reach the reads and the AI.
 - **"Didn't catch that"** is one short line ("Sorry, I didn't catch that.",
   `NOT_UNDERSTOOD_REPLY`), with one example only when it sounded like a
   question (`notUnderstoodReply`; the family's survey, 2026-12-15). Don't grow

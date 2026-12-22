@@ -307,6 +307,17 @@ expectAction("I fed the dog", { type: "chore.complete", choreName: "feed the dog
 expectAction("Grandma fed the dog", { type: "chore.complete", choreName: "feed the dog", person: "grandma" });
 expectAction("we took out the trash", { type: "chore.complete", choreName: "take out the trash", person: null });
 expectAction("Sam just vacuumed the living room", { type: "chore.complete", choreName: "vacuum the living room", person: "sam" });
+// Questions are never check-offs (2026-12-22: "how did John D. Rockefeller die" was taken for a chore).
+for (const text of ["How did John D. Rockefeller die?", "how did john d rockefeller die", "who did the dishes", "what did Sam finish today",
+  "why did the dinosaurs die", "when did we vacuum", "is the dishwasher done", "did Sam feed the dog", "where did grandma put the keys"]) {
+  const action = parse(text);
+  assert.notEqual(action.type, "chore.complete", `"${text}" is a question, not a chore (${JSON.stringify(action)})`);
+}
+{
+  const text = "How did John D. Rockefeller die?";
+  const action = parse(text);
+  assert.ok(voiceNeedsAi(action, text), `a general question goes to the AI (${JSON.stringify(action)})`);
+}
 expectType("I set a timer", "not_understood");
 expectType("finish all the chores", "not_understood");
 
