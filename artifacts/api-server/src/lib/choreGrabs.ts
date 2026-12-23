@@ -23,17 +23,28 @@
  * - Each cost is one 'grab_cost' row in the stars ledger, exactly once per
  *   copy (occurrence key "grab:<copy id>", a unique index), never edited; a
  *   parent can give it back once (a positive 'chore_undo').
+ * - The screen can't tell who taps, so a kid could take a sibling's spot and
+ *   drop it, again and again (security review, 2026-12-23). So a kid holds at
+ *   most 3 copies still to do (`MAX_GRABS_HELD`), loses stars at most once
+ *   per posting in 24 hours, and at most twice a household day in all
+ *   (`grabCostWaived`). Past that, the drop or run-out still happens but costs
+ *   nothing, and the screen says so. The cost row carries the posting's id as
+ *   its chore id, which is how the per-posting limit finds it. Both limits
+ *   are read from the ledger while holding the kid's advisory lock, so two
+ *   taps at once can't both slip under them.
  * - Once every spot was taken and every copy is done, a parent can post it
  *   again (`postAgain`): a fresh posting with the same title, stars, money
  *   and spots, while the old one is kept as history (marked done, so it
  *   never shows anywhere as open). Any kid may take the new one, including
  *   those who did the old one.
  */
-import { and, count, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { choreGrabDeadlinesTable, choresTable, db, familyMembersTable, pointTransactionsTable } from "@workspace/db";
 import { choreNotStartedYet, choreStartedBy } from "./kioskChores";
 import { isMissingTable } from "./dbErrors";
 import { WALL_SCREEN, recordActivity } from "./householdActivity";
+import { householdZones } from "./householdClock";
+import { dateInMaintenanceTimeZone } from "./maintenanceDates";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -107,7 +118,8 @@ export type GrabResult =
   | { kind: "missing" }
   | { kind: "notKid" }
   | { kind: "already" }
-  | { kind: "full" };
+  | { kind: "full" }
+  | { kind: "tooMany" };
 
 /** A kid takes a spot on a posting: their own copy, due today. */
 export async function grabChore(args: {
@@ -137,6 +149,15 @@ export async function grabChore(args: {
     if (mine) return { kind: "already" } as const;
     const [taken] = await tx.select({ n: count() }).from(choresTable).where(eq(choresTable.grabbedFromId, posting.id));
     if ((taken?.n ?? 0) >= (posting.grabLimit ?? 1)) return { kind: "full" } as const;
+    // At most MAX_GRABS_HELD still to do at once, counted under the kid's lock (two postings tapped at once).
+    await lockKidForGrabs(tx, kid.id);
+    const [held] = await tx.select({ n: count() }).from(choresTable).where(and(
+      eq(choresTable.assigneeId, kid.id),
+      isNotNull(choresTable.grabbedFromId),
+      eq(choresTable.status, "open"),
+      isNull(choresTable.completedAt),
+    ));
+    if ((held?.n ?? 0) >= MAX_GRABS_HELD) return { kind: "tooMany" } as const;
     const [copy] = await tx.insert(choresTable).values({
       title: posting.title,
       assigneeId: kid.id,
@@ -163,6 +184,58 @@ export const GRAB_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const FREE_DROP_MS = 2 * 60 * 1000;
 /** A done copy's deadline row is tidied away this long after its check-off. */
 const TIDY_AFTER_DONE_MS = 60 * 60 * 1000;
+/** A kid holds at most this many grabbed copies still to do (a 4th grab is refused). */
+export const MAX_GRABS_HELD = 3;
+/** A kid loses stars to bonus chores (drops and run-outs together) at most this many times a household day. */
+export const MAX_GRAB_COSTS_A_DAY = 2;
+/** And at most once per posting in this long. */
+export const POSTING_COST_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** A copy whose run-out failed is looked at again this much later, so it can't hold up the others. */
+const RETRY_FAILED_MS = 60 * 60 * 1000;
+/** pg_advisory_xact_lock's first key for "this kid's bonus chores" (the second is the member id). */
+const GRAB_KID_LOCK = 450_145;
+
+/** Why a cost was let off: stars were already taken for this posting in the last 24 hours, or twice today already. */
+export type CostWaived = "posting" | "daily";
+
+/**
+ * Whether a new cost for `postingId` at `now` is let off, from the kid's
+ * 'grab_cost' rows of the last two days (`chore_id` is the posting; a cost
+ * given back still counts). `zone` is the household's clock.
+ */
+export function grabCostWaived(
+  recent: Array<{ choreId: number | null; createdAt: Date }>,
+  postingId: number,
+  now: Date,
+  zone: string,
+): CostWaived | null {
+  if (recent.some(row => row.choreId === postingId && now.getTime() - row.createdAt.getTime() < POSTING_COST_WINDOW_MS)) return "posting";
+  const today = dateInMaintenanceTimeZone(zone, now);
+  if (recent.filter(row => dateInMaintenanceTimeZone(zone, row.createdAt) === today).length >= MAX_GRAB_COSTS_A_DAY) return "daily";
+  return null;
+}
+
+/** Serializes one kid's grabs, drops and run-outs (taken after the chore row's lock, never before one). */
+async function lockKidForGrabs(tx: Tx, memberId: number): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${GRAB_KID_LOCK}::int, ${memberId}::int)`);
+}
+
+/** Kids' 'grab_cost' rows of the last two days (enough for the 24 hours and a household day). */
+async function recentGrabCosts(ex: Executor, householdId: number, memberIds: number[], now: Date) {
+  if (!memberIds.length) return [];
+  return ex.select({ memberId: pointTransactionsTable.memberId, choreId: pointTransactionsTable.choreId, createdAt: pointTransactionsTable.createdAt })
+    .from(pointTransactionsTable).where(and(
+      eq(pointTransactionsTable.householdId, householdId),
+      inArray(pointTransactionsTable.memberId, memberIds),
+      eq(pointTransactionsTable.type, "grab_cost"),
+      gte(pointTransactionsTable.createdAt, new Date(now.getTime() - 2 * POSTING_COST_WINDOW_MS)),
+    ));
+}
+
+/** The household's clock for the daily limit; UTC if it can't be read. */
+async function zoneOf(householdId: number, ex: Executor): Promise<string> {
+  return (await householdZones([householdId], ex).catch(() => null))?.get(householdId) ?? "UTC";
+}
 
 /** What dropping a copy (after the free minutes) or letting it run out costs: half its stars, rounded down. 15 → 7, 1 → 0. */
 export function grabCost(points: number): number {
@@ -235,31 +308,39 @@ async function grabRulesReady(ex: Executor): Promise<boolean> {
 export interface ScreenGrabInfo {
   /** Until when dropping it is free (ISO), or null once that's passed. */
   freeUntil: string | null;
-  /** Stars dropping it costs after the free minutes (half, rounded down). */
+  /** Stars dropping it costs after the free minutes (half, rounded down; 0 when let off). */
   cost: number;
+  /** Why it would cost nothing after the free minutes (see `grabCostWaived`), else null. */
+  waived: CostWaived | null;
 }
 
 /**
  * Drop details for the wall screen's grabbed copies, by copy id. Empty
- * before migration 0145 (the screen then offers no Drop).
+ * before migration 0145 (the screen then offers no Drop). The cost already
+ * counts the limits, so the screen can say "it's free" when it is.
  */
 export async function screenGrabInfo(
-  copies: Array<{ id: number; grabbedFromId: number | null; points: number; createdAt: Date }>,
+  householdId: number,
+  copies: Array<{ id: number; grabbedFromId: number | null; assigneeId: number | null; points: number; createdAt: Date }>,
   now = new Date(),
   ex: Executor = db,
 ): Promise<Map<number, ScreenGrabInfo>> {
   const info = new Map<number, ScreenGrabInfo>();
   const grabbed = copies.filter(copy => copy.grabbedFromId !== null);
   if (!grabbed.length || !(await grabRulesReady(ex))) return info;
+  const kidIds = [...new Set(grabbed.map(copy => copy.assigneeId).filter((id): id is number => id !== null))];
+  const [recent, zone] = await Promise.all([recentGrabCosts(ex, householdId, kidIds, now), zoneOf(householdId, ex)]);
   for (const copy of grabbed) {
     const freeUntil = freeDropUntil(copy.createdAt);
-    info.set(copy.id, { freeUntil: freeUntil.getTime() > now.getTime() ? freeUntil.toISOString() : null, cost: grabCost(copy.points) });
+    const full = grabCost(copy.points);
+    const waived = full > 0 ? grabCostWaived(recent.filter(row => row.memberId === copy.assigneeId), copy.grabbedFromId!, now, zone) : null;
+    info.set(copy.id, { freeUntil: freeUntil.getTime() > now.getTime() ? freeUntil.toISOString() : null, cost: waived ? 0 : full, waived });
   }
   return info;
 }
 
 export type DropResult =
-  | { kind: "ok"; title: string; cost: number; memberId: number }
+  | { kind: "ok"; title: string; cost: number; memberId: number; waived: CostWaived | null }
   | { kind: "missing" }
   | { kind: "notKid" }
   | { kind: "done" }
@@ -273,7 +354,9 @@ export type DropResult =
  * for a parent's approval can't be dropped. The server works out the cost
  * (`dropCostAt`); if it's more than the screen showed (`expectedCost`), nothing
  * happens and the screen asks again. The copy is deleted, so its spot is
- * back and the same kid may take it again later.
+ * back and the same kid may take it again later. The limits
+ * (`grabCostWaived`) can let a cost off; never the other way round, so a
+ * drop never costs more than the screen showed.
  */
 export async function dropGrabbedChore(args: {
   householdId: number; propertyIds: number[]; choreId: number; memberId: number; expectedCost: number; now?: Date;
@@ -281,6 +364,7 @@ export async function dropGrabbedChore(args: {
   if (!args.propertyIds.length) return { kind: "missing" };
   if (!(await grabRulesReady(ex))) return { kind: "notReady" };
   const now = args.now ?? new Date();
+  const zone = await zoneOf(args.householdId, ex);
   return ex.transaction(async tx => {
     const [copy] = await tx.select().from(choresTable).where(and(
       eq(choresTable.id, args.choreId),
@@ -296,7 +380,13 @@ export async function dropGrabbedChore(args: {
     )).limit(1);
     if (!kid) return { kind: "notKid" } as const;
     if (copy.completedAt || copy.status !== "open") return { kind: "done" } as const;
-    const cost = dropCostAt(copy, now);
+    let cost = dropCostAt(copy, now);
+    let waived: CostWaived | null = null;
+    if (cost > 0) {
+      await lockKidForGrabs(tx, kid.id);
+      waived = grabCostWaived(await recentGrabCosts(tx, args.householdId, [kid.id], now), copy.grabbedFromId!, now, zone);
+      if (waived) cost = 0;
+    }
     if (cost > Math.max(0, Math.floor(args.expectedCost))) return { kind: "costChanged", cost } as const;
     if (cost > 0) {
       await tx.insert(pointTransactionsTable).values({
@@ -305,16 +395,19 @@ export async function dropGrabbedChore(args: {
         points: -cost,
         type: "grab_cost",
         description: `Dropped "${copy.title}"`,
+        // The posting, so the once-per-posting limit can find it (takeBackChorePoints never reopens it).
+        choreId: copy.grabbedFromId,
         occurrenceKey: grabCostKey(copy.id),
         createdBy: "wall-screen",
+        createdAt: now,
       }).onConflictDoNothing();
     }
     await tx.delete(choresTable).where(eq(choresTable.id, copy.id));
-    return { kind: "ok", title: copy.title, cost, memberId: kid.id } as const;
+    return { kind: "ok", title: copy.title, cost, memberId: kid.id, waived } as const;
   });
 }
 
-export interface ExpiredGrab { householdId: number; copyId: number; memberId: number | null; title: string; cost: number }
+export interface ExpiredGrab { householdId: number; copyId: number; memberId: number | null; title: string; cost: number; waived: CostWaived | null }
 
 /**
  * Copies whose 24 hours are up and that aren't done go back up for grabs:
@@ -323,20 +416,24 @@ export interface ExpiredGrab { householdId: number; copyId: number; memberId: nu
  * paid ones waiting for approval are left alone (their deadline row is
  * tidied away; a parent reopening one starts a fresh one). Safe to run on
  * several servers at once: each copy is locked, a locked one is skipped, and
- * the ledger's unique index keeps the cost to one row. Run on reads (the
- * wall screen's summary, the app's chore list and Home) and by a timer.
- * Returns what ran out, for Activity (recorded by the caller after commit).
+ * the ledger's unique index keeps the cost to one row. The limits
+ * (`grabCostWaived`) can let the cost off. A copy that fails (say a row
+ * elsewhere still points at it) is reported through `onError` (the error,
+ * for its name) and looked at again in an hour; the others still run out.
+ * Run on reads (the wall screen's summary, the app's chore list and Home)
+ * and by a timer. Returns what ran out, for Activity (recorded by the
+ * caller after commit).
  */
 export async function expireGrabbedChores(
-  args: { propertyIds?: number[]; now?: Date; limit?: number } = {},
+  args: { propertyIds?: number[]; now?: Date; limit?: number; onError?: (err: unknown) => void } = {},
   ex: Executor = db,
 ): Promise<ExpiredGrab[]> {
   if (args.propertyIds && !args.propertyIds.length) return [];
   const now = args.now ?? new Date();
   const tidyBefore = new Date(now.getTime() - TIDY_AFTER_DONE_MS);
-  let due: Array<{ choreId: number }>;
+  let due: Array<{ choreId: number; householdId: number }>;
   try {
-    due = await ex.select({ choreId: choreGrabDeadlinesTable.choreId }).from(choreGrabDeadlinesTable)
+    due = await ex.select({ choreId: choreGrabDeadlinesTable.choreId, householdId: choreGrabDeadlinesTable.householdId }).from(choreGrabDeadlinesTable)
       .innerJoin(choresTable, eq(choresTable.id, choreGrabDeadlinesTable.choreId))
       .where(and(
         lte(choreGrabDeadlinesTable.endsAt, now),
@@ -352,47 +449,69 @@ export async function expireGrabbedChores(
     if (isMissingTable(err)) return [];
     throw err;
   }
+  if (!due.length) return [];
+  const zones = await householdZones([...new Set(due.map(row => row.householdId))], ex).catch(() => new Map<number, string>());
   const expired: ExpiredGrab[] = [];
   for (const { choreId } of due) {
-    const done = await ex.transaction(async tx => {
-      // Skip a copy someone is checking off or dropping right now: the next run looks again.
-      const [copy] = await tx.select().from(choresTable).where(eq(choresTable.id, choreId))
-        .limit(1).for("update", { skipLocked: true });
-      if (!copy) return null;
-      const [deadline] = await tx.select().from(choreGrabDeadlinesTable)
-        .where(eq(choreGrabDeadlinesTable.choreId, choreId)).limit(1);
-      if (!deadline || deadline.endsAt.getTime() > now.getTime()) return null;
-      if (copy.grabbedFromId === null || copy.completedAt || copy.status !== "open") {
-        // Done, waiting for a parent, or its posting was deleted (an ordinary chore now): nothing runs
-        // out. The row goes once it can't matter: an hour after the check-off (the screen's Undo is
-        // 15 s; a parent reopening a copy starts a fresh 24 hours anyway).
-        if (copy.grabbedFromId === null || (copy.completedAt && copy.completedAt.getTime() < tidyBefore.getTime())) {
-          await tx.delete(choreGrabDeadlinesTable).where(eq(choreGrabDeadlinesTable.choreId, choreId));
+    let done: ExpiredGrab | null;
+    try {
+      done = await ex.transaction(async tx => {
+        // Skip a copy someone is checking off or dropping right now: the next run looks again.
+        const [copy] = await tx.select().from(choresTable).where(eq(choresTable.id, choreId))
+          .limit(1).for("update", { skipLocked: true });
+        if (!copy) return null;
+        const [deadline] = await tx.select().from(choreGrabDeadlinesTable)
+          .where(eq(choreGrabDeadlinesTable.choreId, choreId)).limit(1);
+        if (!deadline || deadline.endsAt.getTime() > now.getTime()) return null;
+        if (copy.grabbedFromId === null || copy.completedAt || copy.status !== "open") {
+          // Done, waiting for a parent, or its posting was deleted (an ordinary chore now): nothing runs
+          // out. The row goes once it can't matter: an hour after the check-off (the screen's Undo is
+          // 15 s; a parent reopening a copy starts a fresh 24 hours anyway).
+          if (copy.grabbedFromId === null || (copy.completedAt && copy.completedAt.getTime() < tidyBefore.getTime())) {
+            await tx.delete(choreGrabDeadlinesTable).where(eq(choreGrabDeadlinesTable.choreId, choreId));
+          }
+          return null;
         }
-        return null;
-      }
-      const [kid] = copy.assigneeId === null ? [] : await tx.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
-        eq(familyMembersTable.id, copy.assigneeId),
-        eq(familyMembersTable.householdId, deadline.householdId),
-        eq(familyMembersTable.role, "child"),
-      )).limit(1);
-      // Stars may go negative (the owner's call), so no balance check and no lock on the kid.
-      let cost = kid ? grabCost(copy.points) : 0;
-      if (kid && cost > 0) {
-        const charged = await tx.insert(pointTransactionsTable).values({
-          householdId: deadline.householdId,
-          memberId: kid.id,
-          points: -cost,
-          type: "grab_cost",
-          description: `Didn't finish "${copy.title}" in time`,
-          occurrenceKey: grabCostKey(copy.id),
-          createdBy: "wall-screen",
-        }).onConflictDoNothing().returning({ id: pointTransactionsTable.id });
-        if (!charged.length) cost = 0;
-      }
-      await tx.delete(choresTable).where(eq(choresTable.id, copy.id));
-      return { householdId: deadline.householdId, copyId: copy.id, memberId: kid?.id ?? null, title: copy.title, cost } satisfies ExpiredGrab;
-    });
+        const [kid] = copy.assigneeId === null ? [] : await tx.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
+          eq(familyMembersTable.id, copy.assigneeId),
+          eq(familyMembersTable.householdId, deadline.householdId),
+          eq(familyMembersTable.role, "child"),
+        )).limit(1);
+        // Stars may go negative (the owner's call), so no balance check; the limits may let it off.
+        let cost = kid ? grabCost(copy.points) : 0;
+        let waived: CostWaived | null = null;
+        if (kid && cost > 0) {
+          await lockKidForGrabs(tx, kid.id);
+          const zone = zones.get(deadline.householdId) ?? "UTC";
+          waived = grabCostWaived(await recentGrabCosts(tx, deadline.householdId, [kid.id], now), copy.grabbedFromId, now, zone);
+          if (waived) cost = 0;
+        }
+        if (kid && cost > 0) {
+          const charged = await tx.insert(pointTransactionsTable).values({
+            householdId: deadline.householdId,
+            memberId: kid.id,
+            points: -cost,
+            type: "grab_cost",
+            description: `Didn't finish "${copy.title}" in time`,
+            // The posting, for the once-per-posting limit (as in dropGrabbedChore).
+            choreId: copy.grabbedFromId,
+            occurrenceKey: grabCostKey(copy.id),
+            createdBy: "wall-screen",
+            createdAt: now,
+          }).onConflictDoNothing().returning({ id: pointTransactionsTable.id });
+          if (!charged.length) cost = 0;
+        }
+        await tx.delete(choresTable).where(eq(choresTable.id, copy.id));
+        return { householdId: deadline.householdId, copyId: copy.id, memberId: kid?.id ?? null, title: copy.title, cost, waived } satisfies ExpiredGrab;
+      });
+    } catch (err) {
+      // One copy that can't go (a row elsewhere still points at it, say) mustn't stop the rest, or fail
+      // every run for every household: report it, look at it again in an hour, carry on.
+      args.onError?.(err);
+      await ex.update(choreGrabDeadlinesTable).set({ endsAt: new Date(now.getTime() + RETRY_FAILED_MS) })
+        .where(eq(choreGrabDeadlinesTable.choreId, choreId)).catch(() => {});
+      continue;
+    }
     if (done) expired.push(done);
   }
   return expired;
@@ -469,9 +588,17 @@ export async function postAgain(args: {
   });
 }
 
-/** The Activity item's detail for a cost: "free" or "−5 stars". */
-export function grabCostDetail(cost: number): string {
-  return cost > 0 ? `−${cost} ${cost === 1 ? "star" : "stars"}` : "free";
+/**
+ * The Activity item's detail for a cost: "−5 stars", "free", or why it was
+ * let off, then where (`where`): anyone at the screen can tap a kid's name,
+ * so a parent reading it knows the kid may not have done it themselves.
+ */
+export function grabCostDetail(cost: number, waived: CostWaived | null = null, where: string | null = null): string {
+  const what = cost > 0 ? `−${cost} ${cost === 1 ? "star" : "stars"}`
+    : waived === "posting" ? "free (stars already taken for it today)"
+    : waived === "daily" ? `free (${MAX_GRAB_COSTS_A_DAY} already today)`
+    : "free";
+  return where ? `${what} · ${where}` : what;
 }
 
 /**
@@ -484,14 +611,17 @@ export async function runGrabExpiry(
   warn: (data: Record<string, unknown>, message: string) => void = () => {},
 ): Promise<ExpiredGrab[]> {
   try {
-    const expired = await expireGrabbedChores(args);
+    const expired = await expireGrabbedChores({
+      ...args,
+      onError: err => warn({ err: { name: (err as Error)?.name } }, "A bonus chore couldn't go back up for grabs; trying it again in an hour"),
+    });
     for (const item of expired) {
       await recordActivity({
         householdId: item.householdId,
         kind: "chore.expired",
         actor: item.memberId === null ? WALL_SCREEN : { memberId: item.memberId, label: null },
         target: item.title,
-        detail: grabCostDetail(item.cost),
+        detail: grabCostDetail(item.cost, item.waived, "taken at the wall screen"),
       });
     }
     return expired;

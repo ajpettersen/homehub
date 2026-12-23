@@ -13,7 +13,8 @@ import { KioskAvatar } from "./KioskAvatar";
 // The screen only takes a spot: it can't post, change or remove one. A copy
 // not done within 24 hours goes back up for grabs (costing half its stars),
 // and a kid who took the wrong one can drop it at once for free (here, or
-// with Drop on the chore: DropGrab.tsx).
+// with Drop on the chore: DropGrab.tsx). A kid holds at most 3 still to do;
+// the server refuses a 4th with a plain message, shown here.
 
 /** `icon`: its picture (a routine icon key), missing from older servers. */
 export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[]; icon?: string }

@@ -4,6 +4,8 @@
 // and refuses a drop that would cost more than this sheet showed (the free
 // minutes ran out while it was open), answering with the new cost to show.
 // The chore goes back up for grabs, and the kid can take it again later.
+// Stars come off at most once per chore a day and twice a day in all (the
+// screen can't tell who taps); past that it's free, and the sheet says why.
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -27,9 +29,12 @@ export function freeTimeLeft(ms: number): string {
 }
 
 /** What the sheet says dropping costs right now. */
-export function dropCostLine(cost: number, freeMsLeft: number): string {
+export function dropCostLine(cost: number, freeMsLeft: number, waived: "posting" | "daily" | null = null): string {
   if (freeMsLeft > 0) return `It's free for ${freeTimeLeft(freeMsLeft)}.`;
-  return cost > 0 ? `You'll lose ${cost} ${cost === 1 ? "star" : "stars"}.` : "It's free.";
+  if (cost > 0) return `You'll lose ${cost} ${cost === 1 ? "star" : "stars"}.`;
+  if (waived === "posting") return "It's free: stars came off for this one today already.";
+  if (waived === "daily") return "It's free: no more stars come off today.";
+  return "It's free.";
 }
 
 export function DropGrabSheet({ chore, memberId, compact, onClose, onChanged }: {
@@ -99,7 +104,7 @@ export function DropGrabSheet({ chore, memberId, compact, onClose, onChanged }: 
         </div>
         {/* The whole name, wrapping between words: never "…". */}
         <p className="break-words text-xl font-semibold">{chore.title}</p>
-        <p className="text-xl">{dropCostLine(cost, freeLeft)} It goes back up for grabs.</p>
+        <p className="text-xl">{dropCostLine(cost, freeLeft, freeOver ? null : grab?.waived ?? null)} It goes back up for grabs.</p>
         {note && <p role="alert" className="text-lg font-semibold text-amber-700 dark:text-amber-300">{note}</p>}
         <div className="flex shrink-0 gap-3">
           <button type="button" onClick={onClose} style={{ minHeight: KIOSK_TAP + 8 }}

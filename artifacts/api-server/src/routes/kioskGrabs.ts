@@ -5,6 +5,8 @@
 // server works out the cost; the screen sends what it showed, and a higher
 // cost (the free minutes ran out meanwhile) is answered 409 with the new one
 // so the screen can ask again. Paid chores lose stars only, never money.
+// The limits in lib/choreGrabs.ts (once per posting a day, twice a day in
+// all) can let the cost off; the answer's `waived` says why.
 import { Router } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { dropGrabbedChore, grabCostDetail } from "../lib/choreGrabs";
@@ -50,9 +52,10 @@ router.post("/kiosk/chores/:id/drop", requireKioskPairing, async (req, res) => {
       kind: "chore.dropped",
       actor: { memberId: result.memberId, label: null },
       target: result.title,
-      detail: grabCostDetail(result.cost),
+      // Anyone at the screen can tap a kid's name, so say where it happened (like a screen check-off).
+      detail: grabCostDetail(result.cost, result.waived, "at the wall screen"),
     });
-    res.json({ ok: true, cost: result.cost });
+    res.json({ ok: true, cost: result.cost, waived: result.waived });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to drop a bonus chore at the wall screen");
     res.status(500).json({ error: "Internal server error" });

@@ -242,7 +242,9 @@ export async function takeBackChorePoints(
     if (!inserted.length) return { kind: "already" } as const;
 
     let reopened = false;
-    if (original.choreId !== null && original.occurrenceKey !== null) {
+    // Only a chore's own stars reopen it: a 'grab_cost' row's chore id is the posting (lib/choreGrabs.ts),
+    // which must never be touched (its key, "grab:<copy id>", wouldn't match a check-off anyway).
+    if (original.type === "chore" && original.choreId !== null && original.occurrenceKey !== null) {
       const [chore] = await tx.select().from(choresTable)
         .where(eq(choresTable.id, original.choreId)).limit(1).for("update");
       if (

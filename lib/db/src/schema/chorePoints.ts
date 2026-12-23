@@ -91,7 +91,8 @@ export const pointTransactionsTable = pgTable(
     choreId: integer("chore_id").references(() => choresTable.id, { onDelete: "set null" }),
     // Which completion of a recurring chore earned this (completedAt in ms),
     // or for 'routine' the local day it was finished ("YYYY-MM-DD"), or for
-    // 'grab_cost' (migration 0145) "grab:<copy id>", one per grabbed copy.
+    // 'grab_cost' (migration 0145) "grab:<copy id>", one per grabbed copy
+    // (whose chore_id is then the posting, not the deleted copy).
     occurrenceKey: text("occurrence_key"),
     // For 'routine': the kid's routine that was finished.
     routineId: integer("routine_id").references(() => kidRoutinesTable.id, { onDelete: "set null" }),
@@ -111,12 +112,14 @@ export const pointTransactionsTable = pgTable(
     }).onDelete("cascade"),
     check("point_transactions_type_check", sql`${table.type} IN ('chore', 'chore_undo', 'reward', 'adjustment', 'wallet', 'routine', 'grab_cost')`),
     // Migration 0145: a 'grab_cost' (an up-for-grabs chore dropped or run out)
-    // is negative, and giving one back is a positive 'chore_undo'.
+    // is negative, and only giving one back (a 'chore_undo' carrying its
+    // "grab:" key) may be a positive 'chore_undo'.
     check(
       "point_transactions_sign_check",
       sql`(${table.type} IN ('chore', 'routine') AND ${table.points} > 0)
         OR (${table.type} IN ('reward', 'wallet', 'grab_cost') AND ${table.points} < 0)
-        OR (${table.type} IN ('chore_undo', 'adjustment') AND ${table.points} <> 0)`,
+        OR (${table.type} = 'chore_undo' AND (${table.points} < 0 OR (${table.points} > 0 AND COALESCE(${table.occurrenceKey}, '') LIKE 'grab:%')))
+        OR (${table.type} = 'adjustment' AND ${table.points} <> 0)`,
     ),
     foreignKey({
       columns: [table.reversesId],

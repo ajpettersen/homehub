@@ -6,9 +6,10 @@
 --   (an accidental tap), else half the chore's stars, rounded down. Letting
 --   it run out costs the same half.
 -- - Either cost is one 'grab_cost' row in the stars ledger, exactly once per
---   copy (its occurrence key is "grab:<copy id>"), never edited. A parent can
---   give it back once: an ordinary 'chore_undo' row, which for this one row
---   type is positive.
+--   copy (its occurrence key is "grab:<copy id>"; its chore_id is the
+--   posting, for the once-per-posting-a-day limit), never edited. A parent
+--   can give it back once: an ordinary 'chore_undo' row that copies the key,
+--   and only such a give-back may be a positive 'chore_undo'.
 --
 -- The 24 hours live in their own table, one row per grabbed copy, so the
 -- chores table (read everywhere) is unchanged: before this is applied,
@@ -35,8 +36,10 @@ ALTER TABLE "point_transactions" DROP CONSTRAINT IF EXISTS "point_transactions_s
 ALTER TABLE "point_transactions" ADD CONSTRAINT "point_transactions_sign_check" CHECK (
   ("type" IN ('chore', 'routine') AND "points" > 0)
   OR ("type" IN ('reward', 'wallet', 'grab_cost') AND "points" < 0)
-  -- Taking back chore stars is negative; giving back a grab cost is positive.
-  OR ("type" IN ('chore_undo', 'adjustment') AND "points" <> 0)
+  -- Taking back chore stars is negative; only giving back a grab cost (its key starts "grab:") is positive.
+  -- COALESCE: a missing key must fail the check, not pass it as unknown.
+  OR ("type" = 'chore_undo' AND ("points" < 0 OR ("points" > 0 AND COALESCE("occurrence_key", '') LIKE 'grab:%')))
+  OR ("type" = 'adjustment' AND "points" <> 0)
 );
 -- One cost per grabbed copy, whether dropped or run out. Keyed by the copy's
 -- id in the text (chore_id is cleared when the copy is deleted).

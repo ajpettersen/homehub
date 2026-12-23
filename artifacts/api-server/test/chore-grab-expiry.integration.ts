@@ -10,6 +10,11 @@
 //   two runs at once; done copies and paid ones waiting for approval don't;
 //   copies from before 0145 never do; its Activity item is adults-only;
 // - each cost is one ledger row, and a parent can give it back once;
+// - the limits (security review, 2026-12-23: the screen can't tell who taps):
+//   a kid loses stars at most once per posting in 24 hours and twice a
+//   household day, so taking a sibling's spot and dropping it again and again
+//   costs once; a kid holds at most 3 copies still to do, even when two are
+//   taken at once; a copy that can't run out doesn't stop the others;
 // - a parent reopening a copy gives it a fresh 24 hours (the screen's own
 //   Undo doesn't);
 // - Post again: parents only, only once every spot is taken and done, and any
@@ -70,6 +75,10 @@ try {
       (3, 1, 'Holden', 'child', 'H', '2015-04-02'), (4, 1, 'Daphne', 'child', 'D', '2019-09-30'),
       (11, 2, 'Neighbor kid', 'child', 'K', NULL);
   `);
+  // The household's clock is set to about noon, so the daily limit can't cross midnight mid-test.
+  const noonOffset = new Date().getUTCHours() - 12;
+  const HOUSE_ZONE = noonOffset === 0 ? "Etc/GMT" : `Etc/GMT${noonOffset > 0 ? "+" : "-"}${Math.abs(noonOffset)}`;
+  await admin.query(`INSERT INTO household_notification_preferences (household_id, timezone) VALUES (1, $1)`, [HOUSE_ZONE]);
 
   const separator = baseUrl.includes("?") ? "&" : "?";
   process.env.DATABASE_URL = `${baseUrl}${separator}options=${encodeURIComponent(`-c search_path=${schema}`)}`;
@@ -147,6 +156,20 @@ try {
   assert.equal(grabs.grabCostDetail(7), "−7 stars");
   assert.equal(grabs.grabCostDetail(1), "−1 star");
   assert.equal(grabs.grabCostDetail(0), "free");
+  assert.equal(grabs.grabCostDetail(7, null, "at the wall screen"), "−7 stars · at the wall screen");
+  assert.equal(grabs.grabCostDetail(0, "posting", "at the wall screen"), "free (stars already taken for it today) · at the wall screen");
+  assert.equal(grabs.grabCostDetail(0, "daily"), "free (2 already today)");
+  // The limits, as rules: once per posting in 24 hours, twice a household day.
+  const chicagoNoon = new Date("2026-12-23T18:00:00Z");
+  const ago = (ms: number) => new Date(chicagoNoon.getTime() - ms);
+  assert.equal(grabs.grabCostWaived([], 5, chicagoNoon, ZONE), null);
+  assert.equal(grabs.grabCostWaived([{ choreId: 5, createdAt: ago(23 * HOUR) }], 5, chicagoNoon, ZONE), "posting", "the same posting within 24 hours");
+  assert.equal(grabs.grabCostWaived([{ choreId: 5, createdAt: ago(25 * HOUR) }], 5, chicagoNoon, ZONE), null, "a day later, it costs again");
+  assert.equal(grabs.grabCostWaived([{ choreId: 6, createdAt: ago(HOUR) }], 5, chicagoNoon, ZONE), null, "one cost today: another may come");
+  assert.equal(grabs.grabCostWaived([{ choreId: 6, createdAt: ago(HOUR) }, { choreId: null, createdAt: ago(11 * HOUR) }], 5, chicagoNoon, ZONE), "daily", "two today (a deleted posting's too)");
+  // Chicago's day began at 6:00 UTC: two costs late last night (Chicago) don't count today.
+  assert.equal(grabs.grabCostWaived([{ choreId: 6, createdAt: ago(13 * HOUR) }, { choreId: 7, createdAt: ago(14 * HOUR) }], 5, chicagoNoon, ZONE), null, "yesterday's, on the household's clock");
+  assert.equal(grabs.grabCostWaived([{ choreId: 6, createdAt: ago(13 * HOUR) }, { choreId: 7, createdAt: ago(14 * HOUR) }], 5, chicagoNoon, "UTC"), "daily", "but today's in UTC");
   assert.equal(choreIsOverdue({ frequency: "once", dueDate: "2026-12-22", grabbedFromId: 5 }, "2026-12-23"), false, "a copy grabbed last night isn't overdue this morning");
   assert.equal(choreIsOverdue({ frequency: "once", dueDate: "2026-12-22", grabbedFromId: null }, "2026-12-23"), true);
   assert.equal(canTakeBack({ type: "grab_cost", createdBy: "wall-screen", points: -7 }), true);
@@ -156,7 +179,7 @@ try {
   const earlyCopy = await grab(early, 3);
   assert.equal((await grabs.dropGrabbedChore({ ...scope, choreId: earlyCopy, memberId: 3, expectedCost: 0 })).kind, "notReady");
   assert.deepEqual(await grabs.expireGrabbedChores(), []);
-  assert.equal((await grabs.screenGrabInfo([{ id: earlyCopy, grabbedFromId: early, points: 10, createdAt: new Date() }])).size, 0, "the screen offers no Drop yet");
+  assert.equal((await grabs.screenGrabInfo(1, [{ id: earlyCopy, grabbedFromId: early, assigneeId: 3, points: 10, createdAt: new Date() }])).size, 0, "the screen offers no Drop yet");
 
   // --- 0145, twice ------------------------------------------------------------------------------------------------
   await admin.query(migration);
@@ -164,6 +187,17 @@ try {
   assert.equal(await deadlineOf(earlyCopy), null, "a copy from before 0145 has no 24 hours");
   await assert.rejects(q(`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by) VALUES (1, 3, 5, 'grab_cost', 'x', 'x')`), /sign_check/, "a cost is negative");
   await assert.rejects(q(`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by) VALUES (1, 3, 5, 'bogus', 'x', 'x')`), /violates check constraint/, "no unknown types");
+  // Only a give-back of a cost (its "grab:" key) may be a positive take-back; nothing here is kept.
+  for (const [key, ok] of [["1766512800000", false], [null, false], ["grab:99", true]] as const) {
+    await admin.query("BEGIN");
+    try {
+      const [adjustment] = (await admin.query(`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by) VALUES (1, 3, -5, 'adjustment', 'x', 'x') RETURNING id`)).rows;
+      const undo = admin.query(`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by, reverses_id, occurrence_key) VALUES (1, 3, 5, 'chore_undo', 'x', 'x', $1, $2)`, [adjustment.id, key]);
+      if (ok) await undo; else await assert.rejects(undo, /sign_check/, `a positive take-back keyed ${key}`);
+    } finally {
+      await admin.query("ROLLBACK");
+    }
+  }
 
   // --- Dropping -------------------------------------------------------------------------------------------------
   const rake = await post("Rake leaves", 15, 2);
@@ -171,13 +205,13 @@ try {
   const window = await deadlineOf(holdens);
   assert.ok(window, "grabbing starts the 24 hours");
   assert.equal(window!.getTime() - (await grabbedAt(holdens)).getTime(), 24 * HOUR);
-  const info = await grabs.screenGrabInfo([{ id: holdens, grabbedFromId: rake, points: 15, createdAt: await grabbedAt(holdens) }], new Date((await grabbedAt(holdens)).getTime() + 30_000));
-  assert.deepEqual(info.get(holdens), { freeUntil: new Date((await grabbedAt(holdens)).getTime() + 2 * MINUTE).toISOString(), cost: 7 });
+  const info = await grabs.screenGrabInfo(1, [{ id: holdens, grabbedFromId: rake, assigneeId: 3, points: 15, createdAt: await grabbedAt(holdens) }], new Date((await grabbedAt(holdens)).getTime() + 30_000));
+  assert.deepEqual(info.get(holdens), { freeUntil: new Date((await grabbedAt(holdens)).getTime() + 2 * MINUTE).toISOString(), cost: 7, waived: null });
   assert.equal(await spotsLeft(rake), 1, "one of two spots taken (the screen used to say 2 left)");
 
   // Free within 2 minutes: no ledger row, the spot is back.
   let result = await grabs.dropGrabbedChore({ ...scope, choreId: holdens, memberId: 3, expectedCost: 0, now: new Date((await grabbedAt(holdens)).getTime() + MINUTE) });
-  assert.deepEqual(result, { kind: "ok", title: "Rake leaves", cost: 0, memberId: 3 });
+  assert.deepEqual(result, { kind: "ok", title: "Rake leaves", cost: 0, memberId: 3, waived: null });
   assert.equal(await exists(holdens), false);
   assert.deepEqual(await costRows(holdens), []);
   assert.equal(await spotsLeft(rake), 2);
@@ -190,8 +224,8 @@ try {
   assert.deepEqual(result, { kind: "costChanged", cost: 7 }, "the screen showed free, but the minutes ran out: ask again");
   assert.equal(await exists(holdens), true, "nothing happened");
   result = await grabs.dropGrabbedChore({ ...scope, choreId: holdens, memberId: 3, expectedCost: 7, now: late });
-  assert.deepEqual(result, { kind: "ok", title: "Rake leaves", cost: 7, memberId: 3 });
-  assert.deepEqual(await costRows(holdens), [{ points: -7, description: 'Dropped "Rake leaves"', created_by: "wall-screen", chore_id: null }]);
+  assert.deepEqual(result, { kind: "ok", title: "Rake leaves", cost: 7, memberId: 3, waived: null });
+  assert.deepEqual(await costRows(holdens), [{ points: -7, description: 'Dropped "Rake leaves"', created_by: "wall-screen", chore_id: rake }], "the posting is the row's chore");
   assert.equal(await balanceOf(db, 1, 3), -7, "stars may go negative (the owner's call)");
   assert.equal(await exists(holdens), false);
 
@@ -207,11 +241,63 @@ try {
   await q(`UPDATE chores SET status = 'pending', completed_at = now() WHERE id = $1`, [daphnes]);
   assert.equal((await grabs.dropGrabbedChore({ ...scope, choreId: daphnes, memberId: 4, expectedCost: 100 })).kind, "done", "waiting for a parent: can't drop");
   await q(`UPDATE chores SET status = 'open', completed_at = NULL WHERE id = $1`, [daphnes]);
-  // Two drops at once: one wins.
-  const both = await Promise.all([1, 2].map(() => grabs.dropGrabbedChore({ ...scope, choreId: holdens, memberId: 3, expectedCost: 100, now: new Date((Date.now()) + 5 * MINUTE) })));
+  // Dropping "Rake leaves" again today costs nothing more, and the screen says why (the screen can't
+  // tell who taps; security review, 2026-12-23). Two drops at once: one wins.
+  const fiveOn = () => new Date(Date.now() + 5 * MINUTE);
+  const loopInfo = await grabs.screenGrabInfo(1, [{ id: holdens, grabbedFromId: rake, assigneeId: 3, points: 15, createdAt: await grabbedAt(holdens) }], fiveOn());
+  assert.deepEqual(loopInfo.get(holdens), { freeUntil: null, cost: 0, waived: "posting" });
+  const both = await Promise.all([1, 2].map(() => grabs.dropGrabbedChore({ ...scope, choreId: holdens, memberId: 3, expectedCost: 0, now: fiveOn() })));
   assert.deepEqual(both.map(drop => drop.kind).sort(), ["missing", "ok"]);
-  assert.equal((await costRows(holdens)).length, 1);
-  assert.equal(await balanceOf(db, 1, 3), -14);
+  assert.deepEqual(both.find(drop => drop.kind === "ok"), { kind: "ok", title: "Rake leaves", cost: 0, memberId: 3, waived: "posting" });
+  assert.deepEqual(await costRows(holdens), []);
+  // The drain: take a sibling's spot, wait out the free minutes, drop, again and again. Still one cost.
+  for (let round = 0; round < 4; round++) {
+    const copy = await grab(rake, 3);
+    const dropped = await grabs.dropGrabbedChore({ ...scope, choreId: copy, memberId: 3, expectedCost: 0, now: fiveOn() });
+    assert.deepEqual(dropped, { kind: "ok", title: "Rake leaves", cost: 0, memberId: 3, waived: "posting" }, `round ${round}`);
+  }
+  assert.equal(Number((await q(`SELECT count(*) AS n FROM point_transactions WHERE type = 'grab_cost' AND member_id = 3 AND chore_id = $1`, [rake]))[0].n), 1);
+  assert.equal(await balanceOf(db, 1, 3), -7);
+
+  // At most twice a household day in all: a second posting costs (two drops at once charge once), a third is free.
+  const firewood = await post("Stack firewood", 20, 1);
+  const wood = await grab(firewood, 3);
+  const twice = await Promise.all([1, 2].map(() => grabs.dropGrabbedChore({ ...scope, choreId: wood, memberId: 3, expectedCost: 10, now: fiveOn() })));
+  assert.deepEqual(twice.map(drop => drop.kind).sort(), ["missing", "ok"]);
+  assert.deepEqual(await costRows(wood), [{ points: -10, description: 'Dropped "Stack firewood"', created_by: "wall-screen", chore_id: firewood }]);
+  assert.equal(await balanceOf(db, 1, 3), -17);
+  const recycling = await post("Sort the recycling", 12, 1);
+  const bins = await grab(recycling, 3);
+  const binsInfo = await grabs.screenGrabInfo(1, [{ id: bins, grabbedFromId: recycling, assigneeId: 3, points: 12, createdAt: await grabbedAt(bins) }], fiveOn());
+  assert.deepEqual(binsInfo.get(bins), { freeUntil: null, cost: 0, waived: "daily" });
+  assert.deepEqual(await grabs.dropGrabbedChore({ ...scope, choreId: bins, memberId: 3, expectedCost: 0, now: fiveOn() }),
+    { kind: "ok", title: "Sort the recycling", cost: 0, memberId: 3, waived: "daily" });
+  assert.deepEqual(await costRows(bins), []);
+  assert.equal(await balanceOf(db, 1, 3), -17);
+  // Daphne's day is her own.
+  const daphneInfo = await grabs.screenGrabInfo(1, [{ id: daphnes, grabbedFromId: rake, assigneeId: 4, points: 15, createdAt: await grabbedAt(daphnes) }], fiveOn());
+  assert.deepEqual(daphneInfo.get(daphnes), { freeUntil: null, cost: 7, waived: null });
+
+  // A kid holds at most 3 still to do (Holden still has the copy from before 0145).
+  const postings: number[] = [];
+  for (const title of ["Fold the towels", "Water the plants", "Dust the shelves", "Tidy the pens", "Stack the cups"]) postings.push(await post(title, 6, 1));
+  const [towels, plants, dust, pens, cups] = postings;
+  const towelsCopy = await grab(towels, 3);
+  const plantsCopy = await grab(plants, 3);
+  assert.equal((await grabs.grabChore({ ...scope, postingId: dust, memberId: 3, today })).kind, "tooMany");
+  assert.equal(await spotsLeft(dust), 1, "nothing taken");
+  // Done or waiting for a parent doesn't count.
+  await q(`UPDATE chores SET status = 'pending', completed_at = now() WHERE id = $1`, [towelsCopy]);
+  const dustCopy = await grab(dust, 3);
+  // Running out past the daily limit costs nothing either.
+  await setDeadline(dustCopy, new Date(Date.now() - MINUTE));
+  assert.deepEqual(await grabs.expireGrabbedChores(), [{ householdId: 1, copyId: dustCopy, memberId: 3, title: "Dust the shelves", cost: 0, waived: "daily" }]);
+  assert.deepEqual(await costRows(dustCopy), []);
+  // Holding 2 (the early copy, the plants), two taps at once on two postings: only one gets through.
+  const raced = await Promise.all([pens, cups].map(postingId => grabs.grabChore({ ...scope, postingId, memberId: 3, today })));
+  assert.deepEqual(raced.map(one => one.kind).sort(), ["ok", "tooMany"]);
+  const racedCopy = (raced.find(one => one.kind === "ok") as { choreId: number }).choreId;
+  await q(`DELETE FROM chores WHERE id = ANY($1::int[])`, [[towelsCopy, plantsCopy, racedCopy]]);
 
   // The wall-screen route is behind the screen's pairing (test:kiosk-screens checks it's home-only).
   const unpaired = await call("POST", `/kiosk/chores/${daphnes}/drop`, "parent", { memberId: 4, expectedCost: 0 });
@@ -228,8 +314,8 @@ try {
   await setDeadline(daphnes, new Date(Date.now() - MINUTE));
   const runs = await Promise.all([grabs.expireGrabbedChores(), grabs.expireGrabbedChores()]);
   assert.equal(runs.flat().length, 1, "exactly once");
-  assert.deepEqual(runs.flat()[0], { householdId: 1, copyId: daphnes, memberId: 4, title: "Rake leaves", cost: 7 });
-  assert.deepEqual(await costRows(daphnes), [{ points: -7, description: 'Didn\'t finish "Rake leaves" in time', created_by: "wall-screen", chore_id: null }]);
+  assert.deepEqual(runs.flat()[0], { householdId: 1, copyId: daphnes, memberId: 4, title: "Rake leaves", cost: 7, waived: null });
+  assert.deepEqual(await costRows(daphnes), [{ points: -7, description: 'Didn\'t finish "Rake leaves" in time', created_by: "wall-screen", chore_id: rake }]);
   assert.equal(await exists(daphnes), false);
   assert.equal(await deadlineOf(daphnes), null);
   assert.equal(await spotsLeft(rake), 2, "its spot is back");
@@ -281,13 +367,20 @@ try {
   const byParent = await takeBackChorePoints(db, { householdId: 1, transactionId: secondCredit.id, createdBy: "user_test_grabs" });
   assert.equal(byParent.kind === "ok" && byParent.reopened, true);
   assert.ok(Math.abs((await deadlineOf(weeds))!.getTime() - (Date.now() + 24 * HOUR)) < MINUTE, "a parent's take-back restarts it");
+  // Done again, so Holden isn't holding three (MAX_GRABS_HELD) for what follows.
+  await q(`UPDATE chores SET status = 'approved', completed_at = now() WHERE id = $1`, [weeds]);
 
-  // Running out through the app's chore list records an adults-only Activity item.
+  // Running out through the app's chore list records an adults-only Activity item. Daphne already lost
+  // stars for "Rake leaves" today, so this one is free, and it says so.
   await setDeadline(leaves2, new Date(Date.now() - MINUTE));
   const list = await listChores();
   assert.equal(list.some(item => item.id === String(leaves2)), false, "gone from the list");
+  assert.deepEqual(await costRows(leaves2), []);
   const [expiredItem] = await q(`SELECT kind, actor_member_id, target, detail, audience, link, count FROM household_activity WHERE kind = 'chore.expired'`);
-  assert.deepEqual(expiredItem, { kind: "chore.expired", actor_member_id: 4, target: "Rake leaves", detail: "−7 stars", audience: "adults", link: "/kids?view=points", count: 1 });
+  assert.deepEqual(expiredItem, {
+    kind: "chore.expired", actor_member_id: 4, target: "Rake leaves", detail: "free (stars already taken for it today) · taken at the wall screen",
+    audience: "adults", link: "/kids?view=points", count: 1,
+  });
   assert.equal(activityText({ kind: "chore.expired", count: 1, target: "Rake leaves", detail: "−7 stars", subjectName: null }), "didn't finish the bonus chore “Rake leaves” in 24 hours · −7 stars");
   assert.equal(activityText({ kind: "chore.dropped", count: 1, target: "Rake leaves", detail: "free", subjectName: null }), "dropped the bonus chore “Rake leaves” · free");
 
@@ -301,6 +394,8 @@ try {
   assert.deepEqual(undo, { points: 7, type: "chore_undo", description: 'Didn\'t finish "Rake leaves" in time' });
   assert.equal((await takeBackChorePoints(db, { householdId: 1, transactionId: daphneCost.id, createdBy: "user_test_grabs" })).kind, "already", "once");
   assert.equal((await takeBackChorePoints(db, { householdId: 2, transactionId: daphneCost.id, createdBy: "x" })).kind, "missing", "never another household's");
+  // The cost's chore is the posting: giving it back never touches the posting.
+  assert.deepEqual((await q(`SELECT status, completed_at FROM chores WHERE id = $1`, [rake]))[0], { status: "open", completed_at: null });
 
   // --- Post again ---------------------------------------------------------------------------------------------------
   // "Wash the car": 3 spots, Holden's (paid, reopened above) still to do, Daphne's done, one spot open.
@@ -333,12 +428,30 @@ try {
   const shelvesAgain = await grab(Number(again.id), 3);
   assert.equal(Number((await q(`SELECT count(*) AS n FROM chores WHERE grabbed_from_id = $1 AND assignee_id = 3`, [shelves]))[0].n), 1);
   assert.ok(shelvesAgain);
+  await q(`DELETE FROM chores WHERE id = $1`, [shelvesAgain]);
   // The old posting never comes back as a repeating chore (it's "done").
   await q(`UPDATE chores SET completed_at = now() - interval '30 days' WHERE id = $1`, [shelves]);
   assert.equal((await listChores()).some(item => item.id === String(shelves)), false);
   assert.equal((await q(`SELECT status FROM chores WHERE id = $1`, [shelves]))[0].status, "approved");
   const [repostItem] = await q(`SELECT kind, target, audience FROM household_activity WHERE kind = 'chore.reposted'`);
   assert.deepEqual(repostItem, { kind: "chore.reposted", target: "Clean the garage shelves", audience: "everyone" });
+
+  // --- One copy that can't run out doesn't stop the others -----------------------------------------------------------
+  // A wallet row still points at Holden's copy (ON DELETE RESTRICT), so deleting it fails; Daphne's still runs out.
+  const mop = await post("Mop the mudroom", 4, 2);
+  const stuck = await grab(mop, 3);
+  const mopDaphne = await grab(mop, 4);
+  await q(`INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, chore_id, occurrence_key, created_by) VALUES (1, 3, 100, 'chore_reward', 'x', $1, '1', 'x')`, [stuck]);
+  await setDeadline(stuck, new Date(Date.now() - 2 * MINUTE));
+  await setDeadline(mopDaphne, new Date(Date.now() - MINUTE));
+  const failures: string[] = [];
+  const ranOut = await grabs.expireGrabbedChores({ onError: err => failures.push((err as Error).name) });
+  assert.deepEqual(ranOut.map(item => item.copyId), [mopDaphne], "the other copy still runs out");
+  assert.equal(failures.length, 1);
+  assert.equal(await exists(stuck), true);
+  assert.ok(Math.abs((await deadlineOf(stuck))!.getTime() - (Date.now() + HOUR)) < MINUTE, "looked at again in an hour, not every run");
+  assert.deepEqual(await costRows(stuck), [], "its cost went with the failed attempt");
+  assert.deepEqual(await grabs.expireGrabbedChores(), []);
 
   // After every run above, the copy from before 0145 is still there.
   assert.equal(await exists(earlyCopy), true, "a copy from before 0145 never runs out");

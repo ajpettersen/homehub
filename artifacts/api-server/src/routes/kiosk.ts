@@ -407,7 +407,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const memberById = new Map(members.map(member => [member.id, member]));
     // Drop on a kid's own grabbed copy: free until when, and what it costs after (lib/choreGrabs.ts; none before 0145).
-    const grabInfo = await screenGrabInfo(chores)
+    const grabInfo = await screenGrabInfo(scope.householdId, chores)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load bonus chore drops"); return new Map<number, ScreenGrabInfo>(); });
     // Which meals have a cookbook recipe to cook step by step (wall screen → Meals → Cook).
     const cookable = await cookableMeals(scope.propertyIds, meals)
@@ -759,6 +759,7 @@ router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
     if (result.kind === "notKid") { res.status(404).json({ error: "Pick your name again." }); return; }
     if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
     if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
+    if (result.kind === "tooMany") { res.status(409).json({ error: "That's 3 bonus chores already. Finish one first." }); return; }
     await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title });
     res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
   } catch (err) {
