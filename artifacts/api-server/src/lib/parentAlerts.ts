@@ -18,7 +18,6 @@ import {
   familyMembersTable,
   groceryRequestsTable,
   householdActivityTable,
-  householdNotificationPreferencesTable,
   kioskTabletBatteryTable,
   notificationDeliveryTable,
   parentAlertSettingsTable,
@@ -28,9 +27,9 @@ import {
   userProfilesTable,
   userSessionsTable,
   webPushSubscriptionsTable,
-  workoutPreferencesTable,
 } from "@workspace/db";
 import { webPush } from "./webPush";
+import { householdZones } from "./householdClock";
 import { claimDelivery, markSent, releaseClaim } from "./notificationDelivery";
 import { connectionProblems, syncConnectionActivity } from "./connectionHealth";
 import { cachedThermostatEntries, signInAlertKey } from "./thermostats";
@@ -184,20 +183,8 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
   }
 }
 
-/** The household's clock: Settings → Notifications' zone, else Workouts', else UTC. */
-export async function householdZones(householdIds: number[]): Promise<Map<number, string>> {
-  const zones = new Map<number, string>(householdIds.map(id => [id, "UTC"]));
-  if (householdIds.length === 0) return zones;
-  const [workout, notification] = await Promise.all([
-    db.select({ householdId: workoutPreferencesTable.householdId, timezone: workoutPreferencesTable.timezone })
-      .from(workoutPreferencesTable).where(inArray(workoutPreferencesTable.householdId, householdIds)),
-    db.select({ householdId: householdNotificationPreferencesTable.householdId, timezone: householdNotificationPreferencesTable.timezone })
-      .from(householdNotificationPreferencesTable).where(inArray(householdNotificationPreferencesTable.householdId, householdIds)),
-  ]);
-  for (const row of workout) if (row.timezone && row.timezone !== "UTC") zones.set(row.householdId, row.timezone);
-  for (const row of notification) if (row.timezone && row.timezone !== "UTC") zones.set(row.householdId, row.timezone);
-  return zones;
-}
+// The household's clock: Settings → Notifications' zone, else Workouts', else UTC (moved to its own module).
+export { householdZones };
 
 // ── who ──────────────────────────────────────────────────────────────────────
 

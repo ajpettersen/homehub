@@ -21,9 +21,12 @@ import { walletTransactionsTable } from "./walletTransactions";
 /**
  * The household's bucket choices; no row = the defaults. Migration 0132
  * adds wall_move_rule and wall_move_limit_cents (the wall screen's limit on
- * moves out of Spend), and 0137 invest_daily_bp (Invest's rate a day, in
- * hundredths of a percent), raw-SQL only and left out here on purpose, like
- * wallet_screen_splits.source: don't drizzle-push over 0132 or 0137.
+ * moves out of Spend), 0137 invest_daily_bp (Invest's rate a day, in
+ * hundredths of a percent), and 0146 invest_tax_pct and income_tax_pct (the
+ * tax on growth moved to Spend, and the yearly tax), raw-SQL only and left
+ * out here on purpose, like wallet_screen_splits.source: don't drizzle-push
+ * over 0132, 0137 or 0146. (0146's other raw-SQL parts: wallet_invest_lots
+ * .tax_carry, wallet_bucket_entries.growth_cents, and the wallet_tax_bills table.)
  */
 export const walletBucketSettingsTable = pgTable("wallet_bucket_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
@@ -131,6 +134,7 @@ export const walletBucketEntriesTable = pgTable(
     amountCents: integer("amount_cents").notNull(),
     // opening | split | match | interest | to_spend | from_invest | donation | manual | undo | from_spend | spend_in
     // | daily_interest (0137: a lot's share of a kid's day of interest; several share one wallet row)
+    // | to_give | invest_in | tax | year_tax (0146: opened Invest money into Give, the tax on growth moved to Spend, a year's tax)
     kind: text("kind").notNull(),
     lotId: integer("lot_id").references(() => walletInvestLotsTable.id, { onDelete: "cascade" }),
     /** interest: the 30-day mark it paid; daily_interest: the lot's last day it pays. */

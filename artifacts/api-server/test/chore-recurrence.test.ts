@@ -94,6 +94,8 @@ assert.equal(choreDueAgain({ frequency: "daily", completedAt: null }, CHI), fals
     { id: 1, status: "approved", ...base },
     { id: 2, status: "pending", ...base },
     { id: 3, status: "open", frequency: "daily", completedAt: null },
+    // An up-for-grabs posting a parent posted again is kept as history, never reopened.
+    { id: 4, status: "approved", ...base, upForGrabs: true },
   ];
   assert.deepEqual(choresToReopen(chores, CHI, tuesdayMorning).map(chore => chore.id), [1]);
 }
@@ -104,7 +106,7 @@ assert.equal(choreDueAgain({ frequency: "daily", completedAt: null }, CHI), fals
   const kiosk = readFileSync(path.resolve("src/routes/kiosk.ts"), "utf8");
   assert.ok(!/completionWindowElapsed|ageHours/.test(chores), "no hour-based window left");
   assert.match(chores, /reopenDueChores\(rows\.map\(row => row\.chore\), scopedPropertyIds, timeZone\)/);
-  assert.match(kiosk, /reopenDueChoresIn\(scope\.propertyIds, timeZone\)/);
+  assert.match(kiosk, /reopenDueChoresIn\(scope\.propertyIds, timeZone[,)]/);
   const reopen = chores.slice(chores.indexOf("export async function reopenDueChores("), chores.indexOf("export async function reopenDueChoresIn("));
   assert.match(reopen, /eq\(choresTable\.status, "approved"\),\s*eq\(choresTable\.completedAt, chore\.completedAt!\)/, "only the exact approved completion that was read is reopened");
 }
@@ -135,9 +137,12 @@ assert.equal(choreDueAgain({ frequency: "daily", completedAt: null }, CHI), fals
   assert.equal(choreIsOverdue({ frequency: "once", dueDate: null }, today), false);
   assert.equal(choreIsOverdue({ frequency: "weekly", dueDate: "2026-12-10", completedAt: at("2026-12-16T12:00:00Z") }, today), false);
   assert.equal(choreIsOverdue({ frequency: "weekly", dueDate: "2026-12-10", startDate: "2026-12-20" }, today), false, "not started yet");
+  // An up-for-grabs copy's deadline is 24 hours after the grab (lib/choreGrabs.ts), not its due date.
+  assert.equal(choreIsOverdue({ frequency: "once", dueDate: "2026-12-16", grabbedFromId: 9 }, today), false, "a copy grabbed last night");
   const kiosk = readFileSync(path.resolve("src/routes/kiosk.ts"), "utf8");
   assert.match(kiosk, /isOverdue: choreIsOverdue\(chore, today\)/, "the wall screen uses the same rule");
   assert.match(kiosk, /frequency: choresTable\.frequency,/, "and reads the frequency for it");
+  assert.match(kiosk, /grabbedFromId: choresTable\.grabbedFromId,/, "and whether it's a grabbed copy");
 }
 
 // ── weekly / biweekly / monthly with a due date: shown all week, kept on their weekday (2026-12-17) ──

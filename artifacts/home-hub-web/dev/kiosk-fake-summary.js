@@ -16,6 +16,8 @@
 // Busy and long include hourly weather (snow at midday) and each kid's recess time
 // (the school morning card: __kioskFakeLeave = "school" puts the bus 40 minutes out; see __kioskFakeKids below).
 //   window.__kioskFakeGrabs = "none"  nothing up for grabs (the Chores tab's More menu then says "Nothing up for grabs right now")
+//   Two kids hold a grabbed bonus chore with Drop (Noah's "Wash the car" free for 90 s from the first load, Emma's garage
+//   shelves for 15 stars); dropping works in this tab only (window.__kioskFakeDropped). __kioskFakeGrabs = "none" drops them too.
 //   window.__kioskFakeSky = "clear" (a calm day: the forecast folds away after recess) or "rain" (rain from the next hour)
 // It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
@@ -29,7 +31,9 @@
 // first Hatch wake-up 10 minutes ago: open from then, with the pop-up). Morning routines need __kioskFakeTime before
 // 11:00 so their window starts before noon.
 // Kids → Money (/api/kiosk/money, components/kiosk/KioskMoney.tsx): three kids' Spend, Invest and Give, one with money to
-// split and one with unlocked Invest money; splitting, moving from Spend (both with a 15 s Undo) and asking work in this tab only. window.__kioskFakeMoney = "off"
+// split and one with unlocked Invest money; splitting, moving from Spend, moving opened Invest money to Give (all with a 15 s
+// Undo) and asking work in this tab only. Invest shows what it earned, Spend this year's taxes so far (Emma owes, below zero);
+// window.__kioskFakeMoneyTax = "off" is a server before migration 0146 (no tax, no Invest → Give). window.__kioskFakeMoney = "off"
 // hides the Money tab; = "many" gives 6 kids (paging).
 // Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
 // Leaving & countdowns (busy and long): four countdowns, and window.__kioskFakeLeave picks the banner above Home:
@@ -55,6 +59,11 @@
 // window.__kioskFakeMix = "on" (the owner's morning, 2026-12-17): "Pack your swim bag" for all three kids due now (one
 // spoken line), two more reminders each (one for Emma already Done), every kid on a 6-step morning routine with
 // steps left, and four overdue chores listed first, as the server orders them (today's should come first on screen).
+// Maintenance tab (/api/kiosk/maintenance, components/kiosk/KioskMaintenanceTab.tsx; summary.maintenanceTab): Home and
+// the Cabin, overdue and due soon, two kids' jobs (one Noah's, one any kid's) and one already waiting for a parent.
+// Done, "Who did it?" and Undo work in this tab only. window.__kioskFakeMaintenance = "off" (no tab) · "none" (the tab,
+// nothing due) · "one" (only Home) · "many" (Home with 14 tasks, paging). Long titles in "long". Busy also adds an
+// any-kid job ("Shovel the front steps") to Kids → Chores.
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -100,20 +109,85 @@
       return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const path = new URL(url, location.origin).pathname;
+    // The Maintenance tab: Home and the Cabin, overdue and due soon, kids' jobs. Done / Undo / "Who did it?" in this tab only.
+    const maintMode = window.__kioskFakeMaintenance;
+    if (path.startsWith("/api/kiosk/maintenance") && maintMode !== "off") {
+      const pad = n => String(n).padStart(2, "0");
+      const base = window.__kioskFakeDay ? new Date(`${window.__kioskFakeDay}T12:00:00`) : new Date();
+      const day = offset => { const d = new Date(base); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+      const today = day(0);
+      const long = fakeMode === "long" ? " and check the seals while you're in there so nothing leaks over the winter" : "";
+      if (!window.__fakeMaint || window.__fakeMaint.mode !== `${maintMode}|${fakeMode}|${today}`) {
+        const t = (id, title, offset, kidJob = null) => ({ id, title: title + long, dueDate: day(offset), overdue: offset < 0, kidJob });
+        const homeTasks = maintMode === "many"
+          ? Array.from({ length: 14 }, (_, i) => t(`h${i}`, ["Replace furnace filter", "Test smoke and CO detectors", "Clean the dryer vent", "Flush the water heater", "Check the sump pump", "Clean the gutters", "Salt the water softener"][i % 7], i - 3))
+          : [
+            t("h1", "Replace furnace filter", -5),
+            t("h2", "Take the recycling bins to the curb and bring them back", -1, { stars: 10, kidId: "k2", waiting: false, doneById: null }),
+            t("h3", "Test smoke and CO detectors", 0),
+            t("h4", "Wipe down the kitchen cabinets", 2, { stars: 20, kidId: null, waiting: false, doneById: null }),
+            t("h5", "Salt the water softener", 4, { stars: 15, kidId: null, waiting: true, doneById: "k0" }),
+            t("h6", "Clean the dryer vent", 9),
+          ];
+        const cabin = [t("c1", "Check the dock lines and bumpers", -2), t("c2", "Drain the outdoor faucets", 3), t("c3", "Change the propane tank", 11)];
+        const homes = maintMode === "none" ? [] : [{ id: "1", name: "Home", tasks: homeTasks }, ...(maintMode === "one" || maintMode === "many" ? [] : [{ id: "2", name: "Cabin", tasks: cabin }])];
+        window.__fakeMaint = { mode: `${maintMode}|${fakeMode}|${today}`, today, homes, undo: new Map() };
+      }
+      const state = window.__fakeMaint;
+      const done = /^\/api\/kiosk\/maintenance\/([^/]+)\/(done|undo)$/.exec(path);
+      if (done && init?.method === "POST") {
+        const [, id, what] = done;
+        const home = state.homes.find(h => h.tasks.some(x => x.id === id) || state.undo.has(id));
+        const task = home?.tasks.find(x => x.id === id);
+        if (what === "undo") {
+          const saved = state.undo.get(id);
+          if (!saved) return new Response(JSON.stringify({ error: "Too late to undo. A parent can change it in the app." }), { status: 409, headers: { "Content-Type": "application/json" } });
+          state.undo.delete(id);
+          saved.home.tasks.splice(saved.index, 0, saved.task);
+          return fakeJson({ ok: true });
+        }
+        if (!task) return new Response(JSON.stringify({ error: "That one is already done or gone." }), { status: 404, headers: { "Content-Type": "application/json" } });
+        const body = init.body ? JSON.parse(init.body) : {};
+        if (task.kidJob) {
+          if (!task.kidJob.kidId && !body.memberId) return new Response(JSON.stringify({ error: "Pick who did it first", code: "pickKid" }), { status: 409, headers: { "Content-Type": "application/json" } });
+          task.kidJob = { ...task.kidJob, waiting: true, doneById: task.kidJob.kidId ?? body.memberId };
+          return fakeJson({ ok: true, kidJob: true, status: "pending", undoMs: 0 });
+        }
+        const index = home.tasks.indexOf(task);
+        home.tasks.splice(index, 1);
+        state.undo.set(id, { home, task, index });
+        setTimeout(() => state.undo.delete(id), 15_000);
+        return fakeJson({ ok: true, kidJob: false, nextDueDate: null, undoMs: 15_000 });
+      }
+      return fakeJson({ today: state.today, aheadDays: 14, homes: state.homes.filter(h => h.tasks.length) });
+    }
+    // Kids → Chores → Drop on a grabbed bonus chore: free within the first 90 s, else the cost shown.
+    const dropMatch = /^\/api\/kiosk\/chores\/(grab\d)\/drop$/.exec(path);
+    if (dropMatch && fakeMode !== "empty") {
+      const body = JSON.parse(init?.body || "{}");
+      const copy = (window.__kioskFakeGrabCopies || []).find(entry => entry.id === dropMatch[1]);
+      if (!copy) return new Response(JSON.stringify({ error: "That one's gone." }), { status: 404, headers: { "Content-Type": "application/json" } });
+      const cost = copy.grab.freeUntil && Date.parse(copy.grab.freeUntil) > Date.now() ? 0 : copy.grab.cost;
+      if (cost > body.expectedCost) return new Response(JSON.stringify({ error: "That costs more now.", code: "cost_changed", cost }), { status: 409, headers: { "Content-Type": "application/json" } });
+      window.__kioskFakeDropped = [...(window.__kioskFakeDropped || []), copy.id];
+      return fakeJson({ ok: true, cost });
+    }
     // Kids → Money: Spend, Invest and Give.
     if (path.startsWith("/api/kiosk/money") && fakeMode !== "empty" && window.__kioskFakeMoney !== "off") {
       if (!window.__fakeMoney) {
         const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString();
         const long = fakeMode === "long";
         const base = [
-          { memberId: "k0", name: long ? "Maximilian-Alexander" : "Noah", color: "#BEF264", toSplit: 1250, spend: 830, give: 400, invest: { invested: 2420, unlocked: 1100, askable: 1100, nextUnlock: { at: inDays(12), cents: 1320 } }, askedCents: 0 },
-          { memberId: "k1", name: "Emma", color: "#C2185B", toSplit: 0, spend: 1575, give: 1000, invest: { invested: 550, unlocked: 0, askable: 0, nextUnlock: { at: inDays(25), cents: 550 } }, askedCents: 0 },
-          { memberId: "k2", name: "Liam", color: "#1D4ED8", toSplit: 300, spend: 0, give: 0, invest: { invested: 0, unlocked: 0, askable: 0, nextUnlock: null }, askedCents: 500 },
+          { memberId: "k0", name: long ? "Maximilian-Alexander" : "Noah", color: "#BEF264", toSplit: 1250, spend: 830, give: 400, invest: { invested: 2420, unlocked: 1100, askable: 1100, nextUnlock: { at: inDays(12), cents: 1320 }, growth: 120, open: [{ cents: 1100, growth: 100, carry: 0 }] }, askedCents: 0, taxesSoFar: 1240 },
+          { memberId: "k1", name: "Emma", color: "#C2185B", toSplit: 0, spend: -775, give: 1000, invest: { invested: 550, unlocked: 0, askable: 0, nextUnlock: { at: inDays(25), cents: 550 }, growth: 0, open: [] }, askedCents: 0, taxesSoFar: null },
+          { memberId: "k2", name: "Liam", color: "#1D4ED8", toSplit: 300, spend: 0, give: 0, invest: { invested: 0, unlocked: 0, askable: 0, nextUnlock: null, growth: 0, open: [] }, askedCents: 500, taxesSoFar: null },
         ];
+        if (window.__kioskFakeMoneyTax === "off") for (const kid of base) { delete kid.invest.growth; delete kid.invest.open; kid.taxesSoFar = null; if (kid.spend < 0) kid.spend = 1575; }
         const extra = window.__kioskFakeMoney === "many" ? ["Ava", "Mia", "Leo"].map((name, i) => ({ ...base[1], memberId: `k${3 + i}`, name, color: ["#F59E0B", "#7C3AED", "#0F766E"][i] })) : [];
         // window.__kioskFakeMoveRule = "cap" | "pin": a parent's limit on moves out of Spend ($5; the fake PIN is 1234).
         const rule = window.__kioskFakeMoveRule === "cap" || window.__kioskFakeMoveRule === "pin" ? window.__kioskFakeMoveRule : "none";
-        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, dailyPct: 0.75, lockDays: 30, kids: [...base, ...extra] };
+        const taxes = window.__kioskFakeMoneyTax !== "off";
+        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, dailyPct: 0.75, lockDays: 30, investToGive: taxes, taxPct: taxes ? 25 : 0, kids: [...base, ...extra] };
       }
       const money = window.__fakeMoney;
       // Give's match lands 20 s after a split or move here (like the server); until then it's `giveComing`.
@@ -134,13 +208,20 @@
         const last = window.__fakeMoneySplits?.[undoMatch[1]];
         if (!last || Date.now() - last.at > 15_000) return new Response(JSON.stringify({ error: "Too late to undo that one." }), { status: 409, headers: { "Content-Type": "application/json" } });
         const kid = money.kids.find(k => k.memberId === last.memberId);
+        if (last.fromInvest) {
+          kid.give -= last.give; kid.invest.invested += last.give; kid.invest.unlocked += last.give; kid.invest.askable += last.give;
+          kid.invest.growth = (kid.invest.growth || 0) + last.growth;
+          if (kid.invest.open) kid.invest.open = [{ cents: kid.invest.unlocked, growth: (kid.invest.open[0]?.growth || 0) + last.growth, carry: 0 }];
+          delete window.__fakeMoneySplits[undoMatch[1]];
+          return fakeJson({ ok: true });
+        }
         if (last.fromSpend) kid.spend += last.invest + last.give;
         else kid.toSplit += last.spend + last.invest + last.give;
         kid.spend -= last.spend; kid.give -= last.give; kid.invest.invested -= last.invest;
         delete window.__fakeMoneySplits[undoMatch[1]];
         return fakeJson({ ok: true });
       }
-      const match = path.match(/^\/api\/kiosk\/money\/([^/]+)\/(split|move|ask)$/);
+      const match = path.match(/^\/api\/kiosk\/money\/([^/]+)\/(split|move|ask|invest-to-give)$/);
       if (match && init?.method === "POST") {
         const kid = money.kids.find(k => k.memberId === match[1]);
         const body = JSON.parse(init.body || "{}");
@@ -170,6 +251,30 @@
           const splitId = `m${Date.now()}`;
           window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: 0, invest, give, matched, fromSpend: true } };
           return fakeJson({ ok: true, invest, give, match: matched, splitId, undoMs: 15_000, matchInMs: matched > 0 ? 23_000 : 0 });
+        }
+        if (match[2] === "invest-to-give") {
+          const refuse = (status, error, extra = {}) => new Response(JSON.stringify({ error, ...extra }), { status, headers: { "Content-Type": "application/json" } });
+          if (!money.investToGive) return refuse(503, "That isn't switched on yet.");
+          const cents = body.cents || 0;
+          if (cents <= 0 || cents > kid.invest.askable) return refuse(409, `Only $${(kid.invest.askable / 100).toFixed(2)} of Invest is open to move.`);
+          // The same parent's limit as moves from Spend.
+          const over = (money.movedToday[kid.memberId] || 0) + cents > money.moveLimit;
+          if (money.moveRule === "cap" && over) return refuse(409, "That's more than today's limit, ask a parent.");
+          if (money.moveRule === "pin" && over) {
+            if (!body.pin) return refuse(403, "A parent's PIN is needed for that much.", { needsPin: true });
+            if (body.pin !== "1234") return refuse(401, "That PIN isn't right.", { needsPin: true });
+          }
+          money.movedToday[kid.memberId] = (money.movedToday[kid.memberId] || 0) + cents;
+          // Growth taken: its share of the opened money (one lot here).
+          const lot = kid.invest.open?.[0];
+          const growth = lot && lot.cents > 0 ? (cents >= lot.cents ? lot.growth : Math.floor(lot.growth * cents / lot.cents)) : 0;
+          if (lot) { lot.cents -= cents; lot.growth -= growth; }
+          kid.invest.invested -= cents; kid.invest.unlocked -= cents; kid.invest.askable -= cents; kid.invest.growth = Math.max(0, (kid.invest.growth || 0) - growth);
+          kid.give += cents;
+          const matched = Math.floor(cents * money.matchPct / 100);
+          const splitId = `g${Date.now()}`;
+          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: 0, invest: 0, give: cents, matched, growth, fromInvest: true } };
+          return fakeJson({ ok: true, give: cents, match: matched, splitId, undoMs: 15_000, matchInMs: matched > 0 ? 23_000 : 0 });
         }
         kid.askedCents += body.amountCents; kid.invest.askable -= body.amountCents;
         return fakeJson({ ok: true, amountCents: body.amountCents });
@@ -431,8 +536,21 @@
       { id: "u2", title: "Rake the front yard", icon: "outside", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
       { id: "u3", title: "Clean out the garage shelves", icon: "outside", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
     ];
+    // A kids' home job any kid may do (Maintenance → "Kids can do this"): Done asks "Who did it?".
+    if ((window.__kioskFake || "busy") === "busy" && window.__kioskFakeMaintenance !== "off") chores.push({ id: "kj1", title: "Shovel the front steps", icon: "outside", assigneeName: null, assigneeColor: null, assigneeInitials: null, dueDate: s.today, isOverdue: false, points: 15, awaitingApproval: false, kidJob: true });
     // window.__kioskFakeGrabs = "none": nothing up for grabs (Kids → Chores → More says so).
     if (window.__kioskFakeGrabs === "none") upForGrabs.length = 0;
+    // Grabbed copies on the kids' chores (Drop): Noah's still free for 90 s from the first load, Emma's past that.
+    if (!window.__kioskFakeGrabbedAt) window.__kioskFakeGrabbedAt = Date.now();
+    const freeUntil = window.__kioskFakeGrabbedAt + 90_000;
+    const grabCopies = window.__kioskFakeGrabs === "none" ? [] : [
+      ["grab1", "Wash the car", "Noah", 25, freeUntil > Date.now() ? new Date(freeUntil).toISOString() : null],
+      ["grab2", "Clean out the garage shelves", "Emma", 30, null],
+    ].filter(([id]) => !(window.__kioskFakeDropped || []).includes(id)).map(([id, title, name, stars, free]) => {
+      const p = people.find(entry => entry[0] === name);
+      return { id, title, icon: "outside", assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: false, points: stars, awaitingApproval: false, grab: { freeUntil: free, cost: Math.floor(stars / 2) } };
+    });
+    window.__kioskFakeGrabCopies = grabCopies;
     // Hourly: cold, light snow around midday today, clear tomorrow and the day after (the header shows as many parts as fit).
     weather.hourly = [0, 1, 2].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
       time: `${day(n)}T${String(h).padStart(2, "0")}:00`,
@@ -510,6 +628,7 @@
       const later = [["Vacuum your room", "tidy", "Emma", 3, 10], ["Change your sheets", "bed", "Liam", 10, 15]];
       chores.push(...later.map(([title, icon, name, inDays, stars], i) => { const p = people.find(entry => entry[0] === name); return { id: `later${i}`, title, icon, assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: day(inDays), isOverdue: false, points: stars, awaitingApproval: false }; }));
     }
+    if (mode !== "empty") chores.unshift(...grabCopies);
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") for (const r of reminders) if (r.id === "r3") r.title = "Library book and the signed field trip form in your backpack";
@@ -544,7 +663,7 @@
       ] };
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
     const money = window.__kioskFakeMoney !== "off";
-    const merged = { ...s, money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

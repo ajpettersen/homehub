@@ -254,11 +254,13 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
     <li key={row.id} className={`flex items-center justify-between gap-3 py-2.5 ${test ? "opacity-70" : ""}`}>
       <div className="min-w-0">
         <p className={`text-sm font-semibold truncate ${row.type === "chore_undo" || test ? "text-muted-foreground" : "text-foreground"}`}>
-          {row.type === "reward" ? `Reward: ${row.description}` : row.type === "chore_undo" ? `Taken back: ${row.description}` : row.description}
+          {row.type === "reward" ? `Reward: ${row.description}`
+            // A take-back of a dropped or unfinished bonus chore's cost gives the stars back.
+            : row.type === "chore_undo" ? `${row.points > 0 ? "Given back" : "Taken back"}: ${row.description}` : row.description}
         </p>
         <p className="text-xs text-muted-foreground">
           {new Date(row.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-          {row.type === "adjustment" ? " · by a parent" : row.type === "wallet" ? " · to wallet" : ""}
+          {row.type === "adjustment" ? " · by a parent" : row.type === "wallet" ? " · to wallet" : row.type === "grab_cost" ? " · bonus chore" : ""}
           {test ? " · testing" : ""}
         </p>
       </div>
@@ -270,8 +272,8 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
           <button
             onClick={() => onTakeBack(row.id, row.description, row.points)}
             className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-            aria-label={`Take back stars for ${row.description}`}
-            title="Take back"
+            aria-label={row.points < 0 ? `Give back stars for ${row.description}` : `Take back stars for ${row.description}`}
+            title={row.points < 0 ? "Give back" : "Take back"}
           >
             <Undo2 className="w-4 h-4" />
           </button>
@@ -656,13 +658,16 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
       <ConfirmActionDialog
         open={!!takingBack}
         onOpenChange={open => !open && setTakingBack(null)}
-        title="Take back these stars?"
-        description={takingBack ? takingBack.description.startsWith("At the wall screen")
+        title={takingBack && takingBack.points < 0 ? "Give back these stars?" : "Take back these stars?"}
+        description={takingBack ? takingBack.points < 0
+          // A dropped or unfinished up-for-grabs chore's cost (api-server lib/choreGrabs.ts).
+          ? `Gives back the ${pts(-takingBack.points)} lost here: ${takingBack.description}.`
+          : takingBack.description.startsWith("At the wall screen")
           // Stars a parent gave at the wall screen (api-server lib/kioskStars.ts).
           ? `Removes the ${pts(takingBack.points)} given ${takingBack.description.charAt(0).toLowerCase()}${takingBack.description.slice(1)}.`
           : `Removes ${pts(takingBack.points)} for "${takingBack.description}". If it's still today's check-off, the chore goes back on the list.` : ""}
-        confirmLabel="Take back"
-        destructive
+        confirmLabel={takingBack && takingBack.points < 0 ? "Give back" : "Take back"}
+        destructive={!takingBack || takingBack.points > 0}
         pending={takeBack.isPending}
         error={dialogError}
         onConfirm={() => {

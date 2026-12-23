@@ -13,6 +13,7 @@ const allowedTests = new Set([
   "provider-status.test.ts",
   "school-morning.test.ts",
   "chore-recurrence.test.ts",
+  "chore-grab-expiry.integration.ts",
   "kid-routines.integration.ts",
   "routine-window.test.ts",
   "reward-goals.integration.ts",
@@ -69,6 +70,8 @@ const allowedTests = new Set([
     "voice-reminder-check.test.ts",
     "voice-reminder-who.test.ts",
     "voice-speaker-guess.test.ts",
+    "voice-learned.test.ts",
+    "voice-learned.integration.ts",
     "voice-ai.test.ts",
     "voice-brain-parity.test.ts",
     "voice-brain-live.test.ts",
@@ -129,6 +132,7 @@ const allowedTests = new Set([
   "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "wallet-buckets.integration.ts",
+    "wallet-tax.integration.ts",
     "wallet-bucket-math.test.ts",
     "kiosk-chores.integration.ts",
     "kiosk-chore-undo.integration.ts",
@@ -166,6 +170,8 @@ const allowedTests = new Set([
     "reminder-rotations.integration.ts",
     "kid-home-today.test.ts",
     "kid-home-today.integration.ts",
+    "kiosk-maintenance.test.ts",
+    "maintenance-kid-jobs.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

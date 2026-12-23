@@ -106,7 +106,8 @@ browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 plus actions that genuinely happen at the screen: today that's a kid adding
 their own reminder for a day in the coming week or asking for something on the
 grocery list, typed or by voice (see "Kids at the wall screen" below), taking an "up for grabs"
-bonus chore (see "Chores" below), looking at a Ring camera a parent allowed
+bonus chore (see "Chores" below), dropping a bonus chore a kid took (free
+within 2 minutes, then half its stars, capped; see "Chores"), looking at a Ring camera a parent allowed
 for the screen (live video only, by voice or the Cameras tile, which lists
 only those cameras' names; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
@@ -117,7 +118,9 @@ kid's morning routine on a day off (Kids → Routines → Start,
 `POST /api/kiosk/routines/:id/start`; see "When a routine is open"), tapping
 Done on today's reminder, making a coloring page to print (Kids → Coloring,
 owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
-pages" below), controlling music playback, and, by voice only,
+pages" below), controlling music playback, marking a home maintenance task
+done on the Maintenance tab (owner-approved 2026-12-23; never a supply count;
+a kids' job waits for a parent; see "Maintenance tab"), and, by voice only,
 adding a one-off reminder for a family member or everyone, for today or any
 of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
@@ -376,6 +379,46 @@ waiting for one counts as use. Taps are swallowed for
   `aria-modal` overlay (the bus) or a camera keeps it awake, and their end
   counts as a touch. 10 PM–6 AM the night clock is the resting screen, and a
   picture frame with idle timing wins over it. Test: `test:kiosk-idle-clock`.
+- **Maintenance tab** (owner, 2026-12-23: "a maintenance tab should exist
+  for house and cabin maintenance on the wall screen"; he chose "anyone can
+  check off"; PR #292; `components/kiosk/KioskMaintenanceTab.tsx`,
+  `kioskMaintenance.ts`, `routes/kioskMaintenance.ts`,
+  `lib/maintenanceWallRules.ts`): each home's tasks overdue or due within 14
+  days (`WALL_MAINTENANCE_AHEAD_DAYS`), main home first, then cabins;
+  **vehicles never** (they're the app's Vehicles tab). Shown only while the
+  household has home maintenance tasks (`summary.maintenanceTab`), after
+  Music. One column per home: side by side in landscape (three across from
+  380 px each), stacked in portrait with the height shared in whole rows; a
+  lone home on a wide screen splits into two halves. Titles wrap and step
+  down, then page. Only titles, due dates and a kids' job's stars/kid/waiting
+  reach the screen: never descriptions, costs, supplies, assignees,
+  turnovers or home checks (`test:kiosk-maintenance`). **Done** (`POST
+  /api/kiosk/maintenance/:id/done`, "Sure?" first) marks a task done as "Wall
+  screen" exactly like the app but never changes a supply count; only tasks
+  the tab shows; 10 a minute, 30 a day per household, 300 server-wide; Undo
+  for 15 s, once, this screen's own (`lib/kioskMaintenanceUndo.ts`, only
+  while the row still shows what that Done set). Activity
+  `maintenance.done` / `.undone`, adults only. A mistaken Done is visible
+  only in Activity after the Undo (a repeating task moves a full interval).
+- **Kids' home jobs** (owner, 2026-12-23: "Could we ear mark some house
+  maintenance as things kids could do to receive stars?"; he chose "parent
+  approves"; migration 0147, `lib/maintenanceKidJobs.ts`,
+  `routes/maintenanceKidJobs.ts`, `components/maintenance/KidJobControls.tsx`):
+  a parent ticks "Kids can do this" on a task (stars 0–1000, one kid or any
+  kid; parents only). It becomes a once-chore (no money, due = the task's
+  next due, starts 14 days before) linked in `maintenance_kid_job_chores`,
+  one open per task, kept in step with the task (`syncKidJob`, run by the
+  summary and the tab). A kid's Done waits for a parent like a paid chore (no
+  stars, no wall Undo); an any-kid job asks "Who did it?"
+  (`KioskWhoDidIt.tsx`, a `data-kiosk-overlay`), and voice sends them to the
+  screen. Approve pays the stars once (point type `chore`) and marks the task
+  done from the kid's day (capped at approval day); decline reopens it. A
+  job's chore is never up for grabs or for every kid (`PUT /chores/:id`
+  400s), and grabs, drops and run-outs never touch one
+  (`test:maintenance-kid-jobs`). Needs a look: `maintenance.kid_job`, adults
+  only. The chores complete, approve and reject routes log the error's name
+  and code only. Merge moves jobs (`REFS`). Before 0147: no jobs, saving
+  answers 503.
 - **Star values** (`components/kiosk/StarBadge.tsx`): every chore row shows a
   fixed-width "★ 10" before Done, and each routine its worth once in its
   header (nothing for 0). Titles wrap; the badge never wraps. Use it for
@@ -1257,7 +1300,61 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     (`test:kiosk-screens` fails on any other upgrade listener or
     `WebSocketServer` in `src/`).
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
-  server's memory for two minutes, never in the database or logs.
+  server's memory for two minutes, never in the database or logs, except a
+  learned wording (next bullet).
+- **Homie learns on its own** (the owner, 2026-12-23: "can it be self
+  learning?"; he chose learning without a parent's say-so, accepting that
+  words are kept and kids could teach odd things; PR #288; rules
+  `lib/voiceLearned.ts`, storage `lib/voiceLearnedStore.ts`,
+  `voice_learned_phrases`, migration 0143; Settings routes
+  `routes/voiceLearned.ts`). **This is the only place HomeHub keeps words
+  said to the wall screen.**
+  - **Learning.** A miss is only the AI step's own "unclear" on a tap or
+    wake turn; the patterns' "didn't catch that" (the AI couldn't run: cap,
+    error, timeout) and follow-ups never count. A fix is only the follow-up
+    turn right after that miss, on the same screen, within 45 s, that worked
+    (a matched action that worked, an AI answer that asks nothing back, or
+    AI actions that all worked). A later tap or wake never teaches. The miss
+    sits on the two-minute follow-up memory (`VoiceTurn.missed`); only a
+    learned pair reaches the database. Someone who gives up and says
+    something unrelated in that follow-up still teaches it (parents can
+    delete it).
+  - **Never learned:** empty, over 120 characters, a one-word first
+    wording, 4+ digits in a row, code/PIN/password words or code-shaped
+    words, closing words or TV noise (a server copy of the screen's
+    `kioskConversation.ts` rules, kept equal by `test:voice-learned`),
+    `KEEP_REFUSED` or a pattern refusal, links/markup/emoji, the same words,
+    a cut-off miss, a miss that was already a learned wording, or a pair
+    moderation flags or can't check (fails closed).
+  - **Using it.** Only for words nothing matched on a tap or wake turn:
+    never in a follow-up, never as the answer to a question just asked.
+    Exact match of `normalizeTranscript`'s form only (no fuzzy matching).
+    The meaning is parsed again and runs as what was said (cue words,
+    moderation, limits, refusals, memory); the screen is still answered with
+    what it heard. Never with the speaker guess (`learnedUse ? null :
+    voiceGuess`).
+  - **AI examples and lookups.** Each row keeps how its meaning ran (`kind`:
+    pattern, action or answer). Up to 20 pattern and action pairs go to the
+    AI step as quoted lines in the household data, never the system message
+    (answer-only pairs never, so they can't steer what Homie says), and can't
+    make it act (cue words are checked against what was said). One fixed
+    system-prompt line (the same bytes for every household) tells it never
+    to read the list out or describe it. Learned wordings are
+    `look_up_online` private texts.
+  - **Storage.** Sealed (AES-GCM `voice-learned-phrases-v1`, bound to
+    household and key), found by an HMAC (SESSION_SECRET) of household plus
+    form. No member id. 20 new a day and 200 kept per household (least
+    recently used go); unused for 90 days, deleted.
+  - **Parents.** An adults-only Activity item (`voice.learned`, from
+    "Homie", a count only, grouped, no words) links to Settings → Voice →
+    What Homie learned (admins; Harper's key as the owner, read and delete
+    only, listed in `test:agent-auth`), which lists the pairs with Delete and
+    Forget all. Nothing under `/api/kiosk` shows them.
+  - **Before 0143** learning is off and the Settings card says it isn't
+    switched on yet.
+  - **Logs:** `usedLearned`, and "Wall screen voice learning" with
+    `learned`, a fixed `why`/`outcome` code and `kind`. Never words, pairs
+    or keys. Tests: `test:voice-learned`, `test:voice-learned-routes`.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,
   ESPN, weather…) is cached 30 s per household in memory, and the screen
   asks for it (`POST /api/kiosk/voice/warm`, reads only, once per 10 s) the
@@ -1287,7 +1384,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   a short paid transcription, in the daily limit). Mid-sentence pauses are
   common on wake turns, and with one try those waited for a whole new
   transcription after the person stopped.
-  **A busy room** (wake turns only, 2026-12-20, PR #274; the family's
+  **A busy room** (wake turns first, 2026-12-20, PR #274; the family's
   "everyone was trying and it didn't work": wake turns ran 9–10 s and came
   back "didn't catch that"): the person who said the name keeps the turn
   going (`askerGate`: their level from their first 0.6 s of talking;
@@ -1300,6 +1397,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   else needs 3 words (`busyRequest`). `dev/voice-turn-sim.mjs SIM_LIVE=1
   SIM_BUSY=1`: others talking after the request at −6/−12 dB, clean 33 →
   73/74 of 80, none to the 10 s cap (40 before); quiet turns unchanged.
+  **Every turn, not just wakes, since 2026-12-23** (PR #290; 5 of 12
+  production turns ran to the 10 s cap, 4 of them taps or follow-ups; the
+  rules now live in `lib/kioskTurnListener.ts`, which `KioskVoice` and
+  `dev/voice-turn-sim.mjs` both run, so the sim measures the tablet's own
+  code). Every turn follows the asker's level (`askerGate`); a follow-up
+  still opens on the room's gate and its 0.25 s of unbroken talking
+  (`FOLLOW_UP_SPEECH_MS`, tested in `test:kiosk-turn-listener`), then holds
+  to the level the turn before learned. With live transcription, when the
+  asker stops (no reading at half their level for 0.35 s) while others
+  talk on, what they said is committed and the turn ends with only their
+  segments once those make a whole request (a follow-up: any answer that
+  doesn't trail off): 1.2 s after they stopped if others talked over the
+  request, else 2 s and only while the room still talks, so a quieter
+  second half isn't taken for someone else. The 2.5 s busy cut covers
+  every turn. These only ever end a turn sooner and never start sending
+  sooner (security review, 2026-12-23). Sim (`SIM_LIVE=1 SIM_BUSY=1
+  SIM_KIND=all`, `SIM_ROOM=babble`): 2,880 busy turns ran to the cap
+  1,099 → 131, cut short 138 → 155; quiet-room cut-offs unchanged. Hardest
+  left: two or three kids at about the asker's level the whole time (cap
+  14–23 of 80). Without live transcription only the asker gate applies.
   **Clips are Ogg Opus** (`lib/kioskOpus.ts`, WebCodecs `AudioEncoder`,
   24 kbps, encoded as the sound arrives; WAV if the browser can't): about a
   tenth of WAV's size. On 2026-12-13 the tablet's uplink moved about 45 KB/s,
@@ -1730,11 +1847,13 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   say), `maxChunkGapMs` (the longest wait for a 20 ms piece to reach the
   page in the last 5 minutes), `workerGapMs` (the same at the listener, last
   30 s), `tab` (0 Home, 1 Calendar, 2 Chores, 3 Meals, 4 Music, 5 Teams,
-  6 Sitter) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
+  6 Sitter, 7 Maintenance) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
   voice's own plays and pauses, and what lowering the music for Talk found),
   and on wake turns `voiceBestRatio`, `voiceFirstRatio`, `voiceMargin`
   (taught voices' closeness, ratios only, never a voiceprint) and
-  `busyCut`. `voiceBestRatio` is how near any taught voice came to waking
+  `busyCut`, and on every turn `turnEnd` (why it ended: 1 quiet, 2
+  finished words, 3 busy cut, 4 the 10 s cap, 5 early try, 6 nobody, 7
+  Talk tapped, 8 mic stopped, 9 asker done) and `turnMs`. `voiceBestRatio` is how near any taught voice came to waking
   it (`closeness()`): a taught-voice wake is always under 1, but under 1
   alone doesn't mean one woke it (`voiceWakeCount` does). Values from before
   2026-12-21 (PR #282) meant something else and aren't comparable.
@@ -3125,7 +3244,9 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   and 20 screen requests per household a day. A parent approves (spends,
   re-checking the balance with the kid's `family_members` row locked) or
   declines in the app, or gives a reward directly. The screen never grants,
-  adjusts or spends points, and voice only reads them ("how many points does
+  adjusts or spends points, except that dropping a grabbed bonus chore (or
+  letting it run out) costs that kid half its stars, at most once per
+  posting a day and twice a day in all (see "Chores"), and voice only reads them ("how many points does
   Emma have"; "I" means every kid, since the screen can't tell who's talking).
 - **Points into the wallet** (migration 0064). A parent can give points a
   dollar value (`household_point_settings.cents_per_point`, Kids → Stars →
@@ -3140,8 +3261,8 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   database, `lib/walletBucketJob.ts`, Kids → Wallet in the app,
   `components/kiosk/KioskMoney.tsx` and `routes/kioskMoney.ts` on the wall
   screen). "To split" is whatever of a kid's wallet isn't in a bucket; a kid
-  splits it at the wall screen (or moves Spend into Invest or Give), with an
-  Undo for 15 s. Invest is lots, locked for the household's days (default
+  splits it at the wall screen (or moves Spend into Invest or Give, or opened
+  Invest money into Give), with an Undo for 15 s. Invest is lots, locked for the household's days (default
   30) after each goes in; a kid asks to move opened money to Spend and a
   parent approves. Give gets the parents' match (default 100%) on every
   dollar put in, never matched again, and leaves only as a donation. Stars
@@ -3177,6 +3298,41 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
     `wallet_screen_splits`), though the match is only written after the 20 s
     Undo; the screen checks again every 5 s until it lands. Dates and "Mom &
     Dad" never break across lines (`keepTogether`).
+  - **Taxes** (migration 0146, `lib/walletYearTax.ts`, tax math in
+    `lib/walletBucketMath.ts`, `taxPreview` in the web's `lib/moneySplit.ts`;
+    AJ 2026-12-23: "25% cap gains, donations are a write off" and "at the
+    end of the year, kids have to plan for taxes, tax rate should be 25% on
+    ordinary income as well"; he chose "Tax growth; Give is tax-free" and
+    "Bill Dec 31, from 2027"; PR #293). Two parent rates in Kids → Wallet →
+    Change (whole percent, 0 = off, both 25 by default; never from the
+    wall). **Growth tax**: opened Invest money moved to Spend pays the rate
+    on the growth in it, per lot oldest first, partial moves proportional
+    (`growthShare`, rounded down; a lot's last take takes all its growth),
+    whole cents with the lot's `tax_carry`; its own `tax` wallet row and
+    entry, one per ask (every move to Spend has an ask row now; a parent's
+    own is an approved `app` one; the database allows one tax per move,
+    negative and no bigger than it). The wall shows the tax where the kid
+    decides; the server works it out again on approval. **Invest → Give**
+    (`POST /api/kiosk/money/:memberId/invest-to-give`) is tax-free and
+    matched, at the wall (same 15 s Undo, and the same daily wall-move
+    allowance and exit-PIN rule as moves from Spend: `movedAtWallRecently`
+    counts both) and in the app; only opened money no ask is waiting on.
+    Nothing lets money leave Give but a donation. **Yearly tax** from 2027:
+    the rate of a kid's `chore_reward` and `points` money that year less
+    their own donations (not the match), floored at 0 and rounded down,
+    billed by the wallet job once the household's Dec 31 ends (the
+    household's own zone, never the screen's), for the last finished year
+    only, one `wallet_tax_bills` row per kid per year (unique), from Spend,
+    which may go negative, with an adults-only Activity item (`money.tax`;
+    `money.invest_given` likewise). A parent's later take-back of earned
+    money isn't subtracted. Bills never change (a guard trigger), except a
+    member merge moving or dropping one. The wall's Spend note says "Taxes
+    so far: $X · keep it in Spend" (only above $0) or "Owes $X in taxes";
+    Invest calls out "↗ $X earned" and "Growing 0.75% a day" in green ("+$X"
+    in narrow columns). A kid who owes can still move opened Invest into
+    Give. Before 0146 there's no tax and the Give move answers 503; running
+    0131, 0132 or 0137 again needs 0146 again after them. Test:
+    `test:wallet-tax`.
 - On the wall screen the points line shows each kid's goal as that reward's
   picture and a bar, green once it's reached, and rewards are picture tiles
   (big picture, name, cost in stars, Ask or "N to go"), so a kid who can't
@@ -3264,8 +3420,8 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   `lib/chorePoints.ts`): the Chores page's columns, the wall screen's chore
   groups and points bar. Every kid keeps a column on the Chores page under
   every filter but "Mine", so one with nothing due doesn't look deleted.
-- **"Up for grabs"** (migration 0077, `lib/choreGrabs.ts`,
-  `components/kiosk/UpForGrabs.tsx`): a parent posts a bonus chore with no one
+- **"Up for grabs"** (migrations 0077 and 0145, `lib/choreGrabs.ts`,
+  `components/kiosk/UpForGrabs.tsx`, `DropGrab.tsx`): a parent posts a bonus chore with no one
   assigned (`up_for_grabs`, `grab_limit` 1–10, default 1). The wall screen
   lists postings with a spot left; a kid picks one and their name
   (`POST /api/kiosk/chores/:id/grab`, screen request limits) and gets their
@@ -3274,11 +3430,42 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   never checked off (`markChoreComplete` refuses it) and never shows as an
   ordinary chore on the screen or to voice. The database keeps postings
   unassigned and one copy per kid. Only a parent posts or changes one.
+  **Owner's rules (2026-12-23):** a copy not done 24 hours after it was
+  grabbed (`chore_grab_deadlines`) goes away, its spot comes back, and it
+  costs half the chore's stars, rounded down (balances may go negative).
+  Done copies and paid ones waiting for a parent never run out, nor do copies
+  grabbed before 0145. A parent's reject or take-back gives a copy a fresh
+  24 hours; the screen's Undo doesn't. It runs on reads (`GET /chores`, Home,
+  the summary) and every 5 minutes (`startGrabExpiry`), once per copy (row
+  lock with SKIP LOCKED, unique ledger key). A kid drops their own copy at
+  the wall screen (Kids → Chores → Drop, or "Wrong one? Drop it" right after
+  taking it; `POST /api/kiosk/chores/:id/drop`): free within 2 minutes of
+  grabbing, else half its stars; the server works out the cost and answers
+  409 `cost_changed` if it's more than the screen showed. Each cost is one
+  `grab_cost` ledger row (`occurrence_key` `grab:<copy id>`, `chore_id` the
+  posting), shown in the kid's stars history, which a parent can give back
+  once (a positive `chore_undo`, the only kind allowed, by its `grab:` key);
+  Activity gets adults-only `chore.dropped` ("· at the wall screen") /
+  `chore.expired`. **Limits** (security review, 2026-12-23: the screen can't
+  tell who taps, so a sibling's stars could be drained by grab-and-drop):
+  counted from the ledger under a per-kid advisory lock, a kid loses stars
+  at most once per posting in 24 hours and twice per household-local day
+  (`householdZones`, `lib/householdClock.ts`), drops and run-outs together;
+  past that it still happens, free, and the Drop sheet and Activity say why
+  (`grab.waived`). A kid holds at most 3 copies still to do (a 4th grab is
+  409). A copy that can't run out (a row still points at it) is skipped for
+  an hour, its error name logged, so the rest still run out.
+  A grabbed copy is never overdue. A finished posting (every spot taken and
+  done, `grabFinished`) shows quietly in the app with **Post again** for
+  parents (`POST /chores/:id/post-again`): a fresh posting, the old one kept
+  as history (approved, never reopened or listed).
   Always visible (2026-12-16): Kids → Chores in the app has an "Up for
   grabs" section under the kids' columns whatever the filter (spots left,
   who took it from the kids' copies, "+ Post a bonus chore" for parents, one
   calm line when empty); the wall screen's Chores → More menu always lists
   it, a quiet untappable "Nothing up for grabs right now" when none.
+  Any later migration that rebuilds `point_transactions_type_check` or
+  `_sign_check` must keep `grab_cost`. Test: `test:chore-grab-expiry`.
 - **Only a parent edits what a chore is worth** (`lib/choreEditRules.ts`,
   used by `PUT /chores/:id`): frequency, points, reward (and a paid chore's
   checklist), who it's for, up-for-grabs settings, and the due date of a

@@ -26,6 +26,8 @@ export const ACTIONABLE_KINDS = [
   "connection.broken",
   // A Ring camera's battery is low (lib/ringBatteryWatch.ts).
   "ring.battery-low",
+  // A kids' maintenance job waiting for a parent's approval (lib/maintenanceKidJobs.ts).
+  "maintenance.kid_job",
 ] as const;
 const ACTIONABLE = new Set<string>(ACTIONABLE_KINDS);
 export const isActionableKind = (kind: string) => ACTIONABLE.has(kind);
@@ -50,6 +52,8 @@ export interface OpenThings {
   rewardAsks: { memberId: number; createdAt: Date }[];
   /** Asks to move Invest money to Spend (empty before migration 0131). */
   moneyAsks?: { memberId: number; createdAt: Date }[];
+  /** Kids' maintenance jobs waiting for a parent: who did each, and when (empty before migration 0147). */
+  kidJobs?: { memberId: number; createdAt: Date }[];
 }
 
 export const NOTHING_OPEN: OpenThings = { thermostatAlerts: [], tabletAlertStartedAt: null, groceryAsks: [], rewardAsks: [] };
@@ -87,6 +91,7 @@ export function stillNeedsAction(row: FeedRow, open: OpenThings): boolean {
     case "request.grocery": return askWaiting(row, open.groceryAsks);
     case "request.reward": return askWaiting(row, open.rewardAsks);
     case "money.ask": return askWaiting(row, open.moneyAsks ?? []);
+    case "maintenance.kid_job": return askWaiting(row, open.kidJobs ?? []);
     default: return false;
   }
 }

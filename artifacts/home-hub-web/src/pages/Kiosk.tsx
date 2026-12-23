@@ -2,7 +2,7 @@ import { WeatherEffect } from "@/components/kiosk/KioskWeatherEffect";
 import { applyClockFont } from "@/lib/kioskClockFonts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noteScreenTab } from "@/lib/kioskMic";
-import { CalendarDays, Baby, Home, Music, Smile, UtensilsCrossed, Volume2, WifiOff, type LucideIcon } from "lucide-react";
+import { CalendarDays, Baby, Home, Music, Smile, UtensilsCrossed, Volume2, WifiOff, Wrench, type LucideIcon } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { isWallScreenApp, signOut } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
@@ -78,6 +78,7 @@ import { HOME_FEEDS_WAIT_MS, HomeTab } from "@/components/kiosk/KioskHomeTab";
 import { choresLeftToday } from "@/components/kiosk/KioskHomeToday";
 import { KidsTab } from "@/components/kiosk/KioskKidsTab";
 import { MealsTab } from "@/components/kiosk/KioskMealsTab";
+import { MaintenanceTab } from "@/components/kiosk/KioskMaintenanceTab";
 
 type LoadState =
   | { kind: "loading" }
@@ -102,6 +103,9 @@ const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "kids", label: "Kids", Icon: Smile },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
   { id: "music", label: "Music", Icon: Music },
+  // Only while the household has home maintenance tasks (KioskMaintenanceTab.tsx). After Music, so no tab moves.
+  // Soft hyphens: on a phone-narrow tab bar it breaks "Mainte-nance" rather than being cut.
+  { id: "maintenance", label: "Main\u00ADte\u00ADnance", Icon: Wrench },
   // Only while a parent has the Babysitter tab switched on (People → Babysitter info).
   // Last, so switching it on never moves the tabs the kids know by place (family survey, 2026-12-15).
   { id: "sitter", label: "Sitter", Icon: Baby },
@@ -273,7 +277,8 @@ export default function Kiosk() {
   const [cooking, setCooking] = useState<{ id: string; meal: string } | null>(null);
   const fantasy = useKioskFantasy(tab === "kids" && kidsSection === "teams");
   const babysitter = useKioskBabysitter(tab === "sitter");
-  const tabs = TABS.filter(t => t.id !== "sitter" || babysitter.on);
+  const maintenanceTab = state.kind === "ready" && !!state.summary.maintenanceTab;
+  const tabs = TABS.filter(t => (t.id !== "sitter" || babysitter.on) && (t.id !== "maintenance" || maintenanceTab));
   const readySummary = state.kind === "ready" ? state.summary : null;
   const schoolToday = useMemo(() => !!readySummary && isSchoolDay(readySummary.today, readySummary.calendar.events, readySummary.school), [readySummary]);
   // When morning routines open today (lib/routineWindow.ts, the rule the server checks ticks with): on a day off
@@ -288,6 +293,7 @@ export default function Kiosk() {
   const kidsSectionShown: KidsSection = kidsSections.includes(kidsSection) ? kidsSection : "chores";
   // Switched off (or its time ran out) while open: back to Home.
   useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);
+  useEffect(() => { if (tab === "maintenance" && state.kind === "ready" && !maintenanceTab) setTab("home"); }, [tab, state.kind, maintenanceTab]);
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
   const now = useNow(15_000);
@@ -470,10 +476,12 @@ export default function Kiosk() {
   }, [recentDone]);
 
   /** Checks a chore off, then refreshes. Returns a message if it didn't work. */
-  const completeChore = useCallback(async (chore: KioskChore): Promise<string | null> => {
+  const completeChore = useCallback(async (chore: KioskChore, memberId?: string): Promise<string | null> => {
     const index = state.kind === "ready" ? Math.max(0, state.summary.chores.findIndex(item => item.id === chore.id)) : 0;
     try {
-      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(chore.id)}/complete?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, { method: "POST" });
+      // memberId: who did a kids' home job any kid may do ("Who did it?", KioskWhoDidIt.tsx).
+      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(chore.id)}/complete?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`,
+        memberId ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ memberId }) } : { method: "POST" });
       const body = await response.json().catch(() => null) as { error?: string; undoMs?: number; pointsEarned?: number } | null;
       if (!response.ok) {
         await load();
@@ -508,7 +516,8 @@ export default function Kiosk() {
   }, [load]);
   const choreActions = useMemo<ChoreActions>(() => ({
     complete: completeChore, undo: undoChore, recent: new Set(recentDone.map(item => item.chore.id)),
-  }), [completeChore, undoChore, recentDone]);
+    kids: state.kind === "ready" ? state.summary.kids : undefined,
+  }), [completeChore, undoChore, recentDone, state]);
 
   /** Marks a reminder done for today, then refreshes. Returns a message if it didn't work. */
   const completeReminder = useCallback(async (id: string): Promise<string | null> => {
@@ -814,6 +823,7 @@ export default function Kiosk() {
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} now={now} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
         {tab === "sitter" && babysitter.on && <BabysitterTab babysitter={babysitter} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
+        {tab === "maintenance" && <MaintenanceTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         </KioskTabBoundary>
       </main>
       <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
@@ -822,12 +832,13 @@ export default function Kiosk() {
             key={id}
             type="button"
             onClick={() => selectTab(id)}
-            aria-label={label}
+            aria-label={label.replace(/\u00AD/g, "")}
             aria-current={tab === id ? "page" : undefined}
             className={`flex items-center justify-center rounded-[1.5rem] transition-colors ${NAV_BUTTON[shape.compact ? "compact" : "normal"]} ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
           >
             <Icon className={NAV_ICON[shape.compact ? "compact" : "normal"]} />
-            <span className={`max-w-full truncate px-0.5 ${KIOSK_NAV.label}`}>{label}</span>
+            {/* Never cut: a label too long for a narrow screen's tab wraps at its soft hyphens onto a second line. */}
+            <span className={`max-w-full break-words px-0.5 text-center leading-tight ${KIOSK_NAV.label}`}>{label}</span>
           </button>
         ))}
         <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} onNoteSpace={setWakeNoteSpace} />} wakeLabel={wakeLabel(wake)} />

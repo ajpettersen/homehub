@@ -50,11 +50,14 @@ import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
 import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
+import { hasWallMaintenance } from "./kioskMaintenance";
+import { kidJobChoreIds, syncKidJobsIn } from "../lib/maintenanceKidJobs";
+import { parseKidJobMember } from "../lib/maintenanceWallRules";
 import { SCREEN_CHORE_LIMIT, choreOnScreenBy, screenChoreOrder } from "../lib/kioskChores";
 import { choreIsOverdue } from "../lib/choreRecurrence";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
-import { grabChore, openPostings } from "../lib/choreGrabs";
+import { grabChore, openPostings, screenGrabInfo, type ScreenGrabInfo } from "../lib/choreGrabs";
 import { loadPictureChoices, pictureFor } from "../lib/kidPictures";
 import { forgetScreenCompletion, rememberScreenCompletion, screenCompletionFor, undoScreenChoreCompletion, UNDO_WINDOW_MS } from "../lib/kioskChoreUndo";
 import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
@@ -192,8 +195,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // today's chore again from midnight, even if nobody has opened the app's
     // chore list since. Started first and awaited just before chores are
     // read, so it overlaps the other lookups.
-    const reopened = noProperties ? Promise.resolve() : reopenDueChoresIn(scope.propertyIds, timeZone)
-      .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
+    const reopened = noProperties ? Promise.resolve() : Promise.all([
+      reopenDueChoresIn(scope.propertyIds, timeZone, (data, message) => req.log.warn(data, message))
+        .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); }),
+      // Kids' maintenance jobs follow their tasks (a task done in the app moves its job on; lib/maintenanceKidJobs.ts).
+      syncKidJobsIn(scope.householdId, scope.propertyIds)
+        .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't bring kids' home jobs up to date"); }),
+    ]);
+    // Whether the Maintenance tab shows: a home task that isn't finished (routes/kioskMaintenance.ts).
+    const maintenanceTab = hasWallMaintenance(scope.propertyIds)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't check for home maintenance"); return false; });
 
     const feeds = await getKioskFeedConfig(scope.householdId);
     // National Weather Service alerts for the weather place (lib/weatherAlerts.ts, cached; the screen
@@ -335,6 +346,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         frequency: choresTable.frequency,
         points: choresTable.points,
         status: choresTable.status,
+        // A kid's up-for-grabs copy: when it was grabbed, for Drop (lib/choreGrabs.ts).
+        grabbedFromId: choresTable.grabbedFromId,
+        createdAt: choresTable.createdAt,
       }).from(choresTable).where(and(
         inArray(choresTable.propertyId, scope.propertyIds),
         isNull(choresTable.completedAt),
@@ -415,6 +429,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // one-tap "No school today" (homeTodayCounts). Home today and the routines' window both read it.
     const serverSchoolDay = homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today });
     const memberById = new Map(members.map(member => [member.id, member]));
+    const [kidJobChores, grabInfo] = await Promise.all([
+      // Which chores are kids' maintenance jobs: Done asks which kid when it's for any kid, and waits for a parent.
+      kidJobChoreIds(db, chores.map(chore => chore.id))
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' home jobs"); return new Set<number>(); }),
+      // Drop on a kid's own grabbed copy: free until when, and what it costs after (lib/choreGrabs.ts; none before 0145).
+      screenGrabInfo(scope.householdId, chores)
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load bonus chore drops"); return new Map<number, ScreenGrabInfo>(); }),
+    ]);
     // Which meals have a cookbook recipe to cook step by step (wall screen → Meals → Cook).
     const cookable = await cookableMeals(scope.propertyIds, meals)
       .catch(() => new Set<string>());
@@ -515,8 +537,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
           isOverdue: choreIsOverdue(chore, today),
           points: chore.points,
           awaitingApproval: chore.status === "pending",
+          // A kids' maintenance job (lib/maintenanceKidJobs.ts): checking it off always waits for a parent.
+          ...(kidJobChores.has(chore.id) && { kidJob: true }),
+          // Only on a kid's grabbed copy, once migration 0145 is applied: { freeUntil, cost }.
+          grab: grabInfo.get(chore.id) ?? null,
         };
       }),
+      // The Maintenance tab shows (a yes/no; its list is GET /api/kiosk/maintenance).
+      maintenanceTab: await maintenanceTab,
       maintenance: maintenance.map(task => ({
         id: String(task.id),
         title: task.title,
@@ -607,14 +635,20 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(400).json({ error: "Invalid timezone" });
       return;
     }
+    // A kids' maintenance job for any kid: who did it (picked at the screen; lib/maintenanceKidJobs.ts).
+    const doer = parseKidJobMember(req.body?.memberId);
+    if (doer === "bad") {
+      res.status(400).json({ error: "Invalid kid" });
+      return;
+    }
     const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null, "assignee",
-      choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined);
+      choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined, doer);
     if (result.kind === "missing") {
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
     }
     if (result.kind === "conflict") {
-      res.status(409).json({ error: result.error });
+      res.status(409).json({ error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) });
       return;
     }
     // A plain chore can be undone from this screen for a few seconds (lib/kioskChoreUndo.ts); a paid one waits for a parent.
@@ -767,7 +801,9 @@ router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
     if (result.kind === "notKid") { res.status(404).json({ error: "Pick your name again." }); return; }
     if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
     if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
-    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title });
+    if (result.kind === "tooMany") { res.status(409).json({ error: "That's 3 bonus chores already. Finish one first." }); return; }
+    // Anyone at the screen can tap a kid's name, so say where it happened (like a screen check-off).
+    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title, detail: "at the wall screen" });
     res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to grab a chore from the wall screen");

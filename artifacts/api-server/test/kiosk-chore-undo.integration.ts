@@ -36,7 +36,7 @@ class Rollback extends Error {}
   resetScreenCompletions();
 }
 
-const migrations = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0077_chores_up_for_grabs.sql", "0093_kid_routines.sql"]
+const migrations = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0077_chores_up_for_grabs.sql", "0093_kid_routines.sql", "0126_chore_start_date.sql", "0145_chore_grab_expiry_drop.sql"]
   .map(file => readFile(path.resolve(process.cwd(), `../../lib/db/migrations/${file}`), "utf8")));
 const schemaName = `chore_undo_test_${crypto.randomUUID().replaceAll("-", "")}`;
 

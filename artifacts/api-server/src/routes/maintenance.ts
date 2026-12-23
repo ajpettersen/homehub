@@ -19,6 +19,8 @@ import {
   resolveMaintenanceTimeZone,
 } from "../lib/maintenanceDates";
 import { cleanSupplyCount, recordSupplyCount } from "../lib/maintenanceSupplies";
+import { completeMaintenanceTask } from "../lib/maintenanceComplete";
+import { dropOpenKidJob, keepKidJobInStep } from "../lib/maintenanceKidJobs";
 import { recordForAccount } from "../lib/householdActivity";
 import {
   AgentSyncNeedsMigration,
@@ -520,6 +522,8 @@ router.put("/maintenance-tasks/:id", async (req, res) => {
         ));
       if (externalId !== undefined) await setExternalId(tx, scope.householdId, "maintenance_task", id, externalId);
     });
+    // A kids' job follows its task's new title, home or due date (lib/maintenanceKidJobs.ts).
+    await keepKidJobInStep(scope.householdId, id);
 
     const formatted = await fetchFormattedTask(id);
     if (!formatted) {
@@ -546,6 +550,11 @@ router.delete("/maintenance-tasks/:id", async (req, res) => {
       res.status(404).json({ error: "Not found" });
       return;
     }
+
+    // Its kids' job goes with it, unless a kid already did it and it's waiting for a parent.
+    const [owned] = await db.select({ id: maintenanceTasksTable.id }).from(maintenanceTasksTable)
+      .where(and(eq(maintenanceTasksTable.id, id), inArray(maintenanceTasksTable.propertyId, scope.propertyIds))).limit(1);
+    if (owned) await dropOpenKidJob(db, id);
 
     const deleted = await db
       .delete(maintenanceTasksTable)
@@ -596,51 +605,21 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
       return;
     }
     const completionDate = completedOn ?? dateInMaintenanceTimeZone(timeZone);
-    // Noon UTC represents this calendar day without parsing date-only text in
-    // the server's local timezone; recurrence math stays entirely date-only.
-    const completedAt = new Date(`${completionDate}T12:00:00Z`);
-
-    const [existing] = await db
-      .select()
-      .from(maintenanceTasksTable)
-      .where(and(
-        eq(maintenanceTasksTable.id, id),
-        inArray(maintenanceTasksTable.propertyId, scope.propertyIds),
-      ))
-      .limit(1);
-
-    if (!existing) {
+    // One-time tasks finish; recurring ones move on from the completion day
+    // (lib/maintenanceComplete.ts, shared with the wall screen and kids' jobs).
+    const completed = await completeMaintenanceTask(db, {
+      taskId: id,
+      propertyIds: scope.propertyIds,
+      completionDate,
+      completedBy: typeof completedBy === "string" ? completedBy : null,
+    });
+    if (!completed) {
       res.status(404).json({ error: "Not found" });
       return;
     }
-
-    if (existing.scheduleType === "one-time") {
-      await db
-        .update(maintenanceTasksTable)
-        .set({
-          lastCompletedAt: completedAt,
-          lastCompletedBy: completedBy ?? null,
-          isCompleted: true,
-        })
-        .where(and(
-          eq(maintenanceTasksTable.id, id),
-          inArray(maintenanceTasksTable.propertyId, scope.propertyIds),
-        ));
-    } else {
-      const nextDueDate = addMaintenanceDays(completionDate, existing.frequencyDays!);
-
-      await db
-        .update(maintenanceTasksTable)
-        .set({
-          lastCompletedAt: completedAt,
-          lastCompletedBy: completedBy ?? null,
-          nextDueDate,
-        })
-        .where(and(
-          eq(maintenanceTasksTable.id, id),
-          inArray(maintenanceTasksTable.propertyId, scope.propertyIds),
-        ));
-    }
+    const existing = completed.before;
+    // An open kids' job moves on to the task's next due date (or goes, for a finished one-off).
+    await keepKidJobInStep(scope.householdId, id);
 
     // The task is done either way; a supply count that fails to save is
     // reported, not a reason to undo the completion.

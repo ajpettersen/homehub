@@ -4,23 +4,35 @@ import {
   BUCKET_DEFAULTS,
   CARRY_UNITS,
   MAX_DAYS_PER_RUN,
+  INCOME_TAX_FIRST_YEAR,
   accrualStart,
   accrueLot,
+  afterMoves,
   checkSettings,
   checkSplit,
   compoundDaily,
   creditCutoff,
   dailyBpFor,
   dayInterestUnits,
+  growthIn,
+  growthShare,
+  growthTax,
   investView,
   markAt,
   matchFor,
+  ownDonations,
   parseCents,
   parseDailyPct,
+  planInvestMove,
   splitTarget,
   starsToConvert,
   takeFromLots,
   thirtyDayPct,
+  yearIn,
+  yearTax,
+  yearTaxText,
+  type GiveChange,
+  type TaxLot,
 } from "../src/lib/walletBucketMath";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -190,5 +202,152 @@ assert.equal(checkSettings({ investDailyPct: 3 }, BUCKET_DEFAULTS).ok, false);
 assert.equal(checkSettings({ investDailyPct: "0.123" }, BUCKET_DEFAULTS).ok, false);
 assert.equal(checkSettings({ investLockDays: 0 }, BUCKET_DEFAULTS).ok, false);
 assert.equal(checkSettings({ giveMatchPct: "lots" }, BUCKET_DEFAULTS).ok, false);
+
+// ── Taxes (migration 0146) ──────────────────────────────────────────────
+// The growth in a lot: interest less growth already moved out, within what's in it.
+assert.equal(growthIn({ amountCents: 1040, interestCents: 40, growthOut: 0 }), 40);
+assert.equal(growthIn({ amountCents: 1040, interestCents: 40, growthOut: 15 }), 25);
+assert.equal(growthIn({ amountCents: 20, interestCents: 40, growthOut: 0 }), 20, "never more than what's left (old moves counted deposit first)");
+assert.equal(growthIn({ amountCents: 1000, interestCents: 0, growthOut: 0 }), 0);
+assert.equal(growthIn({ amountCents: 1000, interestCents: 10, growthOut: 30 }), 0, "never below zero");
+
+// Its share of a move: proportional, rounded down; the rest of a lot takes all of it.
+assert.equal(growthShare(1040, 1040, 40), 40, "the whole lot: all its growth");
+assert.equal(growthShare(520, 1040, 40), 20, "half: half");
+assert.equal(growthShare(100, 1040, 40), 3, "3.84 rounds down: deposit first by a fraction");
+assert.equal(growthShare(2000, 1040, 40), 40, "more than the lot is still the lot");
+assert.equal(growthShare(0, 1040, 40), 0);
+assert.equal(growthShare(500, 1040, 0), 0, "no growth, no share");
+// Taken bit by bit, every cent of growth is counted exactly once.
+{
+  let amount = 1000;
+  let growth = 37;
+  let counted = 0;
+  for (const take of [1, 333, 7, 100, 250, 9]) {
+    const share = growthShare(take, amount, growth);
+    assert.ok(share >= 0 && share <= take);
+    assert.ok(take - share <= amount - growth, "the deposit left never goes negative");
+    counted += share;
+    amount -= take;
+    growth -= share;
+  }
+  counted += growthShare(amount, amount, growth);
+  assert.equal(counted, 37);
+}
+
+// The tax on growth: whole cents now, the fraction carried in the lot.
+assert.deepEqual(growthTax(40, 25, 0), { cents: 10, carry: 0 });
+assert.deepEqual(growthTax(3, 25, 0), { cents: 0, carry: 750_000 }, "75% of a cent waits");
+assert.deepEqual(growthTax(3, 25, 750_000), { cents: 1, carry: 500_000 }, "and is paid once it adds up");
+assert.deepEqual(growthTax(40, 0, 123), { cents: 0, carry: 123 }, "0% is off and keeps the carry");
+assert.deepEqual(growthTax(0, 25, 500_000), { cents: 0, carry: 500_000 }, "no growth, no tax");
+assert.deepEqual(growthTax(1, 100, 0), { cents: 1, carry: 0 });
+{
+  // Four moves of 1 cent of growth at 25%: one cent of tax in all, as on the whole.
+  let carry = 0;
+  let paid = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const owed = growthTax(1, 25, carry);
+    paid += owed.cents;
+    carry = owed.carry;
+  }
+  assert.equal(paid, 1);
+  assert.equal(carry, 0);
+}
+
+// A move over lots, oldest first, each part with its growth and tax.
+{
+  const now = at(60);
+  const lot = (id: number, amountCents: number, interestCents: number, depositDay: number, extra: Partial<TaxLot> = {}): TaxLot => ({
+    id, amountCents, interestCents, growthOut: 0, taxCarry: 0,
+    depositedAt: at(depositDay), unlocksAt: at(depositDay + 30), ...extra,
+  });
+  const lots = [lot(2, 520, 20, 5), lot(1, 1040, 40, 1), lot(3, 500, 50, 45)];
+  const whole = planInvestMove(lots, 1040, now, 25)!;
+  assert.deepEqual(whole.parts, [{ lotId: 1, cents: 1040, growth: 40, tax: 10, carry: 0 }], "the oldest lot first");
+  assert.equal(whole.tax, 10);
+  assert.equal(whole.growth, 40);
+  const partial = planInvestMove(lots, 1300, now, 25)!;
+  assert.deepEqual(partial.parts, [
+    { lotId: 1, cents: 1040, growth: 40, tax: 10, carry: 0 },
+    { lotId: 2, cents: 260, growth: 10, tax: 2, carry: 500_000 },
+  ], "a partial lot: its share of the growth, the half cent carried");
+  assert.equal(partial.tax, 12);
+  assert.equal(planInvestMove(lots, 1561, now, 25), null, "a locked lot can't be moved");
+  const free = planInvestMove(lots, 1300, now, 0)!;
+  assert.equal(free.tax, 0, "Give: no tax");
+  assert.equal(free.growth, 50, "but the growth is still said, so it's never counted again");
+  // After that move, the next one takes what's left: lot 2's other half, growth 10, tax 2.5 + 0.5 carried = 3.
+  const after = afterMoves(lots, [1300], now, 25);
+  assert.equal(after.find(l => l.id === 1)!.amountCents, 0);
+  assert.equal(after.find(l => l.id === 2)!.growthOut, 10);
+  const next = planInvestMove(after, 260, now, 25)!;
+  assert.deepEqual(next.parts, [{ lotId: 2, cents: 260, growth: 10, tax: 3, carry: 0 }]);
+  assert.equal(partial.tax + next.tax, 15, "the same as taxing all 60 cents of growth at once");
+  // A lot with no interest pays nothing.
+  assert.equal(planInvestMove([lot(9, 1000, 0, 1)], 500, now, 25)!.tax, 0);
+}
+
+// The yearly tax: what counts and the write-off.
+assert.equal(INCOME_TAX_FIRST_YEAR, 2027);
+assert.deepEqual(yearTax(2027, 4800, 600, 25), { earned: 4800, donated: 600, taxable: 4200, ratePct: 25, cents: 1050 });
+assert.equal(yearTax(2027, 4800, 9000, 25).taxable, 0, "donations never take taxable income below zero");
+assert.equal(yearTax(2027, 4800, 9000, 25).cents, 0);
+assert.equal(yearTax(2026, 4800, 0, 25).cents, 0, "nothing before 2027");
+assert.equal(yearTax(2027, 4800, 0, 0).cents, 0, "0% is off");
+assert.equal(yearTax(2027, 333, 0, 25).cents, 83, "rounded down to the cent");
+assert.equal(yearTaxText(2027, yearTax(2027, 4800, 600, 25)), "2027 taxes: 25% of $48.00 earned, less $6.00 donated");
+assert.equal(yearTaxText(2027, yearTax(2027, 4800, 0, 25)), "2027 taxes: 25% of $48.00 earned");
+
+// The kid's own share of donations: the parents' match is never theirs to write off.
+{
+  const d = (day: number) => at(day);
+  const from = d(10);
+  const to = d(40);
+  const changes: GiveChange[] = [
+    { at: d(1), kind: "own", cents: 500 },
+    { at: d(1), kind: "match", cents: 500 },
+    { at: d(20), kind: "out", cents: -600 },
+  ];
+  assert.equal(ownDonations(changes, from, to), 300, "half of Give was the match");
+  assert.equal(ownDonations(changes, d(21), to), 0, "a donation outside the year isn't counted");
+  assert.equal(ownDonations([
+    { at: d(1), kind: "own", cents: 333 },
+    { at: d(1), kind: "match", cents: 333 },
+    { at: d(20), kind: "out", cents: -333 },
+  ], from, to), 167, "the kid's share gets the odd cent");
+  assert.equal(ownDonations([
+    { at: d(1), kind: "own", cents: 500 },
+    { at: d(2), kind: "own", cents: -500 },
+    { at: d(3), kind: "match", cents: 200 },
+    { at: d(20), kind: "out", cents: -200 },
+  ], from, to), 0, "money undone before the match: the donation was all match");
+  assert.equal(ownDonations([
+    { at: d(1), kind: "own", cents: 400 },
+    { at: d(20), kind: "out", cents: -400 },
+  ], from, to), 400, "no match: all theirs");
+  // Last year's donation used up some own money first.
+  assert.equal(ownDonations([
+    { at: d(1), kind: "own", cents: 1000 },
+    { at: d(5), kind: "out", cents: -600 },
+    { at: d(6), kind: "match", cents: 400 },
+    { at: d(20), kind: "out", cents: -800 },
+  ], from, to), 400);
+}
+
+// The year on the household's clock.
+assert.equal(yearIn(new Date("2028-01-01T03:00:00Z"), "America/Chicago"), 2027, "still Dec 31 in Minnesota");
+assert.equal(yearIn(new Date("2028-01-01T06:00:00Z"), "America/Chicago"), 2028);
+assert.equal(yearIn(new Date("2028-01-01T03:00:00Z"), "UTC"), 2028);
+assert.equal(yearIn(new Date("2028-01-01T03:00:00Z"), "Not/AZone"), 2028, "an odd zone counts as UTC");
+
+// The two tax rates are settings (0 = off, at most 100).
+assert.deepEqual(BUCKET_DEFAULTS.investTaxPct, 25);
+assert.deepEqual(BUCKET_DEFAULTS.incomeTaxPct, 25);
+assert.deepEqual(checkSettings({ investTaxPct: 0, incomeTaxPct: "30" }, BUCKET_DEFAULTS),
+  { ok: true, settings: { ...BUCKET_DEFAULTS, investTaxPct: 0, incomeTaxPct: 30 } });
+assert.equal(checkSettings({ investTaxPct: 101 }, BUCKET_DEFAULTS).ok, false);
+assert.equal(checkSettings({ incomeTaxPct: -1 }, BUCKET_DEFAULTS).ok, false);
+assert.equal(checkSettings({ incomeTaxPct: 12.5 }, BUCKET_DEFAULTS).ok, false);
 
 console.log("wallet bucket math: ok");
