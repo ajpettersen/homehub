@@ -112,7 +112,9 @@ only those cameras' names; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), ticking a
 step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
-its points once a day, no approval: the owner chose that), tapping
+its points once a day, no approval: the owner chose that), starting a
+kid's morning routine on a day off (Kids → Routines → Start,
+`POST /api/kiosk/routines/:id/start`; see "When a routine is open"), tapping
 Done on today's reminder, making a coloring page to print (Kids → Coloring,
 owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
 pages" below), controlling music playback, and, by voice only,
@@ -407,6 +409,44 @@ waiting for one counts as use. Taps are swallowed for
   top with every step as a picture tile to tick (a second tap unticks), only
   when a card row still fits below; the others stay as cards, compact when
   that gains a row.
+- **When a routine is open** (owner, 2026-12-23: "No morning routine
+  notification on non school days, maybe ability to turn it on once
+  awake?" / "First hatch triggers morning routine"; PR #291). One rule,
+  `lib/routineWindowRules.ts` on the server and the byte-identical
+  `lib/routineWindow.ts` on the screen (`test:routine-window`,
+  `test:kiosk-routine-window`). A morning routine is one whose set start is
+  before noon.
+  - **School day:** the set window, opened early by the first kid's Hatch
+    wake-up (no earlier than 3 h before the set start).
+  - **Day off** (scheduled, no school: the screen's `isSchoolDay` says so,
+    or the server's school calendar or Calendar's one-tap "No school today"
+    does; either is enough, and a screen can only ever turn a school day
+    into a day off): nothing at the set time. It opens with the first kid's
+    Hatch wake-up, or when a kid taps **Start** on Kids → Routines, for the
+    set window's length, never past noon; a Start never pops up.
+  - **Start** (`POST /api/kiosk/routines/:id/start`): home screens only, 6
+    a minute and 30 a day per household. Offered from 3 h before the set
+    start until noon whenever the routine isn't open; opens it for every
+    kid with a same-name morning routine that day. Tapping while open
+    changes nothing; once its window closes any kid can Start it again (so
+    an early tap can't lock a sibling out), and a Start whose window closed
+    before the Hatch went off doesn't stop the Hatch opening it.
+    `kid_routine_starts` (**migration 0144**, additive), one row per routine
+    a day holding the latest Start; before 0144 Start answers 503 and a day
+    off with no Hatch stays closed. Stars are still paid once per routine
+    per day.
+  - **Ticks:** the server refuses a morning routine's tick outside its
+    window (2 min early, 5 min late), except on a school day, where it
+    takes them from 3 h before the set start until noon (the School morning
+    view can open before the routine and runs until the bus). After-school
+    and bedtime routines take ticks any time, as before; the screen still
+    closes their view at the window's end.
+  - The summary's `routineDay` is `{schoolDay, hatchWake: "HH:MM"}` from the
+    cached `hatchWakeToday` (no new Hatch calls; never a device name, id or
+    MAC), and each routine carries `startedAt`.
+  - **Homie** (the `routines` read) uses only the server's school-day
+    verdict, so a "no school" event on the family calendar alone isn't
+    seen by voice.
 - **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
   a thermostat alert, a routine starting, leaving for an event and rain
   coming each appear once at the top, chime once (never 10 pm–6 am), can be
