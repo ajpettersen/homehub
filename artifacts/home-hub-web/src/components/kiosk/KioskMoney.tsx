@@ -272,9 +272,10 @@ const NOTE_READABLE = 12;
 /**
  * Words that read as one stay on one line: a narrow note breaks before a
  * date, "Mom & Dad", "match 50%", "0.75% a day", "$11 ready", "keep it in
- * Spend" or "in taxes", never inside them ("opens Sat, Jan" / "16", "from
- * Mom" / "& Dad", "keep it" / "in Spend"). Non-breaking spaces, so FitBlock
- * still wraps between the other words and shrinks as before.
+ * Spend", "in taxes", "Give is tax-free" or "double it", never inside them
+ * ("opens Sat, Jan" / "16", "from Mom" / "& Dad", "keep it" / "in Spend").
+ * Non-breaking spaces, so FitBlock still wraps between the other words and
+ * shrinks as before.
  */
 export function keepTogether(text: string): string {
   return text
@@ -285,7 +286,9 @@ export function keepTogether(text: string): string {
     .replace(/(\d%) a day\b/g, "$1\u00a0a\u00a0day")
     .replace(/(\$[\d,.]+) ready\b/g, "$1\u00a0ready")
     .replace(/\bkeep it in Spend\b/g, "keep\u00a0it\u00a0in\u00a0Spend")
-    .replace(/\bin taxes\b/g, "in\u00a0taxes");
+    .replace(/\bin taxes\b/g, "in\u00a0taxes")
+    .replace(/\bGive is tax-free\b/g, "Give\u00a0is\u00a0tax-free")
+    .replace(/\bdouble it\b/g, "double\u00a0it");
 }
 
 /** Growth on the wall screen: green with an up arrow (Invest's rate and what it earned). */
