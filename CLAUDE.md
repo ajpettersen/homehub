@@ -1203,7 +1203,61 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     (`test:kiosk-screens` fails on any other upgrade listener or
     `WebSocketServer` in `src/`).
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
-  server's memory for two minutes, never in the database or logs.
+  server's memory for two minutes, never in the database or logs, except a
+  learned wording (next bullet).
+- **Homie learns on its own** (the owner, 2026-12-23: "can it be self
+  learning?"; he chose learning without a parent's say-so, accepting that
+  words are kept and kids could teach odd things; PR #288; rules
+  `lib/voiceLearned.ts`, storage `lib/voiceLearnedStore.ts`,
+  `voice_learned_phrases`, migration 0143; Settings routes
+  `routes/voiceLearned.ts`). **This is the only place HomeHub keeps words
+  said to the wall screen.**
+  - **Learning.** A miss is only the AI step's own "unclear" on a tap or
+    wake turn; the patterns' "didn't catch that" (the AI couldn't run: cap,
+    error, timeout) and follow-ups never count. A fix is only the follow-up
+    turn right after that miss, on the same screen, within 45 s, that worked
+    (a matched action that worked, an AI answer that asks nothing back, or
+    AI actions that all worked). A later tap or wake never teaches. The miss
+    sits on the two-minute follow-up memory (`VoiceTurn.missed`); only a
+    learned pair reaches the database. Someone who gives up and says
+    something unrelated in that follow-up still teaches it (parents can
+    delete it).
+  - **Never learned:** empty, over 120 characters, a one-word first
+    wording, 4+ digits in a row, code/PIN/password words or code-shaped
+    words, closing words or TV noise (a server copy of the screen's
+    `kioskConversation.ts` rules, kept equal by `test:voice-learned`),
+    `KEEP_REFUSED` or a pattern refusal, links/markup/emoji, the same words,
+    a cut-off miss, a miss that was already a learned wording, or a pair
+    moderation flags or can't check (fails closed).
+  - **Using it.** Only for words nothing matched on a tap or wake turn:
+    never in a follow-up, never as the answer to a question just asked.
+    Exact match of `normalizeTranscript`'s form only (no fuzzy matching).
+    The meaning is parsed again and runs as what was said (cue words,
+    moderation, limits, refusals, memory); the screen is still answered with
+    what it heard. Never with the speaker guess (`learnedUse ? null :
+    voiceGuess`).
+  - **AI examples and lookups.** Each row keeps how its meaning ran (`kind`:
+    pattern, action or answer). Up to 20 pattern and action pairs go to the
+    AI step as quoted lines in the household data, never the system message
+    (answer-only pairs never, so they can't steer what Homie says), and can't
+    make it act (cue words are checked against what was said). One fixed
+    system-prompt line (the same bytes for every household) tells it never
+    to read the list out or describe it. Learned wordings are
+    `look_up_online` private texts.
+  - **Storage.** Sealed (AES-GCM `voice-learned-phrases-v1`, bound to
+    household and key), found by an HMAC (SESSION_SECRET) of household plus
+    form. No member id. 20 new a day and 200 kept per household (least
+    recently used go); unused for 90 days, deleted.
+  - **Parents.** An adults-only Activity item (`voice.learned`, from
+    "Homie", a count only, grouped, no words) links to Settings → Voice →
+    What Homie learned (admins; Harper's key as the owner, read and delete
+    only, listed in `test:agent-auth`), which lists the pairs with Delete and
+    Forget all. Nothing under `/api/kiosk` shows them.
+  - **Before 0143** learning is off and the Settings card says it isn't
+    switched on yet.
+  - **Logs:** `usedLearned`, and "Wall screen voice learning" with
+    `learned`, a fixed `why`/`outcome` code and `kind`. Never words, pairs
+    or keys. Tests: `test:voice-learned`, `test:voice-learned-routes`.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,
   ESPN, weather…) is cached 30 s per household in memory, and the screen
   asks for it (`POST /api/kiosk/voice/warm`, reads only, once per 10 s) the
