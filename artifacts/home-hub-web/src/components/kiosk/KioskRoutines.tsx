@@ -262,13 +262,20 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   // (family survey, 2026-12-15: collapsed cards hid the steps). Only when a card row still fits below it.
   // A kid partway through is most likely the one at the screen, so a started routine comes before one not begun.
   const current = list.find(routine => !routine.finished && doneCount(routine) > 0) ?? list.find(routine => !routine.finished) ?? null;
-  const expanded = current && roomAll >= expandedHeight + (list.length - 1 + startable.length > 0 ? GAP + cardHeight : 0) ? current : null;
+  const rowsIn = (room: number, height: number) => Math.max(0, Math.floor((room + GAP) / (height + GAP)));
+  const restCount = list.length - 1 + startable.length;
+  const under = roomAll - expandedHeight - GAP;
+  // A card row still fits below it, and when the cards need more rows than that, Back / Next fits too (at the
+  // compact card's height, which the cards then wear): the short laptop window had Back / Next over the cards.
+  const roomUnder = restCount <= 0 || (rowsIn(under, cardHeight) >= 1
+    && (rowsIn(under, CARD_HEIGHT.compact) * cols >= restCount || rowsIn(under - PAGER - GAP, CARD_HEIGHT.compact) >= 1));
+  const expanded = current && roomAll >= expandedHeight && roomUnder ? current : null;
   const rest: Array<KioskRoutine | StartableRoutine> = [...(expanded ? list.filter(routine => routine !== expanded) : list), ...startable];
   const space = roomAll - (expanded ? expandedHeight + GAP : 0);
+  // Rows that really fit (none, if none does), so a full-height row that doesn't fit gives way to compact ones.
   const pageOf = (height: number) => {
-    const fit = (room: number) => Math.max(1, Math.floor((room + GAP) / (height + GAP)));
-    const all = fit(space) * cols >= rest.length;
-    return { all, perPage: all ? rest.length : fit(space - PAGER - GAP) * cols };
+    const all = rowsIn(space, height) * cols >= rest.length;
+    return { all, perPage: all ? rest.length : rowsIn(space - PAGER - GAP, height) * cols };
   };
   // Under the open routine the cards may not get a second row at full height (the landscape tablet
   // with many routines open): the compact card then, rather than a band of empty photo above Back / Next.
@@ -277,7 +284,8 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   const useTight = !!tight && (tight.all || tight.perPage > full.perPage);
   const cardsCompact = compact || useTight;
   const rowHeight = useTight ? CARD_HEIGHT.compact : cardHeight;
-  const { perPage } = useTight && tight ? tight : full;
+  // A window too short for even one row and Back / Next still gets a row of cards, as before.
+  const perPage = Math.max(cols, (useTight && tight ? tight : full).perPage);
   const pages = Math.max(1, Math.ceil(rest.length / Math.max(1, perPage)));
   const [page, setPage] = useState(0);
   const shownPage = Math.min(page, pages - 1);
@@ -354,18 +362,23 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
       <button type="button" onClick={onOpen} className="flex min-w-0 shrink-0 items-center gap-3 text-left active:opacity-70">
         <KidDot name={routine.kidName} color={routine.kidColor} size={compact ? 36 : 44} />
         <span className="min-w-0 flex-1">
-          <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.kidName}</FitText>
-          <span className={`flex min-w-0 whitespace-nowrap ${KIOSK_TEXT.meta} text-muted-foreground`}>
-            <FitText min={0.8}>{routine.name}</FitText>
-            <span className="shrink-0">&nbsp;· {done} of {routine.steps.length}</span>
+          {/* Laid out like a routine card: name and badges on one line, the routine under them at full width. */}
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="min-w-0 flex-1">
+              <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.kidName}</FitText>
+            </span>
+            <StarBadge stars={routine.points} size={compact ? "sm" : "md"} />
+            {routine.streak > 0 && (
+              <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
+                <Flame className="h-4 w-4" aria-hidden="true" /> {routine.streak}
+              </span>
+            )}
           </span>
+          {/* One run of words: the name gets smaller, then wraps between words, and the count stays whole after it. */}
+          <FitText className={`${KIOSK_TEXT.meta} text-muted-foreground`} min={0.8}>
+            {routine.name}<span className="whitespace-nowrap">&nbsp;· {done} of {routine.steps.length}</span>
+          </FitText>
         </span>
-        <StarBadge stars={routine.points} size={compact ? "sm" : "md"} />
-        {routine.streak > 0 && (
-          <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
-            <Flame className="h-4 w-4" aria-hidden="true" /> {routine.streak}
-          </span>
-        )}
       </button>
       <ul ref={setRef} className="flex min-h-0 flex-1 items-stretch" style={{ gap: STEP_GAP }}>
         {width > 0 && shown.map(step => {
@@ -408,19 +421,25 @@ function RoutineCard({ routine, now, day, glass, compact, onOpen }: { routine: K
       <div className="flex min-w-0 items-center gap-3">
         <KidDot name={routine.kidName} color={routine.kidColor} size={compact ? 36 : 44} />
         <div className="min-w-0 flex-1">
-          <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.kidName}</FitText>
-          {/* A long routine name gets smaller (then wraps); the window after it always shows. */}
-          <p className={`flex min-w-0 whitespace-nowrap ${KIOSK_TEXT.meta} text-muted-foreground`}>
-            <FitText min={0.8}>{routine.name}</FitText>
-            <span className="shrink-0">&nbsp;· {timeLabel(span ? routineClock(span.start) : routine.startsAt)}–{timeLabel(span ? routineClock(span.end) : routine.endsAt)}</span>
-          </p>
+          {/* The kid's name shares its line with the badges; the routine and its window run the full width under
+              them (beside the badges they had a sliver on the portrait tablet's two columns). */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.kidName}</FitText>
+            </div>
+            <StarBadge stars={routine.points} size={compact ? "sm" : "md"} />
+            {routine.streak > 0 && (
+              <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
+                <Flame className="h-4 w-4" aria-hidden="true" /> {routine.streak}
+              </span>
+            )}
+          </div>
+          {/* A long routine name gets smaller, then wraps between words; the window after it always shows, whole.
+              (One run of words: a separate column for the name couldn't wrap and ran under the time.) */}
+          <FitText className={`${KIOSK_TEXT.meta} text-muted-foreground`} min={0.8}>
+            {routine.name}<span className="whitespace-nowrap">&nbsp;· {timeLabel(span ? routineClock(span.start) : routine.startsAt)}–{timeLabel(span ? routineClock(span.end) : routine.endsAt)}</span>
+          </FitText>
         </div>
-        <StarBadge stars={routine.points} size={compact ? "sm" : "md"} />
-        {routine.streak > 0 && (
-          <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
-            <Flame className="h-4 w-4" aria-hidden="true" /> {routine.streak}
-          </span>
-        )}
       </div>
       <div className="flex min-w-0 items-center gap-3">
         <span className={`shrink-0 ${KIOSK_TEXT.meta}`}>{routine.finished ? "All done" : `${done} of ${routine.steps.length}`}</span>
@@ -432,13 +451,17 @@ function RoutineCard({ routine, now, day, glass, compact, onOpen }: { routine: K
   );
 }
 
+/** Faces on a Start card before "+N" (a School morning shows at most four kids). */
+const START_FACES = 4;
+
 /**
  * A morning routine on a day off that isn't open (nobody started it, or its window has closed): who's in
  * it, its name, and a calm Start. Any kid may tap it; it opens for all of them (the server records it).
  */
 function StartCard({ routine, start, glass, compact }: { routine: StartableRoutine; start: KioskRoutines["start"]; glass: string; compact: boolean }) {
   const [busy, setBusy] = useState(false);
-  const shownKids = routine.kids.slice(0, 3);
+  // Every kid's face up to four (the most a morning has), so a kid who can't read finds their own; "+N" past that.
+  const shownKids = routine.kids.slice(0, START_FACES);
   const size = compact ? 32 : 40;
   const tap = async () => {
     if (busy) return;
@@ -447,24 +470,32 @@ function StartCard({ routine, start, glass, compact }: { routine: StartableRouti
     setBusy(false);
   };
   return (
-    <div className={`flex min-w-0 items-center gap-3 overflow-hidden rounded-[1.75rem] px-5 py-3 ${glass}`}
+    // Laid out like a routine card: who and what across the top, then how it stands and the one thing to do.
+    // Two rows, so four faces and Start never squeeze a long name into a sliver (the portrait tablet's 2 columns).
+    <div className={`flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-[1.75rem] px-5 py-3 ${glass}`}
       aria-label={`${routine.name}: no school today. ${routine.kids.map(kid => kid.name).join(", ")}.`}>
-      <span className="flex shrink-0 items-center" aria-hidden="true">
-        {shownKids.map((kid, index) => (
-          <span key={kid.name} className="rounded-full ring-2 ring-background/70" style={{ marginLeft: index ? -size * 0.3 : 0 }}>
-            <KidDot name={kid.name} color={kid.color} size={size} />
-          </span>
-        ))}
-        {routine.kids.length > shownKids.length && <span className={`ml-1 ${KIOSK_TEXT.meta} text-muted-foreground`}>+{routine.kids.length - shownKids.length}</span>}
-      </span>
-      <div className="min-w-0 flex-1">
-        <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.name}</FitText>
-        <FitText className={`${KIOSK_TEXT.meta} text-muted-foreground`} min={0.8}>No school today</FitText>
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex shrink-0 items-center" aria-hidden="true">
+          {shownKids.map((kid, index) => (
+            <span key={kid.name} className="rounded-full ring-2 ring-background/70" style={{ marginLeft: index ? -size * 0.3 : 0 }}>
+              <KidDot name={kid.name} color={kid.color} size={size} />
+            </span>
+          ))}
+          {routine.kids.length > shownKids.length && <span className={`ml-1 ${KIOSK_TEXT.meta} text-muted-foreground`}>+{routine.kids.length - shownKids.length}</span>}
+        </span>
+        <div className="min-w-0 flex-1">
+          <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.name}</FitText>
+        </div>
       </div>
-      <button type="button" onClick={() => void tap()} disabled={busy} style={{ minHeight: KIOSK_TAP }}
-        className={`flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary/40 bg-background/60 px-5 text-primary active:scale-95 disabled:opacity-60 ${KIOSK_TEXT.button}`}>
-        <Play className="h-5 w-5" aria-hidden="true" /> Start
-      </button>
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <FitText className={`${KIOSK_TEXT.meta} text-muted-foreground`} min={0.8}>No school today</FitText>
+        </div>
+        <button type="button" onClick={() => void tap()} disabled={busy} style={{ minHeight: KIOSK_TAP }}
+          className={`flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary/40 bg-background/60 px-5 text-primary active:scale-95 disabled:opacity-60 ${KIOSK_TEXT.button}`}>
+          <Play className="h-5 w-5" aria-hidden="true" /> Start
+        </button>
+      </div>
     </div>
   );
 }
