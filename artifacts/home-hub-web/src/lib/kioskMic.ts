@@ -212,7 +212,7 @@ export function noteTurnStart(byWake: boolean): void {
   if (byWake) wakeStatsNow.wakes += 1; else wakeStatsNow.taps += 1;
 }
 // Which tab was showing, as a number (the log keeps numbers only).
-const TAB_CODES: Record<string, number> = { home: 0, calendar: 1, chores: 2, meals: 3, music: 4, teams: 5, sitter: 6 };
+const TAB_CODES: Record<string, number> = { home: 0, calendar: 1, chores: 2, meals: 3, music: 4, teams: 5, sitter: 6, maintenance: 7 };
 let screenTab = -1;
 export function noteScreenTab(tab: string): void { screenTab = TAB_CODES[tab] ?? 9; }
 

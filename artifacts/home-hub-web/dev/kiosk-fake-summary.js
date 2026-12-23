@@ -53,6 +53,11 @@
 // window.__kioskFakeMix = "on" (the owner's morning, 2026-12-17): "Pack your swim bag" for all three kids due now (one
 // spoken line), two more reminders each (one for Emma already Done), every kid on a 6-step morning routine with
 // steps left, and four overdue chores listed first, as the server orders them (today's should come first on screen).
+// Maintenance tab (/api/kiosk/maintenance, components/kiosk/KioskMaintenanceTab.tsx; summary.maintenanceTab): Home and
+// the Cabin, overdue and due soon, two kids' jobs (one Noah's, one any kid's) and one already waiting for a parent.
+// Done, "Who did it?" and Undo work in this tab only. window.__kioskFakeMaintenance = "off" (no tab) · "none" (the tab,
+// nothing due) · "one" (only Home) · "many" (Home with 14 tasks, paging). Long titles in "long". Busy also adds an
+// any-kid job ("Shovel the front steps") to Kids → Chores.
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -98,6 +103,58 @@
       return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const path = new URL(url, location.origin).pathname;
+    // The Maintenance tab: Home and the Cabin, overdue and due soon, kids' jobs. Done / Undo / "Who did it?" in this tab only.
+    const maintMode = window.__kioskFakeMaintenance;
+    if (path.startsWith("/api/kiosk/maintenance") && maintMode !== "off") {
+      const pad = n => String(n).padStart(2, "0");
+      const base = window.__kioskFakeDay ? new Date(`${window.__kioskFakeDay}T12:00:00`) : new Date();
+      const day = offset => { const d = new Date(base); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+      const today = day(0);
+      const long = fakeMode === "long" ? " and check the seals while you're in there so nothing leaks over the winter" : "";
+      if (!window.__fakeMaint || window.__fakeMaint.mode !== `${maintMode}|${fakeMode}|${today}`) {
+        const t = (id, title, offset, kidJob = null) => ({ id, title: title + long, dueDate: day(offset), overdue: offset < 0, kidJob });
+        const homeTasks = maintMode === "many"
+          ? Array.from({ length: 14 }, (_, i) => t(`h${i}`, ["Replace furnace filter", "Test smoke and CO detectors", "Clean the dryer vent", "Flush the water heater", "Check the sump pump", "Clean the gutters", "Salt the water softener"][i % 7], i - 3))
+          : [
+            t("h1", "Replace furnace filter", -5),
+            t("h2", "Take the recycling bins to the curb and bring them back", -1, { stars: 10, kidId: "k2", waiting: false, doneById: null }),
+            t("h3", "Test smoke and CO detectors", 0),
+            t("h4", "Wipe down the kitchen cabinets", 2, { stars: 20, kidId: null, waiting: false, doneById: null }),
+            t("h5", "Salt the water softener", 4, { stars: 15, kidId: null, waiting: true, doneById: "k0" }),
+            t("h6", "Clean the dryer vent", 9),
+          ];
+        const cabin = [t("c1", "Check the dock lines and bumpers", -2), t("c2", "Drain the outdoor faucets", 3), t("c3", "Change the propane tank", 11)];
+        const homes = maintMode === "none" ? [] : [{ id: "1", name: "Home", tasks: homeTasks }, ...(maintMode === "one" || maintMode === "many" ? [] : [{ id: "2", name: "Cabin", tasks: cabin }])];
+        window.__fakeMaint = { mode: `${maintMode}|${fakeMode}|${today}`, today, homes, undo: new Map() };
+      }
+      const state = window.__fakeMaint;
+      const done = /^\/api\/kiosk\/maintenance\/([^/]+)\/(done|undo)$/.exec(path);
+      if (done && init?.method === "POST") {
+        const [, id, what] = done;
+        const home = state.homes.find(h => h.tasks.some(x => x.id === id) || state.undo.has(id));
+        const task = home?.tasks.find(x => x.id === id);
+        if (what === "undo") {
+          const saved = state.undo.get(id);
+          if (!saved) return new Response(JSON.stringify({ error: "Too late to undo. A parent can change it in the app." }), { status: 409, headers: { "Content-Type": "application/json" } });
+          state.undo.delete(id);
+          saved.home.tasks.splice(saved.index, 0, saved.task);
+          return fakeJson({ ok: true });
+        }
+        if (!task) return new Response(JSON.stringify({ error: "That one is already done or gone." }), { status: 404, headers: { "Content-Type": "application/json" } });
+        const body = init.body ? JSON.parse(init.body) : {};
+        if (task.kidJob) {
+          if (!task.kidJob.kidId && !body.memberId) return new Response(JSON.stringify({ error: "Pick who did it first", code: "pickKid" }), { status: 409, headers: { "Content-Type": "application/json" } });
+          task.kidJob = { ...task.kidJob, waiting: true, doneById: task.kidJob.kidId ?? body.memberId };
+          return fakeJson({ ok: true, kidJob: true, status: "pending", undoMs: 0 });
+        }
+        const index = home.tasks.indexOf(task);
+        home.tasks.splice(index, 1);
+        state.undo.set(id, { home, task, index });
+        setTimeout(() => state.undo.delete(id), 15_000);
+        return fakeJson({ ok: true, kidJob: false, nextDueDate: null, undoMs: 15_000 });
+      }
+      return fakeJson({ today: state.today, aheadDays: 14, homes: state.homes.filter(h => h.tasks.length) });
+    }
     // Kids → Chores → Drop on a grabbed bonus chore: free within the first 90 s, else the cost shown.
     const dropMatch = /^\/api\/kiosk\/chores\/(grab\d)\/drop$/.exec(path);
     if (dropMatch && fakeMode !== "empty") {
@@ -430,6 +487,8 @@
       { id: "u2", title: "Rake the front yard", icon: "outside", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
       { id: "u3", title: "Clean out the garage shelves", icon: "outside", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
     ];
+    // A kids' home job any kid may do (Maintenance → "Kids can do this"): Done asks "Who did it?".
+    if ((window.__kioskFake || "busy") === "busy" && window.__kioskFakeMaintenance !== "off") chores.push({ id: "kj1", title: "Shovel the front steps", icon: "outside", assigneeName: null, assigneeColor: null, assigneeInitials: null, dueDate: s.today, isOverdue: false, points: 15, awaitingApproval: false, kidJob: true });
     // window.__kioskFakeGrabs = "none": nothing up for grabs (Kids → Chores → More says so).
     if (window.__kioskFakeGrabs === "none") upForGrabs.length = 0;
     // Grabbed copies on the kids' chores (Drop): Noah's still free for 90 s from the first load, Emma's past that.
@@ -551,7 +610,7 @@
       ] };
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
     const money = window.__kioskFakeMoney !== "off";
-    const merged = { ...s, money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

@@ -21,6 +21,7 @@ import {
   thermostatLabel, visitCutoff, type OpenThings,
 } from "../lib/activityFeed";
 import { isMissingTable, nullIfMissingTable } from "../lib/dbErrors";
+import { pendingKidJobs } from "../lib/maintenanceKidJobs";
 import { logger } from "../lib/logger";
 
 onActivityError((what, name) => logger.warn({ err: { name } }, what));
@@ -105,7 +106,7 @@ async function itemReads(scope: Scope, ids: number[]): Promise<Map<number, Date>
 
 /** What's still waiting, from HomeHub's own tables (never a provider). Each is empty before its migration. */
 async function openThings(householdId: number): Promise<OpenThings> {
-  const [alerts, tablet, groceryAsks, rewardAsks, moneyAsks] = await Promise.all([
+  const [alerts, tablet, groceryAsks, rewardAsks, moneyAsks, kidJobs] = await Promise.all([
     nullIfMissingTable(db.select({ kind: thermostatAlertsTable.kind, place: thermostatAlertsTable.place, name: thermostatAlertsTable.name })
       .from(thermostatAlertsTable)
       .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)))),
@@ -120,6 +121,7 @@ async function openThings(householdId: number): Promise<OpenThings> {
     nullIfMissingTable(db.select({ memberId: walletInvestRequestsTable.memberId, createdAt: walletInvestRequestsTable.createdAt })
       .from(walletInvestRequestsTable)
       .where(and(eq(walletInvestRequestsTable.householdId, householdId), eq(walletInvestRequestsTable.status, "pending")))),
+    pendingKidJobs(db, householdId),
   ]);
   return {
     thermostatAlerts: (alerts ?? []).map(alert => ({ kind: alert.kind, label: thermostatLabel(alert.place, alert.name) })),
@@ -127,6 +129,7 @@ async function openThings(householdId: number): Promise<OpenThings> {
     groceryAsks: groceryAsks ?? [],
     rewardAsks: rewardAsks ?? [],
     moneyAsks: moneyAsks ?? [],
+    kidJobs,
   };
 }
 

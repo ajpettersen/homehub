@@ -116,7 +116,9 @@ step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
 its points once a day, no approval: the owner chose that), tapping
 Done on today's reminder, making a coloring page to print (Kids → Coloring,
 owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
-pages" below), controlling music playback, and, by voice only,
+pages" below), controlling music playback, marking a home maintenance task
+done on the Maintenance tab (owner-approved 2026-12-23; never a supply count;
+a kids' job waits for a parent; see "Maintenance tab"), and, by voice only,
 adding a one-off reminder for a family member or everyone, for today or any
 of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
@@ -375,6 +377,46 @@ waiting for one counts as use. Taps are swallowed for
   `aria-modal` overlay (the bus) or a camera keeps it awake, and their end
   counts as a touch. 10 PM–6 AM the night clock is the resting screen, and a
   picture frame with idle timing wins over it. Test: `test:kiosk-idle-clock`.
+- **Maintenance tab** (owner, 2026-12-23: "a maintenance tab should exist
+  for house and cabin maintenance on the wall screen"; he chose "anyone can
+  check off"; PR #292; `components/kiosk/KioskMaintenanceTab.tsx`,
+  `kioskMaintenance.ts`, `routes/kioskMaintenance.ts`,
+  `lib/maintenanceWallRules.ts`): each home's tasks overdue or due within 14
+  days (`WALL_MAINTENANCE_AHEAD_DAYS`), main home first, then cabins;
+  **vehicles never** (they're the app's Vehicles tab). Shown only while the
+  household has home maintenance tasks (`summary.maintenanceTab`), after
+  Music. One column per home: side by side in landscape (three across from
+  380 px each), stacked in portrait with the height shared in whole rows; a
+  lone home on a wide screen splits into two halves. Titles wrap and step
+  down, then page. Only titles, due dates and a kids' job's stars/kid/waiting
+  reach the screen: never descriptions, costs, supplies, assignees,
+  turnovers or home checks (`test:kiosk-maintenance`). **Done** (`POST
+  /api/kiosk/maintenance/:id/done`, "Sure?" first) marks a task done as "Wall
+  screen" exactly like the app but never changes a supply count; only tasks
+  the tab shows; 10 a minute, 30 a day per household, 300 server-wide; Undo
+  for 15 s, once, this screen's own (`lib/kioskMaintenanceUndo.ts`, only
+  while the row still shows what that Done set). Activity
+  `maintenance.done` / `.undone`, adults only. A mistaken Done is visible
+  only in Activity after the Undo (a repeating task moves a full interval).
+- **Kids' home jobs** (owner, 2026-12-23: "Could we ear mark some house
+  maintenance as things kids could do to receive stars?"; he chose "parent
+  approves"; migration 0147, `lib/maintenanceKidJobs.ts`,
+  `routes/maintenanceKidJobs.ts`, `components/maintenance/KidJobControls.tsx`):
+  a parent ticks "Kids can do this" on a task (stars 0–1000, one kid or any
+  kid; parents only). It becomes a once-chore (no money, due = the task's
+  next due, starts 14 days before) linked in `maintenance_kid_job_chores`,
+  one open per task, kept in step with the task (`syncKidJob`, run by the
+  summary and the tab). A kid's Done waits for a parent like a paid chore (no
+  stars, no wall Undo); an any-kid job asks "Who did it?"
+  (`KioskWhoDidIt.tsx`, a `data-kiosk-overlay`), and voice sends them to the
+  screen. Approve pays the stars once (point type `chore`) and marks the task
+  done from the kid's day (capped at approval day); decline reopens it. A
+  job's chore is never up for grabs or for every kid (`PUT /chores/:id`
+  400s), and grabs, drops and run-outs never touch one
+  (`test:maintenance-kid-jobs`). Needs a look: `maintenance.kid_job`, adults
+  only. The chores complete, approve and reject routes log the error's name
+  and code only. Merge moves jobs (`REFS`). Before 0147: no jobs, saving
+  answers 503.
 - **Star values** (`components/kiosk/StarBadge.tsx`): every chore row shows a
   fixed-width "★ 10" before Done, and each routine its worth once in its
   header (nothing for 0). Titles wrap; the badge never wraps. Use it for
@@ -1765,7 +1807,7 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   say), `maxChunkGapMs` (the longest wait for a 20 ms piece to reach the
   page in the last 5 minutes), `workerGapMs` (the same at the listener, last
   30 s), `tab` (0 Home, 1 Calendar, 2 Chores, 3 Meals, 4 Music, 5 Teams,
-  6 Sitter) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
+  6 Sitter, 7 Maintenance) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
   voice's own plays and pauses, and what lowering the music for Talk found),
   and on wake turns `voiceBestRatio`, `voiceFirstRatio`, `voiceMargin`
   (taught voices' closeness, ratios only, never a voiceprint) and
