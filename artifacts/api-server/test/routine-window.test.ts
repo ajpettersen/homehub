@@ -4,7 +4,7 @@
 // days, maybe ability to turn it on once awake?" and "First hatch triggers
 // morning routine". Pure rule cases, the two copies being the same, the
 // routes' gates and what the summary may carry. The database side (a tick
-// refused outside the window, Start once a day) is in kid-routines.integration.ts.
+// refused outside the window, Start again only once it closed) is in kid-routines.integration.ts.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -57,15 +57,22 @@ for (const rule of [{ routineWindow, openSpanAt, canStartAt, tickAllowedAt, next
   assert.equal(rule.canStartAt(rule.routineWindow(morning, hatchOff), t("07:30")), true, "before the Hatch, a kid already up can Start");
   // 4. A day off with Start.
   assert.deepEqual(spans({ ...morning, startedAt: "09:05" }, OFF), [["09:05", "10:05", "start"]]);
-  assert.equal(rule.canStartAt(rule.routineWindow({ ...morning, startedAt: "09:05" }, OFF), t("10:30")), false, "once a day");
+  assert.equal(rule.canStartAt(rule.routineWindow({ ...morning, startedAt: "09:05" }, OFF), t("09:30")), false, "open: nothing to start");
+  // Once that window has closed, any kid can Start it again (an early or accidental tap mustn't lock the others out).
+  assert.equal(rule.canStartAt(rule.routineWindow({ ...morning, startedAt: "09:05" }, OFF), t("10:05")), true);
+  assert.equal(rule.canStartAt(rule.routineWindow({ ...morning, startedAt: "05:30" }, OFF), t("07:00")), true, "a 5:30 tap closed at 6:30");
   // The screen's clock may be a little behind the server's: a kid who just tapped Start sees it open.
   assert.equal(openAt({ ...morning, startedAt: "09:05" }, OFF, "09:03"), true);
   assert.equal(openAt({ ...morning, startedAt: "09:05" }, OFF, "09:02"), false);
   assert.equal(rule.nextSpanAfter(rule.routineWindow({ ...morning, startedAt: "09:05" }, OFF), t("09:04")), null, "no 'Next: Morning 9:05' once started");
   assert.equal(openAt(morning, { schoolDay: false, hatchWake: "08:10" }, "08:09"), false, "a Hatch opens on its minute");
   assert.deepEqual(spans({ ...morning, startedAt: "11:40" }, OFF), [["11:40", "12:00", "start"]], "never past noon");
-  // Started before the Hatch went off: that was the opening; the Hatch doesn't open it again.
+  // Started before the Hatch went off and still open then: that was the opening; the Hatch doesn't open it again.
   assert.deepEqual(spans({ ...morning, startedAt: "07:30" }, hatchOff), [["07:30", "08:30", "start"]]);
+  // An early tap whose window closed before the Hatch: the Hatch still opens it (and pops up).
+  assert.deepEqual(spans({ ...morning, startedAt: "05:30" }, { schoolDay: false, hatchWake: "07:00" }), [["05:30", "06:30", "start"], ["07:00", "08:00", "hatch"]]);
+  assert.equal(openAt({ ...morning, startedAt: "05:30" }, { schoolDay: false, hatchWake: "07:00" }, "07:10"), true);
+  assert.deepEqual(spans({ ...morning, startedAt: "06:00" }, { schoolDay: false, hatchWake: "07:00" }), [["06:00", "07:00", "start"], ["07:00", "08:00", "hatch"]], "closed on the Hatch's minute");
   // Slept through the Hatch's hour, then Start: open again from the Start.
   assert.deepEqual(spans({ ...morning, startedAt: "09:30" }, hatchOff), [["08:10", "09:10", "hatch"], ["09:30", "10:30", "start"]]);
   // 5. A day off with neither: closed all day; Start from three hours before the set start until noon.
@@ -107,9 +114,11 @@ for (const rule of [{ routineWindow, openSpanAt, canStartAt, tickAllowedAt, next
   assert.equal(allowed(morning, SCHOOL, "06:00"), true);
   assert.equal(allowed(morning, SCHOOL, "11:59"), true);
   assert.equal(allowed(morning, SCHOOL, "12:00"), false);
+  // After school and bedtime: any time, as before this rule (finishing bedtime late still counts).
   assert.equal(allowed(bedtime, SCHOOL, "19:28"), true);
-  assert.equal(allowed(bedtime, SCHOOL, "20:35"), false);
-  assert.equal(allowed(bedtime, SCHOOL, "08:00"), false);
+  assert.equal(allowed(bedtime, SCHOOL, "20:40"), true);
+  assert.equal(allowed(bedtime, OFF, "08:00"), true);
+  assert.equal(allowed({ startsAt: "15:30", endsAt: "16:30" }, OFF, "17:15"), true);
 }
 
 assert.equal(isMorningRoutine("06:45"), true);

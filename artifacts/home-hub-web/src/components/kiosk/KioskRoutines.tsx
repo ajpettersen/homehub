@@ -120,9 +120,9 @@ export function useKioskRoutines(enabled: boolean, day: RoutineDay): KioskRoutin
       });
       const body = await response.json().catch(() => null) as { startedAt?: string | null } | null;
       if (response.ok && typeof body?.startedAt === "string") {
-        // Open at once for every kid in it, as the server recorded; the reload settles it.
+        // Open at once for every kid in it, as the server recorded (it keeps the latest Start); the reload settles it.
         const startedAt = body.startedAt;
-        setRoutines(list => list.map(item => item.name === routine.name && isMorningRoutine(item.startsAt) && !item.startedAt ? { ...item, startedAt } : item));
+        setRoutines(list => list.map(item => item.name === routine.name && isMorningRoutine(item.startsAt) ? { ...item, startedAt } : item));
       }
       reload();
       return response.ok;
@@ -433,8 +433,8 @@ function RoutineCard({ routine, now, day, glass, compact, onOpen }: { routine: K
 }
 
 /**
- * A morning routine on a day off that nobody has started: who's in it, its name, and a calm Start.
- * Any kid may tap it; it opens for all of them (once a day, the server records it).
+ * A morning routine on a day off that isn't open (nobody started it, or its window has closed): who's in
+ * it, its name, and a calm Start. Any kid may tap it; it opens for all of them (the server records it).
  */
 function StartCard({ routine, start, glass, compact }: { routine: StartableRoutine; start: KioskRoutines["start"]; glass: string; compact: boolean }) {
   const [busy, setBusy] = useState(false);

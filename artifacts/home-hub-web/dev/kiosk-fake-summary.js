@@ -234,9 +234,10 @@
       if (startMatch && init && init.method === "POST") {
         const routine = window.__fakeRoutines.find(r => r.id === startMatch[1]);
         if (!routine) return new Response(JSON.stringify({ error: "gone" }), { status: 404 });
+        // The screen offers Start only while it's closed, so this keeps the latest, as the server does.
         const now = new Date();
-        const at = routine.startedAt || `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-        for (const r of window.__fakeRoutines) if (r.name === routine.name && !r.startedAt) r.startedAt = at;
+        const at = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        for (const r of window.__fakeRoutines) if (r.name === routine.name) r.startedAt = at;
         return fakeJson({ ok: true, startedAt: at });
       }
       const match = path.match(/^\/api\/kiosk\/routines\/([^/]+)\/steps\/([^/]+)$/);

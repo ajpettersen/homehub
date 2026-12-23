@@ -12,9 +12,10 @@ import { snowOrColdToday } from "../lib/routineWeather";
 // set up only in the signed-in app. Finishing one can credit the parent-set
 // points once per routine per local day (lib/kidRoutines.ts); no money moves.
 // The day is the screen's own, from `timezone` like /api/kiosk/summary.
-// A tick is taken only while the routine is open today (lib/routineWindowRules.ts):
-// on a day off a morning routine opens with the first kid's Hatch wake-up or
-// Start, never at its set time. Logs only error names.
+// A morning routine's tick is taken only while it's open today
+// (lib/routineWindowRules.ts): on a day off it opens with the first kid's Hatch
+// wake-up or Start, never at its set time. After school and bedtime routines
+// take ticks at any time, as before. Logs only error names.
 
 const router = Router();
 
@@ -100,8 +101,9 @@ router.post("/kiosk/routines/:id/steps/:stepId", requireKioskPairing, async (req
 });
 
 // Start (Kids → Routines, a day off): opens a morning routine now for every kid in it,
-// for as long as its set window, never past noon. Once per routine per day; tapping
-// again answers with the first time. Body: { timezone, schoolDay }.
+// for as long as its set window, never past noon. While that's open, tapping again
+// answers with the same time; once it has closed, Start opens it again (the
+// latest time is kept). Body: { timezone, schoolDay }.
 router.post("/kiosk/routines/:id/start", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);

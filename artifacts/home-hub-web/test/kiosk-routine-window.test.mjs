@@ -44,7 +44,11 @@ const started = kids.map(item => item.name === "Morning" ? { ...item, startedAt:
 assert.deepEqual(routinePopups(started, at("09:05"), today, OFF), []);
 assert.equal(routinePill(started, at("09:06"), today, OFF)?.text, "Morning · Holden & Daphne");
 assert.equal(routinePill(started, at("09:06"), today, OFF)?.popupKey, `routine:Morning:09:05:${today}`);
-assert.equal(canStartAt(routineWindow(started[0], OFF), 10 * 60 + 30), false, "once a day");
+assert.equal(canStartAt(routineWindow(started[0], OFF), 9 * 60 + 30), false, "open: no Start");
+assert.equal(canStartAt(routineWindow(started[0], OFF), 10 * 60 + 5), true, "closed again: any kid can Start it again");
+// An early tap (5:30, closed at 6:30) doesn't stop the first Hatch wake-up opening it, with its pop-up.
+const early = kids.map(item => item.name === "Morning" ? { ...item, startedAt: "05:30" } : item);
+assert.equal(routinePopups(early, at("07:01"), today, { schoolDay: false, hatchWake: "07:00" })[0]?.key, `routine:Morning:07:00:${today}`);
 assert.equal(canStartAt(routineWindow(kids[0], OFF), 7 * 60), true, "a day off: Start is offered");
 assert.equal(canStartAt(routineWindow(kids[0], SCHOOL), 6 * 60), false, "a school day: no Start");
 

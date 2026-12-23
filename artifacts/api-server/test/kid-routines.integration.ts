@@ -244,21 +244,43 @@ try {
       assert.equal((await startRoutine(tx, { householdId: H, routineId: lightsOut.id, day: BREAK, at: off("08:30") })).kind, "notMorning");
       assert.equal((await startRoutine(tx, { householdId: 2, routineId: ava.id, day: BREAK, at: off("08:30") })).kind, "missing");
       assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: "2026-12-20", at: off("08:30") })).kind, "notToday", "a Sunday");
-      // Slept past the Hatch's hour: Start opens it for every kid in it, once.
+      // Slept past the Hatch's hour: Start opens it for every kid in it.
       assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("08:30", "07:10") }), { kind: "ok", startedAt: "08:30", started: 2 });
-      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: BREAK, at: off("08:40", "07:10") }), { kind: "ok", startedAt: "08:30", started: 0 }, "a second tap (another kid's) changes nothing");
-      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("10:00") }), { kind: "ok", startedAt: "08:30", started: 0 }, "once a day, even after it closed");
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: BREAK, at: off("08:40", "07:10") }), { kind: "ok", startedAt: "08:30", started: 0 }, "a second tap (another kid's) while it's open changes nothing");
       const started = await kioskRoutines(tx, H, BREAK);
       assert.deepEqual(started.filter(routine => routine.name === "Wake up").map(routine => routine.startedAt), ["08:30", "08:30"], "both kids'");
       assert.equal(started.find(routine => routine.id === String(lightsOut.id))?.startedAt, null);
       assert.equal((await tick(ben, off("08:35"))).kind, "ok");
       assert.deepEqual(await tick(ben, off("08:36"), true, 1), { kind: "ok", finished: true, justFinished: true, pointsEarned: 3 }, "a finished routine pays as before");
       assert.equal((await tick(ava, off("09:40"))).kind, "closed", "an hour after Start (plus a few minutes' grace)");
+      // Once that window closed, Start opens it again (the latest time kept for both); stars are still paid once a day.
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: BREAK, at: off("10:00") }), { kind: "ok", startedAt: "10:00", started: 2 });
+      assert.deepEqual((await kioskRoutines(tx, H, BREAK)).filter(routine => routine.name === "Wake up").map(routine => routine.startedAt), ["10:00", "10:00"]);
+      assert.equal((await tick(ben, off("10:01"), false, 1)).kind, "finished", "a finished routine stays finished for the day");
+      const again = await tick(ben, off("10:02"), true, 1);
+      assert.ok(again.kind === "ok" && again.finished && again.pointsEarned === 0, "no second payment");
+      assert.equal((await tick(ava, off("10:05"))).kind, "ok");
       // The next day starts closed again.
       assert.equal((await tick(ava, off("08:35"), true, 0, "2026-12-23")).kind, "closed");
-      // Evening routines keep their set window, school or not.
+      // Evening routines take ticks at any time, as before (finishing bedtime late still counts).
       assert.equal((await tick(lightsOut, off("20:00"))).kind, "ok");
-      assert.equal((await tick(lightsOut, off("21:00"))).kind, "closed");
+      assert.equal((await tick(lightsOut, school("08:00"), false)).kind, "ok");
+      assert.equal((await tick(lightsOut, off("21:00"))).kind, "ok");
+
+      // An early tap (5:30, closed at 6:30) doesn't lock anyone out: the Hatch still opens it.
+      const EARLY = "2026-12-29"; // the next Tuesday of the break
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: EARLY, at: off("05:30") }), { kind: "ok", startedAt: "05:30", started: 2 });
+      assert.equal((await tick(ben, off("06:40"), true, 0, EARLY)).kind, "closed");
+      assert.equal((await tick(ben, off("07:05", "07:00"), true, 0, EARLY)).kind, "ok", "opened by the Hatch at 7");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ben.id, day: EARLY, at: off("07:10", "07:00") })).kind, "open");
+      // No Hatch: a brother up at 6:40 starts it again.
+      const LATER = "2026-12-30";
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: LATER, at: off("05:30") })).kind, "ok");
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: LATER, at: off("06:40") }), { kind: "ok", startedAt: "06:40", started: 2 });
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: LATER, at: off("06:41") }), { kind: "ok", startedAt: "06:40", started: 0 });
+      assert.equal((await tick(ava, off("06:45"), true, 0, LATER)).kind, "ok");
+      const rows = await tx.execute(sql`SELECT count(*)::int AS n FROM kid_routine_starts WHERE day = ${LATER}`);
+      assert.equal((rows.rows[0] as { n: number }).n, 2, "one row per routine a day");
       // Deleting a routine deletes its starts.
       assert.equal(await deleteRoutine(tx, H, ava.id), true);
       const left = await tx.execute(sql`SELECT count(*)::int AS n FROM kid_routine_starts WHERE routine_id = ${ava.id}`);

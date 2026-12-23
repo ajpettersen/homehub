@@ -16,10 +16,14 @@
 //     first kid's Hatch wake-up goes off, or when a kid taps Start on Kids →
 //     Routines, and stays open as long as its set window (an hour for 6:45 to
 //     7:45), never past noon. No Hatch wake-up and no Start: closed all day.
+//     Once a window has closed, a kid can Start it again (an early or
+//     accidental tap mustn't lock the others out), and a Start whose window
+//     closed before the Hatch went off doesn't stop the Hatch opening it.
 //
 // A Hatch wake-up more than three hours before the set start (a 4 am feed) is
 // ignored, as the School morning view ignores one three hours before the bus.
-// After school and bedtime routines keep their set window.
+// After school and bedtime routines keep their set window, and the server
+// takes their ticks at any time, as it always has (tickAllowedAt).
 //
 // Pure, with no imports: the wall screen's own clock and the server's clock in
 // the screen's time zone both come in as minutes since midnight.
@@ -43,7 +47,7 @@ export interface RoutineTimes {
   /** The set window, "HH:MM". */
   startsAt: string;
   endsAt: string;
-  /** When a kid tapped Start today ("HH:MM" on the screen's clock); null or missing: nobody did. */
+  /** When a kid last tapped Start today ("HH:MM", the server's minute in the screen's zone); null or missing: nobody did. */
   startedAt?: string | null;
 }
 
@@ -61,7 +65,7 @@ export interface RoutineWindow {
   spans: RoutineSpan[];
   /** Day off only: Start may be tapped from this minute until noon, while it isn't open. Null otherwise. */
   startFrom: number | null;
-  /** A kid tapped Start today. */
+  /** A kid has tapped Start today (the latest tap's window is in `spans`). */
   started: boolean;
 }
 
@@ -104,10 +108,13 @@ export function routineWindow(times: RoutineTimes, day: RoutineDay): RoutineWind
   const startedAt = routineMinutes(times.startedAt);
   const started = startedAt !== null && startedAt < MORNING_UNTIL_MIN;
   const spans: RoutineSpan[] = [];
-  // Started before the Hatch went off: that was the opening, and the Hatch doesn't open it again.
-  if (hatchUsable && hatch! < MORNING_UNTIL_MIN && !(started && startedAt! < hatch!)) spans.push(from(hatch!, "hatch"));
-  // Started after a Hatch window closed (slept in): it opens again, once.
-  if (started) spans.push(from(startedAt!, "start"));
+  const startSpan = started ? from(startedAt!, "start") : null;
+  // The Hatch opens it, unless a Start's window was already open when it went off (that was the opening: no
+  // second pop-up mid-routine). A Start whose window closed before the Hatch (a 5:30 tap) doesn't count.
+  const startCoversHatch = startSpan !== null && hatchUsable && startSpan.start <= hatch! && hatch! < startSpan.end;
+  if (hatchUsable && hatch! < MORNING_UNTIL_MIN && !startCoversHatch) spans.push(from(hatch!, "hatch"));
+  // The latest Start (slept past the Hatch's hour, or started again once a window closed).
+  if (startSpan) spans.push(startSpan);
   spans.sort((a, b) => a.start - b.start);
   return { kind: "dayOff", setStart: start, spans, startFrom: Math.max(0, start - HATCH_MAX_LEAD_MIN), started };
 }
@@ -133,20 +140,29 @@ export function nextSpanAfter(window: RoutineWindow, minute: number): RoutineSpa
   return window.spans.find(span => opensAt(span) > minute) ?? null;
 }
 
-/** Whether Start can open it now: a day off, nobody started it today, not open, from three hours before the set start until noon. */
+/**
+ * Whether Start can open it now: a day off, not open, from three hours before
+ * the set start until noon. Again after a window closed, too, so one early or
+ * accidental tap can't lock a brother or sister out for the day (the server's
+ * daily cap bounds the taps; stars are still paid once a day).
+ */
 export function canStartAt(window: RoutineWindow, minute: number): boolean {
-  return window.kind === "dayOff" && !window.started && window.startFrom !== null
+  return window.kind === "dayOff" && window.startFrom !== null
     && minute >= window.startFrom && minute < MORNING_UNTIL_MIN && !openSpanAt(window, minute);
 }
 
 /**
- * Whether the server takes a step ticked (or unticked) at `minute`: while it's
- * open, give or take a couple of minutes. On a school day a morning routine is
- * also on the School morning view, which runs from the earlier of the Hatch
- * and the parent's start until the bus (and a late kid finishes there), so it
- * takes those from three hours before the set start until noon, as before.
+ * Whether the server takes a step ticked (or unticked) at `minute`. Only
+ * morning routines are checked: after school and bedtime routines take ticks
+ * at any time, as they always have (the screen still closes their view at the
+ * window's end). A morning routine: while it's open, give or take a couple of
+ * minutes. On a school day it is also on the School morning view, which runs
+ * from the earlier of the Hatch and the parent's start until the bus (and a
+ * late kid finishes there), so it takes those from three hours before the set
+ * start until noon.
  */
 export function tickAllowedAt(window: RoutineWindow, minute: number): boolean {
+  if (window.kind === "set") return true;
   if (window.spans.some(span => minute >= span.start - TICK_EARLY_MIN && minute < span.end + TICK_LATE_MIN)) return true;
   return window.kind === "school" && minute >= window.setStart - HATCH_MAX_LEAD_MIN && minute < MORNING_UNTIL_MIN;
 }
