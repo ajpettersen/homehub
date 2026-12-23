@@ -2124,6 +2124,28 @@ sees a token. Things to know:
   itself for that. The household's own playlists are filtered the same way,
   other people's playlists are left out of search, and a song without
   Spotify's `explicit` flag counts as explicit.
+- **An explicit song asked for plays as its clean version** (owner,
+  2026-12-22: "the first response should be to try to play a clean version";
+  `findMusic`, `askedExplicitSong`, `isCleanVersionOf` in
+  `lib/musicSearch.ts`). Voice "play X", the AI's `play_music` and the Music
+  tab's Top result: when the song whose name was said is explicit, its clean
+  version plays: not explicit, the same name once "(Clean)", "- Radio Edit",
+  "(feat. …)", "(with …)", "Remastered" and the like are set aside (any other
+  tag, like "(Live)", is a different song), the same main artist (first
+  artist's id), and no karaoke, instrumental, cover, tribute or live-album
+  signs the song itself doesn't have. Looked for in the results, then one
+  `track:"…" artist:"…"` search (same 30-a-minute limit and memory). Said as
+  "Playing the clean version of WAP by Cardi B." (moderated, never an own
+  line; it replaces the AI's own confirmation through `sayAsIs`, which only
+  the server sets). With none, nothing plays: "That song is explicit, and
+  Spotify doesn't have a clean version. Want something else?", and the Music
+  tab shows no Top result; a clean one is marked "Clean". An explicit song
+  asked for, and any song tapped on the Music tab, never falls back to a
+  Sonos Favorite matched by name when the room can't be reached
+  (`favoriteMayStandIn`), since a Favorite may be the explicit original. The
+  play-time check still refuses anything explicit. Logs: `cleanVersion`
+  (found / none / failed / n/a) only. Test: `test:music-clean-version` (fake
+  Spotify, `test/fake-spotify.mjs`), `test:sonos-favorites`.
 - The Music tab is laid out like Spotify's tablet app, at ordinary sizes
   (the owner found the earlier big one too big; taps are 48 px, not more): a
   Home / Search / Your Library column (a row across the top when narrow),
