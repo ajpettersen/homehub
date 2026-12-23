@@ -369,7 +369,7 @@ export function activityText(item: {
     case "maintenance.done": return (n > 1 ? `marked ${n} home tasks done` : `marked ${t ?? "a home task"} done`) + (item.detail ? ` · ${item.detail}` : "");
     case "maintenance.undone": return (n > 1 ? `undid ${n} home tasks` : `undid marking ${t ?? "a home task"} done`) + (item.detail ? ` · ${item.detail}` : "");
     // The actor is the kid; it waits for a parent's approval in Kids → Chores.
-    case "maintenance.kid_job": return (n > 1 ? `did ${n} home jobs for stars` : `did the home job ${t ?? ""} for stars`.replace("  ", " "))
+    case "maintenance.kid_job": return (n > 1 ? `did ${n} home jobs for stars` : `did ${t ? `the home job ${t}` : "a home job"} for stars`)
       + (item.detail ? ` · ${item.detail}` : "");
     default: return "did something";
   }
