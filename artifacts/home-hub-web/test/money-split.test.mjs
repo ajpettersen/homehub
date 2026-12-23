@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   NO_SPLIT, dailyRate, dollars, dollarsExact, earnedLine, fillRest, giveComingLine, giveDoneLine, growthShare, investNote, investNoteParts,
-  leftToSplit, matchOf, openDate, opensAfter, spendTaxLine, spendTaxNote, splitTotal, stepAmount, stepSplit, taxPreview, thirtyDayPercent,
+  leftToSplit, matchOf, moveAmountAfterSwitch, moveIntro, openDate, opensAfter, spendTaxLine, spendTaxNote, splitTotal, stepAmount, stepSplit, taxPreview, thirtyDayPercent,
 } from "../src/lib/moneySplit.ts";
 
 const available = 1000;
@@ -93,5 +93,18 @@ assert.deepEqual(spendTaxNote(500, 120), { full: "Taxes so far: $1.20 · keep it
 assert.deepEqual(spendTaxNote(-775, 120), { full: "Owes $7.75 in taxes", short: "Owes $7.75" }, "owing comes first");
 assert.equal(spendTaxNote(500, null), null);
 assert.equal(spendTaxNote(500, 0), null);
+
+// The app's move dialog: switching between To Spend and To Give.
+assert.equal(moveAmountAfterSwitch(null, 1250), "12.50", "opens with all that can move");
+assert.equal(moveAmountAfterSwitch(500, 1250), null, "what was typed stays while it can move");
+assert.equal(moveAmountAfterSwitch(1250, 1250), null);
+assert.equal(moveAmountAfterSwitch(1250, 400), "4.00", "too much for Give: all that's free instead");
+assert.equal(moveAmountAfterSwitch(1250, 0), "", "nothing free: no amount that can't move");
+assert.equal(moveAmountAfterSwitch(null, 0), "");
+assert.equal(moveAmountAfterSwitch(0, 1250), "12.50");
+const invest = { unlocked: 1250, askable: 400 };
+assert.equal(moveIntro("spend", invest, "Ava"), "$12.50 is unlocked. What stays keeps earning.");
+assert.equal(moveIntro("give", invest, "Ava"), "$4.00 is open and not asked for. What stays keeps earning.");
+assert.equal(moveIntro("give", { unlocked: 1250, askable: 0 }, "Ava"), "Nothing free to move yet: it's waiting for a parent's OK on Ava's ask.");
 
 console.log("money split: ok");

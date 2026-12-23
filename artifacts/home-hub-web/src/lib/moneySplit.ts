@@ -199,6 +199,27 @@ export function spendTaxLine(amount: number, preview: { growth: number; tax: num
 }
 
 /**
+ * The app's move dialog for opened Invest money, after switching between To
+ * Spend and To Give: null keeps what was typed (it can still move), else the
+ * amount box gets all that can move, or is emptied when nothing can, so it
+ * never holds an amount that can't move. Also the amount it opens with.
+ */
+export function moveAmountAfterSwitch(typed: number | null, max: number): string | null {
+  if (typed !== null && typed > 0 && typed <= max) return null;
+  return max > 0 ? (max / 100).toFixed(2) : "";
+}
+
+/**
+ * The move dialog's first line: how much can go where it's headed, or, when
+ * all of Invest's opened money is in a kid's ask, why nothing can go to Give.
+ */
+export function moveIntro(to: "spend" | "give", invest: { unlocked: number; askable: number }, name: string): string {
+  if (to === "spend") return `${dollarsExact(invest.unlocked)} is unlocked. What stays keeps earning.`;
+  if (invest.askable <= 0) return `Nothing free to move yet: it's waiting for a parent's OK on ${name}'s ask.`;
+  return `${dollarsExact(invest.askable)} is open and not asked for. What stays keeps earning.`;
+}
+
+/**
  * Spend's note on the wall screen: what the kid owes when Spend is below zero
  * (the yearly tax took it), else this year's tax so far, to keep in Spend.
  */

@@ -5,7 +5,8 @@ import { AlertTriangle, Check, Coins, Heart, Landmark, Lock, Monitor, Plus, Sett
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import {
-  BUCKETS, dailyRate, dollarsExact, matchOf, openDate, opensAfter, shortDate, taxPreview, thirtyDayPercent, type MoneyBucket, type OpenLot,
+  BUCKETS, dailyRate, dollarsExact, matchOf, moveAmountAfterSwitch, moveIntro, openDate, opensAfter, shortDate, taxPreview, thirtyDayPercent,
+  type MoneyBucket, type OpenLot,
 } from "@/lib/moneySplit";
 
 // Kids → Wallet with Spend, Invest and Give (server: routes/walletBuckets.ts,
@@ -317,7 +318,8 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, dailyPct, 
   const shownLocked = allLocked ? locked : locked.slice(0, LOCKED_SHOWN);
   const coming = kid.giveComing && kid.giveComing.match > 0 ? kid.giveComing : null;
   const growth = kid.invest.growth ?? 0;
-  const taxes = kid.taxesSoFar && kid.taxesSoFar.ratePct > 0 ? kid.taxesSoFar : null;
+  // Only once there's something to keep for it ("Owes" below Spend covers a bill already taken).
+  const taxes = kid.taxesSoFar && kid.taxesSoFar.ratePct > 0 && kid.taxesSoFar.cents > 0 ? kid.taxesSoFar : null;
   return (
     <section className="@container bg-card border-2 border-border p-3 lg:p-4 rounded-3xl shadow-sm min-w-0" aria-label={`${kid.name}'s wallet`}>
       <div className="flex items-center gap-2.5">
@@ -526,19 +528,63 @@ function FromSpendModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid
  * its growth, shown first) or, from migration 0146, to Give (tax-free,
  * matched). Give takes only money no ask is waiting on.
  */
+/**
+ * Both choices' words in one spot with only the chosen one visible, so a
+ * dialog keeps the taller one's height and its toggle doesn't move when
+ * switching.
+ */
+function Steady<T extends string>({ shown, options, children }: { shown: T; options: readonly T[]; children: (option: T) => React.ReactNode }) {
+  return (
+    <div className="grid">
+      {options.map(option => (
+        <div key={option} className={`col-start-1 row-start-1 min-w-0 ${option === shown ? "" : "invisible"}`} aria-hidden={option === shown ? undefined : true}>
+          {children(option)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function MoveModal({ kid, canGive, taxPct, matchPct, onClose, onDone }: {
   kid: Kid; canGive: boolean; taxPct: number; matchPct: number; onClose: () => void; onDone: () => void;
 }) {
-  const [to, setTo] = useState<"spend" | "give">("spend");
-  const [value, setValue] = useState((kid.invest.unlocked / 100).toFixed(2));
+  type Where = "spend" | "give";
+  const options: readonly Where[] = canGive ? ["spend", "give"] : ["spend"];
+  const maxFor = (option: Where) => option === "give" ? kid.invest.askable : kid.invest.unlocked;
+  const [to, setTo] = useState<Where>("spend");
+  const [value, setValue] = useState(() => moveAmountAfterSwitch(null, kid.invest.unlocked) ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<string | null>(null);
-  const max = to === "give" ? kid.invest.askable : kid.invest.unlocked;
   const cents = toCents(value);
-  const valid = cents !== null && cents > 0 && cents <= max;
-  const preview = valid && to === "spend" ? taxPreview(kid.invest.open ?? [], cents, taxPct) : { growth: 0, tax: 0 };
-  const match = to === "give" && valid ? matchOf(cents, matchPct) : 0;
+  const valid = cents !== null && cents > 0 && cents <= maxFor(to);
+  // What a choice would move: what's typed, or for the other choice what switching would fill in.
+  const amountFor = (option: Where): number | null => {
+    if (option === to) return cents;
+    const fill = moveAmountAfterSwitch(cents, maxFor(option));
+    return fill === null ? cents : toCents(fill);
+  };
+  const noteFor = (option: Where): React.ReactNode => {
+    const amount = amountFor(option);
+    const max = maxFor(option);
+    if (amount === null || amount <= 0) return null;
+    if (amount > max) return max > 0 ? <>That's more than the {dollarsExact(max)} free to move.</> : null;
+    if (option === "give") {
+      const match = matchOf(amount, matchPct);
+      return <>No tax on giving.{match > 0 ? <span className="font-semibold text-rose-700 dark:text-rose-300"> +{dollarsExact(match)} matched by Mom &amp; Dad.</span> : null}</>;
+    }
+    if (taxPct <= 0) return null;
+    const preview = taxPreview(kid.invest.open ?? [], amount, taxPct);
+    return (
+      <>
+        {preview.growth > 0
+          ? <>{taxPct}% tax on the {dollarsExact(preview.growth)} it earned: <span className="font-bold text-foreground">{dollarsExact(preview.tax)}</span>, so {dollarsExact(amount - preview.tax)} lands in Spend.</>
+          : <>No tax: this money hasn't grown yet.</>}
+        {canGive ? " Give is tax-free." : ""}
+      </>
+    );
+  };
+  const hasNote = options.some(option => noteFor(option) !== null);
   const toggle = "flex-1 min-h-11 py-2 text-sm font-bold rounded-lg transition-all";
   if (result) {
     return (
@@ -563,30 +609,28 @@ function MoveModal({ kid, canGive, taxPct, matchPct, onClose, onDone }: {
       }}>
         {canGive && (
           <div className="flex p-1 bg-muted rounded-xl gap-1 border border-border/50" role="radiogroup" aria-label="Move it to">
-            {(["spend", "give"] as const).map(option => (
-              <button key={option} type="button" role="radio" aria-checked={to === option} onClick={() => { setTo(option); setError(""); }}
+            {options.map(option => (
+              <button key={option} type="button" role="radio" aria-checked={to === option} onClick={() => {
+                // Never leave an amount that can't move where it's going now.
+                const fill = moveAmountAfterSwitch(cents, maxFor(option));
+                if (fill !== null) setValue(fill);
+                setTo(option);
+                setError("");
+              }}
                 className={`${toggle} ${to === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}>
                 To {LOOK[option].name}
               </button>
             ))}
           </div>
         )}
-        <p className="text-sm text-muted-foreground">
-          {to === "give" ? `${dollarsExact(kid.invest.askable)} is open and not asked for.` : `${dollarsExact(kid.invest.unlocked)} is unlocked.`} What stays keeps earning.
-        </p>
+        <Steady shown={to} options={options}>
+          {option => <p className="text-sm text-muted-foreground break-words">{moveIntro(option, kid.invest, kid.name)}</p>}
+        </Steady>
         <MoneyInput autoFocus value={value} onChange={setValue} />
-        {valid && to === "spend" && taxPct > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {preview.growth > 0
-              ? <>{taxPct}% tax on the {dollarsExact(preview.growth)} it earned: <span className="font-bold text-foreground">{dollarsExact(preview.tax)}</span>, so {dollarsExact(cents - preview.tax)} lands in Spend.</>
-              : <>No tax: this money hasn't grown yet.</>}
-            {canGive ? " Give is tax-free." : ""}
-          </p>
-        )}
-        {valid && to === "give" && (
-          <p className="text-xs text-muted-foreground">
-            No tax on giving.{match > 0 ? <span className="font-semibold text-rose-700 dark:text-rose-300"> +{dollarsExact(match)} matched by Mom &amp; Dad.</span> : null}
-          </p>
+        {hasNote && (
+          <Steady shown={to} options={options}>
+            {option => <p className="text-xs text-muted-foreground break-words">{noteFor(option)}</p>}
+          </Steady>
         )}
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         <button type="submit" disabled={!valid || saving} className={`${primaryButton} w-full`}>{saving ? "Moving…" : `Move to ${LOOK[to].name}`}</button>
