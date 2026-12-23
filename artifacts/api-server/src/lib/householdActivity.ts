@@ -87,6 +87,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "kid.home_today",
   // Stars waiting for a parent's yes, like a kid's ask.
   "maintenance.kid_job",
+  // What was fixed or looked after at which home, from the wall screen: parents' business, like the house's other upkeep.
+  "maintenance.done", "maintenance.undone",
 ]);
 
 /** Where a tap on the item goes in the app. */

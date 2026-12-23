@@ -561,6 +561,12 @@ router.put("/chores/:id", async (req, res) => {
         : "A chore is either up for grabs or for everyone, not both" });
       return;
     }
+    // A kids' home job (lib/maintenanceKidJobs.ts) stays one kid's chore that waits for a parent: as a posting or
+    // copied to every kid, its copies would pay stars at once and never mark the task done.
+    if (((grab?.ok && grab.value.upForGrabs) || assignToAllKids === true) && await kidJobForChore(db, existing.id)) {
+      res.status(400).json({ error: "This is a home job from Maintenance. Change who can do it there." });
+      return;
+    }
     const paidFields = parsePaidChoreFields(rewardCents, bundleItems);
     if ("error" in paidFields) {
       res.status(400).json({ error: paidFields.error });
@@ -980,7 +986,8 @@ router.post("/chores/:id/complete", async (req, res) => {
     const taken = row.chore.upForGrabs ? (await grabsFor(db, [row.chore.id])).get(row.chore.id)?.length ?? 0 : 0;
     res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, taken));
   } catch (err) {
-    req.log.error({ err }, "Failed to complete chore");
+    // Name and code only: a failed query's message carries its values (a task's title, a kid's id).
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: unknown; cause?: { code?: unknown } })?.code ?? (err as { cause?: { code?: unknown } })?.cause?.code }, "Failed to complete chore");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -1084,7 +1091,8 @@ router.post("/chores/:id/approve", async (req, res) => {
     });
     res.json({ id: String(result.chore.id), status: result.chore.status, ...(result.kidJob && { maintenanceDone: result.kidJob.taskCompleted }) });
   } catch (err) {
-    req.log.error({ err }, "Failed to approve chore");
+    // Name and code only: a failed query's message carries its values (a task's title, a kid's id).
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: unknown; cause?: { code?: unknown } })?.code ?? (err as { cause?: { code?: unknown } })?.cause?.code }, "Failed to approve chore");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -1116,7 +1124,8 @@ router.post("/chores/:id/reject", async (req, res) => {
     await declinedKidJob(scope.householdId, id);
     res.json({ id: String(id), status: "open" });
   } catch (err) {
-    req.log.error({ err }, "Failed to reject chore");
+    // Name and code only: a failed query's message carries its values (a task's title, a kid's id).
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: unknown; cause?: { code?: unknown } })?.code ?? (err as { cause?: { code?: unknown } })?.cause?.code }, "Failed to reject chore");
     res.status(500).json({ error: "Internal server error" });
   }
 });
