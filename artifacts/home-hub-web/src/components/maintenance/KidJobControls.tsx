@@ -43,13 +43,15 @@ export function KidJobControls({ taskId, job, kids, notReady, reload }: {
     return Number.isInteger(n) && n >= 0 && n <= 1000 ? n : null;
   };
   const waitingKid = job?.waitingMemberId ? kids.find(kid => String(kid.id) === job.waitingMemberId) : undefined;
-  const chip = (active: boolean) => `px-2.5 py-1 rounded-full text-xs font-bold border transition-all disabled:opacity-50 ${
+  // 44 px tall on phones, for a finger (like the supply dropdown above it); the card's usual small chips from md up.
+  const chipBase = "inline-flex min-h-11 items-center rounded-full border px-2.5 text-xs font-bold transition-all disabled:opacity-50 md:min-h-0 md:py-1";
+  const chip = (active: boolean) => `${chipBase} ${
     active ? "bg-foreground text-background border-foreground" : "border-border text-muted-foreground hover:border-foreground/40"
   }`;
 
   return (
     <div onClick={e => e.stopPropagation()} data-testid={`kid-job-${taskId}`}>
-      <label className="flex items-center gap-2 text-sm font-semibold">
+      <label className="flex min-h-11 items-center gap-2 text-sm font-semibold md:min-h-0">
         <input
           type="checkbox"
           className="h-4 w-4 accent-primary"
@@ -60,12 +62,12 @@ export function KidJobControls({ taskId, job, kids, notReady, reload }: {
         Kids can do this
         {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Saving" />}
       </label>
-      {notReady && <p className="mt-1 text-xs text-muted-foreground">Kids' home jobs need a database update first.</p>}
+      {notReady && <p className="pl-6 text-xs text-muted-foreground md:mt-1">Kids' home jobs need a database update first.</p>}
       {!job && !notReady && (
-        <p className="mt-1 text-xs text-muted-foreground">It shows up in Kids → Chores with stars. A kid's Done waits for your OK.</p>
+        <p className="pl-6 text-xs text-muted-foreground md:mt-1">It shows up in Kids → Chores with stars. A kid's Done waits for your OK.</p>
       )}
       {job && (
-        <div className="mt-2 space-y-2 pl-6">
+        <div className="space-y-2 pl-6 md:mt-2">
           <div>
             <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Stars</p>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -90,7 +92,7 @@ export function KidJobControls({ taskId, job, kids, notReady, reload }: {
                   if (n === null) { setError("Stars should be a whole number from 0 to 1000."); return; }
                   if (n !== job.points) void save({ points: n, memberId: job.memberId });
                 }}
-                className="h-7 w-20 rounded-lg border border-border bg-background px-2 text-xs font-semibold tabular-nums"
+                className="h-11 w-16 rounded-lg border border-border bg-background px-2 text-xs font-semibold tabular-nums md:h-7"
               />
             </div>
           </div>
@@ -105,7 +107,7 @@ export function KidJobControls({ taskId, job, kids, notReady, reload }: {
                 const active = job.memberId === String(kid.id);
                 return (
                   <button key={kid.id} type="button" disabled={busy}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all disabled:opacity-50 ${active ? "border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"}`}
+                    className={`${chipBase} ${active ? "border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"}`}
                     style={active ? personStyle(kid.color ?? null) : undefined}
                     onClick={() => void save({ points: job.points, memberId: String(kid.id) })}>
                     {kid.name}
@@ -121,7 +123,7 @@ export function KidJobControls({ taskId, job, kids, notReady, reload }: {
           )}
         </div>
       )}
-      {error && <p role="alert" className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+      {error && <p role="alert" className="mt-1 pl-6 text-xs font-medium text-destructive">{error}</p>}
     </div>
   );
 }

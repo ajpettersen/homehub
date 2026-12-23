@@ -277,7 +277,8 @@ function TaskCard({
               <button
                 onClick={() => onAssign(null)}
                 disabled={busy}
-                className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all ${
+                // 44 px tall on phones like "Kids can do this" below (components/maintenance/KidJobControls.tsx).
+                className={`inline-flex min-h-11 items-center px-2.5 rounded-full text-xs font-bold border transition-all md:min-h-0 md:py-1 ${
                   !task.assigneeId
                     ? "bg-foreground text-background border-foreground"
                     : "border-border text-muted-foreground hover:border-foreground/40"
@@ -293,7 +294,7 @@ function TaskCard({
                     onClick={() => onAssign(m.id)}
                     disabled={busy}
                     data-testid={`button-assign-${task.id}-${m.id}`}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all ${
+                    className={`inline-flex min-h-11 items-center px-2.5 rounded-full text-xs font-bold border transition-all md:min-h-0 md:py-1 ${
                       active ? "border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"
                     }`}
                     style={active ? personStyle(m.color) : undefined}
