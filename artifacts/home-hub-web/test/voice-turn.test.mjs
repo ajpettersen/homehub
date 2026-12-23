@@ -57,5 +57,17 @@ console.log("voice turn tests passed");
   assert.equal(asker.asker(0.06, ms), true, "their quieter syllables still count");
   assert.equal(asker.asker(0.1 * ASKER_BELOW * 0.8, ms), false, "someone across the room doesn't");
   assert.equal(asker.asker(0.5, ms), true, "anyone louder does (it may be them, closer)");
+  // Surely them: at least half their level (ASKER_SURE); between that and the gate could be anyone.
+  const { ASKER_SURE } = await import("../src/lib/kioskTurn.ts");
+  assert.equal(asker.sure(asker.level() * ASKER_SURE), true);
+  assert.equal(asker.sure(asker.level() * ASKER_SURE * 0.9), false);
+  assert.equal(asker.sure(asker.level() * 0.3, 0.25), true, "a lower share when asked");
+  assert.equal(askerGate().sure(0.01), true, "anything while it's still learning");
+  // A follow-up starts from the level the turn before learned: no learning, the line is there at once.
+  const carried = askerGate(0.2);
+  assert.equal(carried.level(), 0.2);
+  assert.equal(carried.asker(0.2 * ASKER_BELOW * 0.8, ms), false, "someone across the room doesn't open it");
+  assert.equal(carried.asker(0.12, ms), true);
+  assert.equal(askerGate(0).level(), 0, "nothing carried: it learns as before");
   console.log("asker gate checks passed");
 }

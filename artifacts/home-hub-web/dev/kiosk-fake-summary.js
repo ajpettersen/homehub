@@ -16,6 +16,8 @@
 // Busy and long include hourly weather (snow at midday) and each kid's recess time
 // (the school morning card: __kioskFakeLeave = "school" puts the bus 40 minutes out; see __kioskFakeKids below).
 //   window.__kioskFakeGrabs = "none"  nothing up for grabs (the Chores tab's More menu then says "Nothing up for grabs right now")
+//   Two kids hold a grabbed bonus chore with Drop (Noah's "Wash the car" free for 90 s from the first load, Emma's garage
+//   shelves for 15 stars); dropping works in this tab only (window.__kioskFakeDropped). __kioskFakeGrabs = "none" drops them too.
 //   window.__kioskFakeSky = "clear" (a calm day: the forecast folds away after recess) or "rain" (rain from the next hour)
 // It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
@@ -152,6 +154,17 @@
         return fakeJson({ ok: true, kidJob: false, nextDueDate: null, undoMs: 15_000 });
       }
       return fakeJson({ today: state.today, aheadDays: 14, homes: state.homes.filter(h => h.tasks.length) });
+    }
+    // Kids → Chores → Drop on a grabbed bonus chore: free within the first 90 s, else the cost shown.
+    const dropMatch = /^\/api\/kiosk\/chores\/(grab\d)\/drop$/.exec(path);
+    if (dropMatch && fakeMode !== "empty") {
+      const body = JSON.parse(init?.body || "{}");
+      const copy = (window.__kioskFakeGrabCopies || []).find(entry => entry.id === dropMatch[1]);
+      if (!copy) return new Response(JSON.stringify({ error: "That one's gone." }), { status: 404, headers: { "Content-Type": "application/json" } });
+      const cost = copy.grab.freeUntil && Date.parse(copy.grab.freeUntil) > Date.now() ? 0 : copy.grab.cost;
+      if (cost > body.expectedCost) return new Response(JSON.stringify({ error: "That costs more now.", code: "cost_changed", cost }), { status: 409, headers: { "Content-Type": "application/json" } });
+      window.__kioskFakeDropped = [...(window.__kioskFakeDropped || []), copy.id];
+      return fakeJson({ ok: true, cost });
     }
     // Kids → Money: Spend, Invest and Give.
     if (path.startsWith("/api/kiosk/money") && fakeMode !== "empty" && window.__kioskFakeMoney !== "off") {
@@ -478,6 +491,17 @@
     if ((window.__kioskFake || "busy") === "busy" && window.__kioskFakeMaintenance !== "off") chores.push({ id: "kj1", title: "Shovel the front steps", icon: "outside", assigneeName: null, assigneeColor: null, assigneeInitials: null, dueDate: s.today, isOverdue: false, points: 15, awaitingApproval: false, kidJob: true });
     // window.__kioskFakeGrabs = "none": nothing up for grabs (Kids → Chores → More says so).
     if (window.__kioskFakeGrabs === "none") upForGrabs.length = 0;
+    // Grabbed copies on the kids' chores (Drop): Noah's still free for 90 s from the first load, Emma's past that.
+    if (!window.__kioskFakeGrabbedAt) window.__kioskFakeGrabbedAt = Date.now();
+    const freeUntil = window.__kioskFakeGrabbedAt + 90_000;
+    const grabCopies = window.__kioskFakeGrabs === "none" ? [] : [
+      ["grab1", "Wash the car", "Noah", 25, freeUntil > Date.now() ? new Date(freeUntil).toISOString() : null],
+      ["grab2", "Clean out the garage shelves", "Emma", 30, null],
+    ].filter(([id]) => !(window.__kioskFakeDropped || []).includes(id)).map(([id, title, name, stars, free]) => {
+      const p = people.find(entry => entry[0] === name);
+      return { id, title, icon: "outside", assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: false, points: stars, awaitingApproval: false, grab: { freeUntil: free, cost: Math.floor(stars / 2) } };
+    });
+    window.__kioskFakeGrabCopies = grabCopies;
     // Hourly: cold, light snow around midday today, clear tomorrow and the day after (the header shows as many parts as fit).
     weather.hourly = [0, 1, 2].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
       time: `${day(n)}T${String(h).padStart(2, "0")}:00`,
@@ -555,6 +579,7 @@
       const later = [["Vacuum your room", "tidy", "Emma", 3, 10], ["Change your sheets", "bed", "Liam", 10, 15]];
       chores.push(...later.map(([title, icon, name, inDays, stars], i) => { const p = people.find(entry => entry[0] === name); return { id: `later${i}`, title, icon, assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: day(inDays), isOverdue: false, points: stars, awaitingApproval: false }; }));
     }
+    if (mode !== "empty") chores.unshift(...grabCopies);
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") for (const r of reminders) if (r.id === "r3") r.title = "Library book and the signed field trip form in your backpack";

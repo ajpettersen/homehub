@@ -25,6 +25,7 @@
     "test:kiosk-weather-effect": "node ./test/kiosk-weather-effect.test.mjs",
     "test:voice-turn": "node ./test/voice-turn.test.mjs",
     "test:kiosk-live-transcribe": "node ./test/kiosk-live-transcribe.test.mjs",
+    "test:kiosk-turn-listener": "node ./test/kiosk-turn-listener.test.mjs",
     "test:kiosk-speech-memory": "node ./test/kiosk-speech-memory.test.mjs",
     "test:kiosk-opus": "node ./test/kiosk-opus.test.mjs",
     "test:kiosk-wake-note": "node ./test/kiosk-wake-note.test.mjs",

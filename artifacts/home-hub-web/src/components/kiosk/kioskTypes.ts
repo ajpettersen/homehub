@@ -27,6 +27,12 @@ export interface KioskChore {
    * with no one assigned ("any kid") Done asks who did it. Missing from older servers.
    */
   kidJob?: boolean;
+  /**
+   * Only on a kid's own "up for grabs" copy, for Drop (api-server lib/choreGrabs.ts): until when dropping it is
+   * free (ISO; null once that's passed), what it costs after (half its stars, 0 when let off) and why it's let
+   * off (stars already taken for this one today, or twice today already). Missing from older servers.
+   */
+  grab?: { freeUntil: string | null; cost: number; waived?: "posting" | "daily" | null } | null;
 }
 export interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: string; hasRecipe?: boolean }
 export interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }

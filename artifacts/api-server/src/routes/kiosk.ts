@@ -57,7 +57,7 @@ import { SCREEN_CHORE_LIMIT, choreOnScreenBy, screenChoreOrder } from "../lib/ki
 import { choreIsOverdue } from "../lib/choreRecurrence";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
-import { grabChore, openPostings } from "../lib/choreGrabs";
+import { grabChore, openPostings, screenGrabInfo, type ScreenGrabInfo } from "../lib/choreGrabs";
 import { loadPictureChoices, pictureFor } from "../lib/kidPictures";
 import { forgetScreenCompletion, rememberScreenCompletion, screenCompletionFor, undoScreenChoreCompletion, UNDO_WINDOW_MS } from "../lib/kioskChoreUndo";
 import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
@@ -195,7 +195,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // chore list since. Started first and awaited just before chores are
     // read, so it overlaps the other lookups.
     const reopened = noProperties ? Promise.resolve() : Promise.all([
-      reopenDueChoresIn(scope.propertyIds, timeZone)
+      reopenDueChoresIn(scope.propertyIds, timeZone, (data, message) => req.log.warn(data, message))
         .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); }),
       // Kids' maintenance jobs follow their tasks (a task done in the app moves its job on; lib/maintenanceKidJobs.ts).
       syncKidJobsIn(scope.householdId, scope.propertyIds)
@@ -337,6 +337,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         frequency: choresTable.frequency,
         points: choresTable.points,
         status: choresTable.status,
+        // A kid's up-for-grabs copy: when it was grabbed, for Drop (lib/choreGrabs.ts).
+        grabbedFromId: choresTable.grabbedFromId,
+        createdAt: choresTable.createdAt,
       }).from(choresTable).where(and(
         inArray(choresTable.propertyId, scope.propertyIds),
         isNull(choresTable.completedAt),
@@ -414,9 +417,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     }));
 
     const memberById = new Map(members.map(member => [member.id, member]));
-    // Which chores are kids' maintenance jobs: Done asks which kid when it's for any kid, and waits for a parent.
-    const kidJobChores = await kidJobChoreIds(db, chores.map(chore => chore.id))
-      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' home jobs"); return new Set<number>(); });
+    const [kidJobChores, grabInfo] = await Promise.all([
+      // Which chores are kids' maintenance jobs: Done asks which kid when it's for any kid, and waits for a parent.
+      kidJobChoreIds(db, chores.map(chore => chore.id))
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' home jobs"); return new Set<number>(); }),
+      // Drop on a kid's own grabbed copy: free until when, and what it costs after (lib/choreGrabs.ts; none before 0145).
+      screenGrabInfo(scope.householdId, chores)
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load bonus chore drops"); return new Map<number, ScreenGrabInfo>(); }),
+    ]);
     // Which meals have a cookbook recipe to cook step by step (wall screen → Meals → Cook).
     const cookable = await cookableMeals(scope.propertyIds, meals)
       .catch(() => new Set<string>());
@@ -515,6 +523,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
           awaitingApproval: chore.status === "pending",
           // A kids' maintenance job (lib/maintenanceKidJobs.ts): checking it off always waits for a parent.
           ...(kidJobChores.has(chore.id) && { kidJob: true }),
+          // Only on a kid's grabbed copy, once migration 0145 is applied: { freeUntil, cost }.
+          grab: grabInfo.get(chore.id) ?? null,
         };
       }),
       // The Maintenance tab shows (a yes/no; its list is GET /api/kiosk/maintenance).
@@ -775,7 +785,9 @@ router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
     if (result.kind === "notKid") { res.status(404).json({ error: "Pick your name again." }); return; }
     if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
     if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
-    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title });
+    if (result.kind === "tooMany") { res.status(409).json({ error: "That's 3 bonus chores already. Finish one first." }); return; }
+    // Anyone at the screen can tap a kid's name, so say where it happened (like a screen check-off).
+    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title, detail: "at the wall screen" });
     res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to grab a chore from the wall screen");

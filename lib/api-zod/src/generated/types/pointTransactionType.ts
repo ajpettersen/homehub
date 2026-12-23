@@ -15,4 +15,6 @@ export const PointTransactionType = {
   reward: 'reward',
   adjustment: 'adjustment',
   wallet: 'wallet',
+  routine: 'routine',
+  grab_cost: 'grab_cost',
 } as const;

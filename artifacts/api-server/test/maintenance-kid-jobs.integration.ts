@@ -12,6 +12,7 @@ import express from "express";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool, choresTable, maintenanceKidJobChoresTable, maintenanceTasksTable } from "@workspace/db";
 import { balanceOf, takeBackChorePoints } from "../src/lib/chorePoints";
+import { dropGrabbedChore, expireGrabbedChores, grabChore } from "../src/lib/choreGrabs";
 import { approveChoreTx, completeChoreTx } from "../src/routes/chores";
 import {
   declinedKidJob,
@@ -63,6 +64,7 @@ const migrations = Object.fromEntries(await Promise.all([
   "0077_chores_up_for_grabs.sql",
   "0093_kid_routines.sql",
   "0126_chore_start_date.sql",
+  "0145_chore_grab_expiry_drop.sql",
   "0147_maintenance_kid_jobs.sql",
 ].map(async file => [file.slice(0, 4), await readFile(path.resolve(process.cwd(), "../../lib/db/migrations", file), "utf8")])));
 
@@ -73,6 +75,9 @@ try {
     await tx.execute(sql.raw(`CREATE SCHEMA "${schemaName}"; SET LOCAL search_path TO "${schemaName}";`));
     await tx.execute(sql.raw(`
       CREATE TABLE households (id serial PRIMARY KEY);
+      -- The household's clock (lib/householdClock.ts), read by bonus chores' drop rules.
+      CREATE TABLE workout_preferences (household_id integer, timezone text);
+      CREATE TABLE household_notification_preferences (household_id integer, timezone text);
       CREATE TABLE properties (id serial PRIMARY KEY, household_id integer, name text NOT NULL, type text NOT NULL DEFAULT 'house');
       CREATE TABLE family_members (
         id serial PRIMARY KEY,
@@ -135,7 +140,7 @@ try {
     assert.deepEqual(await pendingKidJobs(tx, 1), []);
     assert.equal((await kidJobChoreIds(tx, [1, 2])).size, 0);
 
-    for (const key of ["0058", "0064", "0077", "0093", "0126", "0147"]) await tx.execute(sql.raw(migrations[key]));
+    for (const key of ["0058", "0064", "0077", "0093", "0126", "0145", "0147"]) await tx.execute(sql.raw(migrations[key]));
     // Twice is safe.
     await tx.execute(sql.raw(migrations["0147"]));
 
@@ -230,6 +235,15 @@ try {
     const back = await takeBackChorePoints(tx, { householdId: H, transactionId: credit.id, createdBy: "mom" });
     assert.equal(back.kind === "ok" && back.reopened, false);
     assert.equal(await balanceOf(tx, H, SAM), 0);
+
+    // Bonus chores (lib/choreGrabs.ts) never reach a job: it isn't a posting to grab,
+    // nor a grabbed copy to drop or let run out, so no 'grab_cost' row is ever written for one.
+    assert.equal((await grabChore({ householdId: H, propertyIds: [1, 2], postingId: job2.id, memberId: AVA, today }, tx)).kind, "missing");
+    assert.equal((await dropGrabbedChore({ householdId: H, propertyIds: [1, 2], choreId: job2.id, memberId: SAM, expectedCost: 0 }, tx)).kind, "missing");
+    assert.deepEqual(await expireGrabbedChores({ propertyIds: [1, 2], now: new Date("2027-03-01T00:00:00Z") }, tx), []);
+    const grabCosts = await tx.execute<{ n: string }>(sql`SELECT count(*) AS n FROM point_transactions WHERE type = 'grab_cost'`);
+    assert.equal(Number(grabCosts.rows[0].n), 0);
+    assert.equal((await openJob(garage.id))?.id, job2.id, "the job is still open and unchanged");
 
     // ── Any kid: the screen asks who did it ─────────────────────────────
     assert.equal(await setKidJob(tx, { householdId: H, taskId: dock.id, points: 10, memberId: null, by: "mom" }), "ok");

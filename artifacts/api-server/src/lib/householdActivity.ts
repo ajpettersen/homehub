@@ -30,6 +30,9 @@ export const ACTIVITY_KINDS = [
   "chore.done", "chore.approved", "chore.grabbed",
   // A wall-screen Done taken back with its Undo button (routes/kiosk.ts).
   "chore.undone",
+  // Up-for-grabs (lib/choreGrabs.ts, migration 0145): a kid dropped their copy at the wall screen, a copy
+  // ran out after 24 hours, a parent posted a finished one again.
+  "chore.dropped", "chore.expired", "chore.reposted",
   "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken",
   // Spend, Invest and Give (lib/walletBuckets.ts, migration 0131).
@@ -59,11 +62,15 @@ export const ACTIVITY_KINDS = [
   "maintenance.done", "maintenance.undone",
   // A kid did a kids' maintenance job; it waits for a parent (lib/maintenanceKidJobs.ts).
   "maintenance.kid_job",
+  // Homie learned a new wording at the wall screen (lib/voiceLearned.ts): a count only, never the words.
+  "voice.learned",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
 /** Money, points and kids' asks: shown to parents only. */
 const ADULTS_ONLY = new Set<ActivityKind>([
+  // What dropping or running out of a bonus chore cost in stars.
+  "chore.dropped", "chore.expired",
   "chore.approved", "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken", "request.grocery", "request.reward",
   "money.split", "money.spend_moved", "money.undone", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
@@ -89,6 +96,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "maintenance.kid_job",
   // What was fixed or looked after at which home, from the wall screen: parents' business, like the house's other upkeep.
   "maintenance.done", "maintenance.undone",
+  // What the family says to the wall screen is in Settings → Voice, for the admins who can see it there.
+  "voice.learned",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -97,6 +106,9 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "chore.approved": "/chores",
   "chore.grabbed": "/chores",
   "chore.undone": "/chores",
+  "chore.dropped": "/kids?view=points",
+  "chore.expired": "/kids?view=points",
+  "chore.reposted": "/chores",
   "points.given": "/kids?view=points",
   "points.taken": "/kids?view=points",
   "reward.approved": "/kids?view=points",
@@ -141,6 +153,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "maintenance.undone": "/tasks?view=maintenance",
   // Approved where paid chores are (Kids → Chores).
   "maintenance.kid_job": "/kids",
+  "voice.learned": "/settings?section=voice-learned",
 };
 
 /**
@@ -166,6 +179,8 @@ export const KEEP_DAYS = 30;
 /** Who did it: a family member when known, else a short label ("Wall screen"). */
 export interface ActivityActor { memberId: number | null; label: string | null }
 export const WALL_SCREEN: ActivityActor = { memberId: null, label: "Wall screen" };
+/** The wall screen's voice, for what it did by itself (learning a wording). */
+export const HOMIE: ActivityActor = { memberId: null, label: "Homie" };
 /** A grocery ask's `detail` when Homie guessed the asker from their voice (Kitchen says "(by voice)"). */
 export const ACTIVITY_GUESSED_BY_VOICE = "by voice";
 
@@ -302,7 +317,12 @@ export function activityText(item: {
     case "chore.done": return (n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
     case "chore.undone": return (n > 1 ? `undid ${n} chores` : `undid ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
-    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
+    // detail: "at the wall screen" (anyone there can tap a kid's name).
+    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim() + (item.detail ? ` · ${item.detail}` : "");
+    // detail: "free" or "−5 stars" (lib/choreGrabs.ts grabCostDetail).
+    case "chore.dropped": return `dropped the bonus chore ${t ?? ""}`.trim() + (item.detail ? ` · ${item.detail}` : "");
+    case "chore.expired": return `didn't finish the bonus chore ${t ?? ""} in 24 hours`.replace("  ", " ") + (item.detail ? ` · ${item.detail}` : "");
+    case "chore.reposted": return `posted the bonus chore ${t ?? ""} again`.replace("  ", " ");
     case "points.given": return `gave ${who} ${n} ${n === 1 ? "star" : "stars"}${t ? ` for ${t}` : ""}`;
     case "points.taken": return `took ${n} ${n === 1 ? "star" : "stars"} from ${who}${t ? ` for ${t}` : ""}`;
     case "reward.approved": return `approved ${who}'s reward ${t ?? ""}`.trim();
@@ -371,6 +391,8 @@ export function activityText(item: {
     // The actor is the kid; it waits for a parent's approval in Kids → Chores.
     case "maintenance.kid_job": return (n > 1 ? `did ${n} home jobs for stars` : `did ${t ? `the home job ${t}` : "a home job"} for stars`)
       + (item.detail ? ` · ${item.detail}` : "");
+    // A count only: the words are in Settings → Voice → What Homie learned, where the link goes.
+    case "voice.learned": return n > 1 ? `learned ${n} new phrases at the wall screen` : "learned a new phrase at the wall screen";
     default: return "did something";
   }
 }

@@ -576,7 +576,9 @@ export const GetChoresResponseItem = zod.object({
   "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
   "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
   "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
-  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.'),
+  "grabsDone": zod.number().optional().describe('How many of the kids\' copies are done (checked off, or waiting for a parent\'s approval). Postings only.'),
+  "grabFinished": zod.boolean().optional().describe('Every spot was taken and every copy is done, so a parent can post it again. Postings only.')
 })
 export const GetChoresResponse = zod.array(GetChoresResponseItem)
 
@@ -632,7 +634,9 @@ export const CreateChoreResponse = zod.object({
   "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
   "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
   "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
-  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.'),
+  "grabsDone": zod.number().optional().describe('How many of the kids\' copies are done (checked off, or waiting for a parent\'s approval). Postings only.'),
+  "grabFinished": zod.boolean().optional().describe('Every spot was taken and every copy is done, so a parent can post it again. Postings only.')
 })
 
 
@@ -690,7 +694,9 @@ export const UpdateChoreResponse = zod.object({
   "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
   "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
   "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
-  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.'),
+  "grabsDone": zod.number().optional().describe('How many of the kids\' copies are done (checked off, or waiting for a parent\'s approval). Postings only.'),
+  "grabFinished": zod.boolean().optional().describe('Every spot was taken and every copy is done, so a parent can post it again. Postings only.')
 })
 
 
@@ -742,7 +748,9 @@ export const CompleteChoreResponse = zod.object({
   "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
   "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
   "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
-  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.'),
+  "grabsDone": zod.number().optional().describe('How many of the kids\' copies are done (checked off, or waiting for a parent\'s approval). Postings only.'),
+  "grabFinished": zod.boolean().optional().describe('Every spot was taken and every copy is done, so a parent can post it again. Postings only.')
 })
 
 
@@ -756,6 +764,46 @@ export const ApproveChoreParams = zod.object({
 export const ApproveChoreResponse = zod.object({
   "id": zod.string(),
   "status": zod.enum(['open', 'approved'])
+})
+
+
+/**
+ * Parents only. Once every spot was taken and every kid's copy is done, makes a fresh posting with the same title, stars, money and spots, open to every kid again. The old posting is kept as history.
+ * @summary Post a finished up-for-grabs chore again
+ */
+export const PostChoreAgainParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const postChoreAgainResponseRewardCentsMin = 0;
+
+
+
+export const PostChoreAgainResponse = zod.object({
+  "id": zod.string(),
+  "title": zod.string(),
+  "assigneeId": zod.string().nullish(),
+  "assigneeName": zod.string().nullish(),
+  "propertyId": zod.string(),
+  "propertyName": zod.string(),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']),
+  "dueDate": zod.coerce.date().nullish(),
+  "startDate": zod.coerce.date().nullish().describe('Not on the wall screen, read out or checked off before this day (migration 0126).'),
+  "notStarted": zod.boolean().optional().describe('The start date is still to come.'),
+  "completedAt": zod.coerce.date().nullish(),
+  "completedBy": zod.string().nullish(),
+  "completionNote": zod.string().nullish(),
+  "isOverdue": zod.boolean(),
+  "points": zod.number(),
+  "rewardCents": zod.number().min(postChoreAgainResponseRewardCentsMin),
+  "bundleItems": zod.array(zod.string()),
+  "status": zod.enum(['open', 'pending', 'approved']),
+  "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
+  "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
+  "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.'),
+  "grabsDone": zod.number().optional().describe('How many of the kids\' copies are done (checked off, or waiting for a parent\'s approval). Postings only.'),
+  "grabFinished": zod.boolean().optional().describe('Every spot was taken and every copy is done, so a parent can post it again. Postings only.')
 })
 
 
@@ -870,7 +918,7 @@ export const GetPointHistoryResponseItem = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "points": zod.number().describe('Signed change in points'),
-  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment', 'wallet']),
+  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment', 'wallet', 'routine', 'grab_cost']),
   "description": zod.string(),
   "createdAt": zod.coerce.date(),
   "canTakeBack": zod.boolean()
@@ -898,7 +946,7 @@ export const AdjustPointsResponse = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "points": zod.number().describe('Signed change in points'),
-  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment', 'wallet']),
+  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment', 'wallet', 'routine', 'grab_cost']),
   "description": zod.string(),
   "createdAt": zod.coerce.date(),
   "canTakeBack": zod.boolean()
