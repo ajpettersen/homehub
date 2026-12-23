@@ -33,7 +33,7 @@ export const LIVE_HEDGE_MS = 700;
 /** Segments a turn (the server allows 20). */
 const MAX_COMMITS = 16;
 /**
- * A busy room (wake turns only): the first segments already make a whole
+ * A busy room (every kind of turn since 2026-12-23; lib/kioskTurnListener.ts): the first segments already make a whole
  * request, and the room has kept talking this long since, never quiet long
  * enough to end the turn. The turn ends with just those segments' words,
  * not everyone's chatter up to the 10 s cap. Longer than a request's own
@@ -75,10 +75,29 @@ export function busyRequest(text: string): boolean {
   });
 }
 
+/** Words a busy room's turn can end on: they read as finished, and as a request (busyRequest). */
+export function wholeRequest(text: string): boolean {
+  return turnEnd(text) === "finished" && busyRequest(text);
+}
+
+/**
+ * Words a follow-up can end on: any answer that doesn't trail off ("Holden",
+ * "the kitchen", "okay" after "Want me to…?"). Closing words never get here:
+ * the screen closes the conversation on them.
+ */
+export function wholeAnswer(text: string): boolean {
+  return /[a-z0-9]/i.test(text) && turnEnd(text) !== "unfinished";
+}
+
 export class LiveTurn {
   private commits = 0;
   private readonly texts = new Map<number, string>();
   private talkedSinceCommit = false;
+  /** When the asker was last surely talking (step()'s `sure`), and whether since the last commit. */
+  private sureAt = Number.NaN;
+  private sureSinceCommit = false;
+  /** Segments the asker surely talked in. */
+  private readonly sureIn = new Set<number>();
   /** When each segment was committed (the `at` clock of step()). */
   private readonly committedAt = new Map<number, number>();
   private now = Number.NaN;
@@ -92,12 +111,21 @@ export class LiveTurn {
   /**
    * One sound reading, once someone has been heard: talking now, or how long
    * it has been quiet. Commits at the first LIVE_COMMIT_QUIET_MS of each pause.
-   * `at`: a clock in ms, for busyWords().
+   * `at`: a clock in ms, for busyWords(). `sure`: the person asking is surely
+   * talking now (lib/kioskTurn.ts askerGate().sure; leave it out where
+   * nobody's level is followed): when they pause that long while others
+   * keep talking, what was said so far is committed too, so their words
+   * come back without waiting for the whole room to stop (askerWords()).
    */
-  step(talking: boolean, quietMs: number, at = Number.NaN): void {
+  step(talking: boolean, quietMs: number, at = Number.NaN, sure?: boolean): void {
     this.now = at;
+    if (sure) {
+      this.sureAt = at;
+      this.sureSinceCommit = true;
+    }
     if (talking) {
       this.talkedSinceCommit = true;
+      if (sure === false && this.sureSinceCommit && at - this.sureAt >= LIVE_COMMIT_QUIET_MS) this.commitNow();
       return;
     }
     if (this.talkedSinceCommit && quietMs >= LIVE_COMMIT_QUIET_MS) this.commitNow();
@@ -142,19 +170,45 @@ export class LiveTurn {
    * first whole request counts, so a room that keeps pausing and talking
    * can't keep moving it on. Null otherwise.
    */
-  busyWords(at: number, cutMs = BUSY_CUT_MS, isRequest: (words: string) => boolean = busyRequest): string | null {
+  busyWords(at: number, cutMs = BUSY_CUT_MS, whole: (words: string) => boolean = wholeRequest): string | null {
     const parts: string[] = [];
     for (let n = 1; n <= this.commits; n++) {
       const text = this.texts.get(n);
       if (text === undefined) return null;
       parts.push(text);
       const words = parts.join(" ").replace(/\s+/g, " ").trim();
-      if (turnEnd(words) !== "finished" || !isRequest(words)) continue;
+      if (!whole(words)) continue;
       const more = n < this.commits || this.talkedSinceCommit;
       const since = at - (this.committedAt.get(n) ?? Number.NaN);
       return more && since >= cutMs ? words : null;
     }
     return null;
+  }
+
+  /**
+   * The asker's words: every segment up to the last one they surely talked
+   * in (step()'s `sure`), once those are all back, they haven't surely
+   * talked since, and the words make a whole request (`whole`). What the
+   * room said after it, in later segments, is left out. Null otherwise.
+   */
+  askerWords(whole: (words: string) => boolean = wholeRequest): string | null {
+    if (this.sureSinceCommit) return null;
+    let last = 0;
+    for (const n of this.sureIn) last = Math.max(last, n);
+    if (last === 0) return null;
+    const parts: string[] = [];
+    for (let n = 1; n <= last; n++) {
+      const text = this.texts.get(n);
+      if (text === undefined) return null;
+      parts.push(text);
+    }
+    const words = parts.join(" ").replace(/\s+/g, " ").trim();
+    return whole(words) ? words : null;
+  }
+
+  /** How long the asker hasn't surely talked (step()'s clock), NaN if they never have. */
+  askerQuietMs(at: number): number {
+    return at - this.sureAt;
   }
 
   /**
@@ -176,6 +230,8 @@ export class LiveTurn {
     this.commits += 1;
     this.committedAt.set(this.commits, this.now);
     this.talkedSinceCommit = false;
+    if (this.sureSinceCommit) this.sureIn.add(this.commits);
+    this.sureSinceCommit = false;
     this.commit(this.commits);
   }
 }

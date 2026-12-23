@@ -5,8 +5,9 @@ import { isQuietHour } from "@/lib/kioskPopups";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { findTimers, spokenTimerName } from "@/lib/kioskTimerMath";
 import { pausedHereSince } from "@/components/kiosk/musicHold";
-import { askerGate, earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
+import { earlyTryDue, turnEnd } from "@/lib/kioskTurn";
 import { LIVE_HEDGE_MS, LiveTurn } from "@/lib/kioskLiveTurn";
+import { TURN_END, TurnListener, UNFINISHED_SILENCE_MS, type TurnEndWhy } from "@/lib/kioskTurnListener";
 import { LIVE_FALLBACK, liveStreamsOpened, liveTranscribeWanted, openLiveStream, type LiveStream } from "@/lib/kioskLiveTranscribe";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
@@ -24,15 +25,10 @@ import { coloringFromVoice } from "./KioskColoring";
 // which can do just the few things the wall screen allows.
 
 const MAX_RECORD_MS = 10_000;
-/**
- * Stop on our own once someone has spoken and then gone quiet this long:
- * shorter once they've been talking a while (a whole request), longer just
- * after they start ("Set a timer for… ten minutes").
- */
-const SILENCE_STOP_MS = 800;
-const EARLY_SILENCE_STOP_MS = 1_200;
-/** Talking for less than this counts as "just started". */
-const EARLY_SPEECH_MS = 1_200;
+// When the turn is over (stop on our own once they've gone quiet, sooner
+// once their words look finished, and in a busy room once their request is
+// in and they've stopped while others talk on) is lib/kioskTurnListener.ts,
+// which dev/voice-turn-sim.mjs runs too.
 /** Give up if nobody says anything for this long. */
 const NO_SPEECH_MS = 6_000;
 /**
@@ -70,8 +66,6 @@ const MAX_FOLLOW_UPS = 20;
 const MAX_PLAIN_FOLLOW_UPS = 8;
 /** Starting or moving music: don't hold it down waiting for more, just let it play (unless the reply asks). */
 const STARTS_MUSIC = /^(music\.(playlist|more)|rooms\.)/;
-/** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
-const FOLLOW_UP_SPEECH_MS = 250;
 /** Live transcription of a follow-up starts this far before its talking began (the first sound of a word is quiet). */
 const LIVE_LEAD_MS = 500;
 /** "Turn it off in 20 minutes": when the screen pauses the music (ms since the epoch). */
@@ -93,7 +87,6 @@ const DOING = /^(timer\.(start|cancel|add)|reminder\.add|chore\.complete|music\.
 // whole new transcription after the person stopped, which took 5–9 s on the
 // tablet against 1.4–2.2 s. Each try is one more short transcription
 // (counted in the household's daily transcription limit), never two at once.
-const UNFINISHED_SILENCE_MS = 1_600;
 type Transcribed = { ok: boolean; body: { text?: string; error?: string } | null; ms: number };
 function startTranscribe(blob: Blob, signal: AbortSignal): Promise<Transcribed> {
   const sentAt = performance.now();
@@ -247,6 +240,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   // When the person stopped talking, and how long until the reply's first sound (sent with the next turn).
   const turnEndedAt = useRef<number | null>(null);
   const lastFirstAudio = useRef<number | null>(null);
+  /**
+   * How loud the person talking to the screen was (lib/kioskTurn.ts askerGate),
+   * kept for this conversation's follow-ups: talking well under it is someone
+   * else in the room, so it neither opens a follow-up nor keeps one going.
+   */
+  const conversationAsker = useRef(0);
   const stream = useRef<MediaStream | null>(null);
   const meter = useRef<{ context: AudioContext; frame: number } | null>(null);
   const stopTimer = useRef<number | null>(null);
@@ -649,7 +648,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     const followUpWindow = options.windowMs ?? FOLLOW_UP_MS;
     if (!followUp && (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking")) return;
     // A new conversation (the name or a tap, not a follow-up) gets its own follow-ups.
-    if (!followUp) { followUps.current = 0; pendingTab.current = null; }
+    if (!followUp) { followUps.current = 0; pendingTab.current = null; conversationAsker.current = 0; }
     cancelled.current = false;
     gaveUp.current = false;
     run.current += 1;
@@ -683,33 +682,34 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     else void musicLowered.current.then(how => { if (how === "ducked") void lowerMusic(); });
 
     // Watch the sound level so the clip ends when the person stops talking.
-    let speechSeen = false;
     const startedAt = Date.now();
-    let lastLoud = startedAt;
-    let firstLoud = 0;
-    let loudRun = 0;
-    // What counts as talking follows the room (a fan, lowered music, a voice from across the kitchen).
-    const gate = speechGate();
-    // A wake turn in a busy room: whoever said the name is the voice that keeps it going (lib/kioskTurn.ts askerGate).
-    const asker = wake ? askerGate() : null;
-    /** A busy room's request (LiveTurn.busyWords): the turn ended with just these words. */
-    let busyText: string | null = null;
-    // End of turn (shared microphone only): an early transcription of the clip so far.
-    let early: { lastLoud: number; result: Promise<Transcribed>; controller: AbortController } | null = null;
-    let earlyTries = 0;
-    let quietOverride = 0;
-    let peek: (() => Blob | null) | null = null;
-    let endNow: (() => void) | null = null;
     // Live transcription (shared microphone, Opus only): the words while they
     // talk, a segment at each pause (lib/kioskLiveTurn.ts). While it works,
     // no early tries are sent; if it fails, the turn carries on as before.
     let live: LiveStream | null = null;
     let liveTurn: LiveTurn | null = null;
+    // What counts as talking follows the room (a fan, lowered music, a voice from across the
+    // kitchen) and, in a busy room, the voice of whoever asked (lib/kioskTurnListener.ts).
+    const listener = new TurnListener({
+      kind: followUp ? "followUp" : wake ? "wake" : "tap",
+      startedAt,
+      noSpeechMs: followUp ? followUpWindow : wake ? WAKE_NO_SPEECH_MS : NO_SPEECH_MS,
+      liveWorks: () => live !== null && liveTurn !== null && live.usable(),
+      askerLevel: followUp ? conversationAsker.current : 0,
+    });
+    /** Why recording stopped (numbers only, `turnEnd` in the report); the first reason set wins. */
+    const endedBy = (why: TurnEndWhy) => { timing.current.turnEnd ??= TURN_END[why]; };
+    /** A busy room's request (the busy cut, or the asker done while others talk): the turn ended with just these words. */
+    let busyText: string | null = null;
+    // End of turn (shared microphone only): an early transcription of the clip so far.
+    let early: { lastLoud: number; result: Promise<Transcribed>; controller: AbortController } | null = null;
+    let earlyTries = 0;
+    let peek: (() => Blob | null) | null = null;
+    let endNow: (() => void) | null = null;
     /** Called when a segment arrives or the stream fails (set once the turn has ended). */
     let liveChanged: (() => void) | null = null;
-    /** How far into the recording (ms, pre-roll included) the latest reading ends, and where the current talking began. */
+    /** How far into the recording (ms, pre-roll included) the latest reading ends. */
     let audioAt = 0;
-    let loudRunFrom = 0;
     const liveWorks = () => live !== null && liveTurn !== null && live.usable();
     const noteLiveFailure = () => {
       const code = live?.failure();
@@ -729,81 +729,58 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     const dropEarly = () => {
       early?.controller.abort();
       early = null;
-      quietOverride = 0;
+      listener.quietOverride = 0;
     };
     const tryEarly = (now: number) => {
       if (liveWorks()) return;
-      if (!peek || !earlyTryDue({ now, lastLoud, firstLoud, tries: earlyTries, inFlight: early !== null })) return;
+      if (!peek || !earlyTryDue({ now, lastLoud: listener.lastLoud, firstLoud: listener.firstLoud, tries: earlyTries, inFlight: early !== null })) return;
       const clip = peek();
       if (!clip) return;
       earlyTries += 1;
       const controller = new AbortController();
-      const mine = { lastLoud, result: startTranscribe(clip, controller.signal), controller };
+      const mine = { lastLoud: listener.lastLoud, result: startTranscribe(clip, controller.signal), controller };
       // A failed early try just means waiting for the usual silence.
       mine.result.catch(() => undefined);
       early = mine;
       void mine.result.then(result => {
         if (early !== mine || !result.ok) return;
         const end = turnEnd(result.body?.text ?? "");
-        if (end === "finished") { timing.current.earlyEnd = 1; endNow?.(); }
-        else if (end === "unfinished") quietOverride = UNFINISHED_SILENCE_MS;
+        if (end === "finished") { timing.current.earlyEnd = 1; endedBy("early"); endNow?.(); }
+        else if (end === "unfinished") listener.quietOverride = UNFINISHED_SILENCE_MS;
       }, () => { if (early === mine) early = null; });
     };
     /** One reading of the sound level (ms: how much sound it covers). True: stop now. */
     const hear = (level: number, ms: number, atMs?: number): boolean => {
       const now = Date.now();
       if (atMs !== undefined) audioAt = atMs;
-      const talking = gate.loud(level, ms, now) && (asker === null || asker.asker(level, ms));
-      if (talking) {
-        // Talking again: what was sent early isn't the whole thing.
-        if (early && speechSeen) {
-          dropEarly();
-          timing.current.earlyDropped = (timing.current.earlyDropped ?? 0) + 1;
-        }
-        // Live: a "wait longer" from the last segment no longer holds.
-        if (liveTurn) quietOverride = 0;
-        lastLoud = now;
-        if (!firstLoud) firstLoud = now;
-        if (loudRun === 0) loudRunFrom = audioAt - ms;
-        loudRun += ms;
-        // A follow-up needs a moment of unbroken talking, so a clatter, a TV or the
-        // lowered music doesn't get sent.
-        if (!speechSeen && (!followUp || loudRun >= FOLLOW_UP_SPEECH_MS)) {
-          speechSeen = true;
-          setPhase({ kind: "listening", startedAt, heardSound: true, followUp });
-          // Live audio starts now: a tap or wake turn from its start (the sound after
-          // the name included), a follow-up from just before its talking began.
-          live?.send(followUp ? Math.max(0, loudRunFrom - LIVE_LEAD_MS) : 0);
-        }
-      } else {
-        loudRun = 0;
+      const heard = listener.hear(level, ms, now, audioAt);
+      // Talking again: what was sent early isn't the whole thing.
+      if (heard.again && early) {
+        dropEarly();
+        timing.current.earlyDropped = (timing.current.earlyDropped ?? 0) + 1;
       }
-      if (speechSeen && liveWorks()) {
-        liveTurn?.step(talking, now - lastLoud, now);
-        // A wake turn whose request is in while the room keeps talking: end with just the request.
-        const busy = wake ? liveTurn?.busyWords(now) ?? null : null;
-        if (busy !== null) {
-          busyText = busy;
-          timing.current.busyCut = 1;
-          timing.current.speechEndMs = now - lastLoud;
-          return true;
-        }
-        // The words so far: finished ones end the turn after a shorter quiet, trailing ones wait longer.
-        const decision = liveTurn?.decision(now - lastLoud) ?? null;
-        if (decision === "end") {
-          timing.current.speechEndMs = now - lastLoud;
-          return true;
-        }
-        if (decision === "wait") quietOverride = UNFINISHED_SILENCE_MS;
+      if (heard.started) {
+        setPhase({ kind: "listening", startedAt, heardSound: true, followUp });
+        // Live audio starts now: a tap or wake turn from its start (the sound after
+        // the name included), a follow-up from just before its talking began.
+        live?.send(followUp ? Math.max(0, listener.loudRunFrom - LIVE_LEAD_MS) : 0);
       }
-      if (speechSeen) tryEarly(now);
-      const quietFor = quietOverride || (lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS);
-      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? followUpWindow : wake ? WAKE_NO_SPEECH_MS : NO_SPEECH_MS))) {
-        gaveUp.current = !speechSeen;
-        if (speechSeen) timing.current.speechEndMs = now - lastLoud;
+      if (heard.end === null) {
+        if (listener.speechSeen) tryEarly(now);
+        return false;
+      }
+      endedBy(heard.end);
+      if (heard.end === "nobody") {
+        gaveUp.current = true;
         return true;
       }
-      return false;
+      if (heard.end === "busy" || heard.end === "askerDone") {
+        busyText = listener.busyText;
+        if (heard.end === "busy") timing.current.busyCut = 1;
+      }
+      // When they stopped: the asker's own last words in a room that kept talking, else the last talking heard.
+      timing.current.speechEndMs = heard.end === "askerDone" ? listener.askerQuietMs(now) : now - listener.lastLoud;
+      return true;
     };
     /**
      * The turn is over and the stream works: its words, once the last segment
@@ -867,9 +844,17 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     };
     const done = (clip: Blob | null) => {
       recorder.current = null;
-      if (speechSeen) turnEndedAt.current = performance.now() - (timing.current.speechEndMs ?? 0);
+      const { speechSeen } = listener;
+      if (speechSeen) {
+        turnEndedAt.current = performance.now() - (timing.current.speechEndMs ?? 0);
+        // Stopped by hand (Talk tapped) if nothing else ended it.
+        endedBy("stopped");
+        timing.current.turnMs = Date.now() - startedAt;
+      }
+      // This conversation's follow-ups listen for the same voice.
+      conversationAsker.current = listener.askerLevel() || conversationAsker.current;
       // Kept only if nothing was said after it.
-      const kept = early && early.lastLoud === lastLoud ? early : null;
+      const kept = early && early.lastLoud === listener.lastLoud ? early : null;
       if (!kept) dropEarly();
       if (cancelled.current) { kept?.controller.abort(); endLive(); return; }
       if (clip && !gaveUp.current && (busyText !== null || liveWorks())) {
@@ -921,17 +906,22 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
           });
           // Only the connection to HomeHub opens now; OpenAI's side opens, and audio goes, once someone is heard.
           liveTurn = new LiveTurn(n => live?.commit(n));
+          listener.attachLive(liveTurn);
         }
       }
       endNow = () => {
         if (stopped) return;
-        timing.current.speechEndMs = Date.now() - lastLoud;
+        timing.current.speechEndMs = Date.now() - listener.lastLoud;
         recorder.current?.stop();
       };
-      // The wake listener's microphone stopped (a burst pause, quiet hours, the page hidden): stop too.
-      // Nobody was heard talking by then: send nothing (only the pre-roll would go).
-      const giveUp = () => { if (!speechSeen) gaveUp.current = true; recorder.current?.stop(); };
-      const watchdog = window.setInterval(() => { if (performance.now() - lastChunk > 500) giveUp(); }, 250);
+      // The wake listener's microphone stopped (a burst pause, quiet hours, the page hidden),
+      // or the 10 s cap: stop too. Nobody was heard talking by then: send nothing (only the pre-roll would go).
+      const giveUp = (why: TurnEndWhy) => {
+        if (!listener.speechSeen) gaveUp.current = true;
+        else endedBy(why);
+        recorder.current?.stop();
+      };
+      const watchdog = window.setInterval(() => { if (performance.now() - lastChunk > 500) giveUp("micGone"); }, 250);
       recorder.current = {
         stop() {
           if (stopped) return;
@@ -942,7 +932,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
           void shared.stop().then(clip => done(cancelled.current ? null : clip));
         },
       };
-      stopTimer.current = window.setTimeout(giveUp, MAX_RECORD_MS);
+      stopTimer.current = window.setTimeout(() => giveUp("cap"), MAX_RECORD_MS);
       if (wake) {
         timing.current.spotLagMs = wake.spotLagMs ?? 0;
         timing.current.wakeToRecordMs = listenAt - wake.at;
@@ -1007,7 +997,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     }
 
     rec.start();
-    stopTimer.current = window.setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
+    stopTimer.current = window.setTimeout(() => {
+      if (rec.state !== "recording") return;
+      if (listener.speechSeen) endedBy("cap");
+      rec.stop();
+    }, MAX_RECORD_MS);
     setPhase({ kind: "listening", startedAt, heardSound: false, followUp });
   }, [finish, handleClip, phase.kind, releaseMic, resumeMusic, showPendingTab, timeZone]);
   listenRef.current = listen;
