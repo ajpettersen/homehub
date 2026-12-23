@@ -60,7 +60,7 @@ export default function CalendarPage() {
   );
 
   return (
-    <EventDetailsProvider>
+    <EventDetailsProvider calendar={calendar} reload={retry}>
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>

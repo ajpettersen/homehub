@@ -14,6 +14,7 @@ import { householdPeople, peopleAssigner, type HouseholdPerson } from "./calenda
 import { CALENDAR_WAIT_MS, getKioskCalendar, type KioskCalendarEvent } from "./kioskFeeds";
 import type { CalendarSource } from "./kioskFeedSettings";
 import { loadSeriesSettings, type SeriesSettings } from "./calendarSeriesSettings";
+import { seriesKeysFor, whoKeysFor } from "./calendarWho";
 
 /** How long the wall screen waits for the AI; later answers are used on its next refresh. */
 const SCREEN_SORT_WAIT_MS = 1_500;
@@ -204,6 +205,9 @@ export interface ScreenCalendarEvent {
   countDown: boolean;
 }
 
+/** One shown event plus what only the server keeps: every copy's series and how its people were picked. */
+interface BuiltEvent { event: ScreenCalendarEvent; seriesKeys: string[]; peopleBy: AssignedBy | undefined }
+
 /**
  * The calendar the wall screen shows and the voice talks about, each event
  * marked family or work (the screen shows work ones quieter) and with the
@@ -221,6 +225,59 @@ export async function getWallScreenCalendar(
   // known only, so the longer window never spends the household's daily AI calls.
   window: "screen" | "months" = "screen",
 ): Promise<{ events: ScreenCalendarEvent[]; errors: string[]; pending: string[] }> {
+  const built = await buildCalendar(householdId, sources, days, waitMs, window);
+  // Only the whitelisted event: never the series keys or how people were picked.
+  return { events: built.events.map(entry => entry.event), errors: built.errors, pending: built.pending };
+}
+
+/** A person a parent can pick in the app's event details sheet. */
+export interface WhoPerson { id: number; name: string; color: string; initials: string; role: "parent" | "child" }
+
+/**
+ * An event as the signed-in app's Calendar gets it: the wall screen's fields,
+ * plus, for someone who may choose who it's for, one opaque key per copy
+ * (lib/calendarWho.ts) and whether a parent's choice is in force. Never the
+ * series keys themselves (they hold a hash of the calendar link).
+ */
+export type AppCalendarEvent = ScreenCalendarEvent & { whoKeys?: string[]; peopleChosen?: boolean };
+
+/**
+ * The app's Calendar (`/api/app/calendar`): the same events as the wall
+ * screen. With `canChoose` (a household admin, as Settings' people route),
+ * each event carries its who keys and `who` lists the people to pick from:
+ * parents and kids, duplicates shown once, kids first.
+ */
+export async function getAppCalendar(
+  householdId: number,
+  sources: CalendarSource[],
+  window: "screen" | "months",
+  canChoose: boolean,
+): Promise<{ events: AppCalendarEvent[]; errors: string[]; pending: string[]; who?: { people: WhoPerson[]; familyColor: string } }> {
+  const built = await buildCalendar(householdId, sources, undefined, CALENDAR_WAIT_MS, window);
+  if (!canChoose) return { events: built.events.map(entry => entry.event), errors: built.errors, pending: built.pending };
+  const people = built.people
+    .filter((person): person is HouseholdPerson & { role: "parent" | "child" } => person.role === "parent" || person.role === "child")
+    .sort((a, b) => (a.role === b.role ? a.id - b.id : a.role === "child" ? -1 : 1))
+    .map(person => ({ id: person.id, name: person.name, color: person.color, initials: person.initials, role: person.role }));
+  return {
+    events: built.events.map(entry => ({
+      ...entry.event,
+      whoKeys: whoKeysFor(householdId, entry.seriesKeys),
+      peopleChosen: entry.peopleBy === "parent",
+    })),
+    errors: built.errors,
+    pending: built.pending,
+    who: { people, familyColor: built.familyColor },
+  };
+}
+
+async function buildCalendar(
+  householdId: number,
+  sources: CalendarSource[],
+  days: number | undefined,
+  waitMs: number,
+  window: "screen" | "months",
+): Promise<{ events: BuiltEvent[]; errors: string[]; pending: string[]; people: HouseholdPerson[]; familyColor: string }> {
   const started = Date.now();
   const askAi = window === "screen";
   const [calendar, familyOnly, people, familyColor, seriesSettings] = await Promise.all([
@@ -262,27 +319,33 @@ export async function getWallScreenCalendar(
     kind: result.kind,
     people: collapseIds(assigned[index]?.memberIds ?? [], shownPeople.idOf),
     peopleBy: assigned[index]?.by,
+    seriesKey: result.event.seriesKey,
   })));
-  const events: ScreenCalendarEvent[] = merged.map(event => ({
-    id: event.id,
-    title: event.title,
-    start: event.start,
-    end: event.end,
-    allDay: event.allDay,
-    calendar: event.calendar,
-    calendars: event.calendars,
-    kind: event.kind,
-    travelMinutes: settingsById.get(event.id)?.travelMinutes ?? null,
-    countDown: settingsById.get(event.id)?.countDown ?? false,
-    // The whole family shows once, in the Family colour; otherwise the main person comes first.
-    people: isWholeFamily(event.people, shownPeople.people)
-      ? [{ id: "family", name: "Family", color: familyColor, initials: "F" }]
-      : event.people.flatMap(id => {
-        const person = byId.get(id);
-        return person ? [{ id: String(person.id), name: person.name, color: person.color, initials: person.initials }] : [];
-      }),
+  const events: BuiltEvent[] = merged.map(event => ({
+    seriesKeys: event.seriesKeys,
+    peopleBy: event.peopleBy,
+    // A whitelist: only these fields ever leave the server.
+    event: {
+      id: event.id,
+      title: event.title,
+      start: event.start,
+      end: event.end,
+      allDay: event.allDay,
+      calendar: event.calendar,
+      calendars: event.calendars,
+      kind: event.kind,
+      travelMinutes: settingsById.get(event.id)?.travelMinutes ?? null,
+      countDown: settingsById.get(event.id)?.countDown ?? false,
+      // The whole family shows once, in the Family colour; otherwise the main person comes first.
+      people: isWholeFamily(event.people, shownPeople.people)
+        ? [{ id: "family", name: "Family", color: familyColor, initials: "F" }]
+        : event.people.flatMap(id => {
+          const person = byId.get(id);
+          return person ? [{ id: String(person.id), name: person.name, color: person.color, initials: person.initials }] : [];
+        }),
+    },
   }));
-  return { events, errors: calendar.errors, pending: calendar.pending };
+  return { events, errors: calendar.errors, pending: calendar.pending, people: shownPeople.people, familyColor };
 }
 
 export interface SortedEventSummary {
@@ -343,6 +406,24 @@ export async function isCurrentSeriesKey(sources: CalendarSource[], key: string)
   if (sources.length === 0) return false;
   const calendar = await getKioskCalendar(sources, 14, SETTINGS_WAIT_MS);
   return calendar.events.some(event => event.seriesKey === key);
+}
+
+/**
+ * The series keys behind the app's who keys (lib/calendarWho.ts), among the
+ * household's current events: the week's window first, then the month view's
+ * (both cached), so an event seen in either can be chosen for. Null when any
+ * key isn't a current event's.
+ */
+export async function seriesKeysForWhoKeys(householdId: number, sources: CalendarSource[], whoKeys: string[]): Promise<string[] | null> {
+  if (sources.length === 0) return null;
+  const current = new Set<string>();
+  for (const window of ["screen", "months"] as const) {
+    const calendar = await getKioskCalendar(sources, 14, SETTINGS_WAIT_MS, window);
+    for (const event of calendar.events) current.add(event.seriesKey);
+    const found = seriesKeysFor(householdId, whoKeys, current);
+    if (found) return found;
+  }
+  return null;
 }
 
 /**

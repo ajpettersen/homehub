@@ -434,7 +434,21 @@ waiting for one counts as use. Taps are swallowed for
   per event content plus the people list, so it re-runs only when one
   changes; work events aren't sent. A parent's choice (Settings → Calendar &
   weather list) is keyed by calendar + event UID, so it sticks through edits,
-  and wins. Fallback without AI: names in the title. The same event on several
+  and wins. **It can also be set from the app's event details sheet** (AJ,
+  2026-12-23; `components/calendar/EventWho.tsx`, `lib/calendarWho.ts` on
+  both sides, `PUT /api/app/calendar/people`, test `test:calendar-who` on
+  both sides): a household admin (Settings' rule) taps Whole family, kids and
+  parents and saves the same choice; "Let HomeHub decide" drops it. The
+  browser never gets a series key (it holds a hash of the calendar link):
+  `/api/app/calendar` gives admins only `whoKeys` (an HMAC of household +
+  series key with SESSION_SECRET, one per copy of a merged event),
+  `peopleChosen` and `who` (people to pick, kids first). The route
+  recomputes current events' keys (week window, then the month view's;
+  never an AI call) and saves on every copy (`mergeDuplicates` collects
+  `seriesKeys`), so the choice sticks if the copies stop merging.
+  `getWallScreenCalendar` is a whitelist over the same builder
+  (`getAppCalendar` adds the app's fields): never add those fields to it.
+  Fallback without AI: names in the title. The same event on several
   calendars shows once (`mergeDuplicates`), with everyone's people: same
   start and all-day, and titles equal ignoring case, accents, punctuation
   and emoji, or one the other plus more when the shorter is 8+ letters or
@@ -3825,7 +3839,8 @@ needs a parent:
   no AI sorting or people calls; never let it feed the wall screen's cache.
   Tapping an event opens a details sheet (`EventDetails.tsx`,
   `lib/calendarEventDetails.ts`): title, when, leave by, which calendars,
-  who. Never description or location: `/api/app/calendar` doesn't send them,
+  who (a household admin can change who; see "Who each event is for").
+  Never description or location: `/api/app/calendar` doesn't send them,
   and adding them is the owner's privacy call.
   Its week view starts at today (owner, 2026-12-17: days already over fall
   off): "Coming up" is today + 6 days, "The week after" the 7 days after

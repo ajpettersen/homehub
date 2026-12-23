@@ -248,6 +248,21 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
     { ...base, id: "c", title: "Show", calendar: "Three", kind: "family" as const, people: [5], peopleBy: "name" as const },
   ]);
   assert.deepEqual(chosen[0].people, []);
+  // Every copy's series is kept (each once, the first's first), so a choice made in the app can go on all of them.
+  const copies = mergeDuplicates([
+    { ...base, id: "a", title: "Show", calendar: "One", kind: "family" as const, people: [3], seriesKey: "s-one" },
+    { ...base, id: "b", title: "Show", calendar: "Two", kind: "family" as const, people: [4], seriesKey: "s-two" },
+    { ...base, id: "c", title: "Show", calendar: "One again", kind: "family" as const, people: [], seriesKey: "s-one" },
+    { ...base, id: "d", title: "Swim", calendar: "One", kind: "family" as const, people: [] },
+  ]);
+  assert.deepEqual(copies.map(item => item.seriesKeys), [["s-one", "s-two"], []]);
+  // The same choice on both copies (what the app saves) is that choice on the merged event.
+  const both = mergeDuplicates([
+    { ...base, id: "a", title: "Show", calendar: "One", kind: "family" as const, people: [FAMILY_ID], peopleBy: "parent" as const, seriesKey: "s-one" },
+    { ...base, id: "b", title: "Show", calendar: "Two", kind: "family" as const, people: [FAMILY_ID], peopleBy: "parent" as const, seriesKey: "s-two" },
+  ]);
+  assert.deepEqual(both[0].people, [FAMILY_ID]);
+  assert.equal(both[0].peopleBy, "parent");
   // The same breakfast typed a little differently on two calendars is one event.
   assert.equal(looseTitle("PTO Breakfast! 🥞"), "pto breakfast");
   assert.equal(looseTitle("Café night"), "cafe night");
