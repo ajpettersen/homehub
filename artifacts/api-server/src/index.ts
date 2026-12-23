@@ -10,6 +10,7 @@ import { startParentAlerts } from "./lib/parentAlerts";
 import { startCalendarSuggestions } from "./lib/calendarSuggestionsService";
 import { startWalletJob } from "./lib/walletBucketJob";
 import { startHomeCheckStillsTidy } from "./lib/homeCheckPlans";
+import { startGrabExpiry } from "./lib/choreGrabs";
 import { attachLiveTranscribe } from "./routes/kioskLiveTranscribe";
 
 const rawPort = process.env["PORT"];
@@ -55,6 +56,8 @@ const server = app.listen(port, async (err) => {
   startWalletJob({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Home check: stills from a walk-through nobody finished are deleted after a day. Counts only in the log.
   startHomeCheckStillsTidy({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
+  // Up-for-grabs copies not done 24 hours after they were grabbed go back up for grabs (lib/choreGrabs.ts). Counts only.
+  startGrabExpiry({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
 });
 
 // The wall screen's live transcription stream (a WebSocket, so not an Express route).

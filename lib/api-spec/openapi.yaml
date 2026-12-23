@@ -700,6 +700,35 @@ paths:
         "409":
           description: Chore has not been submitted
 
+  /chores/{id}/post-again:
+    post:
+      operationId: postChoreAgain
+      tags: [chores]
+      summary: Post a finished up-for-grabs chore again
+      description: >-
+        Parents only. Once every spot was taken and every kid's copy is done, makes a fresh
+        posting with the same title, stars, money and spots, open to every kid again. The old
+        posting is kept as history.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: The new posting
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Chore"
+        "403":
+          description: Approved linked adult required
+        "404":
+          description: Posting not found
+        "409":
+          description: Not finished yet (a spot is open or a copy is still to do)
+
   /chores/{id}/reject:
     post:
       operationId: rejectChore
@@ -4356,6 +4385,12 @@ components:
           type: string
           nullable: true
           description: On a kid's copy, the posting it was taken from.
+        grabsDone:
+          type: integer
+          description: How many of the kids' copies are done (checked off, or waiting for a parent's approval). Postings only.
+        grabFinished:
+          type: boolean
+          description: Every spot was taken and every copy is done, so a parent can post it again. Postings only.
       required:
         - id
         - title
@@ -4550,7 +4585,7 @@ components:
           description: Signed change in points
         type:
           type: string
-          enum: [chore, chore_undo, reward, adjustment, wallet]
+          enum: [chore, chore_undo, reward, adjustment, wallet, routine, grab_cost]
         description:
           type: string
         createdAt:

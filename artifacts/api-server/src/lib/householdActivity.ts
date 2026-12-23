@@ -30,6 +30,9 @@ export const ACTIVITY_KINDS = [
   "chore.done", "chore.approved", "chore.grabbed",
   // A wall-screen Done taken back with its Undo button (routes/kiosk.ts).
   "chore.undone",
+  // Up-for-grabs (lib/choreGrabs.ts, migration 0145): a kid dropped their copy at the wall screen, a copy
+  // ran out after 24 hours, a parent posted a finished one again.
+  "chore.dropped", "chore.expired", "chore.reposted",
   "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken",
   // Spend, Invest and Give (lib/walletBuckets.ts, migration 0131).
@@ -62,6 +65,8 @@ export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
 /** Money, points and kids' asks: shown to parents only. */
 const ADULTS_ONLY = new Set<ActivityKind>([
+  // What dropping or running out of a bonus chore cost in stars.
+  "chore.dropped", "chore.expired",
   "chore.approved", "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken", "request.grocery", "request.reward",
   "money.split", "money.spend_moved", "money.undone", "money.ask", "money.moved", "money.donated", "money.interest", "money.stars",
@@ -93,6 +98,9 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "chore.approved": "/chores",
   "chore.grabbed": "/chores",
   "chore.undone": "/chores",
+  "chore.dropped": "/kids?view=points",
+  "chore.expired": "/kids?view=points",
+  "chore.reposted": "/chores",
   "points.given": "/kids?view=points",
   "points.taken": "/kids?view=points",
   "reward.approved": "/kids?view=points",
@@ -297,7 +305,12 @@ export function activityText(item: {
     case "chore.done": return (n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
     case "chore.undone": return (n > 1 ? `undid ${n} chores` : `undid ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
-    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
+    // detail: "at the wall screen" (anyone there can tap a kid's name).
+    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim() + (item.detail ? ` · ${item.detail}` : "");
+    // detail: "free" or "−5 stars" (lib/choreGrabs.ts grabCostDetail).
+    case "chore.dropped": return `dropped the bonus chore ${t ?? ""}`.trim() + (item.detail ? ` · ${item.detail}` : "");
+    case "chore.expired": return `didn't finish the bonus chore ${t ?? ""} in 24 hours`.replace("  ", " ") + (item.detail ? ` · ${item.detail}` : "");
+    case "chore.reposted": return `posted the bonus chore ${t ?? ""} again`.replace("  ", " ");
     case "points.given": return `gave ${who} ${n} ${n === 1 ? "star" : "stars"}${t ? ` for ${t}` : ""}`;
     case "points.taken": return `took ${n} ${n === 1 ? "star" : "stars"} from ${who}${t ? ` for ${t}` : ""}`;
     case "reward.approved": return `approved ${who}'s reward ${t ?? ""}`.trim();

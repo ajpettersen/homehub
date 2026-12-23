@@ -13,6 +13,7 @@ const allowedTests = new Set([
   "provider-status.test.ts",
   "school-morning.test.ts",
   "chore-recurrence.test.ts",
+  "chore-grab-expiry.integration.ts",
   "kid-routines.integration.ts",
   "reward-goals.integration.ts",
   "weather-wear.test.ts",

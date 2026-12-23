@@ -106,7 +106,8 @@ browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 plus actions that genuinely happen at the screen: today that's a kid adding
 their own reminder for a day in the coming week or asking for something on the
 grocery list, typed or by voice (see "Kids at the wall screen" below), taking an "up for grabs"
-bonus chore (see "Chores" below), looking at a Ring camera a parent allowed
+bonus chore (see "Chores" below), dropping a bonus chore a kid took (free
+within 2 minutes, then half its stars, capped; see "Chores"), looking at a Ring camera a parent allowed
 for the screen (live video only, by voice or the Cameras tile, which lists
 only those cameras' names; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
@@ -3161,7 +3162,9 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   and 20 screen requests per household a day. A parent approves (spends,
   re-checking the balance with the kid's `family_members` row locked) or
   declines in the app, or gives a reward directly. The screen never grants,
-  adjusts or spends points, and voice only reads them ("how many points does
+  adjusts or spends points, except that dropping a grabbed bonus chore (or
+  letting it run out) costs that kid half its stars, at most once per
+  posting a day and twice a day in all (see "Chores"), and voice only reads them ("how many points does
   Emma have"; "I" means every kid, since the screen can't tell who's talking).
 - **Points into the wallet** (migration 0064). A parent can give points a
   dollar value (`household_point_settings.cents_per_point`, Kids → Stars →
@@ -3300,8 +3303,8 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   `lib/chorePoints.ts`): the Chores page's columns, the wall screen's chore
   groups and points bar. Every kid keeps a column on the Chores page under
   every filter but "Mine", so one with nothing due doesn't look deleted.
-- **"Up for grabs"** (migration 0077, `lib/choreGrabs.ts`,
-  `components/kiosk/UpForGrabs.tsx`): a parent posts a bonus chore with no one
+- **"Up for grabs"** (migrations 0077 and 0145, `lib/choreGrabs.ts`,
+  `components/kiosk/UpForGrabs.tsx`, `DropGrab.tsx`): a parent posts a bonus chore with no one
   assigned (`up_for_grabs`, `grab_limit` 1–10, default 1). The wall screen
   lists postings with a spot left; a kid picks one and their name
   (`POST /api/kiosk/chores/:id/grab`, screen request limits) and gets their
@@ -3310,11 +3313,42 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   never checked off (`markChoreComplete` refuses it) and never shows as an
   ordinary chore on the screen or to voice. The database keeps postings
   unassigned and one copy per kid. Only a parent posts or changes one.
+  **Owner's rules (2026-12-23):** a copy not done 24 hours after it was
+  grabbed (`chore_grab_deadlines`) goes away, its spot comes back, and it
+  costs half the chore's stars, rounded down (balances may go negative).
+  Done copies and paid ones waiting for a parent never run out, nor do copies
+  grabbed before 0145. A parent's reject or take-back gives a copy a fresh
+  24 hours; the screen's Undo doesn't. It runs on reads (`GET /chores`, Home,
+  the summary) and every 5 minutes (`startGrabExpiry`), once per copy (row
+  lock with SKIP LOCKED, unique ledger key). A kid drops their own copy at
+  the wall screen (Kids → Chores → Drop, or "Wrong one? Drop it" right after
+  taking it; `POST /api/kiosk/chores/:id/drop`): free within 2 minutes of
+  grabbing, else half its stars; the server works out the cost and answers
+  409 `cost_changed` if it's more than the screen showed. Each cost is one
+  `grab_cost` ledger row (`occurrence_key` `grab:<copy id>`, `chore_id` the
+  posting), shown in the kid's stars history, which a parent can give back
+  once (a positive `chore_undo`, the only kind allowed, by its `grab:` key);
+  Activity gets adults-only `chore.dropped` ("· at the wall screen") /
+  `chore.expired`. **Limits** (security review, 2026-12-23: the screen can't
+  tell who taps, so a sibling's stars could be drained by grab-and-drop):
+  counted from the ledger under a per-kid advisory lock, a kid loses stars
+  at most once per posting in 24 hours and twice per household-local day
+  (`householdZones`, `lib/householdClock.ts`), drops and run-outs together;
+  past that it still happens, free, and the Drop sheet and Activity say why
+  (`grab.waived`). A kid holds at most 3 copies still to do (a 4th grab is
+  409). A copy that can't run out (a row still points at it) is skipped for
+  an hour, its error name logged, so the rest still run out.
+  A grabbed copy is never overdue. A finished posting (every spot taken and
+  done, `grabFinished`) shows quietly in the app with **Post again** for
+  parents (`POST /chores/:id/post-again`): a fresh posting, the old one kept
+  as history (approved, never reopened or listed).
   Always visible (2026-12-16): Kids → Chores in the app has an "Up for
   grabs" section under the kids' columns whatever the filter (spots left,
   who took it from the kids' copies, "+ Post a bonus chore" for parents, one
   calm line when empty); the wall screen's Chores → More menu always lists
   it, a quiet untappable "Nothing up for grabs right now" when none.
+  Any later migration that rebuilds `point_transactions_type_check` or
+  `_sign_check` must keep `grab_cost`. Test: `test:chore-grab-expiry`.
 - **Only a parent edits what a chore is worth** (`lib/choreEditRules.ts`,
   used by `PUT /chores/:id`): frequency, points, reward (and a paid chore's
   checklist), who it's for, up-for-grabs settings, and the due date of a

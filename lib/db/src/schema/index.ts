@@ -3,6 +3,7 @@ export * from "./households";
 export * from "./properties";
 export * from "./rentals";
 export * from "./chores";
+export * from "./choreGrabDeadlines";
 export * from "./walletTransactions";
 export * from "./chorePoints";
 export * from "./walletBuckets";

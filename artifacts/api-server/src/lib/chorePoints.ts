@@ -28,6 +28,7 @@ import {
   rewardRequestsTable,
   rewardsTable,
 } from "@workspace/db";
+import { restartGrabWindowIfCopy } from "./choreGrabs";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -187,13 +188,18 @@ export async function awardChorePoints(
 /** Who gave stars at the wall screen (lib/kioskStars.ts), as `createdBy`. */
 export const WALL_SCREEN_BY = "wall-screen";
 
-/** Rows a parent can take back once: chore points, and stars given at the wall screen. */
+/**
+ * Rows a parent can take back once: chore points, stars given at the wall
+ * screen, and what dropping or running out of an up-for-grabs chore cost
+ * (lib/choreGrabs.ts; taking that back gives the stars back).
+ */
 export function canTakeBack(row: { type: string; createdBy: string; points: number }): boolean {
-  return row.type === "chore" || (row.type === "adjustment" && row.createdBy === WALL_SCREEN_BY && row.points > 0);
+  return row.type === "chore" || row.type === "grab_cost" || (row.type === "adjustment" && row.createdBy === WALL_SCREEN_BY && row.points > 0);
 }
 function canTakeBackWhere() {
   return or(
     eq(pointTransactionsTable.type, "chore"),
+    eq(pointTransactionsTable.type, "grab_cost"),
     and(
       eq(pointTransactionsTable.type, "adjustment"),
       eq(pointTransactionsTable.createdBy, WALL_SCREEN_BY),
@@ -206,8 +212,10 @@ function canTakeBackWhere() {
  * A parent takes back the points from one chore completion, or from stars
  * given at the wall screen (recorded as 'chore_undo' all the same) ("that wasn't
  * really done"). If that completion is still the chore's current one and the
- * chore isn't paid, the chore reopens too. Taking back twice does nothing
- * more the second time.
+ * chore isn't paid, the chore reopens too (a kid's up-for-grabs copy then gets
+ * a fresh 24 hours, unless it's the screen's own Undo). Taking back a
+ * 'grab_cost' gives those stars back (a positive 'chore_undo'). Taking back
+ * twice does nothing more the second time.
  */
 export async function takeBackChorePoints(
   ex: Executor,
@@ -234,7 +242,9 @@ export async function takeBackChorePoints(
     if (!inserted.length) return { kind: "already" } as const;
 
     let reopened = false;
-    if (original.choreId !== null && original.occurrenceKey !== null) {
+    // Only a chore's own stars reopen it: a 'grab_cost' row's chore id is the posting (lib/choreGrabs.ts),
+    // which must never be touched (its key, "grab:<copy id>", wouldn't match a check-off anyway).
+    if (original.type === "chore" && original.choreId !== null && original.occurrenceKey !== null) {
       const [chore] = await tx.select().from(choresTable)
         .where(eq(choresTable.id, original.choreId)).limit(1).for("update");
       if (
@@ -251,6 +261,9 @@ export async function takeBackChorePoints(
           completionNote: null,
         }).where(eq(choresTable.id, chore.id));
         reopened = true;
+        // A parent said it wasn't really done: the kid gets a fresh 24 hours. The screen's own Undo
+        // (seconds after the check-off) leaves the copy's 24 hours as they were.
+        if (args.createdBy !== WALL_SCREEN_BY) await restartGrabWindowIfCopy(tx, chore, original.householdId);
       }
     }
     return { kind: "ok", points: original.points, reopened } as const;

@@ -1208,6 +1208,10 @@ export interface Chore {
   grabsTaken?: number;
   /** On a kid's copy, the posting it was taken from. */
   grabbedFromId?: string | null;
+  /** How many of the kids' copies are done (checked off, or waiting for a parent's approval). Postings only. */
+  grabsDone?: number;
+  /** Every spot was taken and every copy is done, so a parent can post it again. Postings only. */
+  grabFinished?: boolean;
 }
 
 export type CreateChoreInputFrequency = typeof CreateChoreInputFrequency[keyof typeof CreateChoreInputFrequency];
@@ -1357,6 +1361,8 @@ export const PointTransactionType = {
   reward: 'reward',
   adjustment: 'adjustment',
   wallet: 'wallet',
+  routine: 'routine',
+  grab_cost: 'grab_cost',
 } as const;
 
 export interface PointTransaction {
