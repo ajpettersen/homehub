@@ -23,7 +23,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2, Clock, AlertTriangle, Plus, Trash2, X, Check,
   TreePine, Home, CalendarDays, Repeat, Wrench, Droplets,
-  Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil, Car
+  Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil, Car, Star
 } from "lucide-react";
 import { addDays, format, parseISO } from "date-fns";
 import { daysUntilDate, dueDayLabel } from "@/lib/dueDayLabel";
@@ -193,13 +193,18 @@ function TaskCard({
 
         <div className="flex-1 min-w-0">
           <p className="font-semibold text-sm text-foreground leading-snug">{task.title}</p>
-          <div className="flex items-center gap-3 mt-1">
+          {/* Wraps whole pieces onto a second line on a phone, never a word at a time. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
             {dueBadge}
             <span className="text-xs text-muted-foreground">
               {task.scheduleType === "one-time" ? "One-time task" : `Every ${task.frequencyDays}d`}
             </span>
             {kidJobStars != null && (
-              <span className="text-xs font-semibold text-amber-700 dark:text-amber-300" title="Kids can do this">Kids · ★ {kidJobStars}</span>
+              // The app's star badge (Kids → Chores), so it reads as stars, not as another due-soon warning.
+              // -my-0.5 keeps the row as tall as a task without one.
+              <span className="-my-0.5 inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300" title="Kids can do this">
+                Kids · <Star className="h-3 w-3" aria-hidden="true" />{kidJobStars}<span className="sr-only"> stars</span>
+              </span>
             )}
           </div>
         </div>
