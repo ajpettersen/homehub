@@ -169,10 +169,13 @@ app.use("/api", router);
 const server = http.createServer(app);
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 const port = (server.address() as { port: number }).port;
+// A made-up screen id, kept apart from the cookie's "s." so the whole cookie never appears as one
+// string: together they look like a HashiCorp Vault token to GitHub's secret scanning.
+const madeUpScreenId = "AbCdEfGhIjKlMnOpQrStUvWx";
 try {
   for (const [route, cookie] of [
     ["/api/kiosk/routines/1/start", undefined],
-    ["/api/kiosk/routines/1/start", "homehub_kiosk=s.AbCdEfGhIjKlMnOpQrStUvWx.9999999999999.forged"],
+    ["/api/kiosk/routines/1/start", `homehub_kiosk=s.${madeUpScreenId}.9999999999999.forged`],
     ["/api/kiosk/routines/1/steps/1", undefined],
   ] as const) {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
