@@ -44,7 +44,7 @@ export function KidsTab({ sections, section, onSection, summary, shape, onRefres
   const rail = shape.short && shape.wide;
   return (
     <div className={`flex h-full min-h-0 gap-3 ${rail ? "flex-row" : "flex-col"}`}>
-      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} routinesLeft={openRoutinesLeft(routines.routines, now)} compact={shape.compact} vertical={rail} />
+      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} routinesLeft={openRoutinesLeft(routines.routines, now, routines.day)} compact={shape.compact} vertical={rail} />
       <div className="min-h-0 min-w-0 flex-1">{body}</div>
     </div>
   );

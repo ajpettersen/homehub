@@ -67,6 +67,7 @@ import { loadAnniversary } from "../lib/anniversary";
 import { upcomingOccasions } from "../lib/occasions";
 import { homeTodayIds } from "../lib/kidHomeToday";
 import { homeTodayCounts } from "../lib/kidHomeTodayRules";
+import { isMorningRoutine } from "../lib/routineWindowRules";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
 import { hasSchool, offDaysOf, screenRotationDay } from "../lib/schoolRotation";
@@ -282,12 +283,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const nightDim = getNightDim(scope.householdId).catch(() => ({ ...NIGHT_DIM_DEFAULTS }));
     // The resting clock (Settings → Wall screen → Resting clock): minutes awake after the last touch. A number only.
     const idleClock = getIdleClockSettings(scope.householdId).catch(() => ({ awakeMinutes: IDLE_CLOCK_DEFAULT_MINUTES }));
+    // Today's earliest kids' Hatch wake-up, read at most once per summary (the School morning view's start,
+    // and a morning routine's opening: lib/routineWindowRules.ts). Cached for hours (hatchWakeToday).
+    let hatchRead: Promise<string | null> | null = null;
+    const hatchWakeOnce = () => (hatchRead ??= hatchWakeToday(scope.householdId, today).catch(() => null));
     const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
       .then(async settings => {
         if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
         const schoolMenus = (await school)?.settings.menus ?? [];
         const [hatchWake, breakfasts] = await Promise.all([
-          weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
+          weekday ? hatchWakeOnce() : null,
           weekday && schoolMenus.length ? getScreenBreakfasts(schoolMenus, today).catch(() => []) : [],
         ]);
         return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
@@ -298,13 +303,17 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
     // Kids' routines today, for Home's "now" strip (lib/kioskNowRoutines.ts on the
     // screen): progress only; Kids → Routines loads the steps itself.
+    // `startedAt`: when a kid tapped Start on a day off ("HH:MM"), else null.
     const routines = snowOrColdToday(scope.householdId, today).then(snowOrCold => kioskRoutines(db, scope.householdId, today, snowOrCold))
       .then(list => list.map(routine => ({
         id: routine.id, name: routine.name, kidName: routine.kidName,
-        startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
+        startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished, startedAt: routine.startedAt,
         done: routine.steps.filter(step => step.done).length, total: routine.steps.length,
       })))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' routines"); return []; });
+    // When today's morning routines open (lib/routineWindowRules.ts): the kids' first Hatch wake-up, read
+    // only when a morning routine is on today ("HH:MM" only, never a device name, id or MAC).
+    const routineHatchWake = routines.then((list: Array<{ startsAt: string }>) => list.some(routine => isMorningRoutine(routine.startsAt)) ? hatchWakeOnce() : null);
     // Bonus chores a kid can take (lib/choreGrabs.ts).
     const upForGrabs = openPostings(scope.propertyIds, today)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
@@ -416,6 +425,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       source: "calendar" as const,
     }));
 
+    // A school day by the server's lights: a weekday, not a day off on the school calendar, not Calendar's
+    // one-tap "No school today" (homeTodayCounts). Home today and the routines' window both read it.
+    const serverSchoolDay = homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today });
     const memberById = new Map(members.map(member => [member.id, member]));
     const [kidJobChores, grabInfo] = await Promise.all([
       // Which chores are kids' maintenance jobs: Done asks which kid when it's for any kid, and waits for a parent.
@@ -442,11 +454,15 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       })),
       // Which of those kids are home from school today (a parent's switch in the app), by id.
       // Only on a school day: none on a weekend, a school day off or Calendar's one-tap "No school today" (homeTodayCounts).
-      homeToday: homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today })
+      homeToday: serverSchoolDay
         ? await homeToday.then(ids => ids.filter(id => members.some(member => member.id === id && member.role === "child")).map(String))
         : [],
       upForGrabs: (await upForGrabs).map(posting => ({ ...posting, icon: pictureFor(pictureChoices, "chore", posting.title) })),
       routines: await routines,
+      // When morning routines open today (lib/routineWindowRules.ts, the same rule on the screen):
+      // `schoolDay` is the server's verdict (school calendar and Calendar's one-tap "No school today"),
+      // which the screen ANDs with its own isSchoolDay; `hatchWake` is "HH:MM" or null.
+      routineDay: { schoolDay: serverSchoolDay, hatchWake: await routineHatchWake },
       // The message board, and who a note can be from (the household's people, oldest first; never pets).
       notes: {
         ...(await notes),

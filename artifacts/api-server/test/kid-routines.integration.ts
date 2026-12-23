@@ -9,7 +9,8 @@ import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
   ROUTINE_ICONS, allowStepMark, deleteRoutine, kioskRoutines, listRoutines, markRoutineStep,
-  parseRoutineInput, runsOn, saveRoutine, streakOf, STEP_MARKS_PER_HOUR,
+  parseRoutineInput, routineSetStart, runsOn, saveRoutine, startRoutine, streakOf, STEP_MARKS_PER_HOUR,
+  type RoutineMoment,
 } from "../src/lib/kidRoutines";
 import { balanceOf } from "../src/lib/chorePoints";
 
@@ -60,7 +61,7 @@ assert.ok(allowStepMark(99, 1_000_000 + 60 * 60 * 1000 + 1), "an hour later");
 
 // ── the database ──────────────────────────────────────────────────────────
 const migrationsDir = path.resolve(process.cwd(), "../../lib/db/migrations");
-const [m0058, m0064, m0093, m0129] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0129_wall_morning_rotation_idle.sql"]
+const [m0058, m0064, m0093, m0129, m0144] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0129_wall_morning_rotation_idle.sql", "0144_kid_routine_starts.sql"]
   .map(name => readFileAsync(path.join(migrationsDir, name), "utf8")));
 const schemaName = `routines_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
@@ -195,6 +196,95 @@ try {
       await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: breakfastId, day: FRI, done: false, snowOrCold: true });
       assert.deepEqual(await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: breakfastId, day: FRI, done: true, snowOrCold: false }), { kind: "ok", finished: true, justFinished: true, pointsEarned: 0 });
       assert.equal((await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: bagId, day: "2026-12-21", done: true, snowOrCold: false })).kind, "missing", "a hidden step can't be ticked");
+    }
+
+    // ── When it's open (lib/routineWindowRules.ts; migration 0144 for Start) ──
+    {
+      await tx.execute(sql.raw(`INSERT INTO family_members (id, household_id, name, role) VALUES (4, 1, 'Ben', 'child')`));
+      const steps = [{ text: "Dress", icon: "shirt" }, { text: "Teeth", icon: "toothbrush" }];
+      const wake = (memberId: number) => saveRoutine(tx, { householdId: H, input: input({ memberId, name: "Wake up", points: 3, startsAt: "06:45", endsAt: "07:45", steps }), by: "p" });
+      const avaWake = await wake(1);
+      const benWake = await wake(4);
+      const night = await saveRoutine(tx, { householdId: H, input: input({ name: "Lights out", points: 0, startsAt: "19:30", endsAt: "20:30", steps }), by: "p" });
+      assert.ok(avaWake.kind === "ok" && benWake.kind === "ok" && night.kind === "ok");
+      const ava = { id: Number(avaWake.routine.id), steps: avaWake.routine.steps.map(step => Number(step.id)) };
+      const ben = { id: Number(benWake.routine.id), steps: benWake.routine.steps.map(step => Number(step.id)) };
+      const lightsOut = { id: Number(night.routine.id), steps: night.routine.steps.map(step => Number(step.id)) };
+      assert.equal(await routineSetStart(tx, H, ava.id), "06:45");
+      assert.equal(await routineSetStart(tx, 2, ava.id), null, "another household's");
+      const BREAK = "2026-12-22"; // a Tuesday of winter break
+      const clock = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+      const off = (hhmm: string, hatchWake: string | null = null): RoutineMoment => ({ minute: clock(hhmm), schoolDay: false, hatchWake });
+      const school = (hhmm: string): RoutineMoment => ({ minute: clock(hhmm), schoolDay: true, hatchWake: null });
+      const tick = (routine: { id: number; steps: number[] }, at: RoutineMoment, done = true, step = 0, day = BREAK) =>
+        markRoutineStep(tx, { householdId: H, routineId: routine.id, stepId: routine.steps[step], day, done, at });
+
+      // Before 0144: Start says so, reads carry no start, and a day off stays closed.
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("08:00") })).kind, "needsMigration");
+      assert.equal((await kioskRoutines(tx, H, BREAK)).find(routine => routine.id === String(ava.id))?.startedAt, null);
+      assert.equal((await tick(ava, off("06:50"))).kind, "closed", "a day off at 6:50: nothing at the set time");
+      await tx.execute(sql.raw(m0144));
+      await tx.execute(sql.raw(m0144)); // safe to run twice
+
+      // A school day: the set window (and the School morning view's morning), never the afternoon.
+      assert.equal((await tick(ava, school("06:50"))).kind, "ok");
+      assert.equal((await tick(ava, school("06:51"), false)).kind, "ok", "untick too");
+      assert.equal((await tick(ava, school("13:00"))).kind, "closed");
+      // A day off, nobody up: ticks refused, untick too.
+      assert.equal((await tick(ava, off("06:50"))).kind, "closed");
+      assert.equal((await tick(ava, off("06:50"), false)).kind, "closed");
+      // The first Hatch wake-up opens it for as long as its set window.
+      assert.equal((await tick(ava, off("07:15", "07:10"))).kind, "ok");
+      assert.equal((await tick(ava, off("08:20", "07:10"))).kind, "closed", "an hour after the Hatch");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("07:20", "07:10") })).kind, "open", "open already: Start isn't needed");
+      // Start: refused on a school day, too early or from noon, for an evening routine, another household's, or a day it isn't on.
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: school("08:30") })).kind, "schoolDay");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("03:00") })).kind, "tooEarly");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("12:00") })).kind, "tooLate");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: lightsOut.id, day: BREAK, at: off("08:30") })).kind, "notMorning");
+      assert.equal((await startRoutine(tx, { householdId: 2, routineId: ava.id, day: BREAK, at: off("08:30") })).kind, "missing");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: "2026-12-20", at: off("08:30") })).kind, "notToday", "a Sunday");
+      // Slept past the Hatch's hour: Start opens it for every kid in it.
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: BREAK, at: off("08:30", "07:10") }), { kind: "ok", startedAt: "08:30", started: 2 });
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: BREAK, at: off("08:40", "07:10") }), { kind: "ok", startedAt: "08:30", started: 0 }, "a second tap (another kid's) while it's open changes nothing");
+      const started = await kioskRoutines(tx, H, BREAK);
+      assert.deepEqual(started.filter(routine => routine.name === "Wake up").map(routine => routine.startedAt), ["08:30", "08:30"], "both kids'");
+      assert.equal(started.find(routine => routine.id === String(lightsOut.id))?.startedAt, null);
+      assert.equal((await tick(ben, off("08:35"))).kind, "ok");
+      assert.deepEqual(await tick(ben, off("08:36"), true, 1), { kind: "ok", finished: true, justFinished: true, pointsEarned: 3 }, "a finished routine pays as before");
+      assert.equal((await tick(ava, off("09:40"))).kind, "closed", "an hour after Start (plus a few minutes' grace)");
+      // Once that window closed, Start opens it again (the latest time kept for both); stars are still paid once a day.
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: BREAK, at: off("10:00") }), { kind: "ok", startedAt: "10:00", started: 2 });
+      assert.deepEqual((await kioskRoutines(tx, H, BREAK)).filter(routine => routine.name === "Wake up").map(routine => routine.startedAt), ["10:00", "10:00"]);
+      assert.equal((await tick(ben, off("10:01"), false, 1)).kind, "finished", "a finished routine stays finished for the day");
+      const again = await tick(ben, off("10:02"), true, 1);
+      assert.ok(again.kind === "ok" && again.finished && again.pointsEarned === 0, "no second payment");
+      assert.equal((await tick(ava, off("10:05"))).kind, "ok");
+      // The next day starts closed again.
+      assert.equal((await tick(ava, off("08:35"), true, 0, "2026-12-23")).kind, "closed");
+      // Evening routines take ticks at any time, as before (finishing bedtime late still counts).
+      assert.equal((await tick(lightsOut, off("20:00"))).kind, "ok");
+      assert.equal((await tick(lightsOut, school("08:00"), false)).kind, "ok");
+      assert.equal((await tick(lightsOut, off("21:00"))).kind, "ok");
+
+      // An early tap (5:30, closed at 6:30) doesn't lock anyone out: the Hatch still opens it.
+      const EARLY = "2026-12-29"; // the next Tuesday of the break
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: EARLY, at: off("05:30") }), { kind: "ok", startedAt: "05:30", started: 2 });
+      assert.equal((await tick(ben, off("06:40"), true, 0, EARLY)).kind, "closed");
+      assert.equal((await tick(ben, off("07:05", "07:00"), true, 0, EARLY)).kind, "ok", "opened by the Hatch at 7");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ben.id, day: EARLY, at: off("07:10", "07:00") })).kind, "open");
+      // No Hatch: a brother up at 6:40 starts it again.
+      const LATER = "2026-12-30";
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: ava.id, day: LATER, at: off("05:30") })).kind, "ok");
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ben.id, day: LATER, at: off("06:40") }), { kind: "ok", startedAt: "06:40", started: 2 });
+      assert.deepEqual(await startRoutine(tx, { householdId: H, routineId: ava.id, day: LATER, at: off("06:41") }), { kind: "ok", startedAt: "06:40", started: 0 });
+      assert.equal((await tick(ava, off("06:45"), true, 0, LATER)).kind, "ok");
+      const rows = await tx.execute(sql`SELECT count(*)::int AS n FROM kid_routine_starts WHERE day = ${LATER}`);
+      assert.equal((rows.rows[0] as { n: number }).n, 2, "one row per routine a day");
+      // Deleting a routine deletes its starts.
+      assert.equal(await deleteRoutine(tx, H, ava.id), true);
+      const left = await tx.execute(sql`SELECT count(*)::int AS n FROM kid_routine_starts WHERE routine_id = ${ava.id}`);
+      assert.equal((left.rows[0] as { n: number }).n, 0);
     }
 
     // Deleting: only within the household; the ledger row keeps its history.

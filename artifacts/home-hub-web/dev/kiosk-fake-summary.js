@@ -26,6 +26,10 @@
 // Kids' routines (/api/kiosk/routines for Kids → Routines, and summary.routines for Home's "now" strip): three kids' morning routines open
 // from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
+// A day off (summary.routineDay, lib/routineWindow.ts): window.__kioskFakeRoutineDay = "off" (no school, no Hatch: the
+// morning routines stay closed and Kids → Routines offers Start; Start works in this tab) or "hatch" (no school, the
+// first Hatch wake-up 10 minutes ago: open from then, with the pop-up). Morning routines need __kioskFakeTime before
+// 11:00 so their window starts before noon.
 // Kids → Money (/api/kiosk/money, components/kiosk/KioskMoney.tsx): three kids' Spend, Invest and Give, one with money to
 // split and one with unlocked Invest money; splitting, moving from Spend, moving opened Invest money to Give (all with a 15 s
 // Undo) and asking work in this tab only. Invest shows what it earned, Spend this year's taxes so far (Emma owes, below zero);
@@ -331,6 +335,16 @@
     }
     if (fakeMode !== "empty" && routinesMode !== "off" && path.startsWith("/api/kiosk/routines")) {
       ensureFakeRoutines();
+      const startMatch = path.match(/^\/api\/kiosk\/routines\/([^/]+)\/start$/);
+      if (startMatch && init && init.method === "POST") {
+        const routine = window.__fakeRoutines.find(r => r.id === startMatch[1]);
+        if (!routine) return new Response(JSON.stringify({ error: "gone" }), { status: 404 });
+        // The screen offers Start only while it's closed, so this keeps the latest, as the server does.
+        const now = new Date();
+        const at = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        for (const r of window.__fakeRoutines) if (r.name === routine.name) r.startedAt = at;
+        return fakeJson({ ok: true, startedAt: at });
+      }
       const match = path.match(/^\/api\/kiosk\/routines\/([^/]+)\/steps\/([^/]+)$/);
       if (match && init && init.method === "POST") {
         const done = JSON.parse(init.body).done;
@@ -621,7 +635,11 @@
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
-    const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
+    const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, startedAt: r.startedAt || null, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
+    const routineDayMode = window.__kioskFakeRoutineDay;
+    const routineDay = routineDayMode === "off" ? { schoolDay: false, hatchWake: null }
+      : routineDayMode === "hatch" ? { schoolDay: false, hatchWake: hhmm(-10) }
+      : { schoolDay: true, hatchWake: null };
     const morningMode = window.__kioskFakeMorning;
     const schoolMorning = morningMode === "on" || morningMode === "time"
       ? { enabled: true, startTime: morningMode === "time" ? "06:00" : null, hatchWake: morningMode === "on" ? hhmm(-30) : null,
@@ -645,7 +663,7 @@
       ] };
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
     const money = window.__kioskFakeMoney !== "off";
-    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

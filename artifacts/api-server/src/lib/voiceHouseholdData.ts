@@ -33,6 +33,8 @@ import { formatThermostats } from "./voiceThermostats";
 import { readVacuumsWithin } from "./vacuums";
 import { formatVacuums } from "./voiceVacuum";
 import { snowOrColdToday } from "./routineWeather";
+import { routineHatchWake, routineSchoolDay } from "./routineDay";
+import { isMorningRoutine } from "./routineWindowRules";
 import {
   CABIN_DAYS_AHEAD,
   COOKBOOK_TITLES_MAX,
@@ -48,6 +50,7 @@ import {
   formatProjects,
   formatRecipe,
   formatRoutines,
+  routineWhen,
   type VoiceReadTopic,
 } from "./voiceHouseholdReads";
 
@@ -197,7 +200,7 @@ async function hatchAlarms(scope: KioskScope) {
  * caller tells the model it couldn't be read); a migration that isn't
  * applied yet reads as nothing there.
  */
-export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopic, name: string | null, today: string): Promise<string> {
+export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopic, name: string | null, today: string, timeZone?: string | null): Promise<string> {
   switch (topic) {
     case "grocery_list": return groceryList(scope);
     case "maintenance": return maintenance(scope, today);
@@ -227,9 +230,17 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     case "vacuum": return formatVacuums(await readVacuumsWithin(scope.householdId), Date.now());
     case "routines": {
       const routines = await kioskRoutines(db, scope.householdId, today, await snowOrColdToday(scope.householdId, today));
+      // When each is open today (lib/routineWindowRules.ts): a morning routine on a day off opens with the
+      // first kid's Hatch wake-up or Start, never at its set time. The school day is the server's verdict
+      // (school calendar and the one-tap "No school today"; the family calendar's "no school" isn't read here).
+      const morning = routines.some(routine => isMorningRoutine(routine.startsAt));
+      const day = morning && timeZone
+        ? { schoolDay: await routineSchoolDay(scope.householdId, timeZone, today, undefined), hatchWake: await routineHatchWake(scope.householdId, today) }
+        : null;
       return formatRoutines(routines.map(routine => ({
         name: routine.name, kidName: routine.kidName, startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
         steps: routine.steps.map(step => ({ text: step.text, done: step.done })),
+        ...(day ? routineWhen(routine, day) : {}),
       })));
     }
   }
