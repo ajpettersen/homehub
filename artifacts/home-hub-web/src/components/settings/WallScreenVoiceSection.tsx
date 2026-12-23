@@ -7,8 +7,18 @@ import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
 import { VoiceSettingRow } from "./VoiceSettingRow";
 
-/** `speechVoice` is the choice: one of `voices` (OpenAI's), or `tabletVoice` (the wall screen app's own). */
-type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: string };
+/**
+ * `speechVoice` is the choice: one of `voices` (OpenAI's), or `tabletVoice` (the wall screen app's own).
+ * `speechStyle` is Homie's style, one of `styles` (an older server sends neither: calm, no choice).
+ */
+type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: string; speechStyle?: string; styles?: string[] };
+
+// Homie's style (AJ, 2026-12-23): how lines are delivered, never what they say. An original style, not anyone's voice.
+const STYLE_LABELS: Record<string, string> = { calm: "Calm", hype: "Hype announcer" };
+const STYLE_NOTES: Record<string, string> = {
+  calm: "Warm and everyday.",
+  hype: "Excited, like a sports announcer, with game-day cheers that follow the season. Same words.",
+};
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // A word or two on how each of OpenAI's voices sounds, so parents know which to try first.
@@ -39,7 +49,12 @@ export function WallScreenVoiceSection() {
   const [speechVoice, setSpeechVoice] = useState<string | null>(null);
   const [voiceSaving, setVoiceSaving] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const [sample, setSample] = useState<{ voice: string; state: "loading" | "playing" } | null>(null);
+  const [styles, setStyles] = useState<string[]>([]);
+  const [speechStyle, setSpeechStyle] = useState<string | null>(null);
+  const [styleSaving, setStyleSaving] = useState(false);
+  const [styleError, setStyleError] = useState<string | null>(null);
+  // Which Test is going: "voice:<name>" (Speaking voice) or "style:<name>" (Homie's style).
+  const [sample, setSample] = useState<{ id: string; state: "loading" | "playing" } | null>(null);
   const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
   // Bumped whenever a sample starts or stops, so a slow one that was cancelled never plays.
   const sampleRun = useRef(0);
@@ -69,6 +84,9 @@ export function WallScreenVoiceSection() {
         setTabletVoice(typeof body.tabletVoice === "string" ? body.tabletVoice : null);
         setSpeechVoice(body.speechVoice ?? null);
         savedVoice.current = body.speechVoice ?? null;
+        setStyles(Array.isArray(body.styles) ? body.styles : []);
+        setSpeechStyle(typeof body.speechStyle === "string" ? body.speechStyle : null);
+        savedStyle.current = typeof body.speechStyle === "string" ? body.speechStyle : null;
       } catch {
         if (!cancelled) setError("Couldn't load the voice settings.");
       }
@@ -108,23 +126,55 @@ export function WallScreenVoiceSection() {
     }
   };
 
+  // Same rule as the voice: the last choice wins, and a failed save puts the saved one back.
+  const styleRun = useRef(0);
+  const savedStyle = useRef<string | null>(null);
+  const chooseStyle = async (style: string) => {
+    if (style === speechStyle) return;
+    stopSample();
+    const run = ++styleRun.current;
+    setSpeechStyle(style);
+    setStyleSaving(true);
+    setStyleError(null);
+    try {
+      const response = await fetch("/api/household/kiosk-voice/style", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ speechStyle: style }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? "Couldn't save that style. Please try again.");
+      }
+      savedStyle.current = style;
+    } catch (err) {
+      if (run !== styleRun.current) return;
+      setSpeechStyle(savedStyle.current);
+      setStyleError((err as Error).message);
+    } finally {
+      if (run === styleRun.current) setStyleSaving(false);
+    }
+  };
+
   const stopSample = () => {
     sampleRun.current += 1;
     releasePlayer();
     setSample(null);
   };
 
-  const playSample = async (voice: string) => {
-    if (sample?.voice === voice) return stopSample();
+  /** Plays the sample line in `voice` and `style` (calm when there's no style choice); `id` says which Test it is. */
+  const playSample = async (id: string, voice: string, style: string | null, showError: (message: string) => void) => {
+    if (sample?.id === id) return stopSample();
     stopSample();
     const run = sampleRun.current;
-    setSample({ voice, state: "loading" });
+    setSample({ id, state: "loading" });
     setVoiceError(null);
+    setStyleError(null);
     try {
       const response = await fetch("/api/household/kiosk-voice/sample", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice }),
+        body: JSON.stringify(style ? { voice, style } : { voice }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { error?: string } | null;
@@ -142,13 +192,13 @@ export function WallScreenVoiceSection() {
       };
       audio.onended = done;
       audio.onerror = done;
-      setSample({ voice, state: "playing" });
+      setSample({ id, state: "playing" });
       await audio.play();
     } catch (err) {
       if (run !== sampleRun.current) return;
       releasePlayer();
       setSample(null);
-      setVoiceError((err as Error).message);
+      showError((err as Error).message);
     }
   };
 
@@ -158,7 +208,7 @@ export function WallScreenVoiceSection() {
   if (speechVoice && !choices.includes(speechVoice)) choices.unshift(speechVoice);
   const recommended = voices[0];
   const tabletChosen = speechVoice !== null && speechVoice === tabletVoice;
-  const busy = sample !== null && sample.voice === speechVoice ? sample.state : null;
+  const busy = sample !== null && sample.id === `voice:${speechVoice}` ? sample.state : null;
   const voiceName = speechVoice ? capitalize(speechVoice) : "";
   // Names only, so the closed dropdown never cuts one off; the line under "Speaking voice" says how the picked one sounds.
   const optionLabel = (voice: string) => voice === tabletVoice
@@ -167,6 +217,13 @@ export function WallScreenVoiceSection() {
   const voiceLine = tabletChosen
     ? "Free but more robotic. It plays on the tablet only (wall screen app 12 or later)."
     : speechVoice && VOICE_NOTES[speechVoice] ? `${VOICE_NOTES[speechVoice]}.` : "How Homie sounds on the wall screen.";
+  // Homie's style: the voice's sample line, delivered in that style (not with the tablet's own voice, which has no styles).
+  const styleChoices = speechStyle && !styles.includes(speechStyle) ? [speechStyle, ...styles] : styles;
+  const styleBusy = sample !== null && sample.id === `style:${speechStyle}` ? sample.state : null;
+  const styleName = speechStyle ? STYLE_LABELS[speechStyle] ?? capitalize(speechStyle) : "";
+  const styleLine = tabletChosen
+    ? "The tablet's own voice sounds the same in every style; Hype changes only the cheers' words."
+    : speechStyle && STYLE_NOTES[speechStyle] ? STYLE_NOTES[speechStyle] : "How Homie delivers what it says.";
 
   return (
     <div className="@container -my-3 divide-y divide-border">
@@ -197,7 +254,7 @@ export function WallScreenVoiceSection() {
               variant="outline"
               className="h-11 w-24 shrink-0 gap-1.5 px-3"
               disabled={tabletChosen}
-              onClick={() => void playSample(speechVoice)}
+              onClick={() => void playSample(`voice:${speechVoice}`, speechVoice, speechStyle, setVoiceError)}
               aria-label={busy === "loading" ? `Cancel the ${voiceName} sample`
                 : busy === "playing" ? `Stop the ${voiceName} sample`
                 : tabletChosen ? "Test (plays on the tablet only)" : `Test the ${voiceName} voice`}
@@ -209,6 +266,41 @@ export function WallScreenVoiceSection() {
           </>
         )}
       </VoiceSettingRow>
+
+      {/* Only once the server offers styles (an older one sends none). */}
+      {!error && speechVoice !== null && styleChoices.length > 0 && speechStyle !== null && (
+        <VoiceSettingRow
+          label="Homie's style"
+          htmlFor="homie-style"
+          descriptionId="homie-style-hint"
+          description={styleLine}
+          below={styleError && <p role="alert" className="text-sm font-semibold text-destructive">{styleError}</p>}
+        >
+          <NativeSelect
+            id="homie-style"
+            className="w-full"
+            value={speechStyle}
+            aria-describedby="homie-style-hint"
+            onChange={event => void chooseStyle(event.target.value)}
+          >
+            {styleChoices.map(style => <option key={style} value={style}>{STYLE_LABELS[style] ?? capitalize(style)}</option>)}
+          </NativeSelect>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 w-24 shrink-0 gap-1.5 px-3"
+            disabled={tabletChosen}
+            onClick={() => void playSample(`style:${speechStyle}`, speechVoice, speechStyle, setStyleError)}
+            aria-label={styleBusy === "loading" ? `Cancel the ${styleName} sample`
+              : styleBusy === "playing" ? `Stop the ${styleName} sample`
+              : tabletChosen ? "Test (not with the tablet's own voice)" : `Test the ${styleName} style`}
+          >
+            {styleBusy === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : styleBusy === "playing" ? <Square className="h-3.5 w-3.5" /> : <Play className="h-4 w-4" />}
+            {styleBusy === "loading" ? "Cancel" : styleBusy === "playing" ? "Stop" : "Test"}
+          </Button>
+          {styleSaving && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-label="Saving" />}
+        </VoiceSettingRow>
+      )}
 
       <WallScreenDefaultPlace />
 

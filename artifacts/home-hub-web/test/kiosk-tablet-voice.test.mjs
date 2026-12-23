@@ -37,7 +37,8 @@ globalThis.fetch = async (url, init = {}) => {
   const body = init.body ? JSON.parse(init.body) : null;
   asked.push({ url: String(url), text: body?.text });
   const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-  if (url === "/api/kiosk/voice/speech") return json(200, { tablet: tabletChosen });
+  // Asked with the screen's time zone (hype cheers' seasonal sets go by its date).
+  if (String(url).startsWith("/api/kiosk/voice/speech?timezone=")) return json(200, { tablet: tabletChosen, style: "calm", sound: "marin" });
   if (url === "/api/kiosk/voice/speak-check") {
     await new Promise(resolve => setTimeout(resolve, 5));
     return /flagme/.test(body.text) ? json(422, { ok: false }) : json(200, { ok: true });

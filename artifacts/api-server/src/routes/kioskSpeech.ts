@@ -1,7 +1,10 @@
 import { Router, type Response } from "express";
 import { openai, openRealtimeLink } from "@workspace/integrations-openai-ai-server";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
-import { getVoiceSettings } from "../lib/kioskVoiceSettings";
+import { getVoiceSettings, speechSoundOf } from "../lib/kioskVoiceSettings";
+import { getTickerSettings } from "../lib/kioskTickerSettings";
+import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { hypeCheerSets } from "../lib/voiceCheerSeason";
 import { isFlagged } from "../lib/voiceAi";
 import { SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { createSpeechChecker } from "../lib/voiceSpeechCheck";
@@ -24,8 +27,9 @@ import {
   noteCheckedLine,
   wasIssuedLine,
   TABLET_VOICE,
+  speechSoundId,
   type ConnectRealtime,
-  type SpeechVoice,
+  type SpeechSound,
 } from "../lib/voiceSpeech";
 
 // The wall screen's speaking voice (lib/voiceSpeech.ts). Like the rest of
@@ -135,14 +139,15 @@ const PREPARED_WAIT_MS = 6_000;
  * Like speakLine, but a second ask for the same line while the first is
  * still being made waits for it instead of paying again (the reply is
  * started on the server as soon as it's written; the screen asks right after).
+ * Shared only for the same voice and style.
  */
 export function speakLineShared(
   householdId: number,
   text: string,
-  voice: SpeechVoice,
+  sound: SpeechSound,
   options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal; onAudio?: (pcm: Buffer) => void; gate?: Promise<boolean> },
 ): Promise<SpeakOutcome> {
-  const key = `${householdId}\u0000${voice}\u0000${clipForSpeech(text)}`;
+  const key = `${householdId}\u0000${speechSoundId(sound)}\u0000${clipForSpeech(text)}`;
   let entry = inFlight.get(key);
   const joined = Boolean(entry);
   if (!entry) {
@@ -153,7 +158,7 @@ export function speakLineShared(
       streamed.push(pcm);
       for (const listener of listeners) listener(pcm);
     };
-    const made = speakLine(householdId, text, voice, { ...options, signal: cancel.signal, onAudio });
+    const made = speakLine(householdId, text, sound, { ...options, signal: cancel.signal, onAudio });
     const created: Shared = { made, cancel, waiting: 0, prepared: false, streamed, listeners, gate: options.gate };
     // Moderation said no: stop making it at once.
     void options.gate?.then(ok => { if (!ok) cancel.abort(); });
@@ -201,8 +206,8 @@ export async function prepareSpeech(householdId: number, text: string, checked: 
     // An unchecked line is moderated alongside making its audio, not before:
     // none of the audio is heard or kept unless the line passes.
     const passes = checked ? gate : isFlagged(moderation as never, [clipForSpeech(text)]).then(flagged => flagged === false, () => false);
-    const { speechVoice } = await getVoiceSettings(householdId);
-    await Promise.all(speechParts(text).map(part => speakLineShared(householdId, part, speechVoice, { checked: true, limits: SPEECH_LIMITS, gate: passes })));
+    const sound = speechSoundOf(await getVoiceSettings(householdId));
+    await Promise.all(speechParts(text).map(part => speakLineShared(householdId, part, sound, { checked: true, limits: SPEECH_LIMITS, gate: passes })));
   } catch {
     // The screen asks again and falls back to its own voice if it must.
   }
@@ -242,14 +247,14 @@ export function speechAheadFor(mode: unknown): typeof prepareSpeech {
 export async function speakLine(
   householdId: number,
   text: string,
-  voice: SpeechVoice,
+  sound: SpeechSound,
   options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal; onAudio?: (pcm: Buffer) => void; gate?: Promise<boolean> },
 ): Promise<SpeakOutcome> {
   const started = Date.now();
   const line = clipForSpeech(text);
   const fail = (status: number, error: string, reason: string): SpeakOutcome => ({ ok: false, status, error, reason, ms: Date.now() - started });
   if (!line) return fail(400, "Nothing to say.", "empty");
-  const hit = cachedSpeech(line, voice);
+  const hit = cachedSpeech(line, sound);
   if (hit) return { ok: true, audio: hit, cached: true, ms: Date.now() - started, outputTokens: null };
   if (!takeVoiceSlot(options.limits, householdId)) return fail(429, "The wall screen has talked a lot today; it'll use its own voice for now.", "limit");
   if (!options.checked) {
@@ -258,14 +263,14 @@ export async function speakLine(
   }
   try {
     // Streamed audio only ever follows the line, which was checked above (or written by the server).
-    const result = await synthesizeSpeech(connectRealtime, line, voice, options.signal, options.onAudio);
+    const result = await synthesizeSpeech(connectRealtime, line, sound, options.signal, options.onAudio);
     // What was actually said is moderated too, before it's cached or handed over whole.
     // (Streamed audio went out only behind words matching this already-checked line.)
     const saidFlagged = await isFlagged(moderation as never, [result.transcript]).catch(() => null);
     if (saidFlagged !== false) return fail(502, "Couldn't make that voice just now.", saidFlagged === null ? "moderation_failed" : "flagged_output");
     // Made alongside moderation: never kept or handed out unless it passed.
     if (options.gate && !(await options.gate.catch(() => false))) return fail(422, "That line can't be spoken in this voice.", "flagged");
-    storeSpeech(line, voice, result.audio);
+    storeSpeech(line, sound, result.audio);
     return { ok: true, audio: result.audio, cached: false, ms: Date.now() - started, outputTokens: result.outputTokens, heldMs: result.heldMs };
   } catch (err) {
     const reason = err instanceof SpeechError ? err.reason : "failed";
@@ -291,11 +296,11 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
       res.status(400).json({ error: "Send { text } (a short line)." });
       return;
     }
-    const { speechVoice } = await getVoiceSettings(scope.householdId);
+    const sound = speechSoundOf(await getVoiceSettings(scope.householdId));
     // If the screen gives up waiting, stop the paid call too.
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
-    const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
+    const outcome = await speakLineShared(scope.householdId, text, sound, {
       // The server's own fixed wording ("Paused.") and cheers (lib/voiceCheers.ts) need no moderation.
       checked: await alreadyChecked(scope.householdId, text),
       limits: SPEECH_LIMITS,
@@ -316,17 +321,34 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
 });
 
 /**
- * GET /api/kiosk/voice/speech — whether Settings → Voice chose the tablet's
- * own voice. Asked by the wall screen app (12 and later) only.
+ * GET /api/kiosk/voice/speech?timezone= — what Settings → Voice chose, as
+ * the screen needs it (asked every minute): `tablet` (the tablet's own
+ * voice), `style` (Homie's style), `sound` (the voice and style the server
+ * speaks in, as X-Speech-Voice names it, so the screen forgets lines kept in
+ * another), and in hype only `cheers`: today's hype cheer set ids
+ * (lib/voiceCheerSeason.ts, by the screen's local date). Never the teams or
+ * any other setting.
  */
-router.get("/kiosk/voice/speech", requireKioskPairing, async (_req, res) => {
+router.get("/kiosk/voice/speech", requireKioskPairing, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const scope = getKioskScope(res);
-    const { speechChoice } = await getVoiceSettings(scope.householdId);
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ tablet: speechChoice === TABLET_VOICE });
+    const settings = await getVoiceSettings(scope.householdId);
+    const answer: { tablet: boolean; style: string; sound: string; cheers?: string[] } = {
+      tablet: settings.speechChoice === TABLET_VOICE,
+      style: settings.speechStyle,
+      sound: speechSoundId(speechSoundOf(settings)),
+    };
+    const timeZone = req.query.timezone === undefined ? null : resolveMaintenanceTimeZone(req.query.timezone);
+    if (settings.speechStyle === "hype" && timeZone) {
+      // A problem reading the teams just means the general set (the screen's default).
+      answer.cheers = await getTickerSettings(scope.householdId)
+        .then(({ settings: ticker }) => hypeCheerSets({ today: dateInMaintenanceTimeZone(timeZone), teams: ticker.teams, sports: ticker.kinds.sports !== false }))
+        .catch(() => ["general"]);
+    }
+    res.json(answer);
   } catch {
-    // Unknown: the screen keeps the OpenAI voice.
+    // Unknown: the screen keeps the OpenAI voice and what it knew.
     res.json({ tablet: false });
   }
 });
@@ -381,7 +403,7 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     res.status(200);
     res.setHeader("Content-Type", "application/octet-stream");
     res.setHeader("X-Audio-Format", `pcm16le;rate=${SPEECH_SAMPLE_RATE};channels=1`);
-    // Which voice, so the screen's own copies of lines never play in an old one.
+    // Which voice and style, so the screen's own copies of lines never play in an old one.
     if (voiceName) res.setHeader("X-Speech-Voice", voiceName);
     if (whole) res.setHeader("X-Speech-Whole", "1");
     res.setHeader("Cache-Control", "no-store");
@@ -400,11 +422,12 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
       res.status(400).json({ error: "Send { text } (a short line)." });
       return;
     }
-    const { speechVoice } = await getVoiceSettings(scope.householdId);
-    voiceName = speechVoice;
+    const sound = speechSoundOf(await getVoiceSettings(scope.householdId));
+    // Voice and style ("marin", "marin+hype"): the screen keeps lines only for the sound they were said in.
+    voiceName = speechSoundId(sound);
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
-    const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
+    const outcome = await speakLineShared(scope.householdId, text, sound, {
       checked: await alreadyChecked(scope.householdId, text),
       limits: SPEECH_LIMITS,
       signal: cancel.signal,
