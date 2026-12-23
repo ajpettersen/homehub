@@ -22,6 +22,11 @@
  *   wallet row per kid per day carries all its lots' interest.
  * - Stars become money only at the household's value per star, never out of
  *   stars held by waiting reward asks.
+ * - Taxes (migration 0146, lib/walletYearTax.ts): opened Invest money moved
+ *   to Spend pays the household's tax on the growth in it (each move's
+ *   growth is written on its entries, so growth is never counted twice; one
+ *   tax entry per move, a database rule). Moving it to Give is tax-free and
+ *   matched like any money put in Give.
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import {
@@ -47,21 +52,29 @@ import {
 } from "./chorePoints";
 import { cleanScreenText } from "./kidScreenRequests";
 import {
+  BUCKET_AMOUNT_MAX,
   BUCKET_DEFAULTS,
   accrualStart,
   accrueLot,
+  afterMoves,
   checkSplit,
   creditCutoff,
   dailyPct,
+  growthIn,
   investView,
   matchFor,
+  planInvestMove,
   starsToConvert,
-  takeFromLots,
   type BucketSettings,
   type LotChange,
   type LotNow,
+  type MovePart,
   type SplitInput,
+  type TaxLot,
 } from "./walletBucketMath";
+import { historyTimeZone, taxReady, taxesSoFarFor, type TaxesSoFar } from "./walletYearTax";
+
+export { historyTimeZone, taxReady };
 
 /** Asks one kid may have waiting at once. */
 export const MAX_PENDING_ASKS_PER_KID = 3;
@@ -163,14 +176,18 @@ function dbTime(at: Date | undefined) {
   return at ? sql`${at.toISOString()}::timestamptz` : sql`now()`;
 }
 
-/** Cents moved out of a kid's Spend at the wall in the 24 hours before `now` (like Give stars), leaving out undone moves. */
+/**
+ * Cents moved at the wall in the 24 hours before `now` (like Give stars), out
+ * of a kid's Spend, and out of their Invest into Give (migration 0146: Give
+ * money is matched, so a parent's limit covers it too), leaving out undone moves.
+ */
 export async function movedAtWallRecently(ex: Executor, householdId: number, memberId: number, now?: Date): Promise<number> {
   const result = await ex.execute(sql`
     SELECT coalesce(-sum(e.amount_cents), 0)::bigint AS cents
     FROM wallet_screen_splits s
-    JOIN wallet_bucket_entries e ON e.split_id = s.id AND e.kind = 'from_spend'
+    JOIN wallet_bucket_entries e ON e.split_id = s.id AND e.kind IN ('from_spend', 'to_give')
     WHERE s.household_id = ${householdId} AND s.member_id = ${memberId}
-      AND s.source = 'spend' AND s.undone_at IS NULL
+      AND s.source IN ('spend', 'invest') AND s.undone_at IS NULL
       AND s.created_at > ${dbTime(now)} - make_interval(secs => ${WALL_MOVE_WINDOW_MS / 1000})`);
   return Number((result.rows[0] as { cents?: string | number } | undefined)?.cents ?? 0);
 }
@@ -197,6 +214,9 @@ export async function dailyReady(ex: Executor = db): Promise<boolean> {
   }
 }
 
+/** Before migration 0146 no tax is taken, so the rates read as 0. */
+const NO_TAX = { investTaxPct: 0, incomeTaxPct: 0 };
+
 export async function bucketSettings(ex: Executor, householdId: number): Promise<BucketSettings> {
   const [row] = await ex.select({
     investLockDays: walletBucketSettingsTable.investLockDays,
@@ -204,20 +224,30 @@ export async function bucketSettings(ex: Executor, householdId: number): Promise
     starsEvery: walletBucketSettingsTable.starsEvery,
   }).from(walletBucketSettingsTable)
     .where(eq(walletBucketSettingsTable.householdId, householdId)).limit(1);
-  if (!row) return { ...BUCKET_DEFAULTS };
+  const taxes = await taxReady(ex);
+  if (!row) return { ...BUCKET_DEFAULTS, ...(taxes ? {} : NO_TAX) };
   let investDailyBp = BUCKET_DEFAULTS.investDailyBp;
   if (await dailyReady(ex)) {
     const daily = await ex.execute(sql`SELECT invest_daily_bp AS bp FROM wallet_bucket_settings WHERE household_id = ${householdId}`);
     const bp = (daily.rows[0] as { bp?: number | null } | undefined)?.bp;
     if (typeof bp === "number") investDailyBp = bp;
   }
-  return { investDailyBp, investLockDays: row.investLockDays, giveMatchPct: row.giveMatchPct, starsEvery: row.starsEvery };
+  let tax = NO_TAX;
+  if (taxes) {
+    const rates = await ex.execute(sql`SELECT invest_tax_pct AS "investTaxPct", income_tax_pct AS "incomeTaxPct" FROM wallet_bucket_settings WHERE household_id = ${householdId}`);
+    const found = rates.rows[0] as { investTaxPct?: number; incomeTaxPct?: number } | undefined;
+    tax = {
+      investTaxPct: typeof found?.investTaxPct === "number" ? found.investTaxPct : BUCKET_DEFAULTS.investTaxPct,
+      incomeTaxPct: typeof found?.incomeTaxPct === "number" ? found.incomeTaxPct : BUCKET_DEFAULTS.incomeTaxPct,
+    };
+  }
+  return { investDailyBp, investLockDays: row.investLockDays, giveMatchPct: row.giveMatchPct, starsEvery: row.starsEvery, ...tax };
 }
 
 /**
- * Saves the household's choices. The daily rate only with migration 0137
- * (the route answers 503 for a rate before it); invest_rate_pct is never
- * written again.
+ * Saves the household's choices. The daily rate only with migration 0137,
+ * the tax rates only with 0146 (the route answers 503 for either before
+ * its migration); invest_rate_pct is never written again.
  */
 export async function saveBucketSettings(ex: Executor, householdId: number, settings: BucketSettings, updatedBy: string) {
   const values = {
@@ -231,16 +261,22 @@ export async function saveBucketSettings(ex: Executor, householdId: number, sett
     if (await dailyReady(tx)) {
       await tx.execute(sql`UPDATE wallet_bucket_settings SET invest_daily_bp = ${settings.investDailyBp} WHERE household_id = ${householdId}`);
     }
+    if (await taxReady(tx)) {
+      await tx.execute(sql`UPDATE wallet_bucket_settings SET invest_tax_pct = ${settings.investTaxPct}, income_tax_pct = ${settings.incomeTaxPct}
+        WHERE household_id = ${householdId}`);
+    }
   });
 }
 
-/** The settings as the app and the wall screen read them: the rate in percent a day. */
+/** The settings as the app and the wall screen read them: the rate in percent a day, the taxes in percent. */
 export function settingsJson(settings: BucketSettings) {
   return {
     investDailyPct: dailyPct(settings.investDailyBp),
     investLockDays: settings.investLockDays,
     giveMatchPct: settings.giveMatchPct,
     starsEvery: settings.starsEvery,
+    investTaxPct: settings.investTaxPct,
+    incomeTaxPct: settings.incomeTaxPct,
   };
 }
 
@@ -296,6 +332,36 @@ export async function lotsFor(ex: Executor, householdId: number, memberIds: numb
   return rows.map(row => ({ ...row, amountCents: Number(row.amountCents) }));
 }
 
+/**
+ * Every lot of these kids as a move out of it sees it: what's in it, the
+ * interest it earned, the growth already moved out and the tax fraction it
+ * carries (both 0 before migration 0146, `ready`).
+ */
+export async function taxLotsFor(ex: Executor, householdId: number, memberIds: number[], ready: boolean): Promise<Array<TaxLot & { memberId: number }>> {
+  if (!memberIds.length) return [];
+  const ids = sql.join(memberIds.map(id => sql`${id}`), sql`, `);
+  const result = await ex.execute(sql`
+    SELECT l.id, l.member_id AS "memberId", l.deposited_at AS "depositedAt", l.unlocks_at AS "unlocksAt",
+      coalesce(sum(e.amount_cents), 0)::bigint AS "amountCents",
+      coalesce(sum(e.amount_cents) FILTER (WHERE e.kind IN ('interest', 'daily_interest')), 0)::bigint AS "interestCents",
+      ${ready ? sql`coalesce(sum(e.growth_cents), 0)::bigint` : sql`0`} AS "growthOut",
+      ${ready ? sql`l.tax_carry` : sql`0`} AS "taxCarry"
+    FROM wallet_invest_lots l
+    LEFT JOIN wallet_bucket_entries e ON e.lot_id = l.id
+    WHERE l.household_id = ${householdId} AND l.member_id IN (${ids})
+    GROUP BY l.id
+    ORDER BY l.deposited_at, l.id`);
+  const asDate = (value: unknown) => (value instanceof Date ? value : new Date(String(value)));
+  return (result.rows as Array<Record<string, unknown>>).map(row => ({
+    id: Number(row.id), memberId: Number(row.memberId), depositedAt: asDate(row.depositedAt), unlocksAt: asDate(row.unlocksAt),
+    amountCents: Number(row.amountCents), interestCents: Number(row.interestCents),
+    growthOut: Number(row.growthOut), taxCarry: Number(row.taxCarry),
+  }));
+}
+
+/** Most opened lots the screens get to show a move's tax before it's made (oldest first). */
+export const OPEN_LOTS_LISTED = 200;
+
 async function pendingAsksOf(ex: Executor, householdId: number, memberId: number) {
   const [row] = await ex.select({
     total: sql<string>`coalesce(sum(${walletInvestRequestsTable.amountCents}), 0)`,
@@ -333,9 +399,20 @@ export interface KidBuckets {
     /** Each locked deposit (interest included), soonest to open first (at most LOCKED_LISTED). */
     locked: Array<{ at: string; cents: number }>;
     lockedCount: number;
+    /** What the money in Invest has earned and still holds: its growth (the deposits are the rest). */
+    growth: number;
+    /**
+     * The opened money a move would take next, oldest first, after the
+     * waiting asks: each lot's cents, growth and carried tax fraction, so
+     * a screen can show a move's tax before it's made (taxPreview on the
+     * web; at most OPEN_LOTS_LISTED).
+     */
+    open: Array<{ cents: number; growth: number; carry: number }>;
   };
   /** Waiting asks to move Invest money to Spend. */
   askedCents: number;
+  /** This year's yearly tax so far (lib/walletYearTax.ts); null before 2027 or migration 0146. */
+  taxesSoFar: TaxesSoFar | null;
   /**
    * Money a kid just put in Give at the wall screen whose match is still
    * waiting out the Undo window (SCREEN_MATCH_DELAY_MS): what they put in and
@@ -355,7 +432,7 @@ export async function giveComingFor(ex: Executor, householdId: number, memberIds
   const result = await ex.execute(sql`
     SELECT s.member_id AS "memberId", sum(s.match_cents)::bigint AS match,
       coalesce(sum((SELECT sum(e.amount_cents) FROM wallet_bucket_entries e
-        WHERE e.split_id = s.id AND e.bucket = 'give' AND e.kind IN ('split', 'spend_in'))), 0)::bigint AS put
+        WHERE e.split_id = s.id AND e.bucket = 'give' AND e.kind IN ('split', 'spend_in', 'invest_in'))), 0)::bigint AS put
     FROM wallet_screen_splits s
     WHERE s.household_id = ${householdId} AND s.member_id IN (${sql.join(memberIds.map(id => sql`${id}`), sql`, `)})
       AND s.matched_at IS NULL AND s.undone_at IS NULL AND s.match_cents > 0
@@ -368,29 +445,41 @@ export async function giveComingFor(ex: Executor, householdId: number, memberIds
   return found;
 }
 
-/** Every kid's buckets, oldest first. */
-export async function kidsBuckets(ex: Executor, householdId: number, now = new Date()): Promise<KidBuckets[]> {
+/**
+ * Every kid's buckets, oldest first. `timeZone` is the household's clock,
+ * for this year's taxes so far.
+ */
+export async function kidsBuckets(ex: Executor, householdId: number, now = new Date(), timeZone = "UTC"): Promise<KidBuckets[]> {
   const kids = await childrenOf(ex, householdId);
   if (!kids.length) return [];
   const ids = kids.map(kid => kid.id);
-  const [balances, lots, coming, asks] = await Promise.all([
+  const ready = await taxReady(ex);
+  const [balances, lots, coming, asks, settings, taxes] = await Promise.all([
     balancesFor(ex, householdId, ids),
-    lotsFor(ex, householdId, ids),
+    taxLotsFor(ex, householdId, ids, ready),
     giveComingFor(ex, householdId, ids),
     ex.select({
       memberId: walletInvestRequestsTable.memberId,
-      total: sql<string>`coalesce(sum(${walletInvestRequestsTable.amountCents}), 0)`,
+      amountCents: walletInvestRequestsTable.amountCents,
     }).from(walletInvestRequestsTable).where(and(
       eq(walletInvestRequestsTable.householdId, householdId),
       inArray(walletInvestRequestsTable.memberId, ids),
       eq(walletInvestRequestsTable.status, "pending"),
-    )).groupBy(walletInvestRequestsTable.memberId),
+    )).orderBy(asc(walletInvestRequestsTable.createdAt), asc(walletInvestRequestsTable.id)),
+    bucketSettings(ex, householdId),
+    taxesSoFarFor(ex, householdId, ids, timeZone, now),
   ]);
-  const asked = new Map(asks.map(row => [row.memberId, Number(row.total)]));
   return kids.map(kid => {
     const balance = balances.get(kid.id)!;
-    const view = investView(lots.filter(lot => lot.memberId === kid.id), now);
-    const askedCents = asked.get(kid.id) ?? 0;
+    const kidLots = lots.filter(lot => lot.memberId === kid.id);
+    const view = investView(kidLots, now);
+    const waiting = asks.filter(row => row.memberId === kid.id).map(row => row.amountCents);
+    const askedCents = waiting.reduce((sum, cents) => sum + cents, 0);
+    // What a move would take next: the opened lots once the waiting asks have taken theirs.
+    const open = afterMoves(kidLots, waiting, now, settings.investTaxPct)
+      .filter(lot => lot.amountCents > 0 && lot.unlocksAt.getTime() <= now.getTime())
+      .slice(0, OPEN_LOTS_LISTED)
+      .map(lot => ({ cents: lot.amountCents, growth: growthIn(lot), carry: lot.taxCarry }));
     return {
       memberId: kid.id,
       name: kid.name,
@@ -406,9 +495,12 @@ export async function kidsBuckets(ex: Executor, householdId: number, now = new D
         nextUnlock: view.nextUnlock ? { at: view.nextUnlock.at.toISOString(), cents: view.nextUnlock.cents } : null,
         locked: view.locked.map(lot => ({ at: lot.at.toISOString(), cents: lot.cents })),
         lockedCount: view.lockedCount,
+        growth: kidLots.reduce((sum, lot) => sum + growthIn(lot), 0),
+        open,
       },
       askedCents,
       giveComing: coming.get(kid.id) ?? null,
+      taxesSoFar: taxes.get(kid.id) ?? null,
     };
   });
 }
@@ -591,14 +683,15 @@ export async function moveFromSpend(
 }
 
 export type UndoSplitResult =
-  | { kind: "ok"; memberId: number; total: number; fromSpend: boolean }
+  | { kind: "ok"; memberId: number; total: number; fromSpend: boolean; fromInvest: boolean }
   | { kind: "missing" }
   | { kind: "changed" };
 
 /**
- * Takes back a split (or a move from Spend) this screen made moments ago
- * (the route checks the screen and the 15 s, lib/kioskMoneyUndo.ts): the
- * money goes back to To split (or Spend). Only once, only before its match is paid, and only while it is
+ * Takes back a split (or a move from Spend, or from Invest into Give) this
+ * screen made moments ago (the route checks the screen and the 15 s,
+ * lib/kioskMoneyUndo.ts): the money goes back to To split (or Spend, or
+ * each Invest lot it came from, with its growth). Only once, only before its match is paid, and only while it is
  * still the last thing that happened to the kid's buckets and nothing has
  * been taken from the wallet since (no spending, donating or moving the
  * money it put in). The database checks the same (0131's trigger).
@@ -617,13 +710,19 @@ export async function undoScreenSplit(
     const [row] = await tx.select().from(walletScreenSplitsTable)
       .where(eq(walletScreenSplitsTable.id, args.splitId)).limit(1).for("update");
     if (!row || row.undoneAt || row.matchedAt) return { kind: "changed" } as const;
-    const parts = await tx.select({
-      id: walletBucketEntriesTable.id, bucket: walletBucketEntriesTable.bucket,
-      amountCents: walletBucketEntriesTable.amountCents, lotId: walletBucketEntriesTable.lotId,
-    }).from(walletBucketEntriesTable)
-      .where(and(eq(walletBucketEntriesTable.splitId, row.id), inArray(walletBucketEntriesTable.kind, ["split", "from_spend", "spend_in"])));
+    const ready = await taxReady(tx);
+    // A move from Invest's parts carry their growth (raw SQL: migration 0146's column).
+    const partRows = await tx.execute(sql`
+      SELECT id, bucket, amount_cents AS "amountCents", lot_id AS "lotId", kind,
+        ${ready ? sql`growth_cents` : sql`NULL::integer`} AS growth
+      FROM wallet_bucket_entries
+      WHERE split_id = ${row.id} AND kind IN ('split', 'from_spend', 'spend_in', 'to_give', 'invest_in')
+      ORDER BY id`);
+    const parts = (partRows.rows as Array<{ id: number; bucket: string; amountCents: number; lotId: number | null; kind: string; growth: number | null }>)
+      .map(part => ({ ...part, id: Number(part.id), amountCents: Number(part.amountCents), lotId: part.lotId === null ? null : Number(part.lotId) }));
     if (!parts.length) return { kind: "changed" } as const;
     const fromSpend = parts.some(part => part.bucket === "spend" && part.amountCents < 0);
+    const fromInvest = parts.some(part => part.kind === "to_give");
     const lastPart = Math.max(...parts.map(part => part.id));
     const [later] = await tx.execute(sql`
       SELECT (EXISTS (SELECT 1 FROM wallet_bucket_entries
@@ -637,6 +736,14 @@ export async function undoScreenSplit(
     if ((later as { changed?: boolean } | undefined)?.changed) return { kind: "changed" } as const;
     const base = { householdId: args.householdId, memberId: child.id, createdBy: args.createdBy, splitId: row.id };
     for (const part of parts) {
+      if (part.kind === "to_give") {
+        // Back into its lot, its growth with it (so it's growth again, taxed if it later moves to Spend).
+        await tx.execute(sql`
+          INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, split_id, growth_cents, created_by)
+          VALUES (${args.householdId}, ${child.id}, 'invest', ${-part.amountCents}, 'undo', ${part.lotId}, ${row.id},
+            ${part.growth === null ? null : -Number(part.growth)}, ${args.createdBy})`);
+        continue;
+      }
       await tx.insert(walletBucketEntriesTable).values({
         ...base, bucket: part.bucket, amountCents: -part.amountCents, kind: "undo", lotId: part.lotId,
       });
@@ -645,7 +752,7 @@ export async function undoScreenSplit(
     // What was moved: everything that went into a bucket (a move from Spend
     // also took it out of Spend, which the undo puts back).
     const total = parts.reduce((sum, part) => sum + Math.max(0, part.amountCents), 0);
-    return { kind: "ok", memberId: child.id, total, fromSpend } as const;
+    return { kind: "ok", memberId: child.id, total, fromSpend, fromInvest } as const;
   });
 }
 
@@ -732,26 +839,72 @@ export async function askToSpend(
   });
 }
 
-/** Moves `cents` of unlocked Invest money (oldest lots first) to Spend, inside the caller's locked transaction. */
-async function moveUnlocked(tx: Executor, args: {
-  householdId: number; memberId: number; cents: number; createdBy: string; requestId?: number; now: Date;
-}): Promise<boolean> {
-  const lots = await lotsFor(tx, args.householdId, [args.memberId]);
-  const parts = takeFromLots(lots, args.cents, args.now);
-  if (!parts) return false;
-  const base = { householdId: args.householdId, memberId: args.memberId, createdBy: args.createdBy };
+/**
+ * Writes the lot side of a move out of Invest: one entry per lot (to_spend
+ * or to_give), with its growth once migration 0146 is in (`ready`), and
+ * each lot's carried tax fraction moved on.
+ */
+async function takeOutOfLots(tx: Executor, base: { householdId: number; memberId: number; createdBy: string },
+  parts: MovePart[], kind: "to_spend" | "to_give", ready: boolean, splitId: number | null = null) {
   for (const part of parts) {
-    await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "invest", amountCents: -part.cents, kind: "to_spend", lotId: part.lotId });
+    if (!ready) {
+      await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "invest", amountCents: -part.cents, kind, lotId: part.lotId, splitId });
+      continue;
+    }
+    // Plain SQL: growth_cents and tax_carry are raw-SQL columns (migration 0146).
+    await tx.execute(sql`
+      INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, lot_id, split_id, growth_cents, created_by)
+      VALUES (${base.householdId}, ${base.memberId}, 'invest', ${-part.cents}, ${kind}, ${part.lotId}, ${splitId}, ${part.growth}, ${base.createdBy})`);
+    if (kind === "to_spend") {
+      await tx.execute(sql`UPDATE wallet_invest_lots SET tax_carry = ${part.carry} WHERE id = ${part.lotId} AND tax_carry <> ${part.carry}`);
+    }
   }
+}
+
+export interface InvestMoved { cents: number; growth: number; tax: number }
+
+/**
+ * Moves `cents` of unlocked Invest money (oldest lots first) to Spend, inside
+ * the caller's locked transaction. With migration 0146 the move pays the
+ * household's tax on the growth in it: a wallet 'tax' row and its Spend
+ * entry, tied to the move's ask (`requestId`, which every move has once
+ * 0146 is in), at most once per ask (a unique index). Null when the
+ * unlocked lots don't cover it.
+ */
+async function moveUnlocked(tx: Executor, args: {
+  householdId: number; memberId: number; cents: number; createdBy: string; requestId?: number; now: Date; ready: boolean;
+}): Promise<InvestMoved | null> {
+  const settings = await bucketSettings(tx, args.householdId);
+  const lots = await taxLotsFor(tx, args.householdId, [args.memberId], args.ready);
+  const plan = planInvestMove(lots, args.cents, args.now, args.ready ? settings.investTaxPct : 0);
+  if (!plan) return null;
+  const base = { householdId: args.householdId, memberId: args.memberId, createdBy: args.createdBy };
+  await takeOutOfLots(tx, base, plan.parts, "to_spend", args.ready);
   await tx.insert(walletBucketEntriesTable).values({
     ...base, bucket: "spend", amountCents: args.cents, kind: "from_invest", investRequestId: args.requestId ?? null,
   });
-  return true;
+  const tax = args.ready && args.requestId !== undefined ? plan.tax : 0;
+  if (tax > 0) {
+    const [wallet] = await tx.insert(walletTransactionsTable).values({
+      ...base, amountCents: -tax, type: "tax", description: "Tax on growth",
+    }).returning({ id: walletTransactionsTable.id });
+    await tx.insert(walletBucketEntriesTable).values({
+      ...base, bucket: "spend", amountCents: -tax, kind: "tax", walletTransactionId: wallet.id, investRequestId: args.requestId!,
+    });
+  }
+  return { cents: args.cents, growth: plan.growth, tax };
 }
 
-export type MoveResult = { kind: "ok"; cents: number } | { kind: "missing" } | { kind: "notEnough"; unlocked: number };
+export type MoveResult =
+  | { kind: "ok"; cents: number; growth: number; tax: number }
+  | { kind: "missing" }
+  | { kind: "notEnough"; unlocked: number };
 
-/** A parent moves unlocked Invest money to Spend directly. */
+/**
+ * A parent moves unlocked Invest money to Spend directly. With migration
+ * 0146 it's recorded as an ask the parent made and approved at once, so its
+ * tax is tied to it like a kid's approved ask.
+ */
 export async function moveInvestToSpend(
   ex: Executor,
   args: { householdId: number; memberId: number; cents: number; createdBy: string; now?: Date },
@@ -760,17 +913,91 @@ export async function moveInvestToSpend(
   return ex.transaction(async tx => {
     const child = await findChild(tx, args.householdId, args.memberId, true);
     if (!child) return { kind: "missing" } as const;
-    const moved = await moveUnlocked(tx, { ...args, memberId: child.id, now });
-    if (!moved) {
-      const view = investView(await lotsFor(tx, args.householdId, [child.id]), now);
-      return { kind: "notEnough", unlocked: view.unlocked } as const;
+    const ready = await taxReady(tx);
+    const view = investView(await lotsFor(tx, args.householdId, [child.id]), now);
+    if (args.cents > view.unlocked) return { kind: "notEnough", unlocked: view.unlocked } as const;
+    let requestId: number | undefined;
+    if (ready) {
+      const [request] = await tx.insert(walletInvestRequestsTable).values({
+        householdId: args.householdId, memberId: child.id, amountCents: args.cents, source: "app",
+        status: "approved", decidedAt: now, decidedBy: args.createdBy,
+      }).returning({ id: walletInvestRequestsTable.id });
+      requestId = request.id;
     }
-    return { kind: "ok", cents: args.cents } as const;
+    const moved = await moveUnlocked(tx, { ...args, memberId: child.id, now, ready, requestId });
+    // Can't happen (checked above with the kid's row locked); the transaction rolls back the ask row if it does.
+    if (!moved) throw new Error("Invest lots changed during a move");
+    return { kind: "ok", cents: args.cents, growth: moved.growth, tax: moved.tax } as const;
+  });
+}
+
+export type InvestToGiveResult =
+  | { kind: "ok"; cents: number; growth: number; match: number; splitId: number | null; matchPending: boolean }
+  | { kind: "missing" }
+  | { kind: "notReady" }
+  | { kind: "invalid"; error: string }
+  | { kind: "notEnough"; movable: number }
+  | WallRefusal;
+
+/**
+ * Moves opened Invest money (oldest lots first) into Give: tax-free, and
+ * matched by the parents like any money put in Give (at once in the app;
+ * at the wall screen once its 15 s Undo has passed, shown at once as
+ * `giveComing`). No parent says yes first. Waiting asks keep their money:
+ * only what's opened and not asked for moves. Each lot's part carries its
+ * growth (never taxed, never counted again). Needs migration 0146.
+ */
+export async function moveInvestToGive(
+  ex: Executor,
+  args: {
+    householdId: number; memberId: number; cents: unknown; createdBy: string;
+    source?: "app" | "screen"; now?: Date;
+    /** The wall screen's limit, as for moves out of Spend (moveFromSpend). Never set for the app. */
+    wallLimit?: { cents: number; whenOver: () => Promise<WallRefusal | null> };
+  },
+): Promise<InvestToGiveResult> {
+  const now = args.now ?? new Date();
+  const cents = Number(args.cents);
+  if (!Number.isSafeInteger(cents) || cents <= 0 || cents > BUCKET_AMOUNT_MAX) return { kind: "invalid", error: "Pick how much to move." };
+  return ex.transaction(async tx => {
+    const child = await findChild(tx, args.householdId, args.memberId, true);
+    if (!child) return { kind: "missing" } as const;
+    if (!(await taxReady(tx)) || !(await moveReady(tx))) return { kind: "notReady" } as const;
+    const lots = await taxLotsFor(tx, args.householdId, [child.id], true);
+    const pending = await pendingAsksOf(tx, args.householdId, child.id);
+    const movable = Math.max(0, investView(lots, now).unlocked - pending.total);
+    if (cents > movable) return { kind: "notEnough", movable } as const;
+    if (args.wallLimit) {
+      const moved = await movedAtWallRecently(tx, args.householdId, child.id, args.now);
+      if (moved + cents > args.wallLimit.cents) {
+        const refused = await args.wallLimit.whenOver();
+        if (refused) return refused;
+      }
+    }
+    const plan = planInvestMove(lots, cents, now, 0);
+    if (!plan) return { kind: "notEnough", movable } as const;
+    const settings = await bucketSettings(tx, args.householdId);
+    const matchCents = matchFor(cents, settings.giveMatchPct);
+    let splitId: number | null = null;
+    if (args.source === "screen") {
+      const result = await tx.execute(sql`
+        INSERT INTO wallet_screen_splits (household_id, member_id, match_cents, match_due_at, last_wallet_id, source, created_at)
+        VALUES (${args.householdId}, ${child.id}, ${matchCents}, ${new Date(now.getTime() + SCREEN_MATCH_DELAY_MS).toISOString()}::timestamptz,
+          (SELECT max(id) FROM wallet_transactions WHERE household_id = ${args.householdId} AND member_id = ${child.id}), 'invest',
+          ${dbTime(args.now)})
+        RETURNING id`);
+      splitId = Number((result.rows[0] as { id: number }).id);
+    }
+    const base = { householdId: args.householdId, memberId: child.id, createdBy: args.createdBy };
+    await takeOutOfLots(tx, base, plan.parts, "to_give", true, splitId);
+    await tx.insert(walletBucketEntriesTable).values({ ...base, bucket: "give", amountCents: cents, kind: "invest_in", splitId });
+    if (matchCents > 0 && splitId === null) await payMatch(tx, base, matchCents, null);
+    return { kind: "ok", cents, growth: plan.growth, match: matchCents, splitId, matchPending: splitId !== null && matchCents > 0 } as const;
   });
 }
 
 export type DecideAskResult =
-  | { kind: "ok"; memberId: number; amountCents: number; status: "approved" | "declined" }
+  | { kind: "ok"; memberId: number; amountCents: number; status: "approved" | "declined"; tax: number; growth: number }
   | { kind: "missing" }
   | { kind: "notPending"; status: string }
   | { kind: "notEnough"; unlocked: number };
@@ -794,10 +1021,14 @@ export async function decideInvestAsk(
       .where(eq(walletInvestRequestsTable.id, args.requestId)).limit(1).for("update");
     if (!request) return { kind: "missing" } as const;
     if (request.status !== "pending") return { kind: "notPending", status: request.status } as const;
+    let moved: InvestMoved | null = null;
     if (args.approve) {
-      const moved = await moveUnlocked(tx, {
+      // The tax is worked out now, from the lots as they are (what the ask
+      // showed was an estimate: interest may have landed, the rate changed,
+      // or another move taken the oldest lots since).
+      moved = await moveUnlocked(tx, {
         householdId: args.householdId, memberId: child.id, cents: request.amountCents,
-        createdBy: args.decidedBy, requestId: request.id, now,
+        createdBy: args.decidedBy, requestId: request.id, now, ready: await taxReady(tx),
       });
       if (!moved) {
         const view = investView(await lotsFor(tx, args.householdId, [child.id]), now);
@@ -808,7 +1039,7 @@ export async function decideInvestAsk(
     await tx.update(walletInvestRequestsTable)
       .set({ status, decidedAt: now, decidedBy: args.decidedBy })
       .where(eq(walletInvestRequestsTable.id, request.id));
-    return { kind: "ok", memberId: child.id, amountCents: request.amountCents, status } as const;
+    return { kind: "ok", memberId: child.id, amountCents: request.amountCents, status, tax: moved?.tax ?? 0, growth: moved?.growth ?? 0 } as const;
   });
 }
 
@@ -888,8 +1119,35 @@ export async function recordManual(
   });
 }
 
-/** Waiting asks to move Invest money to Spend, for the app. */
-export async function pendingAsks(ex: Executor, householdId: number) {
+/**
+ * Waiting asks to move Invest money to Spend, for the app, each with the tax
+ * it would pay if approved now (`taxCents`, on `growthCents` of growth),
+ * worked out as if the waiting asks were approved oldest first. Approving
+ * works it out again from the lots then.
+ */
+export async function pendingAsks(ex: Executor, householdId: number, now = new Date()) {
+  const asks = await waitingAsks(ex, householdId);
+  if (!asks.length) return [];
+  const ready = await taxReady(ex);
+  const [settings, lots] = await Promise.all([
+    bucketSettings(ex, householdId),
+    taxLotsFor(ex, householdId, [...new Set(asks.map(ask => ask.memberId))], ready),
+  ]);
+  const byKid = new Map<number, TaxLot[]>();
+  for (const lot of lots) byKid.set(lot.memberId, [...(byKid.get(lot.memberId) ?? []), lot]);
+  // Oldest first per kid, as the asks would be approved.
+  const ordered = [...asks].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id);
+  const estimates = new Map<number, { taxCents: number; growthCents: number }>();
+  for (const ask of ordered) {
+    const kidLots = byKid.get(ask.memberId) ?? [];
+    const plan = planInvestMove(kidLots, ask.amountCents, now, settings.investTaxPct);
+    estimates.set(ask.id, { taxCents: plan?.tax ?? 0, growthCents: plan?.growth ?? 0 });
+    byKid.set(ask.memberId, afterMoves(kidLots, [ask.amountCents], now, settings.investTaxPct));
+  }
+  return asks.map(ask => ({ ...ask, ...(estimates.get(ask.id) ?? { taxCents: 0, growthCents: 0 }) }));
+}
+
+async function waitingAsks(ex: Executor, householdId: number) {
   return ex.select({
     id: walletInvestRequestsTable.id,
     memberId: walletInvestRequestsTable.memberId,
@@ -924,6 +1182,10 @@ const ENTRY_TEXT: Record<string, string> = {
   undo: "Undone at the wall screen",
   from_spend: "Moved out of Spend",
   spend_in: "Moved from Spend",
+  // Migration 0146.
+  to_give: "Moved to Give",
+  invest_in: "Moved from Invest",
+  tax: "Tax on growth",
 };
 
 /** Interest kinds: the old 30-day marks and the daily interest (migration 0137). */
@@ -935,27 +1197,6 @@ const INTEREST_KINDS = ["interest", "daily_interest"];
  * line per week (Monday to Sunday on `timeZone`'s calendar) rather than
  * filling the list; the ledger keeps every day.
  */
-/** Time zones Postgres was asked about (true = it knows the name), so each is looked up once. */
-const knownZones = new Map<string, boolean>();
-
-/**
- * The zone a kid's interest weeks are folded in: a plain Region/City name
- * Postgres knows ("America/Chicago"), else UTC. A zone Node accepts but
- * Postgres doesn't would fail the page, and an offset like "+05:30" means
- * the opposite offset to Postgres (POSIX), so neither is passed on.
- */
-export async function historyTimeZone(ex: Executor, timeZone: string): Promise<string> {
-  if (timeZone === "UTC" || !/^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2}$/.test(timeZone)) return "UTC";
-  let known = knownZones.get(timeZone);
-  if (known === undefined) {
-    const result = await ex.execute(sql`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = ${timeZone}) AS known`);
-    known = (result.rows[0] as { known?: boolean } | undefined)?.known === true;
-    if (knownZones.size >= 500) knownZones.clear();
-    knownZones.set(timeZone, known);
-  }
-  return known ? timeZone : "UTC";
-}
-
 export async function kidHistory(ex: Executor, householdId: number, memberId: number, limit = 20, timeZone = "UTC"): Promise<HistoryLine[]> {
   const zone = await historyTimeZone(ex, timeZone);
   const [wallet, entries, weeks] = await Promise.all([
@@ -978,6 +1219,7 @@ export async function kidHistory(ex: Executor, householdId: number, memberId: nu
       cents: walletBucketEntriesTable.amountCents,
       bucket: walletBucketEntriesTable.bucket,
       kind: walletBucketEntriesTable.kind,
+      requestId: walletBucketEntriesTable.investRequestId,
       description: walletTransactionsTable.description,
     }).from(walletBucketEntriesTable)
       .leftJoin(walletTransactionsTable, eq(walletTransactionsTable.id, walletBucketEntriesTable.walletTransactionId))
@@ -995,15 +1237,25 @@ export async function kidHistory(ex: Executor, householdId: number, memberId: nu
       GROUP BY 1 ORDER BY 1 DESC LIMIT ${limit}`),
   ]);
   const iso = (value: unknown) => (value instanceof Date ? value : new Date(String(value))).toISOString();
+  const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+  // A move to Spend and its tax on growth are one line: "Moved $10.40 from
+  // Invest · tax on growth $0.10", for what landed ($10.30). (The tax entry
+  // is written after its move, so when the move is listed, so is its tax.)
+  const moves = new Set(entries.filter(row => row.kind === "from_invest" && row.requestId !== null).map(row => row.requestId));
+  const taxOf = new Map(entries.filter(row => row.kind === "tax" && moves.has(row.requestId)).map(row => [row.requestId, -row.cents]));
   const lines: HistoryLine[] = [
     ...wallet.filter(row => !row.linked).map(row => ({
       id: `w${row.id}`, at: row.at.toISOString(), cents: row.cents, bucket: "split" as const, text: row.description,
     })),
-    ...entries.map(row => ({
-      id: `e${row.id}`, at: row.at.toISOString(), cents: row.cents,
-      bucket: row.bucket as HistoryLine["bucket"],
-      text: row.kind === "donation" || row.kind === "manual" ? (row.description ?? "") : (ENTRY_TEXT[row.kind] ?? ""),
-    })),
+    ...entries.filter(row => !(row.kind === "tax" && taxOf.has(row.requestId))).map(row => {
+      const tax = row.kind === "from_invest" ? taxOf.get(row.requestId) ?? 0 : 0;
+      return {
+        id: `e${row.id}`, at: row.at.toISOString(), cents: row.cents - tax,
+        bucket: row.bucket as HistoryLine["bucket"],
+        text: tax > 0 ? `Moved ${money(row.cents)} from Invest · tax on growth ${money(tax)}`
+          : row.kind === "donation" || row.kind === "manual" || row.kind === "year_tax" ? (row.description ?? "") : (ENTRY_TEXT[row.kind] ?? ""),
+      };
+    }),
     ...(weeks.rows as Array<{ week: string; cents: string | number; fromAt: unknown; lastAt: unknown }>).map(row => ({
       id: `i${row.week}`, at: iso(row.lastAt), cents: Number(row.cents), bucket: "invest" as const,
       text: "Interest", from: iso(row.fromAt),

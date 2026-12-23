@@ -3221,8 +3221,8 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   database, `lib/walletBucketJob.ts`, Kids → Wallet in the app,
   `components/kiosk/KioskMoney.tsx` and `routes/kioskMoney.ts` on the wall
   screen). "To split" is whatever of a kid's wallet isn't in a bucket; a kid
-  splits it at the wall screen (or moves Spend into Invest or Give), with an
-  Undo for 15 s. Invest is lots, locked for the household's days (default
+  splits it at the wall screen (or moves Spend into Invest or Give, or opened
+  Invest money into Give), with an Undo for 15 s. Invest is lots, locked for the household's days (default
   30) after each goes in; a kid asks to move opened money to Spend and a
   parent approves. Give gets the parents' match (default 100%) on every
   dollar put in, never matched again, and leaves only as a donation. Stars
@@ -3258,6 +3258,41 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
     `wallet_screen_splits`), though the match is only written after the 20 s
     Undo; the screen checks again every 5 s until it lands. Dates and "Mom &
     Dad" never break across lines (`keepTogether`).
+  - **Taxes** (migration 0146, `lib/walletYearTax.ts`, tax math in
+    `lib/walletBucketMath.ts`, `taxPreview` in the web's `lib/moneySplit.ts`;
+    AJ 2026-12-23: "25% cap gains, donations are a write off" and "at the
+    end of the year, kids have to plan for taxes, tax rate should be 25% on
+    ordinary income as well"; he chose "Tax growth; Give is tax-free" and
+    "Bill Dec 31, from 2027"; PR #293). Two parent rates in Kids → Wallet →
+    Change (whole percent, 0 = off, both 25 by default; never from the
+    wall). **Growth tax**: opened Invest money moved to Spend pays the rate
+    on the growth in it, per lot oldest first, partial moves proportional
+    (`growthShare`, rounded down; a lot's last take takes all its growth),
+    whole cents with the lot's `tax_carry`; its own `tax` wallet row and
+    entry, one per ask (every move to Spend has an ask row now; a parent's
+    own is an approved `app` one; the database allows one tax per move,
+    negative and no bigger than it). The wall shows the tax where the kid
+    decides; the server works it out again on approval. **Invest → Give**
+    (`POST /api/kiosk/money/:memberId/invest-to-give`) is tax-free and
+    matched, at the wall (same 15 s Undo, and the same daily wall-move
+    allowance and exit-PIN rule as moves from Spend: `movedAtWallRecently`
+    counts both) and in the app; only opened money no ask is waiting on.
+    Nothing lets money leave Give but a donation. **Yearly tax** from 2027:
+    the rate of a kid's `chore_reward` and `points` money that year less
+    their own donations (not the match), floored at 0 and rounded down,
+    billed by the wallet job once the household's Dec 31 ends (the
+    household's own zone, never the screen's), for the last finished year
+    only, one `wallet_tax_bills` row per kid per year (unique), from Spend,
+    which may go negative, with an adults-only Activity item (`money.tax`;
+    `money.invest_given` likewise). A parent's later take-back of earned
+    money isn't subtracted. Bills never change (a guard trigger), except a
+    member merge moving or dropping one. The wall's Spend note says "Taxes
+    so far: $X · keep it in Spend" (only above $0) or "Owes $X in taxes";
+    Invest calls out "↗ $X earned" and "Growing 0.75% a day" in green ("+$X"
+    in narrow columns). A kid who owes can still move opened Invest into
+    Give. Before 0146 there's no tax and the Give move answers 503; running
+    0131, 0132 or 0137 again needs 0146 again after them. Test:
+    `test:wallet-tax`.
 - On the wall screen the points line shows each kid's goal as that reward's
   picture and a bar, green once it's reached, and rewards are picture tiles
   (big picture, name, cost in stars, Ask or "N to go"), so a kid who can't

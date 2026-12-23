@@ -33,7 +33,11 @@ const trigger0032 = (await readFile(path.join(migrations, "0032_paid_chores_wall
   .match(/DROP TRIGGER IF EXISTS wallet_transactions_immutable[\s\S]*?prevent_wallet_transaction_mutation\(\);/)?.[0];
 const function0072 = (await readFile(path.join(migrations, "0072_member_merge_and_family_color.sql"), "utf8"))
   .match(/CREATE OR REPLACE FUNCTION prevent_wallet_transaction_mutation\(\)[\s\S]*?\$\$;/)?.[0];
-assert.ok(trigger0032 && function0072, "migration text found");
+// The yearly tax bills table and its guard (0146), made inside the rolled-back
+// transaction when the database doesn't have them yet.
+const bills0146 = (await readFile(path.join(migrations, "0146_wallet_taxes.sql"), "utf8"))
+  .match(/CREATE TABLE IF NOT EXISTS "wallet_tax_bills"[\s\S]*?EXECUTE FUNCTION prevent_wallet_tax_bill_change\(\);/)?.[0];
+assert.ok(trigger0032 && function0072 && bills0146, "migration text found");
 
 const tag = crypto.randomUUID().slice(0, 8);
 const one = async (tx: any, query: ReturnType<typeof sql>) => (await tx.execute(query)).rows[0] as Record<string, any>;
@@ -181,6 +185,23 @@ try {
     assert.equal(isActiveSignIn({ hasPassword: true, lastSignIn: longAgo, hasLiveSession: true }), true, "signed in 60 days ago, still signed in: in use");
     assert.equal(isActiveSignIn({ hasPassword: true, lastSignIn: longAgo, hasLiveSession: false }), false);
     assert.equal(isActiveSignIn({ hasPassword: false, lastSignIn: new Date().toISOString(), hasLiveSession: true }), false, "no password: can't sign in");
+
+    // Yearly tax bills (0146): one per kid per year and kept as written, so
+    // only a merge moves one. Both copies billed for 2027: the kept kid's
+    // stays. Only the copy billed for 2028: it moves over.
+    await tx.execute(sql.raw(bills0146!));
+    const kidCopy = await member("Brody P", "child");
+    await tx.execute(sql`INSERT INTO wallet_tax_bills (household_id, member_id, tax_year, earned_cents, donated_cents, taxable_cents, rate_pct, bill_cents) VALUES
+      (${household}, ${kid}, 2027, 100, 100, 0, 25, 0), (${household}, ${kidCopy}, 2027, 200, 200, 0, 25, 0), (${household}, ${kidCopy}, 2028, 300, 300, 0, 25, 0)`);
+    await assert.rejects(
+      tx.transaction(async inner => { await inner.execute(sql`UPDATE wallet_tax_bills SET member_id = ${kid} WHERE member_id = ${kidCopy} AND tax_year = 2028`); }),
+      (err: any) => /yearly tax bills are kept/.test(`${err?.message} ${err?.cause?.message}`),
+      "not outside a merge",
+    );
+    assert.equal((await previewMemberMerge(household, kid, kidCopy, tx))!.moves.find(move => move.key === "taxBills")?.count, 2);
+    assert.equal((await mergeMembers(household, kid, kidCopy, tx)).status, "ok");
+    const kidBills = (await tx.execute(sql`SELECT tax_year, earned_cents FROM wallet_tax_bills WHERE member_id = ${kid} ORDER BY tax_year`)).rows as Array<{ tax_year: number; earned_cents: number }>;
+    assert.deepEqual(kidBills.map(row => [Number(row.tax_year), Number(row.earned_cents)]), [[2027, 100], [2028, 300]], "the kept kid's own 2027 bill, the copy's 2028 bill");
 
     // Failures say what blocked, never "something went wrong".
     assert.match(explainMergeError(Object.assign(new Error("dup"), { code: "23505", table: "meal_ratings" }), "AJ", "AJ P"), /same meal ratings entry/);
