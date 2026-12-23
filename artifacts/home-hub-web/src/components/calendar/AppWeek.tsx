@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { PeopleDots, colorOf, type CalendarColor, type EventPerson, type KioskCalendar } from "@/components/kiosk/KioskCalendar";
 import { personColor } from "@/lib/personColors";
+import type { WhoChoices } from "@/lib/calendarWho";
 import { TAPPABLE, eventTapProps, useOpenEvent } from "./EventDetails";
 import { barsOn, dayNumber, statusOf, timeLabel, weekdayLong, weekdayShort, type Bar, type CalendarEvent, type Week } from "./week";
 
@@ -22,15 +23,18 @@ export function useNow(intervalMs: number): Date {
   return now;
 }
 
+/** The app's calendar: the wall screen's, plus `who` (people to pick) for a household admin. */
+export type AppCalendar = Omit<KioskCalendar, "events"> & { events: CalendarEvent[]; who?: WhoChoices };
+
 /** `range` "months": this month and the next two, for Calendar → Month (no new AI sorting on the server). */
 export function useAppCalendar(enabled = true, range: "week" | "months" = "week") {
-  const [calendar, setCalendar] = useState<KioskCalendar | null>(null);
+  const [calendar, setCalendar] = useState<AppCalendar | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
       const response = await fetch(range === "months" ? "/api/app/calendar?range=months" : "/api/app/calendar", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
-      setCalendar(await response.json() as KioskCalendar);
+      setCalendar(await response.json() as AppCalendar);
       setFailed(false);
     } catch {
       setFailed(true);

@@ -1,6 +1,9 @@
 import { Router, type Request, type Response } from "express";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
-import { getWallScreenCalendar } from "../lib/calendarSortingService";
+import { getAppCalendar, seriesKeysForWhoKeys } from "../lib/calendarSortingService";
+import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
+import { parseWhoChoice } from "../lib/calendarWho";
+import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { listLeagues, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { db, kioskDeparturesTable, mealPlansTable } from "@workspace/db";
@@ -12,9 +15,10 @@ import { schoolDayOn } from "../lib/schoolCalendar";
 
 // The signed-in app's versions of the wall screen's Calendar tab and Kids → Teams,
 // so the app offers what the screen does. Mounted after requireApprovedHousehold,
-// for family accounts (not cleaners). Read-only: they show what the wall
-// screen shows, through the same server code, and change nothing. The app
-// never calls /api/kiosk/*.
+// for family accounts (not cleaners). They show what the wall screen shows,
+// through the same server code, and change nothing, except who a calendar
+// event is for (PUT /app/calendar/people), the same parent's choice Settings
+// makes. The app never calls /api/kiosk/*.
 
 const router = Router();
 
@@ -43,9 +47,19 @@ router.get("/app/features", async (req: Request, res: Response) => {
 });
 
 /**
+ * Who may choose who a calendar event is for: a household admin, the same
+ * rule as Settings' PUT /household/kiosk-calendar-people/:key.
+ */
+function canChooseEventPeople(scope: PropertyAuthorizationScope): boolean {
+  return scope.role === "family" && scope.isAdmin;
+}
+
+/**
  * The household's calendars, as the wall screen's Calendar tab gets them
  * (this week from Monday and the next, work events left out when Settings
- * says "family events only"). Calendar addresses are never sent.
+ * says "family events only"). Calendar addresses are never sent. For a
+ * household admin each event also carries opaque `whoKeys` and
+ * `peopleChosen`, and `who` lists the people to pick from (lib/calendarWho.ts).
  */
 router.get("/app/calendar", async (req: Request, res: Response) => {
   const scope = familyScope(res);
@@ -60,11 +74,59 @@ router.get("/app/calendar", async (req: Request, res: Response) => {
     }
     // ?range=months: the month view's longer window (this month and the next two), no new AI calls.
     const months = req.query.range === "months";
-    const calendar = await getWallScreenCalendar(scope.householdId, sources, undefined, undefined, months ? "months" : "screen")
-      .catch(() => ({ events: [], errors: sources.map(source => source.label), pending: [] as string[] }));
-    res.json({ configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending });
+    const calendar = await getAppCalendar(scope.householdId, sources, months ? "months" : "screen", canChooseEventPeople(scope))
+      .catch(() => ({ events: [], errors: sources.map(source => source.label), pending: [] as string[], who: undefined }));
+    res.json({
+      configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending,
+      ...(calendar.who ? { who: calendar.who } : {}),
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to load the calendar for the app");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * PUT /api/app/calendar/people {whoKeys, memberIds} — from the event details
+ * sheet: who an event is for, kept as a parent's choice on every copy's series
+ * (so it sticks through edits and wins over the AI, exactly like Settings).
+ * memberIds: people of the household, [0] for the whole family, [] for
+ * nobody in particular, or null to let HomeHub decide again.
+ */
+router.put("/app/calendar/people", async (req: Request, res: Response) => {
+  const scope = familyScope(res);
+  if (!scope) return;
+  if (!canChooseEventPeople(scope)) {
+    res.status(403).json({ error: "Only a household admin can change who an event is for." });
+    return;
+  }
+  const choice = parseWhoChoice(req.body);
+  if (!choice.ok) {
+    res.status(400).json({ error: choice.error });
+    return;
+  }
+  const { whoKeys, memberIds, family } = choice.value;
+  try {
+    if (memberIds && !family && memberIds.length > 0) {
+      const people = new Set((await householdPeople(scope.householdId)).map(person => person.id));
+      if (!memberIds.every(id => people.has(id))) {
+        res.status(400).json({ error: "Someone you picked isn't in this household." });
+        return;
+      }
+    }
+    const feeds = await getKioskFeedConfig(scope.householdId);
+    const seriesKeys = await seriesKeysForWhoKeys(scope.householdId, feeds.calendars, whoKeys);
+    if (!seriesKeys) {
+      res.status(404).json({ error: "That event isn't on the calendar anymore." });
+      return;
+    }
+    // Every copy of the event gets the same choice, so it shows on the event wherever it's merged or not.
+    for (const key of seriesKeys) await peopleAssigner.correct(scope.householdId, key, memberIds);
+    res.json({ memberIds });
+  } catch (err) {
+    // Never the event, its title or the people: only what kind of failure.
+    req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
+      "Failed to save who a calendar event is for");
     res.status(500).json({ error: "Internal server error" });
   }
 });

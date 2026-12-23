@@ -4,12 +4,17 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { WorkMark, isWorkEvent } from "@/components/kiosk/KioskCalendar";
 import { personStyle } from "@/lib/personColors";
 import { eventCalendars, eventWhen, leaveBy } from "@/lib/calendarEventDetails";
+import type { WhoChoices } from "@/lib/calendarWho";
+import type { AppCalendar } from "./AppWeek";
+import { EventWho } from "./EventWho";
 import type { CalendarEvent } from "./week";
 
 // Tap an event in the app's Calendar (or Home's Today) to see it whole: when,
 // which calendars it's on (one event, even when it was on two), who it's for
 // and when to leave. Only what /api/app/calendar already sends: never the
 // calendar's description or location, which the server keeps to itself.
+// A household admin can change who it's for (EventWho.tsx); everyone else
+// sees the list.
 
 const OpenEvent = createContext<((event: CalendarEvent) => void) | null>(null);
 
@@ -38,23 +43,30 @@ export function eventTapProps(open: ((event: CalendarEvent) => void) | null, eve
 
 export const TAPPABLE = "cursor-pointer transition-[filter] hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 
-export function EventDetailsProvider({ children }: { children: ReactNode }) {
-  const [event, setEvent] = useState<CalendarEvent | null>(null);
-  const open = useCallback((next: CalendarEvent) => setEvent(next), []);
+/**
+ * `calendar` and `reload` (from useAppCalendar) let a household admin change
+ * who an event is for: the sheet then shows the event as the latest read has
+ * it, and a save reloads the calendar behind it.
+ */
+export function EventDetailsProvider({ children, calendar, reload }: { children: ReactNode; calendar?: AppCalendar | null; reload?: () => Promise<void> | void }) {
+  const [opened, setOpened] = useState<CalendarEvent | null>(null);
+  const open = useCallback((next: CalendarEvent) => setOpened(next), []);
   const value = useMemo(() => open, [open]);
+  // The same event in the latest read (merged events keep their first copy's id), else as it was tapped.
+  const event = opened ? calendar?.events.find(item => item.id === opened.id) ?? opened : null;
   return (
     <OpenEvent.Provider value={value}>
       {children}
-      <Dialog open={!!event} onOpenChange={isOpen => { if (!isOpen) setEvent(null); }}>
+      <Dialog open={!!event} onOpenChange={isOpen => { if (!isOpen) setOpened(null); }}>
         <DialogContent className="max-w-md" data-testid="calendar-event-details">
-          {event && <EventDetailsBody event={event} />}
+          {event && <EventDetailsBody event={event} who={calendar?.who} reload={reload} />}
         </DialogContent>
       </Dialog>
     </OpenEvent.Provider>
   );
 }
 
-function EventDetailsBody({ event }: { event: CalendarEvent }) {
+function EventDetailsBody({ event, who, reload }: { event: CalendarEvent; who?: WhoChoices; reload?: () => Promise<void> | void }) {
   const calendars = eventCalendars(event);
   const leave = leaveBy(event);
   const people = event.people ?? [];
@@ -83,7 +95,10 @@ function EventDetailsBody({ event }: { event: CalendarEvent }) {
             {calendars.length > 1 ? <>On {calendars.length} calendars: {calendars.join(", ")}</> : calendars[0]}
           </dd>
         </div>
-        {people.length > 0 && (
+        {who && (event.whoKeys?.length ?? 0) > 0 ? (
+          // Remounted when the saved people change, so it starts from what the server now says.
+          <EventWho key={`${event.id}|${people.map(person => person.id).join(",")}|${event.peopleChosen ? 1 : 0}`} event={event} who={who} onSaved={reload} />
+        ) : people.length > 0 && (
           <div className="flex gap-3">
             <dt className="pt-0.5 text-muted-foreground"><Users className="h-4 w-4" aria-label="Who" /></dt>
             <dd className="flex flex-wrap gap-1.5">

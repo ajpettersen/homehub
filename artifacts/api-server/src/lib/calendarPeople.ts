@@ -456,6 +456,8 @@ export interface MergeableEvent {
   people: number[];
   /** How `people` was picked; a parent's choice on any copy beats every other copy's. */
   peopleBy?: AssignedBy;
+  /** Where a parent's choice for this copy is kept (server-side only). */
+  seriesKey?: string;
 }
 
 /** A title as a person reads it: case, punctuation, emoji and accents don't count. */
@@ -482,17 +484,19 @@ export function sameEventTitle(a: string, b: string): boolean {
  * One entry per event: its people are everyone's (first one's order first),
  * unless a parent chose for some copy: then only the parents' choices count.
  * `calendars` lists every calendar it came from, and it counts as family if
- * any copy does. Order is kept (the first copy's place and title).
+ * any copy does. `seriesKeys` is every copy's series (each once, the first
+ * copy's first), so a choice made on the merged event can be kept on all of
+ * them. Order is kept (the first copy's place and title).
  */
-export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E & { calendars: string[] }> {
-  const out: Array<E & { calendars: string[] }> = [];
-  const byStart = new Map<string, Array<E & { calendars: string[] }>>();
+export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E & { calendars: string[]; seriesKeys: string[] }> {
+  const out: Array<E & { calendars: string[]; seriesKeys: string[] }> = [];
+  const byStart = new Map<string, Array<E & { calendars: string[]; seriesKeys: string[] }>>();
   for (const event of events) {
     const slot = `${event.allDay ? "d" : "t"}|${event.start}`;
     const bucket = byStart.get(slot) ?? [];
     const existing = bucket.find(candidate => sameEventTitle(candidate.title, event.title));
     if (!existing) {
-      const copy = { ...event, people: [...event.people], calendars: [event.calendar] };
+      const copy = { ...event, people: [...event.people], calendars: [event.calendar], seriesKeys: event.seriesKey ? [event.seriesKey] : [] };
       bucket.push(copy);
       byStart.set(slot, bucket);
       out.push(copy);
@@ -505,6 +509,7 @@ export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E 
       for (const id of event.people) if (!existing.people.includes(id)) existing.people.push(id);
     }
     if (!existing.calendars.includes(event.calendar)) existing.calendars.push(event.calendar);
+    if (event.seriesKey && !existing.seriesKeys.includes(event.seriesKey)) existing.seriesKeys.push(event.seriesKey);
     if (event.kind === "family") existing.kind = "family";
     if (event.end && (!existing.end || event.end > existing.end)) existing.end = event.end;
   }

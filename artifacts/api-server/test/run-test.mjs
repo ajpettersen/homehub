@@ -99,6 +99,7 @@ const allowedTests = new Set([
     "music-search.test.ts",
     "calendar-sorting.test.ts",
     "calendar-people.test.ts",
+    "calendar-who.test.ts",
     "sonos-client.test.ts",
     "voice-sonos.test.ts",
     "music-places.test.ts",

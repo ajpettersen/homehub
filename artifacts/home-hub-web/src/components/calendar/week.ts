@@ -8,7 +8,12 @@ import type { KioskEvent } from "@/components/kiosk/KioskCalendar";
 // Kept separate so the wall screen's file stays its own agent's, and
 // self-contained so test/calendar-week.test.mjs can load it in plain Node.
 
-export type CalendarEvent = KioskEvent;
+/**
+ * An event as /api/app/calendar sends it: the wall screen's fields, plus, for
+ * a household admin, opaque keys to save who it's for with (one per calendar
+ * it came from) and whether a parent's choice is in force.
+ */
+export type CalendarEvent = KioskEvent & { whoKeys?: string[]; peopleChosen?: boolean };
 
 const HOUR = 60 * 60_000;
 

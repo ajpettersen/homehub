@@ -16,7 +16,7 @@ import { EventDetailsProvider } from "./EventDetails";
  * departure (survey, 2026-12-15), or nothing when there's neither.
  */
 export function HomeToday({ className = "" }: { className?: string }) {
-  const { calendar } = useAppCalendar();
+  const { calendar, retry } = useAppCalendar();
   const now = useNow(60_000);
   const today = getLocalDateOnly(now);
   const colors = useMemo(() => (calendar ? calendarColors(calendar) : new Map<string, CalendarColor>()), [calendar]);
@@ -27,7 +27,7 @@ export function HomeToday({ className = "" }: { className?: string }) {
   const bars = index < 0 ? [] : barsOn(week, index);
   const events = index < 0 ? [] : week.timed[index];
   return (
-    <EventDetailsProvider>
+    <EventDetailsProvider calendar={calendar} reload={retry}>
     <section className={`space-y-2 ${className}`} aria-labelledby="home-today-heading">
       <div className="flex items-center gap-2">
         <h2 id="home-today-heading" className="flex items-baseline gap-2 text-lg font-semibold text-foreground">
