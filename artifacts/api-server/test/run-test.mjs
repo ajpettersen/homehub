@@ -127,6 +127,7 @@ const allowedTests = new Set([
   "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "wallet-buckets.integration.ts",
+    "wallet-tax.integration.ts",
     "wallet-bucket-math.test.ts",
     "kiosk-chores.integration.ts",
     "kiosk-chore-undo.integration.ts",

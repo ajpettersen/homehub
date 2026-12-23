@@ -159,6 +159,7 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "POST /wallets/:memberId/transactions": "kids' wallet records",
   "POST /wallet-buckets/:memberId/split": "kids' Spend, Invest and Give (a record only)",
   "POST /wallet-buckets/:memberId/invest-to-spend": "kids' Spend, Invest and Give (a record only)",
+  "POST /wallet-buckets/:memberId/invest-to-give": "kids' Spend, Invest and Give (a record only)",
   "POST /wallet-buckets/:memberId/donate": "kids' Spend, Invest and Give (a record only)",
   "POST /wallet-buckets/:memberId/move-from-spend": "kids' Spend, Invest and Give (a record only)",
   "POST /invest-requests/:id/approve": "a parent approving a kid's ask to move Invest money to Spend (a record only, like other wallet routes)",

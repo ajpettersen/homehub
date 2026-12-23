@@ -83,6 +83,8 @@ const REFS: Ref[] = [
   { key: "investLots", label: "Invest deposits", table: "wallet_invest_lots", column: "member_id", scope: true },
   { key: "screenSplits", label: "Wall-screen splits", table: "wallet_screen_splits", column: "member_id", scope: true },
   { key: "investAsks", label: "Asks to move Invest money", table: "wallet_invest_requests", column: "member_id", scope: true },
+  // A year's tax bill (migration 0146): its money moved with the wallet entries; if the kept copy has that year's own bill, the old copy's is dropped.
+  { key: "taxBills", label: "Yearly tax bills", table: "wallet_tax_bills", column: "member_id", sameAs: "tax_year", scope: true },
   { key: "groceryRequests", label: "Grocery requests", table: "grocery_requests", column: "member_id", scope: true },
   { key: "reminders", label: "Wall screen reminders", table: "kiosk_reminders", column: "family_member_id" },
   { key: "workouts", label: "Workouts", table: "workouts", column: "member_id" },

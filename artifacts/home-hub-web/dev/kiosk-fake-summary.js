@@ -25,7 +25,9 @@
 // from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
 // Kids → Money (/api/kiosk/money, components/kiosk/KioskMoney.tsx): three kids' Spend, Invest and Give, one with money to
-// split and one with unlocked Invest money; splitting, moving from Spend (both with a 15 s Undo) and asking work in this tab only. window.__kioskFakeMoney = "off"
+// split and one with unlocked Invest money; splitting, moving from Spend, moving opened Invest money to Give (all with a 15 s
+// Undo) and asking work in this tab only. Invest shows what it earned, Spend this year's taxes so far (Emma owes, below zero);
+// window.__kioskFakeMoneyTax = "off" is a server before migration 0146 (no tax, no Invest → Give). window.__kioskFakeMoney = "off"
 // hides the Money tab; = "many" gives 6 kids (paging).
 // Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
 // Leaving & countdowns (busy and long): four countdowns, and window.__kioskFakeLeave picks the banner above Home:
@@ -102,14 +104,16 @@
         const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString();
         const long = fakeMode === "long";
         const base = [
-          { memberId: "k0", name: long ? "Maximilian-Alexander" : "Noah", color: "#BEF264", toSplit: 1250, spend: 830, give: 400, invest: { invested: 2420, unlocked: 1100, askable: 1100, nextUnlock: { at: inDays(12), cents: 1320 } }, askedCents: 0 },
-          { memberId: "k1", name: "Emma", color: "#C2185B", toSplit: 0, spend: 1575, give: 1000, invest: { invested: 550, unlocked: 0, askable: 0, nextUnlock: { at: inDays(25), cents: 550 } }, askedCents: 0 },
-          { memberId: "k2", name: "Liam", color: "#1D4ED8", toSplit: 300, spend: 0, give: 0, invest: { invested: 0, unlocked: 0, askable: 0, nextUnlock: null }, askedCents: 500 },
+          { memberId: "k0", name: long ? "Maximilian-Alexander" : "Noah", color: "#BEF264", toSplit: 1250, spend: 830, give: 400, invest: { invested: 2420, unlocked: 1100, askable: 1100, nextUnlock: { at: inDays(12), cents: 1320 }, growth: 120, open: [{ cents: 1100, growth: 100, carry: 0 }] }, askedCents: 0, taxesSoFar: 1240 },
+          { memberId: "k1", name: "Emma", color: "#C2185B", toSplit: 0, spend: -775, give: 1000, invest: { invested: 550, unlocked: 0, askable: 0, nextUnlock: { at: inDays(25), cents: 550 }, growth: 0, open: [] }, askedCents: 0, taxesSoFar: null },
+          { memberId: "k2", name: "Liam", color: "#1D4ED8", toSplit: 300, spend: 0, give: 0, invest: { invested: 0, unlocked: 0, askable: 0, nextUnlock: null, growth: 0, open: [] }, askedCents: 500, taxesSoFar: null },
         ];
+        if (window.__kioskFakeMoneyTax === "off") for (const kid of base) { delete kid.invest.growth; delete kid.invest.open; kid.taxesSoFar = null; if (kid.spend < 0) kid.spend = 1575; }
         const extra = window.__kioskFakeMoney === "many" ? ["Ava", "Mia", "Leo"].map((name, i) => ({ ...base[1], memberId: `k${3 + i}`, name, color: ["#F59E0B", "#7C3AED", "#0F766E"][i] })) : [];
         // window.__kioskFakeMoveRule = "cap" | "pin": a parent's limit on moves out of Spend ($5; the fake PIN is 1234).
         const rule = window.__kioskFakeMoveRule === "cap" || window.__kioskFakeMoveRule === "pin" ? window.__kioskFakeMoveRule : "none";
-        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, dailyPct: 0.75, lockDays: 30, kids: [...base, ...extra] };
+        const taxes = window.__kioskFakeMoneyTax !== "off";
+        window.__fakeMoney = { available: true, canMove: true, moveRule: rule, moveLimit: rule === "none" ? null : 500, movedToday: {}, matchPct: 100, dailyPct: 0.75, lockDays: 30, investToGive: taxes, taxPct: taxes ? 25 : 0, kids: [...base, ...extra] };
       }
       const money = window.__fakeMoney;
       // Give's match lands 20 s after a split or move here (like the server); until then it's `giveComing`.
@@ -130,13 +134,20 @@
         const last = window.__fakeMoneySplits?.[undoMatch[1]];
         if (!last || Date.now() - last.at > 15_000) return new Response(JSON.stringify({ error: "Too late to undo that one." }), { status: 409, headers: { "Content-Type": "application/json" } });
         const kid = money.kids.find(k => k.memberId === last.memberId);
+        if (last.fromInvest) {
+          kid.give -= last.give; kid.invest.invested += last.give; kid.invest.unlocked += last.give; kid.invest.askable += last.give;
+          kid.invest.growth = (kid.invest.growth || 0) + last.growth;
+          if (kid.invest.open) kid.invest.open = [{ cents: kid.invest.unlocked, growth: (kid.invest.open[0]?.growth || 0) + last.growth, carry: 0 }];
+          delete window.__fakeMoneySplits[undoMatch[1]];
+          return fakeJson({ ok: true });
+        }
         if (last.fromSpend) kid.spend += last.invest + last.give;
         else kid.toSplit += last.spend + last.invest + last.give;
         kid.spend -= last.spend; kid.give -= last.give; kid.invest.invested -= last.invest;
         delete window.__fakeMoneySplits[undoMatch[1]];
         return fakeJson({ ok: true });
       }
-      const match = path.match(/^\/api\/kiosk\/money\/([^/]+)\/(split|move|ask)$/);
+      const match = path.match(/^\/api\/kiosk\/money\/([^/]+)\/(split|move|ask|invest-to-give)$/);
       if (match && init?.method === "POST") {
         const kid = money.kids.find(k => k.memberId === match[1]);
         const body = JSON.parse(init.body || "{}");
@@ -166,6 +177,30 @@
           const splitId = `m${Date.now()}`;
           window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: 0, invest, give, matched, fromSpend: true } };
           return fakeJson({ ok: true, invest, give, match: matched, splitId, undoMs: 15_000, matchInMs: matched > 0 ? 23_000 : 0 });
+        }
+        if (match[2] === "invest-to-give") {
+          const refuse = (status, error, extra = {}) => new Response(JSON.stringify({ error, ...extra }), { status, headers: { "Content-Type": "application/json" } });
+          if (!money.investToGive) return refuse(503, "That isn't switched on yet.");
+          const cents = body.cents || 0;
+          if (cents <= 0 || cents > kid.invest.askable) return refuse(409, `Only $${(kid.invest.askable / 100).toFixed(2)} of Invest is open to move.`);
+          // The same parent's limit as moves from Spend.
+          const over = (money.movedToday[kid.memberId] || 0) + cents > money.moveLimit;
+          if (money.moveRule === "cap" && over) return refuse(409, "That's more than today's limit, ask a parent.");
+          if (money.moveRule === "pin" && over) {
+            if (!body.pin) return refuse(403, "A parent's PIN is needed for that much.", { needsPin: true });
+            if (body.pin !== "1234") return refuse(401, "That PIN isn't right.", { needsPin: true });
+          }
+          money.movedToday[kid.memberId] = (money.movedToday[kid.memberId] || 0) + cents;
+          // Growth taken: its share of the opened money (one lot here).
+          const lot = kid.invest.open?.[0];
+          const growth = lot && lot.cents > 0 ? (cents >= lot.cents ? lot.growth : Math.floor(lot.growth * cents / lot.cents)) : 0;
+          if (lot) { lot.cents -= cents; lot.growth -= growth; }
+          kid.invest.invested -= cents; kid.invest.unlocked -= cents; kid.invest.askable -= cents; kid.invest.growth = Math.max(0, (kid.invest.growth || 0) - growth);
+          kid.give += cents;
+          const matched = Math.floor(cents * money.matchPct / 100);
+          const splitId = `g${Date.now()}`;
+          window.__fakeMoneySplits = { ...(window.__fakeMoneySplits || {}), [splitId]: { memberId: kid.memberId, at: Date.now(), spend: 0, invest: 0, give: cents, matched, growth, fromInvest: true } };
+          return fakeJson({ ok: true, give: cents, match: matched, splitId, undoMs: 15_000, matchInMs: matched > 0 ? 23_000 : 0 });
         }
         kid.askedCents += body.amountCents; kid.invest.askable -= body.amountCents;
         return fakeJson({ ok: true, amountCents: body.amountCents });

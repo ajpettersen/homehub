@@ -1,8 +1,8 @@
 // Splitting To split money among Spend, Invest and Give (src/lib/moneySplit.ts).
 import assert from "node:assert/strict";
 import {
-  NO_SPLIT, dailyRate, dollars, dollarsExact, fillRest, giveComingLine, giveDoneLine, investNote, leftToSplit, matchOf, openDate, opensAfter,
-  splitTotal, stepAmount, stepSplit, thirtyDayPercent,
+  NO_SPLIT, dailyRate, dollars, dollarsExact, earnedLine, fillRest, giveComingLine, giveDoneLine, growthShare, investNote, investNoteParts,
+  leftToSplit, matchOf, openDate, opensAfter, spendTaxLine, spendTaxNote, splitTotal, stepAmount, stepSplit, taxPreview, thirtyDayPercent,
 } from "../src/lib/moneySplit.ts";
 
 const available = 1000;
@@ -62,5 +62,36 @@ assert.equal(giveDoneLine(125, 125, 100), "Mom & Dad doubled it! $1.25 + $1.25 i
 assert.equal(giveDoneLine(125, 62, 50), "$1.25 + $0.62 from Mom & Dad in Give.");
 assert.equal(giveDoneLine(0, 0, 100), "", "no Give, no line");
 assert.equal(giveDoneLine(125, 0, 0), "", "no match, no line");
+
+// Invest's growth, called out.
+assert.deepEqual(investNoteParts({ invested: 500, unlocked: 0, nextUnlock: null }, 0.75), { lead: { full: "Growing 0.75% a day", short: "0.75% a day" }, rest: null });
+assert.deepEqual(investNoteParts({ invested: 0, unlocked: 0, nextUnlock: null }, 0.75).lead, { full: "Grows 0.75% a day", short: "0.75% a day" }, "empty: an invitation");
+assert.deepEqual(investNoteParts({ unlocked: 0, nextUnlock: next }, 0.75).rest, { full: "$5.00 opens Fri, Jan 15", short: "$5 opens Jan 15" }, "the opening still shows");
+assert.deepEqual(investNoteParts({ unlocked: 0, nextUnlock: null }, 0), { lead: null, rest: { full: "Locked a while", short: "Locked a while" } });
+assert.equal(earnedLine(120), "$1.20 earned");
+assert.equal(earnedLine(0), null);
+assert.equal(earnedLine(undefined), null);
+
+// The growth tax, as the server works it out.
+assert.equal(growthShare(520, 1040, 40), 20);
+assert.equal(growthShare(100, 1040, 40), 3, "rounded down");
+assert.equal(growthShare(2000, 1040, 40), 40);
+const open = [{ cents: 1040, growth: 40, carry: 0 }, { cents: 520, growth: 20, carry: 0 }];
+assert.deepEqual(taxPreview(open, 1040, 25), { growth: 40, tax: 10 });
+assert.deepEqual(taxPreview(open, 1300, 25), { growth: 50, tax: 12 }, "the second lot's 10 of growth: 2.5 cents, 2 now");
+assert.deepEqual(taxPreview(open, 1300, 0), { growth: 50, tax: 0 }, "0% is off");
+assert.deepEqual(taxPreview([{ cents: 300, growth: 12, carry: 750_000 }], 75, 25), { growth: 3, tax: 1 }, "with the lot's carried fraction");
+assert.deepEqual(taxPreview([], 500, 25), { growth: 0, tax: 0 });
+assert.equal(spendTaxLine(1040, { growth: 40, tax: 10 }, 25), "25% tax on the $0.40 it earned: $0.10 · $10.30 lands in Spend · Give is tax-free");
+assert.equal(spendTaxLine(1000, { growth: 0, tax: 0 }, 25), "$10 lands in Spend · no tax: it hasn't grown yet");
+assert.equal(spendTaxLine(1000, { growth: 40, tax: 0 }, 0), "$10 lands in Spend");
+assert.equal(spendTaxLine(0, { growth: 0, tax: 0 }, 25), "");
+assert.equal(spendTaxLine(1040, { growth: 40, tax: 10 }, 25, false), "25% tax on the $0.40 it earned: $0.10 · $10.30 lands in Spend", "no Give line where Give can't be picked");
+
+// Spend's note: the yearly tax.
+assert.deepEqual(spendTaxNote(500, 120), { full: "Taxes so far: $1.20 · keep it in Spend", short: "Taxes so far: $1.20" });
+assert.deepEqual(spendTaxNote(-775, 120), { full: "Owes $7.75 in taxes", short: "Owes $7.75" }, "owing comes first");
+assert.equal(spendTaxNote(500, null), null);
+assert.equal(spendTaxNote(500, 0), null);
 
 console.log("money split: ok");

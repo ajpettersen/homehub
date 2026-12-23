@@ -128,6 +128,7 @@
     "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
     "test:wallet-buckets": "node ./test/run-test.mjs wallet-buckets.integration.ts",
     "test:wallet-bucket-math": "node ./test/run-test.mjs wallet-bucket-math.test.ts",
+    "test:wallet-tax": "node ./test/run-test.mjs wallet-tax.integration.ts",
     "test:chore-recurrence": "node ./test/run-test.mjs chore-recurrence.test.ts",
     "test:kid-routines": "node ./test/run-test.mjs kid-routines.integration.ts",
     "test:reward-goals": "node ./test/run-test.mjs reward-goals.integration.ts",

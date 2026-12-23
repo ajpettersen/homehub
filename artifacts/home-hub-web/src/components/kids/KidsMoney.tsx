@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetWalletsQueryKey } from "@workspace/api-client-react";
-import { AlertTriangle, Check, Coins, Heart, Lock, Monitor, Plus, Settings2, ShoppingBag, Sprout, X } from "lucide-react";
+import { AlertTriangle, Check, Coins, Heart, Landmark, Lock, Monitor, Plus, Settings2, ShoppingBag, Sprout, TrendingUp, X } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
-import { BUCKETS, dailyRate, dollarsExact, matchOf, openDate, opensAfter, shortDate, thirtyDayPercent, type MoneyBucket } from "@/lib/moneySplit";
+import {
+  BUCKETS, dailyRate, dollarsExact, matchOf, openDate, opensAfter, shortDate, taxPreview, thirtyDayPercent, type MoneyBucket, type OpenLot,
+} from "@/lib/moneySplit";
 
 // Kids → Wallet with Spend, Invest and Give (server: routes/walletBuckets.ts,
 // lib/walletBuckets.ts). Money that comes in waits in To split until a kid
@@ -12,9 +14,15 @@ import { BUCKETS, dailyRate, dollarsExact, matchOf, openDate, opensAfter, shortD
 // a while after each deposit and earns interest every day (compounding);
 // each locked deposit is listed with the day it opens. Give is matched by
 // the parents (a match still on its way from the wall screen shows at once)
-// and only leaves as a donation a parent records. Money is a record only:
-// nothing pays anyone. Before migration 0131 the server says it isn't
-// available and the old wallet list (`fallback`) shows instead.
+// and only leaves as a donation a parent records. Invest calls out what it
+// has earned (green, with its daily rate). From migration 0146: moving
+// opened Invest money to Spend pays a tax on its growth (shown before the
+// move and on a kid's ask), moving it to Give is tax-free, and from 2027 a
+// yearly tax on chore and star money (less the kid's own donations) is
+// billed from Spend each Dec 31; each card shows this year's so far and how
+// it's worked out. Money is a record only: nothing pays anyone. Before
+// migration 0131 the server says it isn't available and the old wallet
+// list (`fallback`) shows instead.
 
 /** A history line; a week of daily interest is one line, `from` its first day. */
 interface History { id: string; at: string; cents: number; bucket: "split" | MoneyBucket; text: string; from?: string }
@@ -25,21 +33,37 @@ interface Kid {
     invested: number; unlocked: number; askable: number; nextUnlock: { at: string; cents: number } | null;
     /** Each locked deposit (interest included), soonest first. */
     locked?: Array<{ at: string; cents: number }>; lockedCount?: number;
+    /** What Invest has earned and still holds. */
+    growth?: number;
+    /** The opened money a move would take next, oldest first (to show a move's tax first). */
+    open?: OpenLot[];
   };
   askedCents: number;
+  /** This year's yearly tax so far, and how it's worked out (null before 2027 or migration 0146). */
+  taxesSoFar?: { year: number; earned: number; donated: number; taxable: number; ratePct: number; cents: number } | null;
   /** Give money put in at the wall screen and its match, still waiting out the Undo there. */
   giveComing?: { put: number; match: number } | null;
   history: History[];
 }
 /** Invest's interest is a rate a day (0.75 = 0.75% a day), compounding daily. */
-interface Settings { investDailyPct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null }
-interface Ask { id: string; memberId: string; memberName: string; amountCents: number; source: string; createdAt: string }
+interface Settings {
+  investDailyPct: number; investLockDays: number; giveMatchPct: number; starsEvery: number | null;
+  /** Percent of the growth in Invest money moved to Spend, and of a year's chore and star money (0 = off). */
+  investTaxPct?: number; incomeTaxPct?: number;
+}
+interface Ask {
+  id: string; memberId: string; memberName: string; amountCents: number; source: string; createdAt: string;
+  /** What approving it now would take as tax on its growth (worked out again on approval). */
+  taxCents?: number; growthCents?: number;
+}
 /** The wall screen's limit on moves out of Spend (the app is never limited). */
 interface WallMoves { rule: "none" | "cap" | "pin"; limitCents: number | null; hasExitPin: boolean }
 interface Data {
   available: boolean; canManage?: boolean; canMoveFromSpend?: boolean; wallMoves?: WallMoves; settings?: Settings;
   /** Daily interest is switched on (migration 0137): until then the rate can't be changed. */
   dailyInterest?: boolean;
+  /** Taxes and moving Invest money to Give (migration 0146). */
+  taxes?: boolean;
   centsPerPoint?: number | null; kids: Kid[]; asks: Ask[];
 }
 
@@ -76,14 +100,34 @@ function toCents(text: string): number | null {
 }
 
 async function send(method: string, url: string, body: object): Promise<string | null> {
+  const result = await sendFor(method, url, body);
+  return result.ok ? null : result.error;
+}
+
+/** Like `send`, with the answer's numbers (a move's tax). */
+async function sendFor(method: string, url: string, body: object): Promise<{ ok: true; found: Record<string, unknown> } | { ok: false; error: string }> {
   try {
     const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (response.ok) return null;
-    const found = await response.json().catch(() => null) as { error?: string } | null;
-    return found?.error ?? "Couldn't save. Please try again.";
+    const found = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (response.ok) return { ok: true, found: found ?? {} };
+    return { ok: false, error: typeof found?.error === "string" ? found.error : "Couldn't save. Please try again." };
   } catch {
-    return "Couldn't save. Please try again.";
+    return { ok: false, error: "Couldn't save. Please try again." };
   }
+}
+
+/** "$10.30 landed in Spend after $0.10 tax on growth", from a move's or approval's answer; null with no tax. */
+function taxedLine(found: Record<string, unknown>): string | null {
+  const tax = typeof found.taxCents === "number" ? found.taxCents : 0;
+  const landed = typeof found.landedCents === "number" ? found.landedCents : null;
+  if (tax <= 0 || landed === null) return null;
+  return `${dollarsExact(landed)} landed in Spend after ${dollarsExact(tax)} tax on growth.`;
+}
+
+/** "25% of $48.00 earned, less $6.00 donated": how a year's tax so far is worked out. */
+function yearTaxWorking(tax: NonNullable<Kid["taxesSoFar"]>): string {
+  const less = tax.donated > 0 ? `, less ${dollarsExact(tax.donated)} donated` : "";
+  return `${tax.ratePct}% of ${dollarsExact(tax.earned)} earned from chores and stars${less}`;
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -117,6 +161,8 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
   const [failed, setFailed] = useState(false);
   const [modal, setModal] = useState<{ kind: "split" | "move" | "fromSpend" | "donate" | "manual"; kid: Kid } | { kind: "settings" } | { kind: "wallMoves" } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
+  // What an approval took as tax (it can differ from the estimate: interest, or other moves, in between).
+  const [askNote, setAskNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -151,8 +197,11 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
   const manage = isParent && !!data.canManage;
   const kids = isParent ? data.kids : data.kids.filter(kid => kid.memberId === activeMemberId);
   const settings = data.settings!;
+  const taxes = !!data.taxes;
   const decide = async (ask: Ask, approve: boolean) => {
-    setAskError(await send("POST", `/api/invest-requests/${encodeURIComponent(ask.id)}/${approve ? "approve" : "decline"}`, {}));
+    const result = await sendFor("POST", `/api/invest-requests/${encodeURIComponent(ask.id)}/${approve ? "approve" : "decline"}`, {});
+    setAskError(result.ok ? null : result.error);
+    setAskNote(result.ok && approve ? taxedLine(result.found) : null);
     done();
   };
 
@@ -164,7 +213,15 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
           <ul className="divide-y divide-border">
             {data.asks.map(ask => (
               <li key={ask.id} className="flex flex-wrap items-center gap-3 py-2">
-                <p className="min-w-0 flex-1 text-sm"><span className="font-bold">{ask.memberName}</span> asked to move {dollarsExact(ask.amountCents)} from Invest to Spend</p>
+                <p className="min-w-0 flex-1 text-sm">
+                  <span className="font-bold">{ask.memberName}</span> asked to move {dollarsExact(ask.amountCents)} from Invest to Spend
+                  {ask.taxCents && ask.taxCents > 0 ? (
+                    <span className="block text-xs text-muted-foreground">
+                      About {dollarsExact(ask.taxCents)} tax on the {dollarsExact(ask.growthCents ?? 0)} it earned, so {dollarsExact(ask.amountCents - ask.taxCents)} lands in Spend.
+                      {" "}Worked out again when you approve.
+                    </span>
+                  ) : null}
+                </p>
                 <button className={primaryButton} onClick={() => void decide(ask, true)}><Check className="h-4 w-4" /> Approve</button>
                 <button className={quietButton} onClick={() => void decide(ask, false)}>Decline</button>
               </li>
@@ -173,6 +230,9 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
           {askError && <p role="alert" className="mt-2 text-sm font-semibold text-destructive">{askError}</p>}
         </section>
       )}
+      {manage && askNote && (
+        <p role="status" className="rounded-2xl bg-muted/50 px-4 py-2 text-sm font-semibold text-foreground">{askNote}</p>
+      )}
 
       {kids.length === 0 ? (
         <p className="text-muted-foreground">No wallets yet.</p>
@@ -180,7 +240,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 lg:gap-4 items-start">
           {kids.map(kid => (
             <KidCard key={kid.memberId} kid={kid} manage={manage} canSplit={manage || kid.memberId === activeMemberId} isParent={isParent}
-              canMoveFromSpend={manage && !!data.canMoveFromSpend}
+              canMoveFromSpend={manage && !!data.canMoveFromSpend} dailyPct={settings.investDailyPct} canGiveFromInvest={taxes}
               onOpen={kind => setModal({ kind, kid })} />
           ))}
         </div>
@@ -197,6 +257,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
             {" "}{settings.starsEvery && data.centsPerPoint
               ? <>Every <span className="font-bold text-foreground">{settings.starsEvery} stars</span> become {dollarsExact(settings.starsEvery * data.centsPerPoint)}.</>
               : "Stars don't turn into money by themselves."}
+            {taxes && <>{" "}{taxSummary(settings)}</>}
           </p>
           <button className={quietButton} onClick={() => setModal({ kind: "settings" })}>Change</button>
         </section>
@@ -214,17 +275,30 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
 
       {modal?.kind === "split" && <SplitModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "fromSpend" && <FromSpendModal kid={modal.kid} matchPct={settings.giveMatchPct} lockDays={settings.investLockDays} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.kind === "move" && <MoveModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "move" && <MoveModal kid={modal.kid} canGive={taxes} taxPct={settings.investTaxPct ?? 0} matchPct={settings.giveMatchPct} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "donate" && <DonateModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "manual" && <ManualModal kid={modal.kid} onClose={() => setModal(null)} onDone={done} />}
       {modal?.kind === "wallMoves" && data.wallMoves && <WallMovesModal current={data.wallMoves} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.kind === "settings" && <SettingsModal settings={settings} dailyReady={data.dailyInterest !== false} centsPerPoint={data.centsPerPoint ?? null} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.kind === "settings" && <SettingsModal settings={settings} dailyReady={data.dailyInterest !== false} taxReady={taxes} centsPerPoint={data.centsPerPoint ?? null} onClose={() => setModal(null)} onDone={done} />}
     </div>
   );
 }
 
-function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: {
+/** "Moving Invest money to Spend pays 25% tax on what it earned (Give is tax-free). Yearly tax: …" */
+function taxSummary(settings: Settings): string {
+  const growth = settings.investTaxPct ?? 0;
+  const year = settings.incomeTaxPct ?? 0;
+  const first = growth > 0 ? `Moving Invest money to Spend pays ${growth}% tax on what it earned (Give is tax-free).` : "No tax on Invest growth.";
+  const second = year > 0 ? `Yearly tax: ${year}% of chore and star money, less donations, billed from Spend each Dec 31 (from 2027).` : "No yearly tax.";
+  return `${first} ${second}`;
+}
+
+function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, dailyPct, canGiveFromInvest, onOpen }: {
   kid: Kid; manage: boolean; canSplit: boolean; isParent: boolean; canMoveFromSpend: boolean;
+  /** Invest's daily rate, called out with what it has earned. */
+  dailyPct: number;
+  /** Opened Invest money can also go to Give (migration 0146). */
+  canGiveFromInvest: boolean;
   onOpen: (kind: "split" | "move" | "fromSpend" | "donate" | "manual") => void;
 }) {
   const [allLocked, setAllLocked] = useState(false);
@@ -235,6 +309,8 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
   const lockedCount = kid.invest.lockedCount ?? locked.length;
   const shownLocked = allLocked ? locked : locked.slice(0, LOCKED_SHOWN);
   const coming = kid.giveComing && kid.giveComing.match > 0 ? kid.giveComing : null;
+  const growth = kid.invest.growth ?? 0;
+  const taxes = kid.taxesSoFar && kid.taxesSoFar.ratePct > 0 ? kid.taxesSoFar : null;
   return (
     <section className="@container bg-card border-2 border-border p-3 lg:p-4 rounded-3xl shadow-sm min-w-0" aria-label={`${kid.name}'s wallet`}>
       <div className="flex items-center gap-2.5">
@@ -254,7 +330,16 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
                 <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tile}`}><Icon className="h-4 w-4" aria-hidden="true" /></span>
                 <span className="min-w-0 truncate text-sm font-bold">{name}</span>
               </div>
-              <p className="mt-1 truncate font-serif text-xl font-bold tabular-nums">{dollarsExact(cents)}</p>
+              <p className={`mt-1 truncate font-serif text-xl font-bold tabular-nums ${cents < 0 ? "text-destructive" : ""}`}>{dollarsExact(cents)}</p>
+              {bucket === "spend" && kid.spend < 0 && (
+                <p className="text-xs font-semibold text-destructive break-words">Owes {dollarsExact(-kid.spend)} in taxes</p>
+              )}
+              {bucket === "invest" && (growth > 0 || (kid.invest.invested > 0 && dailyPct > 0)) && (
+                <p className="flex items-start gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <TrendingUp className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words">{growth > 0 ? `${dollarsExact(growth)} earned · ` : ""}growing {dailyRate(dailyPct)}</span>
+                </p>
+              )}
               {bucket === "invest" && (
                 <p className="flex items-center gap-1 text-xs text-muted-foreground">
                   {kid.invest.unlocked <= 0 && kid.invest.nextUnlock && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{investLine}</span>
@@ -271,7 +356,7 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
                 <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("fromSpend")}>Move from Spend</button>
               )}
               {bucket === "invest" && manage && kid.invest.unlocked > 0 && (
-                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("move")}>Move to Spend</button>
+                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("move")}>{canGiveFromInvest ? "Move to Spend or Give" : "Move to Spend"}</button>
               )}
               {bucket === "give" && manage && kid.give > 0 && (
                 <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("donate")}>Record a donation</button>
@@ -303,6 +388,18 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
         </div>
       )}
 
+      {taxes && (
+        <div className="mt-3 rounded-2xl bg-muted/40 p-2.5" aria-label={`${kid.name}'s taxes so far`}>
+          <p className="flex items-center gap-1.5 text-sm">
+            <Landmark className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 font-bold break-words">Taxes so far: {dollarsExact(taxes.cents)} · keep it in Spend</span>
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground break-words">
+            {yearTaxWorking(taxes)}{taxes.taxable !== taxes.earned ? ` (${dollarsExact(taxes.taxable)} taxed)` : ""}. Paid from Spend after Dec 31, {taxes.year}.
+          </p>
+        </div>
+      )}
+
       {manage && (
         <button className={`${quietButton} mt-2 w-full`} onClick={() => onOpen("manual")} aria-label={`Add or take money for ${kid.name}`}>
           <Plus className="h-4 w-4" /> Add or take money
@@ -314,7 +411,7 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, onOpen }: 
           {kid.history.slice(0, 5).map(line => (
             <li key={line.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2">
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-foreground truncate" title={line.text}>{line.text}</p>
+                <p className="text-sm font-semibold text-foreground break-words">{line.text}</p>
                 <p className="text-xs text-muted-foreground">{LOOK[line.bucket].name} · {historyDate(line)}</p>
               </div>
               <span className={`shrink-0 text-sm font-bold tabular-nums ${line.cents < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
@@ -412,26 +509,75 @@ function FromSpendModal({ kid, matchPct, lockDays, onClose, onDone }: { kid: Kid
   );
 }
 
-function MoveModal({ kid, onClose, onDone }: { kid: Kid; onClose: () => void; onDone: () => void }) {
+/**
+ * A parent moves a kid's opened Invest money to Spend (paying the tax on
+ * its growth, shown first) or, from migration 0146, to Give (tax-free,
+ * matched). Give takes only money no ask is waiting on.
+ */
+function MoveModal({ kid, canGive, taxPct, matchPct, onClose, onDone }: {
+  kid: Kid; canGive: boolean; taxPct: number; matchPct: number; onClose: () => void; onDone: () => void;
+}) {
+  const [to, setTo] = useState<"spend" | "give">("spend");
   const [value, setValue] = useState((kid.invest.unlocked / 100).toFixed(2));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const max = to === "give" ? kid.invest.askable : kid.invest.unlocked;
   const cents = toCents(value);
-  const valid = cents !== null && cents > 0 && cents <= kid.invest.unlocked;
+  const valid = cents !== null && cents > 0 && cents <= max;
+  const preview = valid && to === "spend" ? taxPreview(kid.invest.open ?? [], cents, taxPct) : { growth: 0, tax: 0 };
+  const match = to === "give" && valid ? matchOf(cents, matchPct) : 0;
+  const toggle = "flex-1 min-h-11 py-2 text-sm font-bold rounded-lg transition-all";
+  if (result) {
+    return (
+      <Modal title="Moved" onClose={onDone}>
+        <p className="text-sm text-foreground">{result}</p>
+        <button className={`${primaryButton} mt-4 w-full`} onClick={onDone}>Done</button>
+      </Modal>
+    );
+  }
   return (
-    <Modal title={`Move ${kid.name}'s Invest money to Spend`} onClose={onClose}>
+    <Modal title={`Move ${kid.name}'s Invest money`} onClose={onClose}>
       <form className="space-y-4" onSubmit={async e => {
         e.preventDefault();
         if (!valid) return;
         setSaving(true);
-        const failed = await send("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/invest-to-spend`, { amountCents: cents });
+        const answer = await sendFor("POST", `/api/wallet-buckets/${encodeURIComponent(kid.memberId)}/invest-to-${to}`, { amountCents: cents });
         setSaving(false);
-        if (failed) setError(failed); else onDone();
+        if (!answer.ok) { setError(answer.error); return; }
+        // Spend: what the tax came to (it's worked out at the move); nothing to say without one.
+        const taxed = to === "spend" ? taxedLine(answer.found) : null;
+        if (taxed) setResult(taxed); else onDone();
       }}>
-        <p className="text-sm text-muted-foreground">{dollarsExact(kid.invest.unlocked)} is unlocked. What stays keeps earning.</p>
+        {canGive && (
+          <div className="flex p-1 bg-muted rounded-xl gap-1 border border-border/50" role="radiogroup" aria-label="Move it to">
+            {(["spend", "give"] as const).map(option => (
+              <button key={option} type="button" role="radio" aria-checked={to === option} onClick={() => { setTo(option); setError(""); }}
+                className={`${toggle} ${to === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}>
+                To {LOOK[option].name}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="text-sm text-muted-foreground">
+          {to === "give" ? `${dollarsExact(kid.invest.askable)} is open and not asked for.` : `${dollarsExact(kid.invest.unlocked)} is unlocked.`} What stays keeps earning.
+        </p>
         <MoneyInput autoFocus value={value} onChange={setValue} />
+        {valid && to === "spend" && taxPct > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {preview.growth > 0
+              ? <>{taxPct}% tax on the {dollarsExact(preview.growth)} it earned: <span className="font-bold text-foreground">{dollarsExact(preview.tax)}</span>, so {dollarsExact(cents - preview.tax)} lands in Spend.</>
+              : <>No tax: this money hasn't grown yet.</>}
+            {canGive ? " Give is tax-free." : ""}
+          </p>
+        )}
+        {valid && to === "give" && (
+          <p className="text-xs text-muted-foreground">
+            No tax on giving.{match > 0 ? <span className="font-semibold text-rose-700 dark:text-rose-300"> +{dollarsExact(match)} matched by Mom &amp; Dad.</span> : null}
+          </p>
+        )}
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
-        <button type="submit" disabled={!valid || saving} className={`${primaryButton} w-full`}>{saving ? "Moving…" : "Move to Spend"}</button>
+        <button type="submit" disabled={!valid || saving} className={`${primaryButton} w-full`}>{saving ? "Moving…" : `Move to ${LOOK[to].name}`}</button>
       </form>
     </Modal>
   );
@@ -523,7 +669,12 @@ function ManualModal({ kid, onClose, onDone }: { kid: Kid; onClose: () => void; 
   );
 }
 
-function SettingsModal({ settings, dailyReady, centsPerPoint, onClose, onDone }: { settings: Settings; dailyReady: boolean; centsPerPoint: number | null; onClose: () => void; onDone: () => void }) {
+function SettingsModal({ settings, dailyReady, taxReady, centsPerPoint, onClose, onDone }: {
+  settings: Settings; dailyReady: boolean;
+  /** Migration 0146: until then the two taxes can't be set (none is taken). */
+  taxReady: boolean;
+  centsPerPoint: number | null; onClose: () => void; onDone: () => void;
+}) {
   const [rate, setRate] = useState(String(settings.investDailyPct));
   // What the daily rate typed comes to over 30 days, compounding.
   const rateNumber = rate.trim() === "" ? Number.NaN : Number(rate);
@@ -532,6 +683,8 @@ function SettingsModal({ settings, dailyReady, centsPerPoint, onClose, onDone }:
   const [lock, setLock] = useState(String(settings.investLockDays));
   const [match, setMatch] = useState(String(settings.giveMatchPct));
   const [every, setEvery] = useState(settings.starsEvery ? String(settings.starsEvery) : "");
+  const [growthTax, setGrowthTax] = useState(String(settings.investTaxPct ?? 25));
+  const [yearTax, setYearTax] = useState(String(settings.incomeTaxPct ?? 25));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const field = (id: string, text: string, value: string, set: (value: string) => void, hint: string) => (
@@ -546,10 +699,16 @@ function SettingsModal({ settings, dailyReady, centsPerPoint, onClose, onDone }:
       <form className="space-y-4" onSubmit={async e => {
         e.preventDefault();
         if (!rateOk) { setError("Interest must be from 0 to 2 (% a day), with at most two decimals."); return; }
+        // An emptied tax field would read as 0 (off): say so instead.
+        if (taxReady && ![growthTax, yearTax].every(value => /^\d{1,3}$/.test(value.trim()) && Number(value) <= 100)) {
+          setError("Each tax is a whole number from 0 to 100 (0 = off).");
+          return;
+        }
         setSaving(true);
         const failed = await send("PUT", "/api/wallet-buckets/settings", {
           ...(dailyReady ? { investDailyPct: rate.trim() } : {}),
           investLockDays: Number(lock), giveMatchPct: Number(match), starsEvery: every.trim() === "" ? null : Number(every),
+          ...(taxReady ? { investTaxPct: Number(growthTax), incomeTaxPct: Number(yearTax) } : {}),
         });
         setSaving(false);
         if (failed) setError(failed); else onDone();
@@ -568,6 +727,14 @@ function SettingsModal({ settings, dailyReady, centsPerPoint, onClose, onDone }:
         {field("match", "Give match (%)", match, setMatch, "100 means you add a dollar for every dollar a kid puts in Give.")}
         {field("every", "Turn stars into money every … stars", every, setEvery,
           centsPerPoint ? `Empty = never by itself. At ${centsPerPoint}¢ a star; stars held by waiting reward asks are left alone.` : "Give stars a dollar value first (Stars → Stars to allowance).")}
+        {taxReady ? (<>
+          {field("growth-tax", "Tax on Invest growth (%)", growthTax, setGrowthTax,
+            "0 to 100, 0 = off. When opened Invest money moves to Spend, this much of what it earned goes as tax. Moving it to Give is tax-free.")}
+          {field("year-tax", "Yearly tax on earnings (%)", yearTax, setYearTax,
+            "0 to 100, 0 = off. From 2027: chore and star money earned in a year, less the kid's own donations, taxed from Spend after Dec 31. Spend can go below zero.")}
+        </>) : (
+          <p className="text-xs text-muted-foreground">Taxes aren't switched on yet.</p>
+        )}
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         <button type="submit" disabled={saving} className={`${primaryButton} w-full`}>{saving ? "Saving…" : "Save"}</button>
       </form>

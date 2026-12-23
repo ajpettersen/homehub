@@ -1,5 +1,8 @@
 import { checkExitPin } from "./kioskExitPin";
-import { moveFromSpend, wallMoveRule, type MoveFromSpendResult, type SpendMove, type WallRefusal } from "./walletBuckets";
+import {
+  moveFromSpend, moveInvestToGive, wallMoveRule,
+  type InvestToGiveResult, type MoveFromSpendResult, type SpendMove, type WallMoveRule, type WallRefusal,
+} from "./walletBuckets";
 import type { Executor } from "./chorePoints";
 
 // A move out of Spend at the wall screen, under the parent's rule
@@ -14,9 +17,26 @@ import type { Executor } from "./chorePoints";
 // several small moves at once can't slip under the limit. With no exit PIN
 // set, a move over the amount is refused (Settings won't save "pin" without
 // one; this covers a PIN removed later).
-// The app's move (routes/walletBuckets.ts) never comes through here.
+// Opened Invest money moved into Give at the wall (migration 0146) counts
+// toward the same limit: Give money is matched, like a move from Spend.
+// The app's moves (routes/walletBuckets.ts) never come through here.
 
 export type WallMoveResult = MoveFromSpendResult;
+
+/** The wall's limit for one move: none, or the cap and what happens over it (a refusal, or null after the right PIN). */
+function wallLimitFor(rule: WallMoveRule, householdId: number, pinGiven: unknown, checkPin: typeof checkExitPin) {
+  if (rule.rule === "none") return undefined;
+  const whenOver = async (): Promise<WallRefusal | null> => {
+    if (rule.rule === "cap") return { kind: "over_cap" };
+    if (pinGiven === undefined || pinGiven === null || pinGiven === "") return { kind: "needs_pin" };
+    const pin = await checkPin(householdId, pinGiven);
+    if (pin === "not_set") return { kind: "pin_not_set" };
+    if (pin === "locked") return { kind: "pin_locked" };
+    if (pin !== "ok") return { kind: "pin_wrong" };
+    return null;
+  };
+  return { cents: rule.limitCents, whenOver };
+}
 
 export async function moveAtWall(
   ex: Executor,
@@ -24,15 +44,6 @@ export async function moveAtWall(
   options: { checkPin?: typeof checkExitPin } = {},
 ): Promise<WallMoveResult> {
   const rule = await wallMoveRule(ex, args.householdId);
-  const whenOver = async (): Promise<WallRefusal | null> => {
-    if (rule.rule === "cap") return { kind: "over_cap" };
-    if (args.pin === undefined || args.pin === null || args.pin === "") return { kind: "needs_pin" };
-    const pin = await (options.checkPin ?? checkExitPin)(args.householdId, args.pin);
-    if (pin === "not_set") return { kind: "pin_not_set" };
-    if (pin === "locked") return { kind: "pin_locked" };
-    if (pin !== "ok") return { kind: "pin_wrong" };
-    return null;
-  };
   return moveFromSpend(ex, {
     householdId: args.householdId,
     memberId: args.memberId,
@@ -40,6 +51,24 @@ export async function moveAtWall(
     createdBy: "wall-screen",
     source: "screen",
     now: args.now,
-    wallLimit: rule.rule === "none" ? undefined : { cents: rule.limitCents, whenOver },
+    wallLimit: wallLimitFor(rule, args.householdId, args.pin, options.checkPin ?? checkExitPin),
+  });
+}
+
+/** Opened Invest money into Give at the wall: tax-free, matched once its Undo has passed, under the same limit. */
+export async function investToGiveAtWall(
+  ex: Executor,
+  args: { householdId: number; memberId: number; cents: unknown; pin?: unknown; now?: Date },
+  options: { checkPin?: typeof checkExitPin } = {},
+): Promise<InvestToGiveResult> {
+  const rule = await wallMoveRule(ex, args.householdId);
+  return moveInvestToGive(ex, {
+    householdId: args.householdId,
+    memberId: args.memberId,
+    cents: args.cents,
+    createdBy: "wall-screen",
+    source: "screen",
+    now: args.now,
+    wallLimit: wallLimitFor(rule, args.householdId, args.pin, options.checkPin ?? checkExitPin),
   });
 }

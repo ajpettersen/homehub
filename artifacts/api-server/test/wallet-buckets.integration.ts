@@ -249,7 +249,7 @@ try {
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'give', -100, 'undo', ${wallId}, 'x')`, "an undo must be exactly what the split put in");
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 1, 'give', -300, 'undo', ${wallId}, 'x')`, "another kid's split");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: 2, splitId: wallId, createdBy: "wall-screen" }), { kind: "missing" }, "another household's screen");
-    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 600, fromSpend: false });
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 600, fromSpend: false, fromInvest: false });
     assert.deepEqual(await ava(), start, "the money is back in To split");
     assert.equal(await coming(), null, "an undone split has no match coming");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallId, createdBy: "wall-screen" }), { kind: "changed" }, "once");
@@ -341,7 +341,7 @@ try {
     assert.deepEqual(await coming(), { put: 100, match: 100 }, "a move from Spend shows its match coming too");
     assert.deepEqual(await settleScreenMatches(tx, new Date(t0.getTime() + 5_000)), []);
     await rejects(tx, `INSERT INTO wallet_bucket_entries (household_id, member_id, bucket, amount_cents, kind, split_id, created_by) VALUES (1, 4, 'spend', 100, 'undo', ${wallMoveId}, 'x')`, "an undo puts back exactly what moved");
-    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallMoveId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 150, fromSpend: true });
+    assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallMoveId, createdBy: "wall-screen" }), { kind: "ok", memberId: AVA, total: 150, fromSpend: true, fromInvest: false });
     assert.deepEqual(await ava(), beforeWall, "back in Spend");
     assert.deepEqual(await undoScreenSplit(tx, { householdId: H, splitId: wallMoveId, createdBy: "wall-screen" }), { kind: "changed" }, "once");
     assert.deepEqual(await settleScreenMatches(tx, later(1)), [], "an undone move is never matched");
