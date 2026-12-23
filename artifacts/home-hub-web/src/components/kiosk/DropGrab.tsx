@@ -104,7 +104,12 @@ export function DropGrabSheet({ chore, memberId, compact, onClose, onChanged }: 
         </div>
         {/* The whole name, wrapping between words: never "…". */}
         <p className="break-words text-xl font-semibold">{chore.title}</p>
-        <p className="text-xl">{dropCostLine(cost, freeLeft, freeOver ? null : grab?.waived ?? null)} It goes back up for grabs.</p>
+        {/* While the free minutes tick, the line they end on sits under this one, unseen: it can take another line
+            ("It's free: stars came off…"), and the sheet keeps its size, so Drop doesn't move under a finger. */}
+        <div className="grid">
+          <p className="text-xl [grid-area:1/1]">{dropCostLine(cost, freeLeft, freeOver ? null : grab?.waived ?? null)} It goes back up for grabs.</p>
+          {ticking && <p className="invisible text-xl [grid-area:1/1]" aria-hidden="true">{dropCostLine(cost, 0, grab?.waived ?? null)} It goes back up for grabs.</p>}
+        </div>
         {note && <p role="alert" className="text-lg font-semibold text-amber-700 dark:text-amber-300">{note}</p>}
         <div className="flex shrink-0 gap-3">
           <button type="button" onClick={onClose} style={{ minHeight: KIOSK_TAP + 8 }}
