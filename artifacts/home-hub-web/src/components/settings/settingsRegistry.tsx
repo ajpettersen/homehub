@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 import {
   AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
-  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
+  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle, Sparkles,
   Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
@@ -196,9 +196,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name & voice"><WallScreenVoiceSection /></AccordionSection> },
   // Hides itself until the server has migration 0143.
   { id: "voice-learned", group: "voice", title: "What Homie learned", description: "Ways of asking Homie picked up on its own, to check or forget",
-    keywords: ["learn", "learned", "self learning", "misheard", "didn't catch that", "understand", "phrases", "forget", "homie", "voice"], icon: Mic, show: familyAdmin,
+    keywords: ["learn", "learned", "learned phrases", "self learning", "misheard", "didn't catch that", "understand", "phrases", "forget", "homie", "voice"], icon: Sparkles, show: familyAdmin,
     items: [
-      { label: "What Homie learned", keywords: ["learned phrases", "misheard", "understand"], find: "What Homie learned" },
       { label: "Forget all", keywords: ["delete", "clear", "reset", "forget"], find: "Forget all" },
     ],
     render: () => <VoiceLearnedSection /> },

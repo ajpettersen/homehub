@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Sparkles, Trash2 } from "lucide-react";
+import { Loader2, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 
@@ -94,25 +94,31 @@ export function VoiceLearnedSection() {
         </p>
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         {phrases.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing learned yet.</p>
+          <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">
+            Nothing learned yet. When Homie doesn't catch something, just say it another way: if that works, it shows up here.
+          </p>
         ) : (
           <>
             <ul className="divide-y divide-border rounded-xl border border-border">
               {shown.map(item => (
-                <li key={item.id} className="flex items-start gap-3 px-4 py-2.5">
+                <li key={item.id} className="flex items-start gap-2 px-3 py-2.5 sm:gap-3 sm:px-4">
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-sm">
-                      When someone says <span className="font-semibold">"{item.said}"</span> Homie now hears{" "}
-                      <span className="font-semibold">"{item.meant}"</span>
+                    {/* The two wordings carry the row; the words around them stay quiet. */}
+                    <span className="block break-words text-sm text-muted-foreground">
+                      When someone says <span className="font-semibold text-foreground">"{item.said}"</span> Homie now hears{" "}
+                      <span className="font-semibold text-foreground">"{item.meant}"</span>
                     </span>
+                    {/* Wraps between its parts, never inside a date ("Dec / 9"). */}
                     <span className="block text-xs text-muted-foreground">
-                      Learned {dayLabel(item.createdAt)} · {usesLabel(item.uses)}
-                      {item.lastUsedAt && item.uses > 0 ? `, last ${dayLabel(item.lastUsedAt)}` : ""}
+                      <span className="whitespace-nowrap">Learned {dayLabel(item.createdAt)}</span>{" · "}
+                      <span className="whitespace-nowrap">{usesLabel(item.uses)}{item.lastUsedAt && item.uses > 0 ? "," : ""}</span>
+                      {item.lastUsedAt && item.uses > 0 && <> <span className="whitespace-nowrap">last {dayLabel(item.lastUsedAt)}</span></>}
                     </span>
                   </span>
-                  <Button type="button" size="sm" variant="ghost" className="h-11 w-11 shrink-0 sm:h-9 sm:w-9"
+                  <Button type="button" size="sm" variant="ghost"
+                    className="h-11 w-11 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:h-9 sm:w-9"
                     aria-label={`Forget "${item.said}"`} title="Forget this" disabled={busy !== null} onClick={() => void remove(item)}>
-                    <Trash2 className="h-4 w-4" />
+                    {busy === item.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                   </Button>
                 </li>
               ))}
@@ -123,9 +129,10 @@ export function VoiceLearnedSection() {
                   {showAll ? "Show fewer" : `Show all ${phrases.length}`}
                 </Button>
               )}
-              <Button type="button" size="sm" variant="ghost" className="h-11 text-destructive hover:text-destructive sm:h-9"
+              <Button type="button" size="sm" variant="outline"
+                className="h-11 text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-9"
                 disabled={busy !== null} onClick={() => void forgetAll()}>
-                Forget all
+                {busy === "all" ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Forgetting…</> : "Forget all"}
               </Button>
             </div>
           </>
