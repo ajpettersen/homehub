@@ -10,7 +10,10 @@ import { KioskAvatar } from "./KioskAvatar";
 // "Up for grabs": bonus chores a parent posted in the app. A kid taps one and
 // picks their name, and the server gives them their own copy, due today, to
 // check off like any chore (points as usual; paid ones wait for a parent).
-// The screen only takes a spot: it can't post, change or remove one.
+// The screen only takes a spot: it can't post, change or remove one. A copy
+// not done within 24 hours goes back up for grabs (costing half its stars),
+// and a kid who took the wrong one can drop it at once for free (here, or
+// with Drop on the chore: DropGrab.tsx).
 
 /** `icon`: its picture (a routine icon key), missing from older servers. */
 export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[]; icon?: string }
@@ -41,12 +44,14 @@ function usePageSize(compact: boolean): { perPage: number; cols: number } {
   const rows = Math.max(1, Math.floor((size.height - outside - CHROME[compact ? "compact" : "normal"] + 12) / ROW));
   return { perPage: Math.min(PAGE, rows * cols), cols };
 }
-const DONE_CLOSE_MS = 4_000;
+/** Long enough to read "It's yours!" and tap "Wrong one? Drop it". */
+const DONE_CLOSE_MS = 8_000;
 
 type Step =
   | { kind: "pick" }
   | { kind: "who"; posting: KioskPosting }
-  | { kind: "done"; posting: KioskPosting; kid: KioskKid };
+  | { kind: "done"; posting: KioskPosting; kid: KioskKid; choreId: string }
+  | { kind: "dropped"; posting: KioskPosting };
 
 function KidDot({ kid }: { kid: KioskKid }) {
   // Their photo, else letters that tell kids apart (KioskAvatar.tsx).
@@ -72,7 +77,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (step.kind !== "done") return;
+    if (step.kind !== "done" && step.kind !== "dropped") return;
     const timer = window.setTimeout(onClose, DONE_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [step, onClose]);
@@ -87,9 +92,31 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: kid.id, timezone: getResolvedTimeZone() }),
       });
-      const body = await response.json().catch(() => null) as { error?: string } | null;
+      const body = await response.json().catch(() => null) as { error?: string; choreId?: string } | null;
       if (!response.ok) { setError(body?.error ?? "Couldn't take it. Try again."); onDone(); return; }
-      setStep({ kind: "done", posting, kid });
+      setStep({ kind: "done", posting, kid, choreId: String(body?.choreId ?? "") });
+      onDone();
+    } catch {
+      setError("No connection. Try again in a moment.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Took the wrong one: dropping it straight away is free (within 2 minutes of taking it).
+  const dropNow = async (done: { posting: KioskPosting; kid: KioskKid; choreId: string }) => {
+    if (saving || !done.choreId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(done.choreId)}/drop`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId: done.kid.id, expectedCost: 0 }),
+      });
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) { setError(body?.error ?? "Couldn't drop it. Use Drop on the chore instead."); return; }
+      setStep({ kind: "dropped", posting: done.posting });
       onDone();
     } catch {
       setError("No connection. Try again in a moment.");
@@ -103,7 +130,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
   const current = Math.min(page, pages - 1);
   const shown = postings.slice(current * perPage, current * perPage + perPage);
   const free = step.kind === "who" ? kids.filter(kid => !step.posting.takenBy.includes(kid.id)) : [];
-  const title = step.kind === "pick" ? "Up for grabs" : step.kind === "who" ? "Who's taking it?" : "It's yours!";
+  const title = step.kind === "pick" ? "Up for grabs" : step.kind === "who" ? "Who's taking it?" : step.kind === "done" ? "It's yours!" : "Dropped";
 
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,4vh)]" onClick={onClose}>
@@ -188,7 +215,25 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
             <p className="max-w-2xl break-words text-xl">{step.posting.title}</p>
             <p className="max-w-2xl text-xl text-muted-foreground">
               It's on {step.kid.name}'s chores now. Check it off when it's done{step.posting.points > 0 ? ` for ${step.posting.points} stars` : ""}.
+              {" "}Not done in a day, it goes back up for grabs.
             </p>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+              {step.choreId && (
+                <button type="button" disabled={saving} onClick={() => void dropNow(step)}
+                  className="flex min-h-14 items-center gap-2 rounded-full border-2 border-border bg-muted px-6 text-lg font-semibold disabled:opacity-60">
+                  {saving && <Loader2 className="h-5 w-5 animate-spin" />} Wrong one? Drop it
+                </button>
+              )}
+              <button type="button" onClick={onClose} className="min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">OK</button>
+            </div>
+            {error && <p role="alert" className="text-lg font-semibold text-destructive">{error}</p>}
+          </div>
+        )}
+
+        {step.kind === "dropped" && (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
+            <p className="max-w-2xl break-words text-xl">{step.posting.title}</p>
+            <p className="max-w-2xl text-xl text-muted-foreground">Dropped, for free. It's back up for grabs.</p>
             <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">OK</button>
           </div>
         )}

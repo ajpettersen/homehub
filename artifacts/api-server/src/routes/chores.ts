@@ -1,6 +1,6 @@
 import { WALL_SCREEN, actorForAccount, recordActivity, recordForAccount, type ActivityActor } from "../lib/householdActivity";
 import { PARENT_ONLY_MESSAGE, parentOnlyChange } from "../lib/choreEditRules";
-import { grabsFor, parseGrabFields } from "../lib/choreGrabs";
+import { grabProgressFor, parseGrabFields, postAgain, postingFinished, restartGrabWindowIfCopy, runGrabExpiry, type GrabProgress } from "../lib/choreGrabs";
 import { convertStarsSoon } from "../lib/walletBucketJob";
 import { Router } from "express";
 import { db } from "@workspace/db";
@@ -39,8 +39,8 @@ function formatChore(
   assigneeColor: string | null,
   propertyName: string,
   today: string,
-  /** For an "up for grabs" posting: how many kids have taken it. */
-  grabsTaken = 0,
+  /** For an "up for grabs" posting: how many kids have taken it, and how many of those are done. */
+  grabs: GrabProgress = { taken: 0, done: 0 },
 ) {
   const isOverdue = choreIsOverdue(chore, today);
 
@@ -67,8 +67,11 @@ function formatChore(
     status: chore.status,
     upForGrabs: chore.upForGrabs,
     grabLimit: chore.upForGrabs ? chore.grabLimit ?? 1 : null,
-    grabsTaken: chore.upForGrabs ? grabsTaken : 0,
+    grabsTaken: chore.upForGrabs ? grabs.taken : 0,
     grabbedFromId: chore.grabbedFromId ? String(chore.grabbedFromId) : null,
+    grabsDone: chore.upForGrabs ? grabs.done : 0,
+    /** Every spot taken and every copy done: a parent can post it again (`postAgain`). */
+    grabFinished: chore.upForGrabs && !chore.completedAt && postingFinished(chore.grabLimit, grabs),
   };
 }
 
@@ -198,8 +201,12 @@ export async function rollMissedChores(
   );
 }
 
-/** The wall screen's (and the app Home's) version: looks up done recurring chores and missed ones itself. */
-export async function reopenDueChoresIn(propertyIds: number[], timeZone: string) {
+/**
+ * The wall screen's (and the app Home's) version: looks up done recurring
+ * chores and missed ones itself, and puts grabbed bonus chores whose 24 hours
+ * are up back up for grabs (lib/choreGrabs.ts).
+ */
+export async function reopenDueChoresIn(propertyIds: number[], timeZone: string, warn?: (data: Record<string, unknown>, message: string) => void) {
   if (!propertyIds.length) return;
   const today = dateInMaintenanceTimeZone(namedTimeZoneOrUtc(timeZone));
   const [done, missed] = await Promise.all([
@@ -208,6 +215,8 @@ export async function reopenDueChoresIn(propertyIds: number[], timeZone: string)
       eq(choresTable.status, "approved"),
       isNotNull(choresTable.completedAt),
       ne(choresTable.frequency, "once"),
+      // A posting is only ever "done" once posted again: kept as history, never reopened.
+      eq(choresTable.upForGrabs, false),
     )).limit(500),
     db.select().from(choresTable).where(and(
       inArray(choresTable.propertyId, propertyIds),
@@ -217,7 +226,11 @@ export async function reopenDueChoresIn(propertyIds: number[], timeZone: string)
       lt(choresTable.dueDate, addMaintenanceDays(today, -1)),
     )).limit(500),
   ]);
-  await Promise.all([reopenDueChores(done, propertyIds, timeZone), rollMissedChores(missed, propertyIds, timeZone)]);
+  await Promise.all([
+    reopenDueChores(done, propertyIds, timeZone),
+    rollMissedChores(missed, propertyIds, timeZone),
+    runGrabExpiry({ propertyIds }, warn),
+  ]);
 }
 
 /**
@@ -285,6 +298,8 @@ router.get("/chores", async (req, res) => {
       scopedPropertyIds = [requested];
     }
 
+    // Grabbed bonus chores whose 24 hours are up go back up for grabs first (lib/choreGrabs.ts).
+    await runGrabExpiry({ propertyIds: scopedPropertyIds }, (data, message) => req.log.warn(data, message));
     const rows = await db
       .select({
         chore: choresTable,
@@ -323,10 +338,10 @@ router.get("/chores", async (req, res) => {
       return !r.chore.completedAt;
     });
 
-    const grabs = await grabsFor(db, filtered.filter(r => r.chore.upForGrabs).map(r => r.chore.id));
+    const grabs = await grabProgressFor(db, filtered.filter(r => r.chore.upForGrabs).map(r => r.chore.id));
     res.json(
       filtered.map((r) =>
-        formatChore(r.chore, r.assigneeName ?? null, r.assigneeColor ?? null, r.propertyName ?? "", choreToday, grabs.get(r.chore.id)?.length ?? 0),
+        formatChore(r.chore, r.assigneeName ?? null, r.assigneeColor ?? null, r.propertyName ?? "", choreToday, grabs.get(r.chore.id)),
       ),
     );
   } catch (err) {
@@ -695,8 +710,8 @@ router.put("/chores/:id", async (req, res) => {
       return;
     }
     const row = rows[0];
-    const taken = row.chore.upForGrabs ? (await grabsFor(db, [row.chore.id])).get(row.chore.id)?.length ?? 0 : 0;
-    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, taken));
+    const grabs = row.chore.upForGrabs ? (await grabProgressFor(db, [row.chore.id])).get(row.chore.id) : undefined;
+    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, grabs));
   } catch (err) {
     req.log.error({ err }, "Failed to update chore");
     res.status(500).json({ error: "Internal server error" });
@@ -961,8 +976,8 @@ router.post("/chores/:id/complete", async (req, res) => {
       return;
     }
     const row = rows[0];
-    const taken = row.chore.upForGrabs ? (await grabsFor(db, [row.chore.id])).get(row.chore.id)?.length ?? 0 : 0;
-    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, taken));
+    const grabs = row.chore.upForGrabs ? (await grabProgressFor(db, [row.chore.id])).get(row.chore.id) : undefined;
+    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, grabs));
   } catch (err) {
     req.log.error({ err }, "Failed to complete chore");
     res.status(500).json({ error: "Internal server error" });
@@ -1044,6 +1059,44 @@ router.post("/chores/:id/approve", async (req, res) => {
   }
 });
 
+// "Up for grabs": once every spot was taken and every copy is done, a parent
+// posts it again: a fresh posting (any kid may take it, including those who
+// did it), the old one kept as history (lib/choreGrabs.ts postAgain).
+router.post("/chores/:id/post-again", async (req, res) => {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: "Invalid id" });
+    return;
+  }
+  const choreToday = requestToday(req.query.timezone);
+  if (!choreToday) {
+    res.status(400).json({ error: "Invalid timezone" });
+    return;
+  }
+  try {
+    const result = await postAgain({ propertyIds: scope.propertyIds, postingId: id, byName: "A parent" });
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    if (result.kind === "notFinished") {
+      res.status(409).json({ error: "Every spot has to be taken and done before it can be posted again" });
+      return;
+    }
+    await recordForAccount(scope, { kind: "chore.reposted", target: result.title });
+    const [row] = await db.select({ chore: choresTable, propertyName: propertiesTable.name })
+      .from(choresTable)
+      .leftJoin(propertiesTable, eq(choresTable.propertyId, propertiesTable.id))
+      .where(eq(choresTable.id, result.choreId));
+    res.status(201).json(formatChore(row.chore, null, null, row.propertyName ?? "", choreToday));
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to post a bonus chore again");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 router.post("/chores/:id/reject", async (req, res) => {
   const scope = requireApprovedLinkedAdult(res);
   if (!scope) return;
@@ -1053,16 +1106,21 @@ router.post("/chores/:id/reject", async (req, res) => {
     return;
   }
   try {
-    const updated = await db.update(choresTable).set({
-      status: "open",
-      completedAt: null,
-      completedBy: null,
-      completionNote: null,
-    }).where(and(
-      eq(choresTable.id, id),
-      eq(choresTable.status, "pending"),
-      inArray(choresTable.propertyId, scope.propertyIds),
-    )).returning({ id: choresTable.id });
+    const updated = await db.transaction(async tx => {
+      const reopened = await tx.update(choresTable).set({
+        status: "open",
+        completedAt: null,
+        completedBy: null,
+        completionNote: null,
+      }).where(and(
+        eq(choresTable.id, id),
+        eq(choresTable.status, "pending"),
+        inArray(choresTable.propertyId, scope.propertyIds),
+      )).returning({ id: choresTable.id, grabbedFromId: choresTable.grabbedFromId });
+      // A kid's up-for-grabs copy sent back to redo: a fresh 24 hours (lib/choreGrabs.ts).
+      for (const chore of reopened) await restartGrabWindowIfCopy(tx, chore, scope.householdId);
+      return reopened;
+    });
     if (!updated.length) {
       res.status(409).json({ error: "Pending chore not found" });
       return;

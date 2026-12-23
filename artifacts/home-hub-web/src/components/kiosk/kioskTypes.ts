@@ -22,6 +22,11 @@ export interface KioskChore {
   /** `icon`: its picture (a routine icon key: a parent's pick, else guessed from the title); missing from older servers. */
   id: string; title: string; icon?: string; assigneeName: string | null; assigneeColor: string | null;
   assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
+  /**
+   * Only on a kid's own "up for grabs" copy, for Drop (api-server lib/choreGrabs.ts): until when dropping it is
+   * free (ISO; null once that's passed) and what it costs after (half its stars). Missing from older servers.
+   */
+  grab?: { freeUntil: string | null; cost: number } | null;
 }
 export interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: string; hasRecipe?: boolean }
 export interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }

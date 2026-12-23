@@ -2481,6 +2481,78 @@ export const useApproveChore = <TError = ErrorType<void>,
       return useMutation(getApproveChoreMutationOptions(options));
     }
 
+export const getPostChoreAgainUrl = (id: string,) => {
+
+
+
+
+  return `/api/chores/${id}/post-again`
+}
+
+/**
+ * Parents only. Once every spot was taken and every kid's copy is done, makes a fresh posting with the same title, stars, money and spots, open to every kid again. The old posting is kept as history.
+ * @summary Post a finished up-for-grabs chore again
+ */
+export const postChoreAgain = async (id: string, options?: RequestInit): Promise<Chore> => {
+
+  return customFetch<Chore>(getPostChoreAgainUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPostChoreAgainMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postChoreAgain>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postChoreAgain>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['postChoreAgain'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postChoreAgain>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  postChoreAgain(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostChoreAgainMutationResult = NonNullable<Awaited<ReturnType<typeof postChoreAgain>>>
+
+    export type PostChoreAgainMutationError = ErrorType<void>
+
+    /**
+ * @summary Post a finished up-for-grabs chore again
+ */
+export const usePostChoreAgain = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postChoreAgain>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof postChoreAgain>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getPostChoreAgainMutationOptions(options));
+    }
+
 export const getRejectChoreUrl = (id: string,) => {
 
 

@@ -132,6 +132,7 @@
     "test:kid-routines": "node ./test/run-test.mjs kid-routines.integration.ts",
     "test:reward-goals": "node ./test/run-test.mjs reward-goals.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
+    "test:chore-grab-expiry": "node ./test/run-test.mjs chore-grab-expiry.integration.ts",
     "test:kiosk-chore-undo": "node ./test/run-test.mjs kiosk-chore-undo.integration.ts",
     "test:member-avatars": "node ./test/run-test.mjs member-avatars.test.ts",
     "test:member-avatars-routes": "node ./test/run-test.mjs member-avatars.integration.ts",

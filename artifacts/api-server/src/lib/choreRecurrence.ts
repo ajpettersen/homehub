@@ -188,13 +188,15 @@ function sameDayNextMonth(day: string): string {
 /**
  * The checked-off chores to bring back now. Only "approved" ones: paid work
  * still waiting for a parent ("pending") is never reopened by a list request.
+ * Never an up-for-grabs posting: one is only "done" once a parent posted it
+ * again (lib/choreGrabs.ts `postAgain`), and is kept as history.
  */
-export function choresToReopen<T extends { status: string; frequency: string; completedAt: Date | null; dueDate?: string | null }>(
+export function choresToReopen<T extends { status: string; frequency: string; completedAt: Date | null; dueDate?: string | null; upForGrabs?: boolean }>(
   chores: T[],
   timeZone: string,
   now: Date = new Date(),
 ): T[] {
-  return chores.filter(chore => chore.status === "approved" && choreDueAgain(chore, timeZone, now));
+  return chores.filter(chore => chore.status === "approved" && !chore.upForGrabs && choreDueAgain(chore, timeZone, now));
 }
 
 /**
@@ -248,13 +250,17 @@ export function missedChoreNextDue(
  * Whether an open chore is overdue on `today`: due before today and not done.
  * A daily chore never is: its job is always today's (missing yesterday's
  * doesn't make two), so it shows as an ordinary row, not a red one. One-offs,
- * weekly, biweekly and monthly chores past their date are.
+ * weekly, biweekly and monthly chores past their date are. A kid's grabbed
+ * up-for-grabs copy never is: it's due the day it was grabbed, but its real
+ * deadline is 24 hours after the grab (lib/choreGrabs.ts), so one taken last
+ * night isn't red this morning.
  */
 export function choreIsOverdue(
-  chore: { frequency: string; dueDate: string | null; completedAt?: Date | null; startDate?: string | null },
+  chore: { frequency: string; dueDate: string | null; completedAt?: Date | null; startDate?: string | null; grabbedFromId?: number | null },
   today: string,
 ): boolean {
   if (chore.completedAt || !chore.dueDate || chore.dueDate >= today) return false;
   if (chore.startDate && chore.startDate > today) return false;
+  if (chore.grabbedFromId != null) return false;
   return chore.frequency !== "daily";
 }

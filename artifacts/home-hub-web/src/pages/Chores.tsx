@@ -8,6 +8,7 @@ import {
   useDeleteChore,
   useApproveChore,
   useRejectChore,
+  usePostChoreAgain,
   getGetDashboardQueryKey,
   useGetProperties, getGetPropertiesQueryKey,
   useGetFamilyMembers, getGetFamilyMembersQueryKey,
@@ -22,7 +23,7 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered, MoreHorizontal } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered, MoreHorizontal, RotateCcw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { NativeSelect } from "@/components/ui/native-select";
 import { TabSection } from "@/components/settings/TabSection";
@@ -96,10 +97,13 @@ function ChoreCard({
   isParent,
   showAssignee = true,
   takenBy = [],
+  onPostAgain,
 }: {
   chore: Chore;
   /** A posting's takers' names (from their copies in the list). */
   takenBy?: string[];
+  /** A finished up-for-grabs posting (every spot taken and done): put it up again. Parents only. */
+  onPostAgain?: () => void;
   onComplete: () => void;
   onDelete: () => void;
   onEdit: () => void;
@@ -128,6 +132,8 @@ function ChoreCard({
   // Only a parent changes or removes a posting (the server refuses anyone else).
   const canManage = !chore.upForGrabs || isParent;
   const spotsLeft = Math.max(0, (chore.grabLimit ?? 1) - (chore.grabsTaken ?? 0));
+  // Every spot taken and every copy done: shown quietly, with "Post again" for parents.
+  const finished = !!chore.upForGrabs && !!chore.grabFinished;
 
   // A brief bounce the moment a chore flips to done — small reward for
   // finishing it, gone before it can feel like it's in the way.
@@ -144,7 +150,9 @@ function ChoreCard({
     return undefined;
   }, [isDone]);
 
-  const urgency = isPending
+  const urgency = finished
+    ? "border-border/30 bg-muted/20 opacity-70 hover:opacity-100"
+    : isPending
     ? "border-primary/50 bg-primary/5"
     : overdue
     ? "border-destructive/40 bg-destructive/5"
@@ -211,12 +219,16 @@ function ChoreCard({
               <h3 className={`font-bold text-lg leading-snug break-words min-w-0 ${isDone ? "line-through text-muted-foreground" : "text-foreground"}`}>
                 {chore.title}
               </h3>
-              {chore.upForGrabs && (
+              {chore.upForGrabs && (finished ? (
+                <p className="mt-0.5 text-xs font-bold text-muted-foreground">
+                  Done{takenBy.length > 0 && <span className="font-medium"> · by {takenBy.join(", ")}</span>}
+                </p>
+              ) : (
                 <p className="mt-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
                   {spotsLeft === 0 ? "All taken" : spotsLeft === 1 ? "1 spot left" : `${spotsLeft} spots left`}
                   {takenBy.length > 0 && <span className="font-medium text-muted-foreground"> · Taken by {takenBy.join(", ")}</span>}
                 </p>
-              )}
+              ))}
             </div>
             {/* Right side badges / Delete */}
             <div className="flex items-center shrink-0 -my-2.5 -mr-2 pointer-fine:my-0 pointer-fine:mr-0 pointer-fine:gap-2">
@@ -369,6 +381,19 @@ function ChoreCard({
                 className="flex-1 sm:flex-none flex items-center justify-center whitespace-nowrap min-h-[44px] gap-2 px-4 py-2.5 rounded-xl bg-muted text-foreground font-bold hover:bg-muted-foreground/10 transition-colors disabled:opacity-50"
               >
                 <X className="w-4 h-4" /> Reject
+              </button>
+            </div>
+          )}
+
+          {finished && isParent && onPostAgain && (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={onPostAgain}
+                disabled={updating}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border-2 border-border bg-background px-4 text-sm font-bold text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary disabled:opacity-50"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" /> Post again
               </button>
             </div>
           )}
@@ -957,6 +982,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
   const createChore = useCreateChore();
   const updateChore = useUpdateChore();
   const deleteChore = useDeleteChore();
+  const postChoreAgain = usePostChoreAgain();
   const approveChore = useApproveChore();
   const rejectChore = useRejectChore();
   const createWalletTx = useCreateWalletTransaction();
@@ -996,6 +1022,18 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       {
         onSuccess: invalidateChores,
         onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to complete chore. Please try again." }))
+      }
+    );
+  };
+
+  // A finished bonus chore goes up again as a new posting; the old one stays as history.
+  const handlePostAgain = (id: string) => {
+    clearError(id);
+    postChoreAgain.mutate(
+      { id },
+      {
+        onSuccess: invalidateChores,
+        onError: () => setActionErrors(prev => ({ ...prev, [id]: "Couldn't post it again. Please try again." })),
       }
     );
   };
@@ -1110,10 +1148,13 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
 
   // "Up for grabs" is its own section, always shown (whatever the filter), so
   // families know bonus chores exist. Who took each one comes from the kids'
-  // copies in the same list (grabbedFromId).
+  // copies in the same list (grabbedFromId). Finished ones (every spot taken
+  // and done) come last, quietly, with "Post again"; one posted again is kept
+  // as history (status approved) and not shown.
   const grabs = useMemo(() => {
     const all = chores ?? [];
-    return all.filter(chore => chore.upForGrabs && chore.status !== "approved").map(posting => ({
+    const postings = all.filter(chore => chore.upForGrabs && chore.status !== "approved");
+    return [...postings.filter(posting => !posting.grabFinished), ...postings.filter(posting => posting.grabFinished)].map(posting => ({
       posting,
       takenBy: [...new Set(all
         .filter(copy => copy.grabbedFromId === posting.id && copy.assigneeId)
@@ -1440,9 +1481,11 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
                   isParent={isParent}
                   showAssignee={false}
                   takenBy={takenBy}
+                  onPostAgain={() => handlePostAgain(posting.id)}
                   updating={
                     (updateChore.isPending && updateChore.variables?.id === posting.id) ||
-                    (deleteChore.isPending && deleteChore.variables?.id === posting.id)
+                    (deleteChore.isPending && deleteChore.variables?.id === posting.id) ||
+                    (postChoreAgain.isPending && postChoreAgain.variables?.id === posting.id)
                   }
                   error={actionErrors[posting.id] ?? null}
                   onComplete={() => {}}
