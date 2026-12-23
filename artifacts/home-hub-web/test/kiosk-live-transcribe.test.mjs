@@ -127,6 +127,58 @@ assert.ok(LIVE_HEDGE_MS > 0 && LIVE_HEDGE_MS <= 1_000);
   }
 }
 
+// The asker pauses while the room keeps talking (step()'s `sure`): what they
+// said so far is committed anyway, and askerWords() gives only their words.
+{
+  const { wholeAnswer, wholeRequest } = await import("../src/lib/kioskLiveTurn.ts");
+  const commits = [];
+  const turn = new LiveTurn(n => commits.push(n));
+  let at = 0;
+  const step = (talking, sure, ms) => { for (let end = at + ms; at < end; at += 20) turn.step(talking, 0, at, sure); };
+  step(true, true, 1_000); // the asker
+  step(true, false, LIVE_COMMIT_QUIET_MS - 40); // the kids, not long enough yet
+  assert.deepEqual(commits, [], "a short gap the kids fill isn't a commit");
+  step(true, true, 600); // the asker again
+  assert.equal(turn.askerWords(), null, "nothing committed yet");
+  step(true, false, LIVE_COMMIT_QUIET_MS + 40); // the asker stops, the kids carry on
+  assert.deepEqual(commits, [1], "committed once they'd stopped as long as a pause");
+  assert.equal(turn.askerWords(), null, "not back yet");
+  turn.segment(1, "What's the weather tomorrow?");
+  step(true, false, 2_000);
+  assert.deepEqual(commits, [1], "the kids alone don't commit again");
+  assert.equal(turn.askerWords(), "What's the weather tomorrow?");
+  assert.ok(turn.askerQuietMs(at) >= 2_000, "how long since the asker talked");
+  assert.equal(turn.words(), null, "the room hasn't stopped: no words() yet");
+  // Not a whole request: wait.
+  const part = new LiveTurn(() => undefined);
+  part.step(true, 0, 0, true); part.step(true, 0, 400, false); part.segment(1, "Remind me to");
+  assert.equal(part.askerWords(), null);
+  // The asker talking again since the last commit: their words aren't all in.
+  const again = new LiveTurn(() => undefined);
+  again.step(true, 0, 0, true); again.step(true, 0, 400, false); again.segment(1, "What time is it?");
+  assert.equal(again.askerWords(), "What time is it?");
+  again.step(true, 0, 500, true);
+  assert.equal(again.askerWords(), null);
+  // Without `sure` (nobody's level followed) nothing changes: commits only at pauses.
+  const plain = [];
+  const old = new LiveTurn(n => plain.push(n));
+  for (let t = 0; t < 3_000; t += 20) old.step(true, 0, t);
+  assert.deepEqual(plain, []);
+  assert.equal(old.askerWords(), null);
+  // A follow-up's answer can be a name or a few words; a request needs more.
+  for (const [text, answer, request] of [["Holden.", true, false], ["The kitchen.", true, false], ["Yes please.", true, false],
+    ["Set a timer for ten minutes.", true, true], ["And one for", false, false], ["", false, false]]) {
+    assert.equal(wholeAnswer(text), answer, `answer: ${text}`);
+    assert.equal(wholeRequest(text), request, `request: ${text}`);
+  }
+  // busyWords() takes the same test: a follow-up ends on an answer.
+  const follow = new LiveTurn(() => undefined);
+  follow.step(true, 0, 0); follow.step(false, 400, 1_000); follow.segment(1, "Holden."); follow.step(true, 0, 1_100);
+  const { BUSY_CUT_MS } = await import("../src/lib/kioskLiveTurn.ts");
+  assert.equal(follow.busyWords(1_000 + BUSY_CUT_MS), null, "a name isn't a request");
+  assert.equal(follow.busyWords(1_000 + BUSY_CUT_MS, BUSY_CUT_MS, wholeAnswer), "Holden.");
+}
+
 // At most 16 segments a turn (the server allows 20).
 {
   const commits = [];
