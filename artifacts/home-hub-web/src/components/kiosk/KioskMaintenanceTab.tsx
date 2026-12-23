@@ -10,7 +10,7 @@ import { AlarmClock, Check, ChevronLeft, ChevronRight, Hourglass, Loader2, Undo2
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { ROW_TYPE, pagesByHeight } from "./kioskTextFit";
-import { MEASURER, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
+import { MEASURER, linesFor, textWidth, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
 import { columnGrid } from "./kidChoreColumns";
 import { GLASS, Card, Empty, type ScreenShape, useSize } from "./kioskLayout";
 import { FitText } from "./KioskFitText";
@@ -28,8 +28,17 @@ import {
 const REFRESH_MS = 60_000;
 const CONFIRM_MS = 4_000;
 
-/** A column's narrowest (one per home); narrower screens stack the homes. Its heading, a task's least height, padding. */
-const COLUMN_SIZES = { minWidth: 520, gap: 12, head: 56, tile: 76, pad: 8 } as const;
+/**
+ * A column's narrowest (one per home); narrower screens stack the homes. Its heading, a task's least height, padding.
+ * Landscape lets columns go narrower (`wideMinWidth`), so three homes sit side by side rather than in a 2×2 grid
+ * with an empty corner; portrait keeps homes stacked with full-width rows. A short laptop window's rows are
+ * shorter (`compactTile`), like Kids → Chores.
+ */
+const COLUMN_SIZES = { minWidth: 520, wideMinWidth: 380, gap: 12, head: 56, tile: 76, compactTile: 68, pad: 8 } as const;
+/** Between the two halves of a lone home's list on a wide screen. */
+const SPLIT_GAP = 32;
+/** A row narrower than this (30rem, the `@max-[30rem]` in TaskRow) puts a kids' job's stars above Done. */
+const NARROW_ROW = 480;
 
 type Load = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: WallMaintenanceData };
 interface RecentDone { homeId: string; task: WallMaintenanceTask; index: number; until: number }
@@ -146,10 +155,15 @@ export function MaintenanceTab({ summary, shape, onRefresh }: { summary: KioskSu
 /** One column per home (the main home first): side by side when there's width, stacked when there isn't. */
 function HomeColumns({ homes, today, compact, actions }: { homes: WallMaintenanceHome[]; today: string; compact: boolean; actions: RowActions }) {
   const [ref, size] = useSize<HTMLDivElement>();
-  const { cols, rows } = columnGrid(homes.length, size.width, size.height, COLUMN_SIZES);
-  // Stacked (one column): each home's share of the height follows how many tasks it has, so a short list
+  const landscape = size.width > size.height;
+  const tile = compact ? COLUMN_SIZES.compactTile : COLUMN_SIZES.tile;
+  const sizes = { ...COLUMN_SIZES, minWidth: landscape ? COLUMN_SIZES.wideMinWidth : COLUMN_SIZES.minWidth, tile };
+  const { cols, rows } = columnGrid(homes.length, size.width, size.height, sizes);
+  // Stacked (one column): each home's share of the height follows its tasks, so a short list
   // doesn't hold half the screen empty while a long one pages. Side by side: one height for all.
-  const heights = stackedHeights(homes, cols, rows, size.height);
+  const heights = stackedHeights(homes, cols, rows, size.width, size.height, tile, today);
+  // A lone home on a wide screen reads as two halves of one list, not rows a screen wide with Done far from its words.
+  const split = homes.length === 1 && landscape && size.width >= 2 * COLUMN_SIZES.wideMinWidth + SPLIT_GAP ? 2 : 1;
   // Every column wears the same type: the smallest any of them needed to show all its tasks.
   const [level, onNeed] = useSharedStep(compact ? 1 : 0, homes.map(home => home.id));
   return (
@@ -158,7 +172,7 @@ function HomeColumns({ homes, today, compact, actions }: { homes: WallMaintenanc
         <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridTemplateRows: heights.map(height => `${height}px`).join(" "), gap: COLUMN_SIZES.gap }}>
           {homes.map((home, index) => (
             <HomeColumn key={home.id} home={home} today={today} room={heights[Math.floor(index / cols)] - COLUMN_SIZES.head - COLUMN_SIZES.pad}
-              level={level} onNeed={onNeed} actions={actions} />
+              split={split} tile={tile} level={level} onNeed={onNeed} actions={actions} />
           ))}
         </div>
       )}
@@ -166,37 +180,90 @@ function HomeColumns({ homes, today, compact, actions }: { homes: WallMaintenanc
   );
 }
 
+/** A task row's height, guessed before it's drawn (its title's and its due line's lines at the largest type), for sharing the height. */
+function taskHeightGuess(task: WallMaintenanceTask, columnWidth: number, tile: number, today: string): number {
+  // The column's padding, Done and the gap beside it, and a kids' job's stars (beside Done, or above it when narrow).
+  const rowWidth = columnWidth - 32;
+  const starsAbove = !!task.kidJob && rowWidth < NARROW_ROW;
+  const titleWidth = rowWidth - 12 - 116 - (task.kidJob && !starsAbove ? 78 : 0);
+  // The due line: when, then whose job (an avatar or icon and a name), on one line if they fit.
+  const due = textWidth(maintenanceDueLabel(task.dueDate, today), 16, 500) + (task.overdue ? 22 : 0);
+  const whose = task.kidJob ? 30 + textWidth("Someone's job", 16, 500) : 0;
+  const dueLines = whose && due + 16 + whose > titleWidth ? 2 : 1;
+  // Waiting for a parent's OK is taller than Done (about 57 px against 48).
+  const side = (task.kidJob?.waiting ? 57 : 48) + (starsAbove ? 36 : 0) + 16;
+  return Math.max(tile, side, 16 + 28 * linesFor(task.title, 20, titleWidth, 8) + 24 * dueLines);
+}
+
 /**
- * Each grid row's height. Stacked homes share the height by their tasks (a heading plus a least-height row
- * each), never below a heading and two rows; side by side, or several columns, rows are equal.
+ * Each grid row's height. Side by side, or several columns, rows are equal. Stacked, the height goes round in
+ * whole rows (as guessed): every home gets its heading and first task, then one more task each in turn (the
+ * home showing fewest first) while the next one fits, so no home is left room for one and a half rows while
+ * another pages. What's left over goes to the homes that still page, else to all, evenly.
  */
-function stackedHeights(homes: WallMaintenanceHome[], cols: number, rows: number, height: number): number[] {
+function stackedHeights(homes: WallMaintenanceHome[], cols: number, rows: number, width: number, height: number, tile: number, today: string): number[] {
   if (rows <= 0) return [];
   const room = height - (rows - 1) * COLUMN_SIZES.gap;
-  if (cols !== 1 || rows === 1) return Array.from({ length: rows }, () => Math.floor(room / rows));
-  const least = COLUMN_SIZES.head + COLUMN_SIZES.pad + 2 * COLUMN_SIZES.tile;
-  const wants = homes.map(home => COLUMN_SIZES.head + COLUMN_SIZES.pad + Math.max(1, home.tasks.length) * COLUMN_SIZES.tile);
-  const total = wants.reduce((sum, want) => sum + want, 0);
-  const shares = wants.map(want => Math.max(Math.min(least, Math.floor(room / rows)), Math.floor(room * want / total)));
-  // Rounding and the floor can leave a few pixels over or short: the first (the main home) takes the difference.
-  shares[0] += room - shares.reduce((sum, share) => sum + share, 0);
+  const even = () => Array.from({ length: rows }, () => Math.floor(room / rows));
+  if (cols !== 1 || rows === 1) return even();
+  const chrome = COLUMN_SIZES.head + COLUMN_SIZES.pad;
+  const guesses = homes.map(home => home.tasks.map(task => taskHeightGuess(task, width, tile, today)));
+  const shown = guesses.map(list => Math.min(1, list.length));
+  const shares = guesses.map(list => chrome + (list.length ? list[0] : tile));
+  let left = room - shares.reduce((sum, share) => sum + share, 0);
+  if (left < 0) return even();
+  for (;;) {
+    const next = homes.map((_, index) => index)
+      .filter(index => shown[index] < guesses[index].length && guesses[index][shown[index]] <= left)
+      .sort((a, b) => shown[a] - shown[b] || a - b)[0];
+    if (next === undefined) break;
+    shares[next] += guesses[next][shown[next]];
+    left -= guesses[next][shown[next]];
+    shown[next] += 1;
+  }
+  const paging = homes.map((_, index) => index).filter(index => shown[index] < guesses[index].length);
+  const takers = paging.length ? paging : homes.map((_, index) => index);
+  takers.forEach((index, order) => { shares[index] += Math.floor(left / takers.length) + (order < left % takers.length ? 1 : 0); });
   return shares;
 }
 
-function HomeColumn({ home, today, room, level, onNeed, actions }: {
-  home: WallMaintenanceHome; today: string; room: number; level: number; onNeed: (id: string, need: number) => void; actions: RowActions;
+/**
+ * Which tasks each screen page shows, one [from, to) per half (`split`). Pages of whole rows fill the halves in
+ * reading order; when everything fits on one screen, the halves are balanced rather than the right one left empty.
+ */
+function screenPages(heights: number[] | null, count: number, room: number, split: number): Array<Array<[number, number]>> {
+  if (!heights) return [[[0, count]]];
+  const pages = pagesByHeight(heights, room);
+  if (split <= 1) return pages.map(range => [range]);
+  if (pages.length <= split && count > 1) {
+    let best = { at: pages[0][1], tallest: Infinity };
+    for (let at = 1; at < count; at++) {
+      const left = heights.slice(0, at).reduce((sum, h) => sum + h, 0);
+      const right = heights.slice(at).reduce((sum, h) => sum + h, 0);
+      if (left <= room && right <= room && Math.max(left, right) < best.tallest) best = { at, tallest: Math.max(left, right) };
+    }
+    return [[[0, best.at], [best.at, count]]];
+  }
+  const screens: Array<Array<[number, number]>> = [];
+  for (let index = 0; index < pages.length; index += split) screens.push(pages.slice(index, index + split));
+  return screens;
+}
+
+function HomeColumn({ home, today, room, split, tile, level, onNeed, actions }: {
+  home: WallMaintenanceHome; today: string; room: number; split: number; tile: number; level: number; onNeed: (id: string, need: number) => void; actions: RowActions;
 }) {
   const [page, setPage] = useState(0);
   const measurer = useRef<HTMLDivElement>(null);
   const [listRef, listSize] = useBoxSize<HTMLDivElement>();
+  // A half's width when the list is split in two (the measurer's rows must wrap as the shown ones do).
+  const halfWidth = split > 1 ? Math.floor((listSize.width - (split - 1) * SPLIT_GAP) / split) : null;
   // What's measured: the tasks, the column's width and room. Its own step starts again when any changes.
-  const content = JSON.stringify([home.tasks.map(task => [task.id, task.title, task.dueDate, task.kidJob]), listSize.width, room]);
+  const content = JSON.stringify([home.tasks.map(task => [task.id, task.title, task.dueDate, task.kidJob]), listSize.width, halfWidth, room, tile]);
   const measured = useMeasured(measurer, `${content}|${level}`);
-  const need = useStepNeed(content, level, measured, room);
+  const need = useStepNeed(content, level, measured, room * split);
   useEffect(() => { onNeed(home.id, need); }, [home.id, need, onNeed]);
-  const pages = measured ? pagesByHeight(measured.heights, room) : [[0, home.tasks.length] as [number, number]];
+  const pages = screenPages(measured?.heights ?? null, home.tasks.length, room, split);
   const current = Math.min(page, pages.length - 1);
-  const [from, to] = pages[current];
   // Not counting one just done here (it waits with Undo).
   const late = overdueCount({ ...home, tasks: home.tasks.filter(task => !actions.recent.has(task.id)) });
   return (
@@ -219,14 +286,18 @@ function HomeColumn({ home, today, room, level, onNeed, actions }: {
       </h2>
       <div ref={listRef} className="relative min-h-0 flex-1 pt-1">
         {/* Every task at this step, unseen, to measure. */}
-        <div className={MEASURER} aria-hidden="true">
+        <div className={MEASURER} aria-hidden="true" style={halfWidth ? { width: halfWidth } : undefined}>
           <div ref={measurer} className="flex flex-col">
-            {home.tasks.map(task => <TaskRow key={task.id} task={task} today={today} level={level} actions={actions} still />)}
+            {home.tasks.map(task => <TaskRow key={task.id} task={task} today={today} tile={tile} level={level} actions={actions} still />)}
           </div>
         </div>
-        <ul className="flex flex-col">
-          {home.tasks.slice(from, to).map(task => <li key={task.id}><TaskRow task={task} today={today} level={level} actions={actions} /></li>)}
-        </ul>
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${split},minmax(0,1fr))`, columnGap: SPLIT_GAP }}>
+          {pages[current].map(([from, to], half) => (
+            <ul key={half} className="flex min-w-0 flex-col">
+              {home.tasks.slice(from, to).map(task => <li key={task.id}><TaskRow task={task} today={today} tile={tile} level={level} actions={actions} /></li>)}
+            </ul>
+          ))}
+        </div>
       </div>
     </section>
   );
@@ -236,21 +307,24 @@ function HomeColumn({ home, today, room, level, onNeed, actions }: {
  * A task: its whole title (it wraps, never "…"), when it's due, whose job it is for a kids' job, its stars, and
  * Done. `still`: the measurer's copy, with a stand-in the size of Done.
  */
-function TaskRow({ task, today, level, actions, still = false }: { task: WallMaintenanceTask; today: string; level: number; actions: RowActions; still?: boolean }) {
+function TaskRow({ task, today, tile, level, actions, still = false }: { task: WallMaintenanceTask; today: string; tile: number; level: number; actions: RowActions; still?: boolean }) {
   const justDone = actions.recent.has(task.id);
   const job = task.kidJob;
   const kid = job?.kidId ? actions.kids.find(candidate => candidate.id === job.kidId) ?? null : null;
   const doneBy = job?.doneById ? actions.kids.find(candidate => candidate.id === job.doneById) ?? null : null;
   return (
-    <div className="flex w-full items-center gap-3 border-b border-border/60 py-2" style={{ minHeight: COLUMN_SIZES.tile }}>
+    // A narrow column (three homes side by side) puts the stars above Done, as Kids → Chores does, so the title keeps its width.
+    <div className="@container flex w-full items-center gap-3 border-b border-border/60 py-2" style={{ minHeight: tile }}>
       <div className="min-w-0 flex-1">
         <p data-fit-text className={`break-words ${ROW_TYPE[level]} ${justDone ? "text-muted-foreground line-through" : ""}`}>{task.title}</p>
-        <p className={`flex flex-wrap items-center gap-x-2 text-base font-medium ${task.overdue && !justDone ? "text-destructive dark:text-red-300" : "text-muted-foreground"}`}>
-          {task.overdue && !justDone && <AlarmClock className="h-4 w-4 shrink-0" aria-hidden="true" />}
-          <span>{justDone ? "Done" : maintenanceDueLabel(task.dueDate, today)}</span>
+        {/* No "·" between when and whose: on a narrow column the second part wraps, and a dot would start its line. */}
+        <p className={`flex flex-wrap items-center gap-x-4 text-base font-medium ${task.overdue && !justDone ? "text-destructive dark:text-red-300" : "text-muted-foreground"}`}>
+          <span className="flex items-center gap-1.5">
+            {task.overdue && !justDone && <AlarmClock className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            <span>{justDone ? "Done" : maintenanceDueLabel(task.dueDate, today)}</span>
+          </span>
           {job && !justDone && (
             <span className="flex items-center gap-1.5 text-muted-foreground">
-              <span aria-hidden="true">·</span>
               {kid
                 ? <><KioskAvatar memberId={kid.id} name={kid.name} initials={kid.initials} color={kid.color} className="h-6 w-6 text-[10px] font-semibold" /><span>{kid.name}'s job</span></>
                 : <><Users className="h-4 w-4" aria-hidden="true" /><span>Any kid</span></>}
@@ -258,12 +332,15 @@ function TaskRow({ task, today, level, actions, still = false }: { task: WallMai
           )}
         </p>
       </div>
-      {job && <StarBadge stars={job.stars} />}
-      {still
-        ? <span className="block h-12 w-[7.25rem] shrink-0" />
-        : job?.waiting
+      <div className="flex shrink-0 items-center gap-3 @max-[30rem]:flex-col @max-[30rem]:gap-1">
+        {job && <StarBadge stars={job.stars} />}
+        {/* The measurer's copy draws Waiting as it is (it's taller than Done, and nothing in it can be tapped). */}
+        {job?.waiting
           ? <Waiting kidName={doneBy?.name ?? null} />
-          : <TaskDone task={task} actions={actions} />}
+          : still
+            ? <span className="block h-12 w-[7.25rem] shrink-0" />
+            : <TaskDone task={task} actions={actions} />}
+      </div>
     </div>
   );
 }

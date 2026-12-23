@@ -47,7 +47,8 @@ export function WhoDidItSheet({ anchor, title, stars, kids, onPick, onClose }: {
   const host = anchor?.closest("[data-kiosk-root]") ?? document.body;
   const cols = kids.length === 4 ? 2 : Math.max(1, Math.min(kids.length, 3));
   return createPortal(
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={() => { if (!saving) onClose(); }}>
+    // data-kiosk-overlay: celebrations wait behind it, like every full-screen overlay (lib/kioskCelebrate.ts).
+    <div data-kiosk-overlay className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={() => { if (!saving) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label="Who did it?" onClick={event => event.stopPropagation()}
         className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card p-6 shadow-2xl">
         <div className="mb-4 flex shrink-0 items-center gap-3">
