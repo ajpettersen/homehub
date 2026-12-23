@@ -760,7 +760,8 @@ router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
     if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
     if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
     if (result.kind === "tooMany") { res.status(409).json({ error: "That's 3 bonus chores already. Finish one first." }); return; }
-    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title });
+    // Anyone at the screen can tap a kid's name, so say where it happened (like a screen check-off).
+    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title, detail: "at the wall screen" });
     res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to grab a chore from the wall screen");

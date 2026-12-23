@@ -298,7 +298,8 @@ export function activityText(item: {
     case "chore.done": return (n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
     case "chore.undone": return (n > 1 ? `undid ${n} chores` : `undid ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
-    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
+    // detail: "at the wall screen" (anyone there can tap a kid's name).
+    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim() + (item.detail ? ` · ${item.detail}` : "");
     // detail: "free" or "−5 stars" (lib/choreGrabs.ts grabCostDetail).
     case "chore.dropped": return `dropped the bonus chore ${t ?? ""}`.trim() + (item.detail ? ` · ${item.detail}` : "");
     case "chore.expired": return `didn't finish the bonus chore ${t ?? ""} in 24 hours`.replace("  ", " ") + (item.detail ? ` · ${item.detail}` : "");

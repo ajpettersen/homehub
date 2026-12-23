@@ -383,6 +383,8 @@ try {
   });
   assert.equal(activityText({ kind: "chore.expired", count: 1, target: "Rake leaves", detail: "−7 stars", subjectName: null }), "didn't finish the bonus chore “Rake leaves” in 24 hours · −7 stars");
   assert.equal(activityText({ kind: "chore.dropped", count: 1, target: "Rake leaves", detail: "free", subjectName: null }), "dropped the bonus chore “Rake leaves” · free");
+  assert.equal(activityText({ kind: "chore.grabbed", count: 1, target: "Rake leaves", detail: "at the wall screen", subjectName: null }), "took the bonus chore “Rake leaves” · at the wall screen");
+  assert.equal(activityText({ kind: "chore.grabbed", count: 1, target: "Rake leaves", detail: null, subjectName: null }), "took the bonus chore “Rake leaves”", "older items read as before");
 
   // --- Giving a cost back -----------------------------------------------------------------------------------------
   const balanceBefore = await balanceOf(db, 1, 4);
@@ -435,6 +437,39 @@ try {
   assert.equal((await q(`SELECT status FROM chores WHERE id = $1`, [shelves]))[0].status, "approved");
   const [repostItem] = await q(`SELECT kind, target, audience FROM household_activity WHERE kind = 'chore.reposted'`);
   assert.deepEqual(repostItem, { kind: "chore.reposted", target: "Clean the garage shelves", audience: "everyone" });
+
+  // --- Lock order: posting, then copy (lockPostingOf) ------------------------------------------------------------
+  // A transaction holding the posting FOR UPDATE (a grab, or a parent deleting it) makes a drop wait before it
+  // locks the copy, and makes a run-out skip the copy for now; neither can deadlock with it.
+  const hose = await post("Coil the hose", 8, 2);
+  const hoseCopy = await grab(hose, 4);
+  await setDeadline(hoseCopy, new Date(Date.now() - MINUTE));
+  const holder = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await holder.connect();
+  try {
+    await holder.query("BEGIN");
+    await holder.query(`SELECT id FROM chores WHERE id = $1 FOR UPDATE`, [hose]);
+    assert.deepEqual(await grabs.expireGrabbedChores(), [], "the posting is busy: skipped this run");
+    assert.equal(await exists(hoseCopy), true);
+    const copyLocked = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await copyLocked.connect();
+    try {
+      const dropping = grabs.dropGrabbedChore({ ...scope, choreId: hoseCopy, memberId: 4, expectedCost: 4, now: new Date(Date.now() + 5 * MINUTE) });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      // The drop waits on the posting, so the copy isn't locked yet.
+      await copyLocked.query("BEGIN");
+      assert.equal((await copyLocked.query(`SELECT id FROM chores WHERE id = $1 FOR UPDATE NOWAIT`, [hoseCopy])).rows.length, 1, "the drop hasn't locked the copy while it waits");
+      await copyLocked.query("ROLLBACK");
+      await holder.query("COMMIT");
+      assert.equal((await dropping).kind, "ok");
+    } finally {
+      await copyLocked.end();
+    }
+  } finally {
+    await holder.query("ROLLBACK").catch(() => undefined);
+    await holder.end();
+  }
+  assert.equal(await exists(hoseCopy), false);
 
   // --- One copy that can't run out doesn't stop the others -----------------------------------------------------------
   // A wallet row still points at Holden's copy (ON DELETE RESTRICT), so deleting it fails; Daphne's still runs out.

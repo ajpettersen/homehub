@@ -348,6 +348,26 @@ export type DropResult =
   | { kind: "notReady" };
 
 /**
+ * Locks a grabbed copy's posting FOR KEY SHARE before the caller locks the
+ * copy, so a drop or a run-out takes its locks in the order a grab and a
+ * parent deleting the posting do (posting → copy → kid) and can't deadlock
+ * with them. (The cost row names the posting, so inserting it took this
+ * lock anyway, only later.) KEY SHARE still lets a parent edit the posting;
+ * it waits only for a grab of it or its deletion. With `skipLocked` it
+ * answers false while the posting is busy, so a run-out tries again next
+ * time; a copy whose posting is gone has no posting to lock.
+ */
+async function lockPostingOf(tx: Tx, copyId: number, opts: { skipLocked?: boolean } = {}): Promise<boolean> {
+  const [row] = await tx.select({ postingId: choresTable.grabbedFromId }).from(choresTable)
+    .where(eq(choresTable.id, copyId)).limit(1);
+  if (!row || row.postingId === null) return true;
+  const locked = await tx.select({ id: choresTable.id }).from(choresTable)
+    .where(eq(choresTable.id, row.postingId)).limit(1)
+    .for("key share", opts.skipLocked ? { skipLocked: true } : {});
+  return locked.length > 0 || !opts.skipLocked;
+}
+
+/**
  * A kid drops their own grabbed copy at the wall screen. It must be a copy
  * (not a posting or an ordinary chore) in the screen's properties, assigned
  * to `memberId`, a child of the household, and still open: done or waiting
@@ -366,6 +386,7 @@ export async function dropGrabbedChore(args: {
   const now = args.now ?? new Date();
   const zone = await zoneOf(args.householdId, ex);
   return ex.transaction(async tx => {
+    await lockPostingOf(tx, args.choreId);
     const [copy] = await tx.select().from(choresTable).where(and(
       eq(choresTable.id, args.choreId),
       inArray(choresTable.propertyId, args.propertyIds),
@@ -456,7 +477,9 @@ export async function expireGrabbedChores(
     let done: ExpiredGrab | null;
     try {
       done = await ex.transaction(async tx => {
-        // Skip a copy someone is checking off or dropping right now: the next run looks again.
+        // The posting first, then the copy (lockPostingOf). Skip a copy, or a posting, someone is busy with
+        // right now (checking off, dropping, grabbing, deleting): the next run looks again.
+        if (!(await lockPostingOf(tx, choreId, { skipLocked: true }))) return null;
         const [copy] = await tx.select().from(choresTable).where(eq(choresTable.id, choreId))
           .limit(1).for("update", { skipLocked: true });
         if (!copy) return null;
