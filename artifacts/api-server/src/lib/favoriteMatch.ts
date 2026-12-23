@@ -13,6 +13,17 @@ function words(text: string): string {
 }
 
 /**
+ * Whether a play Spotify can't get to a room may fall back to a Sonos Favorite
+ * matched by its name. Never a song while explicit music is off (it always is,
+ * FIXED_ALLOW_EXPLICIT): a Favorite can't be checked, and one with a song's name
+ * may be its explicit original, even when what was tapped is its clean version.
+ * Albums, artists, playlists and a plain Play keep the fallback.
+ */
+export function favoriteMayStandIn(play: { kind: string; item?: { type: string } }, allowExplicit: boolean): boolean {
+  return allowExplicit || !(play.kind === "play_item" && play.item?.type === "track");
+}
+
+/**
  * The favorite a name means: spelled the same, then a name that contains
  * what was said as whole words ("dinner" → "Dinner Mix"), then one that
  * sounds like it ("holey's" → "Hailey's Mix").

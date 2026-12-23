@@ -5,7 +5,7 @@ import { getSpotifyConnectionInfo, spotifyTokenStore } from "../lib/spotifyConne
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { listPlaceRooms, playInRoomsFromApp } from "../lib/musicPlaceRooms";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
-import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
+import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
 import {
   PLAYER_RATE_LIMITED,
   PLAYER_TOKEN_LIMIT,
@@ -90,8 +90,10 @@ router.get("/spotify/player/search", async (req: Request, res: Response) => {
     }
     const allowExplicit = await getAllowExplicit(householdId);
     try {
-      const results = await searchMusic(householdId, query, allowExplicit, config, spotifyTokenStore);
-      res.json({ problem: null, message: null, allowExplicit, results, top: pickBestResult(query, results) });
+      // Picked as the wall screen's Music tab picks it: an explicit song's clean version, or no Top result.
+      const found = await findMusic(householdId, query, null, allowExplicit, config, spotifyTokenStore);
+      if (found.cleanVersion !== "n/a") req.log.info({ event: "music_search", cleanVersion: found.cleanVersion }, "Music search");
+      res.json({ problem: null, message: null, allowExplicit, results: found.results, top: found.best });
     } catch (err) {
       const problem = err instanceof SpotifyError ? err.problem : "unavailable";
       if (problem === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");

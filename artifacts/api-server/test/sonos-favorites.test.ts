@@ -2,10 +2,12 @@
 // Against the fake Sonos (with favorites) and a stubbed Spotify that, like the
 // owner's, lists no Sonos rooms at all.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { parseSonosFavorites, parseSonosPlaylists, SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
 import { SPOTIFY_WAKE, readyRoomsForSpotify, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, getSonosFavorites, getSonosState, playSonosFavorite, spotifyWakeFailed } from "../src/lib/kioskSonos";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
-import { favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
+import { forgetSearchCache } from "../src/lib/musicSearch";
+import { favoriteMayStandIn, favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
 import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voicePlaces";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
@@ -51,6 +53,23 @@ assert.equal(favoriteMissingReply("Shake It Off", ["Sport Court"], FAVS),
 assert.equal(favoriteMissingReply("x", ["Patio"], []), "Add x to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Patio any time.");
 assert.equal(noSuchPlaylistReply("holdy's", ["Dinner", "Road Trip"], []), "I couldn't find a playlist called holdy's. Your playlists include Dinner and Road Trip.");
 assert.ok(!favoriteMissingReply("<b>x</b>", ["Patio"], [{ ...FAVS[0], name: "<script>" }]).includes("<"), "names are cleaned");
+
+// A song tapped on the Music tab that Spotify can't get to the room never falls back to a Favorite by its name
+// while explicit is off (the Favorite could be the explicit original of a clean version). Everything else does.
+const song = { kind: "play_item", item: { type: "track", id: "t1" } };
+assert.equal(favoriteMayStandIn(song, false), false, "a song: no Favorite by its name");
+assert.equal(favoriteMayStandIn(song, true), true, "only while explicit is off");
+for (const type of ["album", "artist", "playlist"]) assert.equal(favoriteMayStandIn({ kind: "play_item", item: { type, id: "x" } }, false), true, type);
+assert.equal(favoriteMayStandIn({ kind: "play" }, false), true, "a household playlist or Play");
+// The Music tab's play route asks it before its Favorite fallback, and has no other way to a Favorite by name.
+{
+  const route = readFileSync(new URL("../src/routes/kiosk.ts", import.meta.url), "utf8");
+  assert.match(route, /result\.problem === "spotify_not_found" && favoriteMayStandIn\(command, allowExplicit\)\) \{/);
+  assert.equal(route.match(/matchFavorite\(/g)?.length, 1, "one Favorite-by-name fallback in routes/kiosk.ts");
+  const gate = route.indexOf("favoriteMayStandIn(command, allowExplicit)");
+  const fallback = route.indexOf("matchFavorite(");
+  assert.ok(gate > 0 && fallback > gate && fallback - gate < 800, "the fallback sits inside the gated branch");
+}
 
 // ── against the fake Sonos ──
 const SPORT = "RINCON_SPORT01400";
@@ -323,14 +342,34 @@ try {
   result = await say("play hailey's mix playlist in the sport court");
   assert.match(result.reply, /^Spotify can't reach the Sport Court, even after I started Dinner Jazz there\./);
 
-  // Explicit off and Spotify's only match is explicit: says so, and doesn't play a favorite that sounds like it.
+  // Explicit off and the song asked for is explicit, with no clean version: says so, and doesn't play a favorite
+  // that sounds like it (lib/musicSearch.ts findMusic).
   const searchBefore = globalThis.fetch;
   globalThis.fetch = (async (input: URL | string, init?: RequestInit) => String(input).includes("/v1/search")
     ? Response.json({ tracks: { items: [{ type: "track", id: "dj", name: "Dinner Jazz", explicit: true, uri: "spotify:track:dj", artists: [{ id: "a", name: "A" }], album: { images: [] } }] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } })
     : searchBefore(input, init)) as typeof fetch;
   result = await say("play dinner jazz song in the sport court");
   globalThis.fetch = searchBefore;
-  assert.match(result.reply, /marked explicit, and explicit music is off/);
+  assert.match(result.reply, /^That song is explicit, and Spotify doesn't have a clean version\./);
+
+  // The same song with a clean version, but Spotify can't reach the room: the usual reply, never the Sonos Favorite
+  // of that name, which could be the explicit original a parent saved.
+  forgetSearchCache(20);
+  globalThis.fetch = (async (input: URL | string, init?: RequestInit) => String(input).includes("/v1/search")
+    ? Response.json({ tracks: { items: [
+      { type: "track", id: "dj", name: "Dinner Jazz", explicit: true, uri: "spotify:track:dj", artists: [{ id: "a", name: "A" }], album: { images: [] } },
+      { type: "track", id: "djc", name: "Dinner Jazz", explicit: false, uri: "spotify:track:djc", artists: [{ id: "a", name: "A" }], album: { images: [] } },
+    ] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } })
+    : searchBefore(input, init)) as typeof fetch;
+  result = await say("play dinner jazz song in the sport court");
+  globalThis.fetch = searchBefore;
+  forgetSearchCache(20);
+  assert.equal(result.done, false, result.reply);
+  assert.equal(result.cleanVersion, "found");
+  assert.equal(result.why, "sonos:spotify_not_found", "not ok:sonos_favorite");
+  assert.match(result.reply, /^Spotify can't reach the Sport Court\b/);
+  assert.notEqual(groupOf(SPORT).playback, "PLAYBACK_STATE_PLAYING", "no favorite left playing");
+  forgetSpotifyWake(20);
 
     // "Play music in the sport court" with nothing queued: says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });

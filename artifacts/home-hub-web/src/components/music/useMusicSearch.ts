@@ -16,6 +16,8 @@ export interface MusicSearchResult {
   subtitle: string;
   imageUrl: string | null;
   explicit: boolean;
+  /** The Top result only: the clean version of the explicit song that was searched for. */
+  clean?: boolean;
 }
 
 export interface MusicSearchResults {

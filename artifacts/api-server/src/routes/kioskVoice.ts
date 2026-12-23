@@ -101,6 +101,8 @@ import {
   planMusic,
   musicBlockedBy,
   searchPlayReply,
+  cleanVersionReply,
+  NO_CLEAN_VERSION_REPLY,
   speakTime,
   voiceNeedsAi,
   weatherWords,
@@ -140,7 +142,7 @@ import { lastSonosPlace } from "../lib/lastSonosPlace";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
-import { pickBestResult, searchMusic } from "../lib/musicSearch";
+import { findMusic, type CleanVersion } from "../lib/musicSearch";
 import { SonosError, sonosConfig, sonosProblemMessage, type SonosProblem, type SonosRoom as SonosRoomState } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, relayRoomsAsState, runSonosCommand, type SonosGroupState as SonosGroupStateT } from "../lib/kioskSonos";
@@ -874,7 +876,8 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
   // no names, nothing that was said.
   logger.info({
     event: "music_request", source: "voice", action: action.type === "music.control" ? `control:${action.command}` : action.type,
-    place: trace.place, route: trace.route ?? null, outcome: result.done ? "ok" : "failed", why: result.why ?? (result.done ? "ok" : "reply"), ms: Date.now() - started,
+    place: trace.place, route: trace.route ?? null, outcome: result.done ? "ok" : "failed", why: result.why ?? (result.done ? "ok" : "reply"),
+    cleanVersion: result.cleanVersion ?? "n/a", ms: Date.now() - started,
   }, "Music request");
   return result;
 }
@@ -1021,10 +1024,17 @@ async function runVoiceMusicSteps(action: VoiceMusicAction, scope: KioskScope, h
     return { done: false, reply: plan.reply, why: /^Which speaker/.test(plan.reply) ? "ask_place" : "reply" };
   }
   if (plan.kind === "search") {
+    // Whether an explicit song was asked for and its clean version found, for the log line (lib/musicSearch.ts findMusic).
+    let cleanVersion: CleanVersion = "n/a";
+    const noted = (outcome: Outcome): Outcome => (cleanVersion === "n/a" ? outcome : { ...outcome, cleanVersion });
     try {
       const allowExplicit = await getAllowExplicit(scope.householdId);
-      const results = await searchMusic(scope.householdId, plan.query, allowExplicit, config, spotifyTokenStore);
-      const best = pickBestResult(plan.query, results, plan.prefer);
+      const found = await findMusic(scope.householdId, plan.query, plan.prefer, allowExplicit, config, spotifyTokenStore);
+      cleanVersion = found.cleanVersion;
+      // The song asked for is explicit: its clean version or nothing, never an unrelated song, karaoke or a cover.
+      if (found.cleanVersion === "none") return noted({ done: false, reply: NO_CLEAN_VERSION_REPLY, why: "explicit" });
+      if (found.cleanVersion === "failed") return noted({ done: false, reply: voiceMusicProblem(found.error?.problem ?? "unavailable"), why: errorCode(found.error) });
+      const { best, results } = found;
       if (!best) {
         return {
           done: false,
@@ -1035,12 +1045,14 @@ async function runVoiceMusicSteps(action: VoiceMusicAction, scope: KioskScope, h
         };
       }
       const shuffle = action.type === "music.playlist" && action.shuffle === true && best.type !== "track";
+      // The same play as any search result: runMusicCommand reads the song fresh and refuses it if it's explicit.
       await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId, ...(shuffle ? { shuffle } : {}) }, config, spotifyTokenStore, allowExplicit);
-      return { done: true, reply: shuffledReply(searchPlayReply(best, allowExplicit, plan.where), shuffle), why: "ok:spotify" };
+      const reply = found.song ? cleanVersionReply(found.song, plan.where) : shuffledReply(searchPlayReply(best, allowExplicit, plan.where), shuffle);
+      return noted({ done: true, reply, why: "ok:spotify" });
     } catch (err) {
       const retried = await noSpeakerRetry(err, plan.deviceId);
-      if (retried) return retried;
-      return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable"), why: errorCode(err) };
+      if (retried) return noted(retried);
+      return noted({ done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable"), why: errorCode(err) });
     }
   }
   try {
@@ -1450,8 +1462,10 @@ function noteVacuumTurn(householdId: number): void {
  * noName: the reply without a name Homie only guessed by voice (or a
  * placeholder). That, never `reply`, is what the AI gets back as the action's
  * result and what's kept for follow-ups, so a guess never reaches a model.
+ * sayAsIs: it did something other than the words asked for (the clean
+ * version of an explicit song), so the AI's own confirmation isn't said.
  */
-type Done = { action: Record<string, unknown>; reply: string; ok: boolean; noName?: string };
+type Done = { action: Record<string, unknown>; reply: string; ok: boolean; noName?: string; sayAsIs?: boolean };
 
 /** How long a timer waits for its name to be checked before starting without it. */
 const TIMER_LABEL_WAIT_MS = 1_500;
@@ -1578,7 +1592,8 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       // from where it really was and new music doesn't start quiet.
       if (action.type !== "music.status") await restoreMusic(scope.householdId);
       const result = await runVoiceMusic(action, scope, heard, lastPlace);
-      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+      // A clean version played in place of the explicit song asked for: that's said, not a plain "Playing X".
+      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done, ...(result.done && result.cleanVersion === "found" ? { sayAsIs: true } : {}) };
     }
     case "vacuum.command": {
       // Only start, clean rooms, pause and send home (lib/vacuums.ts); never at night, and the wall's own limits.
@@ -2003,7 +2018,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
           // Never a name Homie only guessed by voice: the AI gets the no-name wording.
-          return { ok: outcome.ok, result: outcome.noName ?? outcome.reply };
+          return { ok: outcome.ok, result: outcome.noName ?? outcome.reply, ...(outcome.sayAsIs ? { sayAsIs: true } : {}) };
         }, {
           brain: voiceBrain,
           // More of the app, read-only (lib/voiceHouseholdReads.ts lists what, and what never).

@@ -80,7 +80,7 @@ import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
-import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
+import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
 import { reportStaleReadsTo } from "../lib/playbackHold";
@@ -93,7 +93,7 @@ import { getPlaylistPeople } from "../lib/playlistTags";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
 import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
-import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
+import { didYouMeanFavorite, favoriteMayStandIn, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
@@ -952,9 +952,11 @@ router.get("/kiosk/music/search", requireKioskPairing, async (req, res) => {
   }
   const allowExplicit = await getAllowExplicit(scope.householdId);
   try {
-    const results = await searchMusic(scope.householdId, query, allowExplicit, config, spotifyTokenStore);
-    // The Music tab shows the best match first, the way voice would pick it.
-    res.json({ problem: null, message: null, allowExplicit, results, top: pickBestResult(query, results) });
+    // The Music tab shows the best match first, the way voice would pick it: an explicit song's clean
+    // version (marked clean), or no Top result when it has none (lib/musicSearch.ts findMusic).
+    const found = await findMusic(scope.householdId, query, null, allowExplicit, config, spotifyTokenStore);
+    if (found.cleanVersion !== "n/a") req.log.info({ event: "music_search", cleanVersion: found.cleanVersion }, "Music search");
+    res.json({ problem: null, message: null, allowExplicit, results: found.results, top: found.best });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");
@@ -1037,11 +1039,12 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }
+    const allowExplicit = await getAllowExplicit(scope.householdId);
     const result = await playIn({
       householdId: scope.householdId,
       spotify: { config, store: spotifyTokenStore },
       sonos: { config: sonos, store: sonosTokenStore },
-      allowExplicit: await getAllowExplicit(scope.householdId),
+      allowExplicit,
     }, roomIds, command);
     if (result.ok) {
       logPlay("rooms", `ok:${result.how}`);
@@ -1049,8 +1052,9 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       return;
     }
     if (result.problem === "unavailable") req.log.warn("Couldn't play in Sonos rooms");
-    if (result.problem === "spotify_not_found") {
-      // Spotify can't reach the room: the household's Sonos Favorite of the same name, if there is one.
+    if (result.problem === "spotify_not_found" && favoriteMayStandIn(command, allowExplicit)) {
+      // Spotify can't reach the room: the household's Sonos Favorite of the same name, if there is one
+      // (never for a song while explicit is off: it could be the explicit original).
       const name = command.kind === "play" && command.playlistId
         ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
         : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;

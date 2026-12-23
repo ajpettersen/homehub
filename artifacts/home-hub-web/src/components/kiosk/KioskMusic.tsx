@@ -88,8 +88,15 @@ const TRAILING_COL_GAP_PX = 24;
 const SIDE_NAV_MIN_W = 900;
 /** Shorter than this (the tablet's keyboard up): the now-playing bar steps aside while the search box has focus. */
 const BAR_HIDES_FOCUSED_MAX_H = 380;
-/** A tab shorter than this (the keyboard up) keeps search results to plain rows. */
+/** A tab shorter than this (the keyboard up) leaves the explicit-songs note out of search, so a row of results fits. */
 const SHORT_TAB_MAX_H = 320;
+/**
+ * The search area (its padding included) needs this much height for the "Top result" card: the search box, the
+ * kinds and the explicit-songs note (76), the card's heading (40) and a card whose title wraps to five lines and
+ * whose artists (after a "Clean" mark) wrap to four (170), with the gaps. Less, the Top result is the first row, so
+ * the card is never cut off at the bottom with nothing beside it.
+ */
+const TOP_CARD_MIN_H = 24 + 48 + 76 + 2 * GAP_PX + 40 + 170;
 /** Narrower than this, the bar's problem line says just "Fix" (the room is in the message). */
 const NARROW_BAR_MAX_W = 1000;
 /** The bar shows a volume slider when it's at least this wide. */
@@ -757,6 +764,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const search = useMusicSearch("/api/kiosk/music/search");
   const [searchFocused, setSearchFocused] = useState(false);
   const tab = useBoxSize<HTMLDivElement>();
+  /** The glass area beside the Home / Search / Library column: whether the Top result card fits. */
+  const mainArea = useBoxSize<HTMLElement>();
 
   // Opening Search puts the cursor in the box, like Spotify.
   useEffect(() => {
@@ -1307,10 +1316,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       ? [...results.tracks, ...results.artists, ...results.albums, ...results.playlists].filter(item => `${item.type}:${item.id}` !== topKey)
       : [];
     const hidden = hiddenExplicitNote(results, search.allowExplicit);
-    // Beside the results when the area is wide (Spotify's "Top result" card), else the first row.
-    // Short (the keyboard up on the landscape tablet): no card, and the explicit-songs note steps aside so a row of results fits.
+    // Short (the keyboard up on the landscape tablet): the explicit-songs note steps aside so a row of results fits.
     const short = tab.height > 0 && tab.height < SHORT_TAB_MAX_H;
-    const topCard = resultKind === "all" && !!top && tab.width >= 1000 && !short;
+    // Beside the results when the area is wide and tall enough for all of it (Spotify's "Top result" card), else the
+    // first row. Only on a tab tall enough that the bar never steps aside for the search box, so focusing or leaving
+    // the box can't swap the card for a row under a finger.
+    const topCard = resultKind === "all" && !!top && tab.width >= 1000 && tab.height >= BAR_HIDES_FOCUSED_MAX_H && mainArea.height >= TOP_CARD_MIN_H;
     const covers = resultKind === "artists" || resultKind === "albums" || resultKind === "playlists";
     const items = !results ? [] : resultKind === "all" ? (top && !topCard ? [top, ...everything] : everything) : results[resultKind];
     const note = search.message ?? (searching && search.empty && !search.loading ? `Nothing found for "${search.query.trim()}".${hidden ? " Explicit songs are hidden." : ""}` : short ? null : hidden);
@@ -1368,7 +1379,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           maxCols={topCard ? 1 : 2}
           head={topCard ? undefined : head}
           render={item => resultRow(item, resultKind === "all"
-            ? `${`${item.type}:${item.id}` === topKey ? "Top result · " : ""}${resultDetail(item)}`
+            ? `${`${item.type}:${item.id}` === topKey ? `Top result · ${item.clean ? "Clean · " : ""}` : ""}${resultDetail(item)}`
             : item.type === "artist" ? "Artist" : item.subtitle.replace(/^Playlist · /, ""))}
         />
       );
@@ -1388,9 +1399,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
                 <Art src={top.imageUrl} round={top.type === "artist"} Icon={resultIcon(top.type)} className="h-20 w-20 shadow-md" />
                 <span className="min-w-0 flex-1">
                   <FitText className="text-xl font-semibold leading-tight text-foreground" min={0.7}>{top.name}</FitText>
-                  <span className="mt-1 flex items-center gap-1.5 text-sm text-foreground/70">
+                  {/* The card can grow, so the artists wrap rather than end in "…" (a "Clean" mark takes some of the line). */}
+                  <span className="mt-1 flex items-baseline gap-1.5 text-sm text-foreground/70">
                     {top.explicit && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-semibold text-foreground" aria-label="Explicit">E</span>}
-                    <FitText className="min-w-0" min={0.8} oneLine>{resultDetail(top)}</FitText>
+                    {top.clean && <span className="shrink-0 text-xs font-semibold text-foreground">Clean</span>}
+                    <FitText className="min-w-0" min={0.8}>{resultDetail(top)}</FitText>
                   </span>
                 </span>
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow">
@@ -1774,7 +1787,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     <div ref={tab.ref} className="relative flex h-full min-h-0 flex-col gap-3">
       <div className={`flex min-h-0 flex-1 gap-3 ${sideNav ? "" : "flex-col"}`}>
         {nav}
-        <section className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl p-3 ${GLASS}`} style={{ gap: GAP_PX }}>
+        <section ref={mainArea.ref} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl p-3 ${GLASS}`} style={{ gap: GAP_PX }}>
           {main}
         </section>
       </div>
