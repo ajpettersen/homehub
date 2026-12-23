@@ -323,7 +323,9 @@ export function splitTarget(split: Partial<SplitInput>): string {
 /**
  * The growth in a lot now: the interest it earned less the growth already
  * moved out of it, never more than what's in it. Moves made before 0146
- * wrote no growth, so they count as deposit first (the kid's favour).
+ * wrote no growth, so they count as deposit first: the lot's growth stays
+ * in it and is taxed when it leaves for Spend (a little more than sharing
+ * it out would have; only lots that had money moved out before 0146).
  */
 export function growthIn(lot: { amountCents: number; interestCents: number; growthOut: number }): number {
   return Math.max(0, Math.min(lot.amountCents, lot.interestCents - lot.growthOut));
