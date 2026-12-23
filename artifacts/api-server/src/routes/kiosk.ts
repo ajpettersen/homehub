@@ -80,7 +80,7 @@ import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
-import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
+import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
 import { reportStaleReadsTo } from "../lib/playbackHold";
@@ -952,9 +952,11 @@ router.get("/kiosk/music/search", requireKioskPairing, async (req, res) => {
   }
   const allowExplicit = await getAllowExplicit(scope.householdId);
   try {
-    const results = await searchMusic(scope.householdId, query, allowExplicit, config, spotifyTokenStore);
-    // The Music tab shows the best match first, the way voice would pick it.
-    res.json({ problem: null, message: null, allowExplicit, results, top: pickBestResult(query, results) });
+    // The Music tab shows the best match first, the way voice would pick it: an explicit song's clean
+    // version (marked clean), or no Top result when it has none (lib/musicSearch.ts findMusic).
+    const found = await findMusic(scope.householdId, query, null, allowExplicit, config, spotifyTokenStore);
+    if (found.cleanVersion !== "n/a") req.log.info({ event: "music_search", cleanVersion: found.cleanVersion }, "Music search");
+    res.json({ problem: null, message: null, allowExplicit, results: found.results, top: found.best });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");

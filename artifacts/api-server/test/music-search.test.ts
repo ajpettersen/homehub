@@ -3,7 +3,14 @@ import { SpotifyError, problemMessage, type SpotifyTokenStore } from "../src/lib
 import { parseMusicCommand, runMusicCommand } from "../src/lib/kioskMusic";
 import {
   EXPLICIT_LIMITS,
+  askedExplicitSong,
   cleanSearchQuery,
+  cleanVersionQuery,
+  isCleanVersionOf,
+  songKey,
+  songNameSaid,
+  songTitle,
+  type SongEntry,
   forgetSearchCache,
   parseSearchResults,
   pickBestResult,
@@ -219,6 +226,78 @@ assert.equal(pickBestResult("anything", { ...results, tracks: [], artists: [], a
   assert.equal(parsePlaylistTagUpdate("abc", [0]), null);
   assert.equal(parsePlaylistTagUpdate("abc", ["1"]), null);
   assert.equal(parsePlaylistTagUpdate("abc", Array.from({ length: MAX_TAGS_PER_PLAYLIST + 1 }, (_, i) => i + 1)), null, "too many people");
+}
+
+// ── an explicit song asked for: telling its clean version apart ──────────────────
+{
+  const song = (id: string, name: string, explicit: boolean, artists: Array<[string, string]> = [["cardi", "Cardi B"], ["megan", "Megan Thee Stallion"]], album = "WAP (feat. Megan Thee Stallion)"): SongEntry => ({
+    result: { type: "track", id, name, subtitle: artists.map(([, artist]) => artist).join(", "), imageUrl: null, explicit },
+    explicit, artistIds: artists.map(([artistId]) => artistId), artistNames: artists.map(([, artist]) => artist), album,
+  });
+  const wap = song("wapE", "WAP (feat. Megan Thee Stallion)", true);
+
+  // Tags that don't make another recording are set aside; any other tag keeps it a different song.
+  assert.equal(songKey("WAP (feat. Megan Thee Stallion)"), "wap");
+  assert.equal(songKey("WAP (feat. Megan Thee Stallion) - Clean"), "wap");
+  assert.equal(songKey("Bad Guy - Radio Edit"), "bad guy");
+  assert.equal(songKey("Bad Guy [Clean Version]"), "bad guy");
+  assert.equal(songKey("Bad Guy (with Justin Bieber)"), "bad guy");
+  assert.equal(songKey("Bad Guy - Remastered 2011"), "bad guy");
+  assert.notEqual(songKey("Bad Guy (Live)"), songKey("Bad Guy"), "a live recording isn't the song");
+  assert.notEqual(songKey("Bad Guy - Acoustic"), songKey("Bad Guy"));
+  assert.notEqual(songKey("Bad Guy (Karaoke Version)"), songKey("Bad Guy"));
+  assert.notEqual(songKey("Bad Guy (Remix)"), songKey("Bad Guy"));
+  assert.equal(songTitle("WAP (feat. Megan Thee Stallion) - Clean"), "WAP", "said without its tags");
+  assert.equal(songTitle("Bad Guy - Radio Edit"), "Bad Guy");
+  assert.equal(songTitle("Bad Guy (Live)"), "Bad Guy (Live)", "a tag that matters is kept");
+
+  // The clean version: same song, same main artist, not explicit.
+  assert.ok(isCleanVersionOf(song("wapC", "WAP (feat. Megan Thee Stallion)", false), wap), "same name, flagged clean");
+  assert.ok(isCleanVersionOf(song("wapC2", "WAP (feat. Megan Thee Stallion) - Clean", false), wap), "\"- Clean\"");
+  assert.ok(isCleanVersionOf(song("wapC3", "WAP - Radio Edit", false, [["cardi", "Cardi B"]]), wap), "\"Radio Edit\", feat. credit left off");
+  assert.ok(!isCleanVersionOf(song("wapE2", "WAP (feat. Megan Thee Stallion)", true), wap), "another explicit copy isn't clean");
+  assert.ok(!isCleanVersionOf({ ...song("noflag", "WAP", false), explicit: true }, wap), "a song without the flag counts as explicit");
+  assert.ok(!isCleanVersionOf(wap, wap));
+  // Never a karaoke, instrumental, cover or tribute version, a live one, or another artist.
+  assert.ok(!isCleanVersionOf(song("k1", "WAP (Karaoke Version)", false, [["kk", "Karaoke Kings"]], "Karaoke Hits"), wap));
+  assert.ok(!isCleanVersionOf(song("k2", "WAP", false, [["sing", "Sing Karaoke Band"]], "Party Karaoke"), wap), "karaoke under the song's own name");
+  assert.ok(!isCleanVersionOf(song("k3", "WAP", false, [["cardi", "Cardi B"]], "WAP (Instrumental)"), wap), "the artist's own instrumental");
+  assert.ok(!isCleanVersionOf(song("k4", "WAP", false, [["tb", "The Tribute Band"]], "Tribute to Cardi B"), wap), "a tribute");
+  assert.ok(!isCleanVersionOf(song("k5", "WAP", false, [["cardi", "Cardi B"]], "Originally Performed by Cardi B"), wap));
+  assert.ok(!isCleanVersionOf(song("k6", "WAP (Live)", false), wap));
+  assert.ok(!isCleanVersionOf(song("k7", "WAP", false, [["cardi", "Cardi B"]], "Live at the Garden"), wap), "a live album");
+  assert.ok(!isCleanVersionOf(song("o1", "WAP", false, [["other", "Someone Else"]]), wap), "a different artist");
+  assert.ok(!isCleanVersionOf(song("o2", "WAP", false, [["megan", "Megan Thee Stallion"], ["cardi", "Cardi B"]]), wap), "the featured artist first isn't the same main artist");
+  // A title's own words aren't a sign of a cover ("Tribute" is still that song).
+  const tribute = song("tribE", "Tribute", true, [["td", "Tenacious D"]], "Tenacious D");
+  assert.ok(isCleanVersionOf(song("tribC", "Tribute", false, [["td", "Tenacious D"]], "Tenacious D"), tribute));
+
+  // Was this song's name what was said?
+  assert.ok(songNameSaid("wap", wap));
+  assert.ok(songNameSaid("wap by cardi b", wap));
+  assert.ok(songNameSaid("wap cardi b megan thee stallion", wap));
+  assert.ok(songNameSaid("the song wap", wap));
+  assert.ok(!songNameSaid("kids party wap mix", wap), "other words around it");
+  assert.ok(!songNameSaid("wa", wap), "half typed");
+  assert.ok(!songNameSaid("swap", wap));
+
+  // Which explicit song was asked for, if any.
+  const results = (tracks: SongEntry[]): MusicSearchResults => ({ tracks: tracks.filter(entry => !entry.explicit).map(entry => entry.result), artists: [], albums: [], playlists: [], hiddenExplicit: tracks.filter(entry => entry.explicit).length });
+  const karaoke = song("k1", "WAP (Karaoke Version)", false, [["kk", "Karaoke Kings"]], "Karaoke Hits");
+  assert.equal(askedExplicitSong("wap", results([wap, karaoke]), [wap, karaoke])?.result.id, "wapE");
+  assert.equal(askedExplicitSong("wap", results([karaoke, wap]), [karaoke, wap])?.result.id, "wapE", "a karaoke track ranked first isn't what was asked for");
+  const hits = song("hits", "Party Rock Anthem", true, [["lmfao", "LMFAO"]]);
+  assert.equal(askedExplicitSong("kids party hits", results([hits]), [hits]), null, "a mood isn't a song");
+  const cleanWap = song("wapC", "WAP (feat. Megan Thee Stallion)", false);
+  assert.equal(askedExplicitSong("wap", results([cleanWap, wap]), [cleanWap, wap]), null, "the song itself is clean");
+  const artistToo = { ...results([wap]), artists: [{ type: "artist" as const, id: "cardi", name: "Cardi B", subtitle: "Artist", imageUrl: null, explicit: false }] };
+  assert.equal(askedExplicitSong("cardi b", artistToo, [wap]), null, "an artist is an artist (their clean songs play)");
+  assert.equal(askedExplicitSong("wap", results([wap]), [wap], "album"), null, "an album asked for is unchanged");
+
+  // The one more search: the song and its main artist, no quotes inside.
+  assert.equal(cleanVersionQuery(wap), 'track:"WAP" artist:"Cardi B"');
+  assert.equal(cleanVersionQuery(song("q", 'Say "Hi" - Radio Edit', true, [["x", 'DJ "X"']])), 'track:"Say Hi" artist:"DJ X"');
+  assert.equal(cleanVersionQuery(song("q2", "Song", true, [])), null);
 }
 
 console.log("music-search tests passed");

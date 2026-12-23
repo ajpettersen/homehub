@@ -7,7 +7,9 @@
 // (lib/kioskMusicSettings.ts), songs Spotify marks explicit never show up, and
 // albums, artists and playlists start as a list of their non-explicit songs
 // instead of the whole thing. That can't cover everything: see
-// `EXPLICIT_LIMITS` (Settings shows it).
+// `EXPLICIT_LIMITS` (Settings shows it). A song asked for by name that's
+// explicit plays as Spotify's clean version of it, or not at all (findMusic),
+// never a karaoke track, a cover or some other song in its place.
 //
 // Spotify's 2026 Web API limits shape this: search returns at most 10 per
 // type, an artist's top tracks are gone (so an artist's songs come from a
@@ -26,6 +28,8 @@ export interface MusicSearchResult {
   subtitle: string;
   imageUrl: string | null;
   explicit: boolean;
+  /** The clean version of an explicit song that was asked for (findMusic), shown as "Clean". */
+  clean?: boolean;
 }
 
 export interface MusicSearchResults {
@@ -123,7 +127,45 @@ export function parseSearchResults(body: unknown, allowExplicit: boolean, accoun
   return results;
 }
 
-const searchCache = new Map<string, { at: number; results: MusicSearchResults }>();
+/**
+ * One song in a search answer, explicit or not, in Spotify's order, with what
+ * it takes to tell versions of a song apart. Server only: it holds the
+ * explicit songs search leaves out, so it never goes to a screen.
+ */
+export interface SongEntry {
+  result: MusicSearchResult;
+  /** Spotify's flag; a song without it counts as explicit. */
+  explicit: boolean;
+  artistIds: string[];
+  artistNames: string[];
+  album: string;
+}
+
+/** Every playable song in a search answer, explicit ones included, in Spotify's order. */
+export function parseSongs(body: unknown): SongEntry[] {
+  const songs: SongEntry[] = [];
+  for (const entry of items((body as { tracks?: unknown } | null)?.tracks)) {
+    const raw = entry as Record<string, unknown> | null;
+    const trackId = raw && id(raw);
+    if (!raw || !trackId || raw.is_playable === false) continue;
+    const explicit = raw.explicit !== false;
+    const album = (raw.album ?? {}) as Record<string, unknown>;
+    const artists = Array.isArray(raw.artists) ? raw.artists as Array<{ id?: unknown; name?: unknown } | null> : [];
+    songs.push({
+      result: { type: "track", id: trackId, name: text(raw.name) || "Untitled", subtitle: names(raw.artists), imageUrl: pickImage(album.images, 64), explicit },
+      explicit,
+      artistIds: artists.map(artist => (typeof artist?.id === "string" ? artist.id : "")),
+      artistNames: artists.map(artist => text(artist?.name)),
+      album: text(album.name),
+    });
+  }
+  return songs;
+}
+
+interface SearchFound { results: MusicSearchResults; songs: SongEntry[] }
+type SearchKinds = "all" | "track";
+
+const searchCache = new Map<string, { at: number; found: SearchFound }>();
 const searchTimes = new Map<number, number[]>();
 
 export function forgetSearchCache(householdId?: number): void {
@@ -142,10 +184,15 @@ export function forgetSearchCache(householdId?: number): void {
  * the same search is answered from memory for two minutes.
  */
 export async function searchMusic(householdId: number, query: string, allowExplicit: boolean, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicSearchResults> {
-  const key = `${householdId}|${allowExplicit ? 1 : 0}|${query.toLowerCase()}`;
+  return (await searchFound(householdId, query, "all", allowExplicit, config, store)).results;
+}
+
+/** One search (all kinds, or songs only), with every song kept for findMusic. Same limit and memory as searchMusic. */
+async function searchFound(householdId: number, query: string, kinds: SearchKinds, allowExplicit: boolean, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<SearchFound> {
+  const key = `${householdId}|${allowExplicit ? 1 : 0}|${kinds === "all" ? "a" : "t"}|${query.toLowerCase()}`;
   const now = Date.now();
   const cached = searchCache.get(key);
-  if (cached && now - cached.at < SEARCH_FRESH_MS) return cached.results;
+  if (cached && now - cached.at < SEARCH_FRESH_MS) return cached.found;
 
   const recent = (searchTimes.get(householdId) ?? []).filter(at => now - at < SEARCH_WINDOW_MS);
   if (recent.length >= MAX_SEARCHES_PER_WINDOW) {
@@ -153,16 +200,16 @@ export async function searchMusic(householdId: number, query: string, allowExpli
   }
   searchTimes.set(householdId, [...recent, now]);
 
-  const params = new URLSearchParams({ q: query, type: "track,artist,album,playlist", limit: String(SEARCH_LIMIT) });
+  const params = new URLSearchParams({ q: query, type: kinds === "all" ? "track,artist,album,playlist" : "track", limit: String(SEARCH_LIMIT) });
   const body = await spotifySession(householdId, config, store).request("GET", `/search?${params}`);
-  const accountId = allowExplicit ? null : (await store.load(householdId).catch(() => null))?.spotifyUserId ?? null;
-  const results = parseSearchResults(body, allowExplicit, accountId);
-  searchCache.set(key, { at: now, results });
+  const accountId = allowExplicit || kinds !== "all" ? null : (await store.load(householdId).catch(() => null))?.spotifyUserId ?? null;
+  const found = { results: parseSearchResults(body, allowExplicit, accountId), songs: parseSongs(body) };
+  searchCache.set(key, { at: now, found });
   if (searchCache.size > 200) {
     for (const [k, entry] of searchCache) if (now - entry.at >= SEARCH_FRESH_MS) searchCache.delete(k);
     if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value!);
   }
-  return results;
+  return found;
 }
 
 // ── playing a picked result ────────────────────────────────────────────────────
@@ -341,4 +388,171 @@ export function pickBestResult(query: string, results: MusicSearchResults, prefe
     if (covers) return covers;
   }
   return results.tracks[0] ?? results.albums[0] ?? results.artists[0] ?? results.playlists[0] ?? null;
+}
+
+// ── a song asked for that's explicit: its clean version ────────────────────────
+//
+// Explicit music is off, so "play WAP" used to play whatever clean song ranked
+// best: often a karaoke track or a cover, or nothing. Now, when the song asked
+// for is explicit, Spotify's clean version of that same song is found and
+// played (the owner's ask, 2026-12-22), and with none, nothing plays.
+
+/** Version tags that don't make a different recording: "(Clean)", "- Radio Edit", "(feat. …)", "[Remastered 2011]". */
+const SAME_SONG_TAG = /^(?:(?:super )?clean(?: version| edit| mix)?|explicit(?: version)?|(?:radio|single|album|main|original)(?: edit| version| mix)?|edit(?:ed)?(?: version)?|(?:feat|ft|featuring|with)\b.*|(?:\d{4} )?(?:digital(?:ly)? )?remaster(?:ed)?(?: \d{4})?(?: version)?)$/;
+
+/**
+ * Signs of a version that isn't the artist's own recording of the song:
+ * karaoke, instrumentals, covers, tributes, live albums. Read in a name's
+ * tags, the album's name and the artists' names, never a title's own words
+ * (a song called "Tribute" is still that song).
+ */
+const LOOKALIKE = /\b(?:karaoke|instrumentals?|a ?cappella|acapella|originally performed|made famous|in the style of|as performed by|tributes?|covers?|backing tracks?|sing ?along|lullaby|lullabies|piano versions?|music box|8 bit|nightcore|remixes|unplugged|live (?:at|from|in|on))\b|\blive$/g;
+
+/** Words that may surround a song's name when it's asked for ("bad guy by billie eilish", "the song wap"). */
+const SAID_AROUND = new Set(["by", "from", "the", "a", "song", "track", "feat", "featuring", "ft", "and", "with", "clean", "version", "of", "radio", "edit", "please"]);
+
+/** A song name's tags: what's in brackets and after " - ". */
+function nameParts(name: string): { base: string; tags: string[] } {
+  const tags: string[] = [];
+  let base = name.replace(/\(([^)]*)\)|\[([^\]]*)\]/g, (_whole, round: string | undefined, square: string | undefined) => {
+    tags.push(round ?? square ?? "");
+    return " ";
+  });
+  const parts = base.split(/\s[-–—]\s/);
+  base = parts[0];
+  tags.push(...parts.slice(1));
+  return { base, tags };
+}
+
+/**
+ * What two names of the same song share: the name without case, punctuation
+ * or tags that don't change the recording. Any other tag ("(Live)",
+ * "(Acoustic)", "- Remix") stays, so those never pass for the song. Null
+ * for a name with nothing left.
+ */
+export function songKey(name: string): string | null {
+  const { base, tags } = nameParts(name);
+  const title = plain(base);
+  if (!title) return null;
+  const kept = tags.map(plain).filter(tag => tag && !SAME_SONG_TAG.test(tag)).sort();
+  return [title, ...kept].join(" | ");
+}
+
+/** A song's name to say: without "(Clean)", "(feat. …)", "- Radio Edit" and the like. */
+export function songTitle(name: string): string {
+  const parts = name
+    .replace(/\s*\(([^)]*)\)|\s*\[([^\]]*)\]/g, (whole, round: string | undefined, square: string | undefined) => (SAME_SONG_TAG.test(plain(round ?? square ?? "")) ? "" : whole))
+    .split(/\s[-–—]\s/);
+  const title = [parts[0], ...parts.slice(1).filter(part => !SAME_SONG_TAG.test(plain(part)))].join(" - ").replace(/\s+/g, " ").trim();
+  return title || name.trim();
+}
+
+function lookalikeWords(song: SongEntry): string[] {
+  const where = [...nameParts(song.result.name).tags, song.album, ...song.artistNames].map(plain);
+  return where.flatMap(part => part.match(LOOKALIKE) ?? []);
+}
+
+function sameMainArtist(a: SongEntry, b: SongEntry): boolean {
+  if (a.artistIds[0] && b.artistIds[0]) return a.artistIds[0] === b.artistIds[0];
+  const first = plain(a.artistNames[0] ?? "");
+  return !!first && first === plain(b.artistNames[0] ?? "");
+}
+
+/**
+ * Whether `candidate` is Spotify's clean version of the explicit song
+ * `asked`: not explicit, the same song name once tags like "(Clean)" or
+ * "(feat. …)" are set aside, the same main artist, and nothing that marks a
+ * karaoke, instrumental, cover, tribute or live version that the asked-for
+ * song doesn't have itself. When unsure, it isn't.
+ */
+export function isCleanVersionOf(candidate: SongEntry, asked: SongEntry): boolean {
+  if (candidate.explicit || candidate.result.id === asked.result.id) return false;
+  const key = songKey(candidate.result.name);
+  if (!key || key !== songKey(asked.result.name)) return false;
+  if (!sameMainArtist(candidate, asked)) return false;
+  const theirs = lookalikeWords(asked);
+  return lookalikeWords(candidate).every(word => theirs.includes(word));
+}
+
+/**
+ * Whether this song's name was what was said: the name itself ("wap",
+ * "shake it off"), or the name with its artists and words like "by" or "the
+ * song" around it ("bad guy by billie eilish"). Not a mood or a few words
+ * that happen to be in a title ("kids party hits").
+ */
+export function songNameSaid(query: string, song: SongEntry): boolean {
+  const said = plain(query);
+  const title = core(song.result.name);
+  if (!said || !title) return false;
+  if (said === title || said === plain(song.result.name) || noThe(said) === noThe(title)) return true;
+  const padded = ` ${said} `;
+  const at = padded.indexOf(` ${title} `);
+  if (at < 0) return false;
+  const rest = `${padded.slice(0, at)} ${padded.slice(at + title.length + 2)}`.split(" ").filter(Boolean);
+  const artists = new Set(song.artistNames.flatMap(artist => plain(artist).split(" ")));
+  return rest.every(word => SAID_AROUND.has(word) || artists.has(word));
+}
+
+/**
+ * The explicit song that was asked for, if that's what happened: the best
+ * match with explicit songs counted would be a song, and the first song
+ * whose name was said (karaoke and covers aside) is explicit. Anything else
+ * (an artist, album or playlist, a clean song, a mood) is left as before.
+ */
+export function askedExplicitSong(query: string, results: MusicSearchResults, songs: SongEntry[], prefer: MusicItemType | null = null): SongEntry | null {
+  const pick = pickBestResult(query, { ...results, tracks: songs.map(song => song.result) }, prefer);
+  if (pick?.type !== "track") return null;
+  const asked = songs.find(song => songNameSaid(query, song) && lookalikeWords(song).length === 0);
+  return asked?.explicit ? asked : null;
+}
+
+/** The one more search for a clean version: `track:"…" artist:"…"`. Null without a name and an artist. */
+export function cleanVersionQuery(asked: SongEntry): string | null {
+  const title = nameParts(asked.result.name).base.replace(/"/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const artist = (asked.artistNames[0] ?? "").replace(/"/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+  return title && artist ? `track:"${title}" artist:"${artist}"` : null;
+}
+
+/** found / none: an explicit song was asked for, and its clean version was or wasn't there. failed: couldn't look. */
+export type CleanVersion = "found" | "none" | "failed" | "n/a";
+
+export interface MusicFind {
+  results: MusicSearchResults;
+  /** What to play: the best match, or the asked-for song's clean version. Null with nothing that should play. */
+  best: MusicSearchResult | null;
+  cleanVersion: CleanVersion;
+  /** With "found": the song's name and main artist, for "Playing the clean version of …". */
+  song?: { title: string; artist: string };
+  /** With "failed": why the clean version couldn't be looked for. */
+  error?: SpotifyError;
+}
+
+/**
+ * Search, then what to play, for voice and the Music tab's Top result. Like
+ * pickBestResult, except when the song asked for is explicit and explicit
+ * music is off: then its clean version, looked for in these results and
+ * then with one more search (same limit and memory), or nothing. Never an
+ * unrelated song, a karaoke track or a cover in its place.
+ */
+export async function findMusic(householdId: number, query: string, prefer: MusicItemType | null, allowExplicit: boolean, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicFind> {
+  const found = await searchFound(householdId, query, "all", allowExplicit, config, store);
+  const { results } = found;
+  const asked = allowExplicit ? null : askedExplicitSong(query, results, found.songs, prefer);
+  if (!asked) return { results, best: pickBestResult(query, results, prefer), cleanVersion: "n/a" };
+  let clean = found.songs.find(song => isCleanVersionOf(song, asked));
+  const more = clean ? null : cleanVersionQuery(asked);
+  if (more) {
+    try {
+      clean = (await searchFound(householdId, more, "track", false, config, store)).songs.find(song => isCleanVersionOf(song, asked));
+    } catch (error) {
+      return { results, best: null, cleanVersion: "failed", error: error instanceof SpotifyError ? error : new SpotifyError("unavailable", "Spotify search failed") };
+    }
+  }
+  if (!clean) return { results, best: null, cleanVersion: "none" };
+  return {
+    results,
+    best: { ...clean.result, clean: true },
+    cleanVersion: "found",
+    song: { title: songTitle(clean.result.name), artist: clean.artistNames[0] ?? "" },
+  };
 }

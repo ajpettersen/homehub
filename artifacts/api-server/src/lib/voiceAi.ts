@@ -742,7 +742,12 @@ export async function isFlagged(client: VoiceAiClient, texts: string[]): Promise
  * for the model (never spoken as is). The route supplies it: timers are
  * handed to the screen, everything else runs on the server with its checks.
  */
-export type VoiceActionRunner = (action: VoiceAction) => Promise<{ ok: boolean; result: string }>;
+/**
+ * `sayAsIs`: the action did something other than the words asked for (the
+ * clean version of an explicit song), so its result is what's said, never the
+ * model's own confirmation, which was written before it knew.
+ */
+export type VoiceActionRunner = (action: VoiceAction) => Promise<{ ok: boolean; result: string; sayAsIs?: boolean }>;
 
 /** How long each part took, in ms, for the log (never any text). */
 export interface VoiceAiTimings {
@@ -912,6 +917,8 @@ export async function runVoiceAi(
   let rounds = 0;
   /** Set when an action that was tried didn't work: the model's own confirmation is then not used. */
   let unsureFinal = false;
+  /** Set when an action that worked did something other than what was asked (sayAsIs): its result is said instead. */
+  let saidAsIs = false;
   const timings: VoiceAiTimings = { model: [], moderation: 0, actions: 0, reads: 0, web: 0, firstPart: null, usage: [] };
   let reads = 0;
   /**
@@ -1133,6 +1140,7 @@ export async function runVoiceAi(
           timings.actions += Date.now() - actionStarted;
           if (outcome.ok) actions.push(action);
           else failedThisRound = true;
+          if (outcome.ok && outcome.sayAsIs) saidAsIs = true;
           outcomes.push(outcome.result);
           result = outcome.result;
         }
@@ -1154,6 +1162,8 @@ export async function runVoiceAi(
     }
   }
   if (unsureFinal) final = null;
+  // A clean version played instead of the explicit song asked for: the results say so, the model's confirmation can't.
+  if (saidAsIs) final = null;
   const webResult: WebResult | undefined = announcedFailed ?? webOutcome?.kind;
   const extra = { reads, web: webAsked, ...(webWhy ? { webWhy } : {}), ...(webResult ? { webResult } : {}) };
   if (announcedFailed) {

@@ -11,8 +11,8 @@ import { SpotifyError, problemMessage } from "./spotifyClient";
 import { getSonosFavorites, playSonosFavorite, spotifyWakeFailed, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
 import { didYouMeanFavorite, favoriteMissingReply, roomUnreachableReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
 import { getMusicState } from "./kioskMusic";
-import { pickBestResult, searchMusic } from "./musicSearch";
-import { musicBlockedBy, pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
+import { findMusic, type CleanVersion, type MusicSearchResult } from "./musicSearch";
+import { NO_CLEAN_VERSION_REPLY, cleanVersionReply, musicBlockedBy, pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
 import {
   cleanPlaceName,
   matchPlaces,
@@ -117,8 +117,12 @@ export function voiceMusicProblem(problem: SpotifyError["problem"]): string {
   return problemMessage(problem);
 }
 
-/** `why`: a short code for the music log line (no names, titles or words said). */
-export type Outcome = { done: boolean; reply: string; why?: string };
+/**
+ * `why`: a short code for the music log line (no names, titles or words said).
+ * `cleanVersion`: whether an explicit song was asked for and its clean version
+ * found (lib/musicSearch.ts findMusic), for the same line.
+ */
+export type Outcome = { done: boolean; reply: string; why?: string; cleanVersion?: CleanVersion };
 
 /** The log code for an error: which side and its problem. */
 export function errorCode(error: unknown): string {
@@ -223,15 +227,22 @@ export async function runMusicInRooms(
   }
 }
 
-type Best = NonNullable<ReturnType<typeof pickBestResult>>;
+type Best = MusicSearchResult;
 
 /**
  * "Play X in the sport court": through Spotify Connect when Spotify can see
  * the room; otherwise one of the household's Sonos Favorites (or Sonos
  * playlists) by that name, loaded on the room by Sonos itself; otherwise plain
- * words on what's missing and what can play there.
+ * words on what's missing and what can play there. An explicit song asked for
+ * plays as its clean version, or not at all (lib/musicSearch.ts findMusic).
  */
 async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music.playlist" }>, rooms: PlaceRoom[], links: MusicLinks): Promise<Outcome> {
+  const note: { cleanVersion?: CleanVersion } = {};
+  const outcome = await playNamedInRoomsSteps(action, rooms, links, note);
+  return note.cleanVersion && note.cleanVersion !== "n/a" ? { ...outcome, cleanVersion: note.cleanVersion } : outcome;
+}
+
+async function playNamedInRoomsSteps(action: Extract<VoiceMusicAction, { type: "music.playlist" }>, rooms: PlaceRoom[], links: MusicLinks, note: { cleanVersion?: CleanVersion }): Promise<Outcome> {
   const { householdId, spotify } = links;
   const sonos = links.sonos!;
   const roomIds = rooms.map(room => room.id);
@@ -246,6 +257,8 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
     // What Spotify would play: one of the household's playlists, or the best search result.
     let playlist: { id: string; name: string } | null = null;
     let best: Best | null = null;
+    /** The explicit song asked for, when its clean version is what plays. */
+    let cleanSong: { title: string; artist: string } | undefined;
     let householdPlaylists: string[] = [];
     let notOnSpotify: string | null = null;
     let askedForPlaylist = false;
@@ -266,13 +279,18 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
         if (pick.kind === "playlist") playlist = { id: pick.id, name: pick.name };
         else {
           askedForPlaylist = action.prefer === "playlist";
-          const results = await searchMusic(householdId, pick.query, allowExplicit, spotify.config, spotify.store).catch((error: unknown) => {
+          const found = await findMusic(householdId, pick.query, pick.prefer, allowExplicit, spotify.config, spotify.store).catch((error: unknown) => {
             if (error instanceof SpotifyError) spotifyDown = error;
             return null;
           });
-          if (!results) return { done: false, reply: voiceMusicProblem(spotifyDown?.problem ?? "unavailable"), why: errorCode(spotifyDown) };
-          best = pickBestResult(pick.query, results, pick.prefer);
-          if (!best && results.hiddenExplicit > 0) notOnSpotify = `What I found for ${pick.query} is marked explicit, and explicit music is off.`;
+          if (!found) return { done: false, reply: voiceMusicProblem(spotifyDown?.problem ?? "unavailable"), why: errorCode(spotifyDown) };
+          note.cleanVersion = found.cleanVersion;
+          // The explicit song asked for: Spotify couldn't be asked for its clean version. Never something else instead.
+          if (found.cleanVersion === "failed") return { done: false, reply: voiceMusicProblem(found.error?.problem ?? "unavailable"), why: errorCode(found.error) };
+          best = found.best;
+          cleanSong = found.song;
+          if (found.cleanVersion === "none") notOnSpotify = NO_CLEAN_VERSION_REPLY;
+          else if (!best && found.results.hiddenExplicit > 0) notOnSpotify = `What I found for ${pick.query} is marked explicit, and explicit music is off.`;
         }
       }
     }
@@ -287,7 +305,7 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       const played = await playIn({ householdId, spotify, sonos, allowExplicit }, roomIds, command);
       if (played.ok) {
         const said = ` in ${spokenPlace(played.roomNames)}`;
-        const reply = best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.`;
+        const reply = best ? (cleanSong ? cleanVersionReply(cleanSong, said) : searchPlayReply(best, allowExplicit, said)) : `Playing ${playlist!.name}${said}.`;
         return { done: true, reply: shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply, why: `ok:${played.how}` };
       }
       if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms), why: `${played.from}:${played.problem}` };

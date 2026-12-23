@@ -1368,7 +1368,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           maxCols={topCard ? 1 : 2}
           head={topCard ? undefined : head}
           render={item => resultRow(item, resultKind === "all"
-            ? `${`${item.type}:${item.id}` === topKey ? "Top result · " : ""}${resultDetail(item)}`
+            ? `${`${item.type}:${item.id}` === topKey ? `Top result · ${item.clean ? "Clean · " : ""}` : ""}${resultDetail(item)}`
             : item.type === "artist" ? "Artist" : item.subtitle.replace(/^Playlist · /, ""))}
         />
       );
@@ -1390,6 +1390,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
                   <FitText className="text-xl font-semibold leading-tight text-foreground" min={0.7}>{top.name}</FitText>
                   <span className="mt-1 flex items-center gap-1.5 text-sm text-foreground/70">
                     {top.explicit && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-semibold text-foreground" aria-label="Explicit">E</span>}
+                    {top.clean && <span className="shrink-0 text-xs font-semibold text-foreground">Clean</span>}
                     <FitText className="min-w-0" min={0.8} oneLine>{resultDetail(top)}</FitText>
                   </span>
                 </span>

@@ -323,14 +323,15 @@ try {
   result = await say("play hailey's mix playlist in the sport court");
   assert.match(result.reply, /^Spotify can't reach the Sport Court, even after I started Dinner Jazz there\./);
 
-  // Explicit off and Spotify's only match is explicit: says so, and doesn't play a favorite that sounds like it.
+  // Explicit off and the song asked for is explicit, with no clean version: says so, and doesn't play a favorite
+  // that sounds like it (lib/musicSearch.ts findMusic).
   const searchBefore = globalThis.fetch;
   globalThis.fetch = (async (input: URL | string, init?: RequestInit) => String(input).includes("/v1/search")
     ? Response.json({ tracks: { items: [{ type: "track", id: "dj", name: "Dinner Jazz", explicit: true, uri: "spotify:track:dj", artists: [{ id: "a", name: "A" }], album: { images: [] } }] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } })
     : searchBefore(input, init)) as typeof fetch;
   result = await say("play dinner jazz song in the sport court");
   globalThis.fetch = searchBefore;
-  assert.match(result.reply, /marked explicit, and explicit music is off/);
+  assert.match(result.reply, /^That song is explicit, and Spotify doesn't have a clean version\./);
 
     // "Play music in the sport court" with nothing queued: says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });

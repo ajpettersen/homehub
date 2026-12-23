@@ -2165,6 +2165,18 @@ export function searchPlayReply(result: { type: MusicKind; name: string; subtitl
   }
 }
 
+/**
+ * What voice says after starting the clean version of an explicit song that
+ * was asked for. The song and artist are Spotify's words, so this line is
+ * moderated like any reply (never an own line).
+ */
+export function cleanVersionReply(song: { title: string; artist: string }, where: string): string {
+  return `Playing the clean version of ${song.title}${song.artist ? ` by ${song.artist}` : ""}${where}.`;
+}
+
+/** The song asked for is explicit and Spotify has no clean version of it: nothing plays in its place. */
+export const NO_CLEAN_VERSION_REPLY = "That song is explicit, and Spotify doesn't have a clean version. Want something else?";
+
 export interface VoiceSpeaker { id: string; name: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
 /** `aliases`: what the family calls it (Settings → Music → Playlists); `people`: whose it is (first names, "Family"). */
 export interface VoicePlaylist { id: string; name: string; aliases?: string[]; people?: string[] }
