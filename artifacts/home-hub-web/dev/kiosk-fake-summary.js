@@ -475,7 +475,7 @@
       { id: "u3", title: "Clean out the garage shelves", icon: "outside", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
     ];
     // A kids' home job any kid may do (Maintenance → "Kids can do this"): Done asks "Who did it?".
-    if (mode === "busy" && window.__kioskFakeMaintenance !== "off") chores.push({ id: "kj1", title: "Shovel the front steps", icon: "outside", assigneeName: null, assigneeColor: null, assigneeInitials: null, dueDate: s.today, isOverdue: false, points: 15, awaitingApproval: false, kidJob: true });
+    if ((window.__kioskFake || "busy") === "busy" && window.__kioskFakeMaintenance !== "off") chores.push({ id: "kj1", title: "Shovel the front steps", icon: "outside", assigneeName: null, assigneeColor: null, assigneeInitials: null, dueDate: s.today, isOverdue: false, points: 15, awaitingApproval: false, kidJob: true });
     // window.__kioskFakeGrabs = "none": nothing up for grabs (Kids → Chores → More says so).
     if (window.__kioskFakeGrabs === "none") upForGrabs.length = 0;
     // Hourly: cold, light snow around midday today, clear tomorrow and the day after (the header shows as many parts as fit).

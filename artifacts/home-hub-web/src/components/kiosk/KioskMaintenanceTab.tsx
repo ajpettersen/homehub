@@ -147,21 +147,40 @@ export function MaintenanceTab({ summary, shape, onRefresh }: { summary: KioskSu
 function HomeColumns({ homes, today, compact, actions }: { homes: WallMaintenanceHome[]; today: string; compact: boolean; actions: RowActions }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const { cols, rows } = columnGrid(homes.length, size.width, size.height, COLUMN_SIZES);
-  const cellHeight = rows > 0 ? Math.floor((size.height - (rows - 1) * COLUMN_SIZES.gap) / rows) : 0;
+  // Stacked (one column): each home's share of the height follows how many tasks it has, so a short list
+  // doesn't hold half the screen empty while a long one pages. Side by side: one height for all.
+  const heights = stackedHeights(homes, cols, rows, size.height);
   // Every column wears the same type: the smallest any of them needed to show all its tasks.
   const [level, onNeed] = useSharedStep(compact ? 1 : 0, homes.map(home => home.id));
   return (
     <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
       {size.width > 0 && (
-        <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: COLUMN_SIZES.gap }}>
-          {homes.map(home => (
-            <HomeColumn key={home.id} home={home} today={today} room={cellHeight - COLUMN_SIZES.head - COLUMN_SIZES.pad}
+        <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridTemplateRows: heights.map(height => `${height}px`).join(" "), gap: COLUMN_SIZES.gap }}>
+          {homes.map((home, index) => (
+            <HomeColumn key={home.id} home={home} today={today} room={heights[Math.floor(index / cols)] - COLUMN_SIZES.head - COLUMN_SIZES.pad}
               level={level} onNeed={onNeed} actions={actions} />
           ))}
         </div>
       )}
     </div>
   );
+}
+
+/**
+ * Each grid row's height. Stacked homes share the height by their tasks (a heading plus a least-height row
+ * each), never below a heading and two rows; side by side, or several columns, rows are equal.
+ */
+function stackedHeights(homes: WallMaintenanceHome[], cols: number, rows: number, height: number): number[] {
+  if (rows <= 0) return [];
+  const room = height - (rows - 1) * COLUMN_SIZES.gap;
+  if (cols !== 1 || rows === 1) return Array.from({ length: rows }, () => Math.floor(room / rows));
+  const least = COLUMN_SIZES.head + COLUMN_SIZES.pad + 2 * COLUMN_SIZES.tile;
+  const wants = homes.map(home => COLUMN_SIZES.head + COLUMN_SIZES.pad + Math.max(1, home.tasks.length) * COLUMN_SIZES.tile);
+  const total = wants.reduce((sum, want) => sum + want, 0);
+  const shares = wants.map(want => Math.max(Math.min(least, Math.floor(room / rows)), Math.floor(room * want / total)));
+  // Rounding and the floor can leave a few pixels over or short: the first (the main home) takes the difference.
+  shares[0] += room - shares.reduce((sum, share) => sum + share, 0);
+  return shares;
 }
 
 function HomeColumn({ home, today, room, level, onNeed, actions }: {
@@ -178,7 +197,8 @@ function HomeColumn({ home, today, room, level, onNeed, actions }: {
   const pages = measured ? pagesByHeight(measured.heights, room) : [[0, home.tasks.length] as [number, number]];
   const current = Math.min(page, pages.length - 1);
   const [from, to] = pages[current];
-  const late = overdueCount(home);
+  // Not counting one just done here (it waits with Undo).
+  const late = overdueCount({ ...home, tasks: home.tasks.filter(task => !actions.recent.has(task.id)) });
   return (
     <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-border/60 bg-background/45 px-4" aria-label={home.name}>
       <h2 className="flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: COLUMN_SIZES.head }}>
