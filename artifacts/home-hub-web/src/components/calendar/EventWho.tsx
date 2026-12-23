@@ -58,7 +58,8 @@ export function EventWho({ event, who, onSaved }: { event: CalendarEvent; who: W
 
   return (
     <div className="flex gap-3">
-      <dt className="pt-2 text-muted-foreground"><Users className="h-4 w-4" aria-label="Who it's for" /></dt>
+      {/* As tall as a chip, so the icon sits level with the first row of chips. */}
+      <dt className="flex h-11 items-center text-muted-foreground sm:h-10"><Users className="h-4 w-4" aria-label="Who it's for" /></dt>
       <dd className="min-w-0 flex-1 space-y-2">
         <div role="group" aria-label="Who it's for" className="flex flex-wrap gap-1.5">
           {chips.map(chip => {
@@ -70,7 +71,7 @@ export function EventWho({ event, who, onSaved }: { event: CalendarEvent; who: W
                 aria-pressed={on}
                 disabled={busy !== null}
                 onClick={() => setSelection(current => toggleWho(current, chip.id))}
-                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border-2 py-0.5 pl-1 pr-3 text-sm font-semibold transition-[opacity,filter] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-60 ${on ? "border-transparent hover:brightness-95" : "border-border bg-card text-foreground hover:bg-muted"}`}
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border-2 py-0.5 pl-1 pr-3 text-left text-sm font-semibold transition-[opacity,filter] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-60 sm:min-h-10 ${on ? "border-transparent hover:brightness-95" : "border-border bg-card text-foreground hover:bg-muted"}`}
                 // Picked: filled with their colour. Not picked: their picture carries the colour (an outline in a
                 // deep colour, like the Family navy, all but vanished on the dark theme).
                 style={on ? personStyle(chip.color) : undefined}
@@ -98,16 +99,19 @@ export function EventWho({ event, who, onSaved }: { event: CalendarEvent; who: W
           <span className="ml-auto flex items-center gap-2">
             <span className="grid justify-items-end">
               <span className={`col-start-1 row-start-1 ${chosen && !changed ? "" : "invisible"}`}>
-                <Button type="button" variant="link" size="sm" className="h-10 px-1" disabled={busy !== null || !chosen || changed} onClick={() => void send(null)}>
+                {/* Right-aligned, so the spinner grows it leftwards and the words stay put. */}
+                <Button type="button" variant="link" size="sm" className="h-11 px-1 sm:h-10" disabled={busy !== null || !chosen || changed} onClick={() => void send(null)}>
                   {busy === "undo" && <Loader2 className="h-4 w-4 animate-spin" />} Let HomeHub decide
                 </Button>
               </span>
               <span className={`col-start-1 row-start-1 ${changed ? "" : "invisible"}`}>
-                <Button type="button" variant="ghost" size="sm" className="h-10" disabled={busy !== null || !changed} onClick={() => setSelection(saved)}>Cancel</Button>
+                <Button type="button" variant="ghost" size="sm" className="h-11 sm:h-10" disabled={busy !== null || !changed} onClick={() => setSelection(saved)}>Cancel</Button>
               </span>
             </span>
-            <Button type="button" size="sm" className="h-10 px-4" disabled={busy !== null || !changed} onClick={() => void send(selection)}>
-              {busy === "save" && <Loader2 className="h-4 w-4 animate-spin" />} Save
+            {/* While saving, the spinner sits over the word, so the buttons keep their width and place. */}
+            <Button type="button" size="sm" className="relative h-11 px-4 sm:h-10" disabled={busy !== null || !changed} onClick={() => void send(selection)}>
+              <span className={busy === "save" ? "opacity-0" : undefined}>Save</span>
+              {busy === "save" && <Loader2 className="absolute h-4 w-4 animate-spin" aria-hidden />}
             </Button>
           </span>
         </div>
