@@ -55,6 +55,10 @@ export const ACTIVITY_KINDS = [
   "vacuum.started", "vacuum.paused", "vacuum.sent_home",
   // A parent marked a kid as staying home from school today, or took it back (routes/homeToday.ts).
   "kid.home_today",
+  // Maintenance marked done at the wall screen, and its Undo (routes/kioskMaintenance.ts).
+  "maintenance.done", "maintenance.undone",
+  // A kid did a kids' maintenance job; it waits for a parent (lib/maintenanceKidJobs.ts).
+  "maintenance.kid_job",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -81,6 +85,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "vacuum.started", "vacuum.paused", "vacuum.sent_home",
   // A kid home from school says who's in the house today, like the thermostats.
   "kid.home_today",
+  // Stars waiting for a parent's yes, like a kid's ask.
+  "maintenance.kid_job",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -129,6 +135,10 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "vacuum.paused": "/",
   "vacuum.sent_home": "/",
   "kid.home_today": "/kids",
+  "maintenance.done": "/tasks?view=maintenance",
+  "maintenance.undone": "/tasks?view=maintenance",
+  // Approved where paid chores are (Kids → Chores).
+  "maintenance.kid_job": "/kids",
 };
 
 /**
@@ -353,6 +363,12 @@ export function activityText(item: {
     case "vacuum.sent_home": return n > 1 ? `sent ${item.detail ?? "the vacuum"} home ${n} times` : `sent ${item.detail ?? "the vacuum"} home`;
     // detail "on" (home today) or "off" (taken back); the date is always that day's.
     case "kid.home_today": return item.detail === "off" ? `said ${who} is going to school today after all` : `said ${who} is home from school today`;
+    // The actor is "Wall screen"; target the task's title, detail the home's name.
+    case "maintenance.done": return (n > 1 ? `marked ${n} home tasks done` : `marked ${t ?? "a home task"} done`) + (item.detail ? ` · ${item.detail}` : "");
+    case "maintenance.undone": return (n > 1 ? `undid ${n} home tasks` : `undid marking ${t ?? "a home task"} done`) + (item.detail ? ` · ${item.detail}` : "");
+    // The actor is the kid; it waits for a parent's approval in Kids → Chores.
+    case "maintenance.kid_job": return (n > 1 ? `did ${n} home jobs for stars` : `did the home job ${t ?? ""} for stars`.replace("  ", " "))
+      + (item.detail ? ` · ${item.detail}` : "");
     default: return "did something";
   }
 }

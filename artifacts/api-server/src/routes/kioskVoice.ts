@@ -837,6 +837,10 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null, "assignee", today);
   if (result.kind === "missing") return { ok: false as const, reply: `${chore.title} is already done.` };
   if (result.kind === "conflict") {
+    // A home job any kid can do needs their name: that's a tap on the wall screen (lib/maintenanceKidJobs.ts).
+    if ("code" in result && result.code === "pickKid") {
+      return { ok: false as const, reply: `Tap Done on ${chore.title} on the wall screen and pick who did it.` };
+    }
     return {
       ok: false as const,
       reply: result.error === "That chore is already done"

@@ -36,6 +36,8 @@ import {
   SuppliesSection, SupplyDoneDialog, SupplySuggestionPrompt, TaskSupplyControls, supplyNotice,
 } from "@/components/maintenance/MaintenanceSupplies";
 import { SupplyApiError, suppliesApi, useMaintenanceSupplies, type SupplyUpdate } from "@/lib/maintenanceSupplies";
+import { useKidJobs } from "@/lib/maintenanceKidJobs";
+import { KidJobControls } from "@/components/maintenance/KidJobControls";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
 // ── category config ────────────────────────────────────────────────────────────
@@ -136,6 +138,8 @@ function TaskCard({
   updatingDueDate,
   busy,
   supplyControls,
+  kidJobControls,
+  kidJobStars,
   suggestion,
 }: {
   task: any;
@@ -149,6 +153,10 @@ function TaskCard({
   busy: boolean;
   /** "Uses supply" in the details (Maintenance → Supplies). */
   supplyControls?: React.ReactNode;
+  /** "Kids can do this" in the details (parents only; components/maintenance/KidJobControls.tsx). */
+  kidJobControls?: React.ReactNode;
+  /** A kids' job's stars, shown beside the schedule (parents only). */
+  kidJobStars?: number | null;
   /** "Count filters for this?" under the title. */
   suggestion?: React.ReactNode;
 }) {
@@ -190,6 +198,9 @@ function TaskCard({
             <span className="text-xs text-muted-foreground">
               {task.scheduleType === "one-time" ? "One-time task" : `Every ${task.frequencyDays}d`}
             </span>
+            {kidJobStars != null && (
+              <span className="text-xs font-semibold text-amber-700 dark:text-amber-300" title="Kids can do this">Kids · ★ {kidJobStars}</span>
+            )}
           </div>
         </div>
 
@@ -290,6 +301,8 @@ function TaskCard({
           </div>
 
           {supplyControls}
+
+          {kidJobControls}
 
           <div onClick={e => e.stopPropagation()}>
             <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Next due date</p>
@@ -743,6 +756,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const [deletingTask, setDeletingTask] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const supplies = useMaintenanceSupplies();
+  const kidJobs = useKidJobs(isParent);
   // Marking a task that uses a supply done asks "how many now?" first.
   const [countingTask, setCountingTask] = useState<{ id: string; title: string } | null>(null);
   const [countPending, setCountPending] = useState(false);
@@ -764,6 +778,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
     queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }),
     // New or renamed tasks can bring a "count filters for this?" suggestion.
     supplies.reload(),
+    // A task done, moved or deleted moves its kids' job with it.
+    kidJobs.reload(),
   ]);
 
   const handleComplete = (id: string) => {
@@ -979,6 +995,16 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         updatingDueDate={updatingDueDateId === task.id}
         busy={pendingTaskId === task.id}
         supplyControls={<TaskSupplyControls taskId={task.id} propertyId={task.propertyId} data={supplies.data} reload={supplies.reload} />}
+        kidJobStars={kidJobs.jobs?.get(String(task.id))?.points ?? null}
+        kidJobControls={isParent && (kidJobs.jobs || kidJobs.notReady) ? (
+          <KidJobControls
+            taskId={String(task.id)}
+            job={kidJobs.jobs?.get(String(task.id))}
+            kids={(members ?? []).filter(m => m.role === "child")}
+            notReady={kidJobs.notReady}
+            reload={kidJobs.reload}
+          />
+        ) : null}
         suggestion={(() => {
           const offer = supplies.data?.suggestions.find(s => s.taskId === task.id);
           return offer ? <SupplySuggestionPrompt suggestion={offer} propertyId={task.propertyId} reload={supplies.reload} /> : null;

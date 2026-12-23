@@ -1,11 +1,13 @@
 // A chore's row and its Done / Undo button, shared by Home's Today card and the Chores tab.
 // ChoreActionsContext is provided by pages/Kiosk.tsx (it calls the server).
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { AlarmClock, Check, Loader2, Undo2 } from "lucide-react";
 import { KIOSK_ROW, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { KidPicture } from "@/components/kiosk/KidPicture";
 import type { KioskChore } from "./kioskTypes";
+import type { KioskKid } from "./KidRequests";
+import { WhoDidItSheet } from "./KioskWhoDidIt";
 import { Avatar } from "./kioskLayout";
 import { StarBadge } from "./StarBadge";
 
@@ -15,9 +17,12 @@ import { StarBadge } from "./StarBadge";
  * `recent`: chores checked off here moments ago, still shown, with Undo.
  */
 export interface ChoreActions {
-  complete: (chore: KioskChore) => Promise<string | null>;
+  /** `memberId`: who did a kids' home job any kid may do (picked in "Who did it?"). */
+  complete: (chore: KioskChore, memberId?: string) => Promise<string | null>;
   undo: (id: string) => Promise<string | null>;
   recent: ReadonlySet<string>;
+  /** The household's kids, for "Who did it?". Missing: an any-kid job's Done says to ask a parent. */
+  kids?: KioskKid[];
 }
 export const ChoreActionsContext = createContext<ChoreActions | null>(null);
 const CONFIRM_MS = 4_000;
@@ -33,7 +38,11 @@ export function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: 
   const actions = useContext(ChoreActionsContext);
   const [step, setStep] = useState<"idle" | "confirm" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement | null>(null);
   const justDone = !!actions?.recent.has(chore.id);
+  // A kids' home job any kid may do: Done asks who did it (the pick is the confirmation).
+  const askWho = !!chore.kidJob && !chore.assigneeName;
 
   useEffect(() => {
     if (step !== "confirm") return;
@@ -54,6 +63,12 @@ export function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: 
       const problem = await actions.undo(chore.id);
       setStep("idle");
       if (problem) setError(problem);
+      return;
+    }
+    if (askWho && step === "idle") {
+      setError(null);
+      if (actions.kids?.length) setAsking(true);
+      else setError("Ask a parent to mark it in the app.");
       return;
     }
     if (step === "idle") { setError(null); setStep("confirm"); return; }
@@ -87,7 +102,12 @@ export function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: 
   const label = step === "idle" ? "Done" : step === "confirm" ? "Sure?" : "Saving";
   return (
     <div className="flex shrink-0 flex-col items-center gap-1">
+      {asking && actions.kids && (
+        <WhoDidItSheet anchor={button.current} title={chore.title} stars={chore.points} kids={actions.kids}
+          onPick={kid => actions.complete(chore, kid.id)} onClose={() => setAsking(false)} />
+      )}
       <button
+        ref={button}
         type="button"
         onClick={() => void onTap()}
         disabled={step === "saving"}

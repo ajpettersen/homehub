@@ -20,6 +20,7 @@ import { KIDS_BY_AGE, awardChorePoints, occurrenceKeyFor, parseChorePoints } fro
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { choreIsOverdue, choresToReopen, missedChoreNextDue, namedTimeZoneOrUtc, reopenedDueDate } from "../lib/choreRecurrence";
 import { choreNotStartedYet } from "../lib/kioskChores";
+import { approveKidJob, checkOffKidJob, declinedKidJob, kidJobForChore } from "../lib/maintenanceKidJobs";
 
 const router = Router();
 
@@ -843,12 +844,15 @@ export async function markChoreComplete(
   actor: ActivityActor | "assignee" = "assignee",
   /** The caller's local day, for a chore's start date. Unknown: the latest day anywhere (UTC+14), so it never refuses a chore that has started. */
   today: string = dateInMaintenanceTimeZone("Pacific/Kiritimati"),
+  /** A kids' maintenance job for any kid: the kid who did it (the wall screen asks). */
+  doer: number | null = null,
 ) {
-  const result = await completeChoreTx(id, scope, completedBy, note, today);
+  const result = await completeChoreTx(id, scope, completedBy, note, today, db, doer);
   if (result.kind === "ok") {
     await recordActivity({
       householdId: scope.householdId,
-      kind: "chore.done",
+      // A kids' maintenance job waits for a parent: "Needs a look" until it's approved or declined.
+      kind: result.kidJob ? "maintenance.kid_job" : "chore.done",
       actor: actor === "assignee"
         ? (result.chore.assigneeId ? { memberId: result.chore.assigneeId, label: null } : WALL_SCREEN)
         : actor,
@@ -870,6 +874,8 @@ export async function completeChoreTx(
   note: string | null,
   today: string,
   ex: Pick<typeof db, "transaction"> = db,
+  /** A kids' maintenance job for any kid: the kid who did it. */
+  doer: number | null = null,
 ) {
   return ex.transaction(async tx => {
     const [existing] = await tx.select().from(choresTable).where(and(
@@ -886,6 +892,10 @@ export async function completeChoreTx(
     if (choreNotStartedYet(existing, today)) {
       return { kind: "conflict", error: "That chore hasn't started yet" } as const;
     }
+    // A kids' maintenance job (lib/maintenanceKidJobs.ts) waits for a parent, like a paid chore.
+    const job = await checkOffKidJob(tx, { householdId: scope.householdId, chore: existing, completedBy, note, today, doer });
+    if (job.kind === "conflict") return { kind: "conflict", error: job.error, code: job.code } as const;
+    if (job.kind === "ok") return { kind: "ok", status: job.chore.status, pointsEarned: 0, chore: job.chore, kidJob: true } as const;
     if (existing.rewardCents > 0 && existing.status === "approved") {
       return { kind: "conflict", error: "Paid chore reward has already been approved" } as const;
     }
@@ -911,7 +921,7 @@ export async function completeChoreTx(
     const pointsEarned = updated.status === "approved"
       ? await awardChorePoints(tx, { householdId: scope.householdId, chore: updated, createdBy: completedBy })
       : 0;
-    return { kind: "ok", status: updated.status, pointsEarned, chore: updated } as const;
+    return { kind: "ok", status: updated.status, pointsEarned, chore: updated, kidJob: false } as const;
   });
 }
 
@@ -934,13 +944,19 @@ router.post("/chores/:id/complete", async (req, res) => {
     }
     const { completedBy, note } = req.body;
 
-    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null, await actorForAccount(scope.householdId, scope.clerkId), choreToday);
+    const actor = await actorForAccount(scope.householdId, scope.clerkId);
+    // A kids' maintenance job for any kid: a kid's own account did it (lib/maintenanceKidJobs.ts).
+    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null, actor, choreToday, actor.memberId);
     if (result.kind === "missing") {
       res.status(404).json({ error: "Not found" });
       return;
     }
     if (result.kind === "conflict") {
-      res.status(409).json({ error: result.error });
+      res.status(409).json({
+        error: "code" in result && result.code === "pickKid"
+          ? "Any kid can do this job: they check it off at the wall screen and pick their name. Or mark the task done in Maintenance."
+          : result.error,
+      });
       return;
     }
 
@@ -969,6 +985,74 @@ router.post("/chores/:id/complete", async (req, res) => {
   }
 });
 
+/**
+ * A parent approves a chore that waits for them: a paid chore (its money and
+ * stars), or a kids' maintenance job (its stars, and the task marked done;
+ * lib/maintenanceKidJobs.ts). Exactly once: approving again adds nothing.
+ * Exported for test:maintenance-kid-jobs, which runs it inside a rolled-back
+ * transaction.
+ */
+export async function approveChoreTx(
+  id: number,
+  scope: { householdId: number; propertyIds: number[] },
+  approvedBy: string,
+  /** The parent's local day (a kids' job's completion day is never after it). */
+  approvalDay: string,
+  ex: Pick<typeof db, "transaction"> = db,
+) {
+  return ex.transaction(async tx => {
+    const [chore] = await tx.select().from(choresTable).where(and(
+      eq(choresTable.id, id),
+      inArray(choresTable.propertyId, scope.propertyIds),
+    )).limit(1).for("update");
+    if (!chore) return { kind: "missing" } as const;
+    // Paid chores, and kids' maintenance jobs (worth stars only), wait for this.
+    const kidJob = chore.rewardCents <= 0 ? await kidJobForChore(tx, chore.id) : null;
+    if ((chore.rewardCents <= 0 && !kidJob) || chore.assigneeId === null) {
+      return { kind: "invalid" } as const;
+    }
+    const [child] = await tx.select({ id: familyMembersTable.id, name: familyMembersTable.name })
+      .from(familyMembersTable)
+      .where(and(
+        eq(familyMembersTable.id, chore.assigneeId),
+        eq(familyMembersTable.householdId, scope.householdId),
+        eq(familyMembersTable.role, "child"),
+      )).limit(1);
+    if (!child) return { kind: "invalid" } as const;
+    if (chore.status !== "pending" && chore.status !== "approved") {
+      return { kind: "notPending" } as const;
+    }
+    if (!chore.completedAt) return { kind: "notPending" } as const;
+    // This insert also repairs an approved row if an earlier deployment ever
+    // left it without its credit. The partial unique index makes retries no-op.
+    if (chore.rewardCents > 0) await tx.insert(walletTransactionsTable).values({
+      householdId: scope.householdId,
+      memberId: chore.assigneeId,
+      amountCents: chore.rewardCents,
+      type: "chore_reward",
+      description: `Chore reward: ${chore.title}`,
+      choreId: chore.id,
+      occurrenceKey: occurrenceKeyFor(chore.completedAt),
+      createdBy: approvedBy,
+    }).onConflictDoNothing();
+    // Points come with the approval, once per completion like the money.
+    await awardChorePoints(tx, { householdId: scope.householdId, chore, createdBy: approvedBy });
+    if (chore.status === "pending") {
+      await tx.update(choresTable).set({ status: "approved" })
+        .where(eq(choresTable.id, chore.id));
+    }
+    // A kids' maintenance job: the task is done (from the kid's day), and the next job is made.
+    const job = await approveKidJob(tx, {
+      householdId: scope.householdId,
+      propertyIds: scope.propertyIds,
+      chore,
+      kidName: child.name,
+      approvalDay,
+    });
+    return { kind: "ok", chore: { ...chore, status: "approved" }, kidJob: job } as const;
+  });
+}
+
 router.post("/chores/:id/approve", async (req, res) => {
   const scope = requireApprovedLinkedAdult(res);
   if (!scope) return;
@@ -978,53 +1062,14 @@ router.post("/chores/:id/approve", async (req, res) => {
     return;
   }
   try {
-    const result = await db.transaction(async tx => {
-      const [chore] = await tx.select().from(choresTable).where(and(
-        eq(choresTable.id, id),
-        inArray(choresTable.propertyId, scope.propertyIds),
-      )).limit(1).for("update");
-      if (!chore) return { kind: "missing" } as const;
-      if (chore.rewardCents <= 0 || chore.assigneeId === null) {
-        return { kind: "invalid" } as const;
-      }
-      const [child] = await tx.select({ id: familyMembersTable.id })
-        .from(familyMembersTable)
-        .where(and(
-          eq(familyMembersTable.id, chore.assigneeId),
-          eq(familyMembersTable.householdId, scope.householdId),
-          eq(familyMembersTable.role, "child"),
-        )).limit(1);
-      if (!child) return { kind: "invalid" } as const;
-      if (chore.status !== "pending" && chore.status !== "approved") {
-        return { kind: "notPending" } as const;
-      }
-      if (!chore.completedAt) return { kind: "notPending" } as const;
-      // This insert also repairs an approved row if an earlier deployment ever
-      // left it without its credit. The partial unique index makes retries no-op.
-      await tx.insert(walletTransactionsTable).values({
-        householdId: scope.householdId,
-        memberId: chore.assigneeId,
-        amountCents: chore.rewardCents,
-        type: "chore_reward",
-        description: `Chore reward: ${chore.title}`,
-        choreId: chore.id,
-        occurrenceKey: occurrenceKeyFor(chore.completedAt),
-        createdBy: scope.clerkId,
-      }).onConflictDoNothing();
-      // Points come with the approval, once per completion like the money.
-      await awardChorePoints(tx, { householdId: scope.householdId, chore, createdBy: scope.clerkId });
-      if (chore.status === "pending") {
-        await tx.update(choresTable).set({ status: "approved" })
-          .where(eq(choresTable.id, chore.id));
-      }
-      return { kind: "ok", chore: { ...chore, status: "approved" } } as const;
-    });
+    const result = await approveChoreTx(id, scope, scope.clerkId,
+      requestToday(req.query.timezone) ?? dateInMaintenanceTimeZone("UTC"));
     if (result.kind === "missing") {
       res.status(404).json({ error: "Not found" });
       return;
     }
     if (result.kind === "invalid") {
-      res.status(400).json({ error: "Only assigned paid chores can be approved" });
+      res.status(400).json({ error: "Only assigned paid chores and kids' home jobs can be approved" });
       return;
     }
     if (result.kind === "notPending") {
@@ -1037,7 +1082,7 @@ router.post("/chores/:id/approve", async (req, res) => {
       target: result.chore.title,
       detail: result.chore.rewardCents > 0 ? `$${(result.chore.rewardCents / 100).toFixed(2)}` : null,
     });
-    res.json({ id: String(result.chore.id), status: result.chore.status });
+    res.json({ id: String(result.chore.id), status: result.chore.status, ...(result.kidJob && { maintenanceDone: result.kidJob.taskCompleted }) });
   } catch (err) {
     req.log.error({ err }, "Failed to approve chore");
     res.status(500).json({ error: "Internal server error" });
@@ -1067,6 +1112,8 @@ router.post("/chores/:id/reject", async (req, res) => {
       res.status(409).json({ error: "Pending chore not found" });
       return;
     }
+    // A declined kids' maintenance job is open again for its kid (or any kid to pick).
+    await declinedKidJob(scope.householdId, id);
     res.json({ id: String(id), status: "open" });
   } catch (err) {
     req.log.error({ err }, "Failed to reject chore");

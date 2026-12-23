@@ -110,6 +110,8 @@ const REFS: Ref[] = [
   { key: "hatchLights", label: "Hatch lights", table: "hatch_light_owners", column: "family_member_id", scope: true },
   // Home today (migration 0142): a day the kid stays home from school; if the kept copy is home that day too, the old copy's row is dropped.
   { key: "homeToday", label: "Home today", table: "kid_home_today", column: "family_member_id", sameAs: "on_date", scope: true },
+  // Whose kids' maintenance job it is (migration 0147): each task keeps one, so it just moves to the kept copy.
+  { key: "kidJobs", label: "Kids' home jobs", table: "maintenance_kid_jobs", column: "member_id", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));
 
