@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { parseSonosFavorites, parseSonosPlaylists, SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
 import { SPOTIFY_WAKE, readyRoomsForSpotify, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, getSonosFavorites, getSonosState, playSonosFavorite, spotifyWakeFailed } from "../src/lib/kioskSonos";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
+import { forgetSearchCache } from "../src/lib/musicSearch";
 import { favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
 import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voicePlaces";
@@ -332,6 +333,25 @@ try {
   result = await say("play dinner jazz song in the sport court");
   globalThis.fetch = searchBefore;
   assert.match(result.reply, /^That song is explicit, and Spotify doesn't have a clean version\./);
+
+  // The same song with a clean version, but Spotify can't reach the room: the usual reply, never the Sonos Favorite
+  // of that name, which could be the explicit original a parent saved.
+  forgetSearchCache(20);
+  globalThis.fetch = (async (input: URL | string, init?: RequestInit) => String(input).includes("/v1/search")
+    ? Response.json({ tracks: { items: [
+      { type: "track", id: "dj", name: "Dinner Jazz", explicit: true, uri: "spotify:track:dj", artists: [{ id: "a", name: "A" }], album: { images: [] } },
+      { type: "track", id: "djc", name: "Dinner Jazz", explicit: false, uri: "spotify:track:djc", artists: [{ id: "a", name: "A" }], album: { images: [] } },
+    ] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } })
+    : searchBefore(input, init)) as typeof fetch;
+  result = await say("play dinner jazz song in the sport court");
+  globalThis.fetch = searchBefore;
+  forgetSearchCache(20);
+  assert.equal(result.done, false, result.reply);
+  assert.equal(result.cleanVersion, "found");
+  assert.equal(result.why, "sonos:spotify_not_found", "not ok:sonos_favorite");
+  assert.match(result.reply, /^Spotify can't reach the Sport Court\b/);
+  assert.notEqual(groupOf(SPORT).playback, "PLAYBACK_STATE_PLAYING", "no favorite left playing");
+  forgetSpotifyWake(20);
 
     // "Play music in the sport court" with nothing queued: says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });

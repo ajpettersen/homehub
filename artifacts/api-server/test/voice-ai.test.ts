@@ -948,6 +948,24 @@ check("a clean version played instead of the explicit song asked for is said, no
   assert.equal(refused.actions.length, 0);
 });
 
+check("a clean-version result that moderation flags is never said: just \"Done.\"", async () => {
+  const playIt: Call = { name: "play_music", args: { query: "rude song", kind: "track", speaker: null } };
+  const line = "Playing the clean version of Rude Song by Someone.";
+  const played = async () => ({ ok: true, result: line, sayAsIs: true });
+  const drafts: Array<{ text: string; passes: Promise<boolean> }> = [];
+  const { client, seen } = fakeClient({ rounds: [[playIt, say("Playing it!", "done")]], flagged: text => text.includes("Rude Song") });
+  const result = await runVoiceAi(client, "play rude song", context, [], played, { onDraft: (text, passes) => drafts.push({ text, passes }) });
+  assert.equal(result.reply, "Done.");
+  assert.equal(result.type, "done");
+  assert.equal(result.actions.length, 1, "the clean version still played");
+  assert.ok(seen.moderation.some(input => input.includes(line)), "the result itself was checked");
+  assert.deepEqual(drafts.map(d => d.text), [line]);
+  assert.equal(await drafts[0]!.passes, false, "its audio is never let out");
+  // Moderation that can't answer: the same.
+  const down = fakeClient({ rounds: [[playIt, say("Playing it!", "done")]], moderationError: true });
+  assert.equal((await runVoiceAi(down.client, "play rude song", context, [], played)).reply, "Done.");
+});
+
 await Promise.all(pending);
 if (failures > 0) {
   console.error(`\n${failures} voice AI check(s) failed.`);

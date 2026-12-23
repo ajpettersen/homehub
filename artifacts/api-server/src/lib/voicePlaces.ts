@@ -313,6 +313,9 @@ async function playNamedInRoomsSteps(action: Extract<VoiceMusicAction, { type: "
 
     // Spotify hid an explicit match while explicit is off: say so, rather than playing a favorite that sounds like it.
     if (notOnSpotify) return { done: false, reply: notOnSpotify, why: "explicit" };
+    // The song asked for is explicit, so only its clean version may play: never a Sonos Favorite by the spoken name,
+    // which could be the explicit original saved in Sonos. Spotify found it but can't reach the room.
+    if (note.cleanVersion && note.cleanVersion !== "n/a") return { done: false, reply: roomUnreachableReply(roomNames, spotifyWakeFailed(householdId)), why: "sonos:spotify_not_found" };
     // Spotify can't reach the room (or isn't set up): a Sonos Favorite by that name.
     for (const name of [playlist?.name, action.name]) {
       if (!name) continue;
