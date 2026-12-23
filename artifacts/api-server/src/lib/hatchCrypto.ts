@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 // Encrypts stored third-party logins at rest (AES-256-GCM): the Hatch password,
-// the Spotify, Sonos, Honeywell, ecobee, SimpliSafe and Ring refresh tokens, the Roborock login, a private ESPN league's login cookies, and the titles of calendar events a parent sorted by hand. Each kind gets its own key (the `purpose`),
+// the Spotify, Sonos, Honeywell, ecobee, SimpliSafe and Ring refresh tokens, the Roborock login, a private ESPN league's login cookies, the titles of calendar events a parent sorted by hand, and the wordings Homie learned at the wall screen. Each kind gets its own key (the `purpose`),
 // so one can never be decrypted as the other. The key is derived from
 // SESSION_SECRET, which production already has, so there is no extra setup.
 // If that secret ever changes, stored passwords simply stop decrypting and the
@@ -29,6 +29,8 @@ export const CALENDAR_SORT_EXAMPLES_PURPOSE = "calendar-sort-examples-v1";
 export const RENTAL_CALENDAR_PURPOSE = "rental-calendar-link-v1";
 /** The kids' school calendar links (lib/schoolCalendars.ts). */
 export const SCHOOL_CALENDARS_PURPOSE = "school-calendar-links-v1";
+/** Wordings the wall screen's Homie learned on its own: what was said, and what it meant (lib/voiceLearnedStore.ts). */
+export const VOICE_LEARNED_PURPOSE = "voice-learned-phrases-v1";
 
 function keyFor(secret: string, purpose: string): Buffer {
   // The salt stays "homehub-hatch" so Hatch passwords saved before this was shared still decrypt.

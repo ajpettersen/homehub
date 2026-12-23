@@ -95,3 +95,4 @@ export * from "./householdAnniversaries";
 export * from "./memberAvatars";
 export * from "./calendarSuggestions";
 export * from "./kidHomeToday";
+export * from "./voiceLearnedPhrases";

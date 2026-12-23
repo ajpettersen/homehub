@@ -198,7 +198,7 @@ test("only routes/kioskVoice.ts uses the guess, and only in its three places", (
   assert.equal((command.match(/\bvoiceGuess\b/g) ?? []).length, 4, "made once, logged as a kind, passed to runOne twice");
   assert.equal(all.length, 4 + 4 + 2 + 2 + 2, "and nowhere else in the route");
   // A name only guessed is said to the room but never handed back to the AI or kept for follow-ups.
-  assert.match(route, /return \{ ok: outcome\.ok, result: outcome\.noName \?\? outcome\.reply \};/);
+  assert.match(route, /return \{ ok: outcome\.ok, result: outcome\.noName \?\? outcome\.reply(?:, \.\.\.\(outcome\.sayAsIs \? \{ sayAsIs: true \} : \{\}\))? \};/);
   assert.match(route, /: outcome\.noName \?\? outcome\.reply \}\);/);
   assert.equal((route.match(/result: outcome\.reply\b/g) ?? []).length, 0);
   assert.match(functionBody(route, "askForGrocery"), /source === "voice" \? \{ noName: groceryAskReply\(result\.text, null\) \}/);

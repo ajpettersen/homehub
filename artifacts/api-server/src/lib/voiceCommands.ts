@@ -1740,6 +1740,11 @@ const TOMORROW_WORDS = new Set(["tomorrow", "tomorrow's", "tomorrows"]);
 /** Refusals that never get an AI try ("get the wifi password", "add a new code"); "a pair of socks" isn't pairing. */
 const KEEP_REFUSED = /\b(?:locks?|locked|unlock|unlocked|doors?|garage|alarm system|passwords?|passcodes?|codes?|sign in|log in|settings?|pair(?! of)|unpair)\b/;
 
+/** Words that stay refused whatever the shape and never reach the AI (KEEP_REFUSED), as said. */
+export function keptRefused(raw: string): boolean {
+  return KEEP_REFUSED.test(normalizeTranscript(typeof raw === "string" ? raw : ""));
+}
+
 /**
  * True when the pattern matcher's answer may be a guess, so the AI should
  * have a go first: nothing matched, or a read-out question asked more than
