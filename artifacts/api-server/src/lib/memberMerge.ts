@@ -83,7 +83,11 @@ const REFS: Ref[] = [
   { key: "investLots", label: "Invest deposits", table: "wallet_invest_lots", column: "member_id", scope: true },
   { key: "screenSplits", label: "Wall-screen splits", table: "wallet_screen_splits", column: "member_id", scope: true },
   { key: "investAsks", label: "Asks to move Invest money", table: "wallet_invest_requests", column: "member_id", scope: true },
-  // A year's tax bill (migration 0146): its money moved with the wallet entries; if the kept copy has that year's own bill, the old copy's is dropped.
+  // One bill per kid per year (migration 0146, which lets only a merge move or drop one). Both copies billed for a
+  // year: the kept member's bill stays and the dropped copy's is dropped; the money it took stays taken (its wallet
+  // row and entry move over above). Only one copy billed: that bill is (or stays) the kept member's, so the other
+  // copy's earnings that year stay unbilled and are never billed later (the year has its bill). That only ever
+  // taxes less, never twice; a parent can take the difference with "Add or take money".
   { key: "taxBills", label: "Yearly tax bills", table: "wallet_tax_bills", column: "member_id", sameAs: "tax_year", scope: true },
   { key: "groceryRequests", label: "Grocery requests", table: "grocery_requests", column: "member_id", scope: true },
   { key: "reminders", label: "Wall screen reminders", table: "kiosk_reminders", column: "family_member_id" },

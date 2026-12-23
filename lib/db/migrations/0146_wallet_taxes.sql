@@ -29,7 +29,8 @@
 --      income_tax_pct of what the kid earned that year (paid chores and
 --      stars turned into money) less their own donations, never below 0.
 --      A bill over 0 is a wallet 'tax' row and a 'year_tax' entry in Spend,
---      which may take Spend below zero (the kid owes it).
+--      which may take Spend below zero (the kid owes it). Bills are never
+--      changed or removed, except by the member merge or with the kid.
 --   5. At commit, every wallet 'tax' row has exactly its one entry, so the
 --      buckets still add up to the wallet.
 -- Safe to run twice: columns and tables only when missing, every check,
@@ -85,6 +86,52 @@ CREATE TABLE IF NOT EXISTS "wallet_tax_bills" (
 -- Once per kid per year, however many servers run the job.
 CREATE UNIQUE INDEX IF NOT EXISTS "wallet_tax_bills_once"
   ON "wallet_tax_bills" ("household_id", "member_id", "tax_year");
+-- A bill is kept as written: it is what makes a year's tax happen once, so
+-- nothing changes or removes it, except
+--   - removing the kid or the household (the foreign keys' cascade);
+--   - the member merge (lib/memberMerge.ts, with the homehub.member_merge
+--     setting 'drop>keep' that 0072 introduced): it may move a bill from
+--     the dropped copy to the kept member (member_id alone, within the
+--     household) when the kept member has none for that year, or delete
+--     the dropped copy's bill when the kept member has one for that year
+--     (the kept member's stays; the money the dropped copy's took stays
+--     taken, its wallet row and entry move over with the rest).
+CREATE OR REPLACE FUNCTION prevent_wallet_tax_bill_change()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  merging text := coalesce(current_setting('homehub.member_merge', true), '');
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (SELECT 1 FROM "households" WHERE "id" = OLD."household_id")
+      OR NOT EXISTS (SELECT 1 FROM "family_members" WHERE "id" = OLD."member_id" AND "household_id" = OLD."household_id")
+    THEN
+      RETURN OLD;
+    END IF;
+    IF merging ~ '^[0-9]+>[0-9]+$'
+      AND split_part(merging, '>', 1) = OLD."member_id"::text
+      AND EXISTS (
+        SELECT 1 FROM "wallet_tax_bills" k
+        WHERE k."household_id" = OLD."household_id" AND k."tax_year" = OLD."tax_year"
+          AND k."member_id"::text = split_part(merging, '>', 2)
+      )
+    THEN
+      RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'yearly tax bills are kept';
+  END IF;
+  IF merging = OLD."member_id"::text || '>' || NEW."member_id"::text
+    AND (to_jsonb(NEW) - 'member_id') = (to_jsonb(OLD) - 'member_id')
+    AND EXISTS (SELECT 1 FROM "family_members" WHERE "id" = NEW."member_id" AND "household_id" = NEW."household_id")
+  THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'yearly tax bills are kept';
+END;
+$$;
+DROP TRIGGER IF EXISTS wallet_tax_bills_guard ON "wallet_tax_bills";
+CREATE TRIGGER wallet_tax_bills_guard
+BEFORE UPDATE OR DELETE ON "wallet_tax_bills"
+FOR EACH ROW EXECUTE FUNCTION prevent_wallet_tax_bill_change();
 
 -- The wallet's 'tax' rows: money going out.
 ALTER TABLE "wallet_transactions" DROP CONSTRAINT IF EXISTS "wallet_transactions_type_check";

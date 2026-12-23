@@ -362,6 +362,47 @@ try {
   assert.equal((await one<{ n: number }>(sql`SELECT count(*)::int AS n FROM wallet_transactions WHERE member_id = ${CAL} AND type = 'tax'`)).n, 0);
   const otherBill = await one<{ rate: number; bill: number }>(sql`SELECT rate_pct AS rate, bill_cents AS bill FROM wallet_tax_bills WHERE member_id = ${OTHER}`);
   assert.deepEqual(otherBill, { rate: 0, bill: 0 }, "0% is off");
+
+  // ── Bills are kept as written ───────────────────────────────────────────
+  await rejects(`UPDATE wallet_tax_bills SET rate_pct = 0 WHERE member_id = ${BEN}`, "a bill never changes", /yearly tax bills are kept/);
+  await rejects(`UPDATE wallet_tax_bills SET member_id = ${AVA} WHERE member_id = ${BEN}`, "nor moves to another kid", /yearly tax bills are kept/);
+  await rejects(`DELETE FROM wallet_tax_bills WHERE member_id = ${BEN}`, "nor goes away", /yearly tax bills are kept/);
+  // Only the member merge moves or drops one, under its setting (0072's
+  // homehub.member_merge, 'dropped>kept'), with lib/memberMerge.ts's two statements.
+  const DEE = 8;
+  const DEE_COPY = 9;
+  await main.execute(sql.raw(`
+    INSERT INTO family_members (id, household_id, name, role) VALUES (${DEE}, 1, 'Dee', 'child'), (${DEE_COPY}, 1, 'Dee B', 'child');
+    INSERT INTO wallet_tax_bills (household_id, member_id, tax_year, earned_cents, donated_cents, taxable_cents, rate_pct, bill_cents) VALUES
+      (1, ${DEE}, 2027, 100, 100, 0, 25, 0), (1, ${DEE_COPY}, 2027, 200, 200, 0, 25, 0), (1, ${DEE_COPY}, 2028, 300, 300, 0, 25, 0);
+  `));
+  const merging = (setting: string, statements: string) => main.transaction(async tx => {
+    await tx.execute(sql`SELECT set_config('homehub.member_merge', ${setting}, true)`);
+    await tx.execute(sql.raw(statements));
+  });
+  const billKept = (error: { message?: string; cause?: { message?: string } }) =>
+    /yearly tax bills are kept/.test(`${error.cause?.message ?? ""} ${error.message ?? ""}`);
+  await assert.rejects(merging(`${DEE_COPY}>${DEE}`, `DELETE FROM wallet_tax_bills WHERE member_id = ${DEE_COPY} AND tax_year = 2028`), billKept,
+    "the kept kid has no 2028 bill: the copy's isn't dropped");
+  await assert.rejects(merging(`${DEE}>${DEE_COPY}`, `DELETE FROM wallet_tax_bills WHERE member_id = ${DEE_COPY} AND tax_year = 2027`), billKept,
+    "only the dropped copy's bill");
+  await assert.rejects(merging(`${DEE_COPY}>${CAL}`, `UPDATE wallet_tax_bills SET member_id = ${DEE} WHERE member_id = ${DEE_COPY} AND tax_year = 2028`), billKept,
+    "only to the kid the merge keeps");
+  await assert.rejects(merging(`${DEE_COPY}>${DEE}`, `UPDATE wallet_tax_bills SET member_id = ${DEE}, rate_pct = 0 WHERE member_id = ${DEE_COPY} AND tax_year = 2028`), billKept,
+    "the kid and nothing else");
+  await merging(`${DEE_COPY}>${DEE}`, `
+    DELETE FROM wallet_tax_bills d WHERE d.member_id = ${DEE_COPY}
+      AND EXISTS (SELECT 1 FROM wallet_tax_bills k WHERE k.member_id = ${DEE} AND k.tax_year = d.tax_year);
+    UPDATE wallet_tax_bills SET member_id = ${DEE} WHERE member_id = ${DEE_COPY} AND household_id = 1;
+  `);
+  const deeBills = (await main.execute(sql`SELECT member_id, tax_year, earned_cents FROM wallet_tax_bills WHERE member_id IN (${DEE}, ${DEE_COPY}) ORDER BY tax_year`)).rows as
+    Array<{ member_id: number; tax_year: number; earned_cents: number }>;
+  assert.deepEqual(deeBills.map(bill => [bill.member_id, bill.tax_year, bill.earned_cents]), [[DEE, 2027, 100], [DEE, 2028, 300]],
+    "both billed for 2027: the kept kid's stays; only the copy billed for 2028: it moves");
+  await rejects(`UPDATE wallet_tax_bills SET member_id = ${DEE_COPY} WHERE member_id = ${DEE}`, "the setting ends with the merge", /yearly tax bills are kept/);
+  // Removing the kid removes their bills.
+  await main.execute(sql`DELETE FROM family_members WHERE id IN (${DEE}, ${DEE_COPY})`);
+  assert.equal((await one<{ n: number }>(sql`SELECT count(*)::int AS n FROM wallet_tax_bills WHERE member_id = ${DEE}`)).n, 0);
 } finally {
   if (created) await clients[0].query(`DROP SCHEMA "${schemaName}" CASCADE`);
   for (const client of clients) client.release();
