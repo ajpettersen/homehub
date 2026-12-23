@@ -122,8 +122,11 @@ function ChoreCard({
   const isDone = chore.status === "approved";
   const isPending = chore.status === "pending";
   const notStarted = chore.status === "open" && !chore.completedAt && choreNotStarted(chore);
-  const overdue = chore.status === "open" && !notStarted && isChoreOverdue(chore);
-  const dueToday = chore.status === "open" && chore.dueDate && isToday(parseISO(chore.dueDate));
+  // Every spot taken and every copy done: shown quietly, with "Post again" for parents.
+  const finished = !!chore.upForGrabs && !!chore.grabFinished;
+  // A finished posting's date is history, not a warning: no red "Was due" or "Due today".
+  const overdue = chore.status === "open" && !notStarted && !finished && isChoreOverdue(chore);
+  const dueToday = chore.status === "open" && !finished && chore.dueDate && isToday(parseISO(chore.dueDate));
   const hasReward = chore.rewardCents > 0;
   const [editingPoints, setEditingPoints] = useState(false);
   const [pointsDraft, setPointsDraft] = useState(String(chore.points));
@@ -132,8 +135,6 @@ function ChoreCard({
   // Only a parent changes or removes a posting (the server refuses anyone else).
   const canManage = !chore.upForGrabs || isParent;
   const spotsLeft = Math.max(0, (chore.grabLimit ?? 1) - (chore.grabsTaken ?? 0));
-  // Every spot taken and every copy done: shown quietly, with "Post again" for parents.
-  const finished = !!chore.upForGrabs && !!chore.grabFinished;
 
   // A brief bounce the moment a chore flips to done — small reward for
   // finishing it, gone before it can feel like it's in the way.
@@ -150,8 +151,10 @@ function ChoreCard({
     return undefined;
   }, [isDone]);
 
+  // Quiet by colour, not opacity: faded text fell to about 3:1 in light mode,
+  // and phones have no hover to bring it back.
   const urgency = finished
-    ? "border-border/30 bg-muted/20 opacity-70 hover:opacity-100"
+    ? "border-border/40 bg-muted/20"
     : isPending
     ? "border-primary/50 bg-primary/5"
     : overdue
@@ -176,7 +179,7 @@ function ChoreCard({
         <div className="pt-0.5 shrink-0">
           {chore.upForGrabs && (
             // A posting is taken on the wall screen, never checked off itself.
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 flex items-center justify-center" title="Up for grabs">
+            <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center ${finished ? "bg-muted text-muted-foreground" : "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"}`} title="Up for grabs">
               <Gift className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
             </div>
           )}
@@ -216,7 +219,7 @@ function ChoreCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2 pointer-fine:gap-3">
             <div className="min-w-0">
-              <h3 className={`font-bold text-lg leading-snug break-words min-w-0 ${isDone ? "line-through text-muted-foreground" : "text-foreground"}`}>
+              <h3 className={`font-bold text-lg leading-snug break-words min-w-0 ${isDone ? "line-through text-muted-foreground" : finished ? "text-muted-foreground" : "text-foreground"}`}>
                 {chore.title}
               </h3>
               {chore.upForGrabs && (finished ? (
