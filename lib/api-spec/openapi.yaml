@@ -544,30 +544,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeletePropertyConflict"
 
-  /properties/{id}/streetview:
-    get:
-      operationId: getPropertyStreetview
-      tags: [properties]
-      summary: Get a Google Street View image for a property (proxied)
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: JPEG image
-          content:
-            image/jpeg:
-              schema:
-                type: string
-                format: binary
-        "404":
-          description: No address set or not found
-        "503":
-          description: Street view not configured
-
   /chores:
     get:
       operationId: getChores

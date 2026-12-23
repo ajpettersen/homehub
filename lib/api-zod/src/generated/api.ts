@@ -532,16 +532,6 @@ export const DeletePropertyResponse = zod.void()
 
 
 /**
- * @summary Get a Google Street View image for a property (proxied)
- */
-export const GetPropertyStreetviewParams = zod.object({
-  "id": zod.coerce.string()
-})
-
-export const GetPropertyStreetviewResponse = zod.unknown()
-
-
-/**
  * @summary List all chores
  */
 export const GetChoresQueryParams = zod.object({
