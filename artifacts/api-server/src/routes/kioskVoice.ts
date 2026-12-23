@@ -25,6 +25,8 @@ import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply, nameAnswer } from "../lib/voiceConversation";
+import { LEARNED_AI_EXAMPLES, aiTurnKind, learnPair, matchedTurnKind, mayUseLearned, pairToLearn, type MissedTurn } from "../lib/voiceLearned";
+import { findLearned, learnedExamples, noteLearnedUse, onLearnedChange, saveLearned, type FoundLearned } from "../lib/voiceLearnedStore";
 import { SpeakerGuess, groceryAskerByVoice, reminderPersonByVoice, speakerLogKind, whoIsTalking } from "../lib/voiceSpeakerGuess";
 import { markGroceryAsker, markReminderWho, onAskerMarkError } from "../lib/voiceAskerMarks";
 import {
@@ -1259,11 +1261,13 @@ function aiDataFor(scope: KioskScope, today: string, timeZone: string): Promise<
 function forgetAiData(householdId: number) {
   for (const key of aiData.keys()) if (key.startsWith(`${householdId}|`)) aiData.delete(key);
 }
+// A wording learned, or one a parent deleted in Settings: the AI step's examples are read again.
+onLearnedChange(forgetAiData);
 
 async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
-  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, voiceSettings, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday] = await Promise.all([
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, voiceSettings, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday, learned] = await Promise.all([
     loadFamily(scope).catch(() => ({ names: [] as string[], pets: [] as string[] })),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
@@ -1285,9 +1289,11 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
       : null),
     // Kids a parent marked home from school today (first names; read only).
     homeTodayIfSchool(scope.householdId, timeZone, today),
+    // What this household's Homie learned on its own (lib/voiceLearned.ts), as quoted examples; none before 0143.
+    learnedExamples(scope.householdId, LEARNED_AI_EXAMPLES),
   ]);
   const { generalQuestions, webLookups } = voiceSettings;
-  return { family: family.names, pets: family.pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday };
+  return { family: family.names, pets: family.pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday, learned };
 }
 
 function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
@@ -1301,7 +1307,7 @@ function musicStatus(config: unknown, music: { error: SpotifyError | null } | nu
 }
 
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
-  const { family, pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday } = await aiDataFor(scope, today, timeZone);
+  const { family, pets, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolDays, homeToday, learned } = await aiDataFor(scope, today, timeZone);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
     localTime: nowTime,
@@ -1385,6 +1391,7 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     fantasy,
     schoolDays,
     homeToday,
+    learned,
   };
 }
 
@@ -1454,6 +1461,12 @@ function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
 function noteVacuumTurn(householdId: number): void {
   const last = memory.get(householdId)?.turns.at(-1);
   if (last) last.vacuum = true;
+}
+
+/** The exchange just remembered was a miss ("didn't catch that"): the next request may teach it (lib/voiceLearned.ts). Never sent to a model. */
+function noteMissedTurn(householdId: number, missed: MissedTurn): void {
+  const last = memory.get(householdId)?.turns.at(-1);
+  if (last) last.missed = missed;
 }
 
 // ---------------------------------------------------------------------------
@@ -1827,6 +1840,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     if (!takeVoiceSlot(COMMAND_LIMITS, scope.householdId)) return limitReached(res);
 
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
+    // The exchange just before this one, and this screen: if that was a miss ("didn't catch that") on
+    // this screen, this request may teach Homie what it meant (lib/voiceLearned.ts).
+    const before = recentTurns(scope.householdId).at(-1);
+    const screenId = scope.screen?.id ?? null;
     // Only start making the reply's audio when the screen says it can play it
     // (true); "check" is the tablet's own voice, which only needs the line moderated.
     const speakAhead = req.body?.speakAhead === true || req.body?.speakAhead === "check";
@@ -1951,6 +1968,41 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
     const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;
     let matched = whichAnswer ?? parseVoiceCommand(plain, commandContext);
+    // Words nothing matched may be a wording Homie learned on its own (lib/voiceLearned.ts): then what it
+    // learned they mean runs instead, as if that had been said, through every usual check (the patterns,
+    // the AI step's cue words, moderation, limits, refusals). Never for an answer to something just asked.
+    // The screen is still answered with what it heard; `said` is what the request runs.
+    const missedPlain = plain;
+    let said = heard;
+    let learnedUse: FoundLearned | null = null;
+    if (mayUseLearned(matched, whichAnswer !== null || timeAnswer !== undefined || asGroceryAsk)) {
+      learnedUse = await findLearned(scope.householdId, plain);
+      if (learnedUse) {
+        said = learnedUse.meant;
+        plain = stripWakeName(said, wakeName);
+        // What it means may name rooms when the words heard didn't.
+        if (!commandContext.roomNames && mightBeAboutRooms(plain)) {
+          const rooms = await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope));
+          commandContext.roomNames = rooms?.state.rooms.map(room => room.name);
+        }
+        matched = parseVoiceCommand(plain, commandContext);
+        void noteLearnedUse(scope.householdId, learnedUse.id);
+      }
+    }
+    // This request answered "didn't catch that": kept with the exchange, so the next one may teach it.
+    const missed = (): MissedTurn => ({ text: missedPlain, at: Date.now(), screen: screenId, learned: learnedUse !== null });
+    // This request worked: if the one before it was a miss on this screen in the last 45 s, learn that the
+    // miss meant this (checked, moderated and kept in the background; never logged as words).
+    const learnFromThis = () => {
+      const found = pairToLearn(before, { text: stripWakeName(said, wakeName), at: Date.now(), screen: screenId, usedLearned: learnedUse !== null },
+        words => parseVoiceCommand(words, commandContext));
+      if ("why" in found) {
+        if (found.why !== "no_miss") req.log.info({ learned: false, why: found.why }, "Wall screen voice learning");
+        return;
+      }
+      void learnPair(found.pair, { moderate: texts => isFlagged(voiceAiClient, texts), save: pair => saveLearned(scope.householdId, pair) })
+        .then(outcome => req.log.info({ learned: outcome === "learned", outcome }, "Wall screen voice learning"));
+    };
     // Heard without the wake name (maybe a TV): starting the vacuum or cleaning rooms only right after
     // talk about it (the owner's default, 2026-12-18); pausing and sending it home always. Ends quietly.
     if (vacuumNeedsEarlierTalk(matched, followUp, lastTurn?.vacuum === true)) {
@@ -1960,8 +2012,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     }
     // Several timers and no name: ask which (free, pattern only).
     if (needsWhichTimer(matched, contextTimers)) matched = { type: "timer.which", reply: whichTimerReply(contextTimers) };
+    // Nothing matched: answered "didn't catch that" unless the AI step understands it.
+    const didntCatch = matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY;
     // The short "didn't catch that", with one example only for a question.
-    if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };
+    if (didntCatch && matched.type === "not_understood") matched = { ...matched, reply: notUnderstoodReply(plain) };
 
     if (followUp && matched.type === "not_understood" && timeAnswer === null) {
       // Right after "What time?": say plainly that nothing was saved, rather than going quiet.
@@ -2009,11 +2063,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         let earlyReady: (value: { part: string; kind: string }) => void = () => undefined;
         const startedEarly = new Promise<{ part: string; kind: string }>(resolve => { earlyReady = resolve; });
         let aiResult: VoiceAiResult | null = null;
-        const aiRun = runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
+        const aiRun = runVoiceAi(voiceAiClient, said, context, recentTurns(scope.householdId), async action => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
           }
-          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard, lastPlace, true, voiceGuess);
+          // A learned wording never uses the speaker guess: it runs as if tapped.
+          const outcome = await runOne(action, scope, today, timeZone, nowTime, said, lastPlace, true, learnedUse ? null : voiceGuess);
           if (action.type === "timer.start") screenTimers++;
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
@@ -2031,7 +2086,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             // Words from outside text (calendar invites, reminders, chores) only leave if someone said them.
             const question = cleanWebQuestion(raw, {
               family: context.family,
-              said: [heard, ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
+              said: [said, ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
               privateTexts: [
                 ...(context.events ?? []).flatMap(event => [event.title, event.calendar ?? ""]),
                 ...context.reminders.map(reminder => reminder.title),
@@ -2080,7 +2135,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             // Lookups as fixed codes (never words): why it was asked for, what came of it, and when the filler went out.
             ...(result.webWhy ? { webWhy: result.webWhy } : {}), ...(result.webResult ? { webResult: result.webResult } : {}),
             ...(fillerMs !== null ? { fillerMs, fillerEarly } : {}),
-            followUp, asks: result.asks, brainMode, ...(askedWhoNow ? { askedWho: true } : {}),
+            followUp, asks: result.asks, brainMode, ...(askedWhoNow ? { askedWho: true } : {}), ...(learnedUse ? { usedLearned: true } : {}),
             // Started early: when the first sentence was ready (from the request's start), and its length in characters.
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),
             ...(usage.length ? {
@@ -2098,11 +2153,15 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           const asksAsker = !asksWho && pendingGroceryWho(scope.householdId)?.heard === "";
           if (asksWho) forgetGroceryWho(scope.householdId);
           if (asksAsker && !/\?/.test(result.reply)) result.reply = `${result.reply} ${GROCERY_WHO_REPLY}`.trim();
+          // A miss is kept with its exchange (the next request may teach it); a request that worked may teach the one before.
+          const turnKind = aiTurnKind(result, done.map(item => item.ok));
           // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
-          remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
-          if (readVacuum || done.some(item => item.action.type === "vacuum.command") || aboutVacuum(heard)) noteVacuumTurn(scope.householdId);
-          claimReminderWho(scope.householdId, heard);
-          claimGroceryWho(scope.householdId, heard);
+          remember(scope.householdId, { heard: said, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
+          if (turnKind === "miss") noteMissedTurn(scope.householdId, missed());
+          if (turnKind === "fix") learnFromThis();
+          if (readVacuum || done.some(item => item.action.type === "vacuum.command") || aboutVacuum(said)) noteVacuumTurn(scope.householdId);
+          claimReminderWho(scope.householdId, said);
+          claimGroceryWho(scope.householdId, said);
           // Already moderated by the AI step, so speaking it needn't check again.
           noteIssuedLine(scope.householdId, result.reply);
           if (result.firstPart) {
@@ -2124,7 +2183,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             actions: done.map(item => item.action),
             reply: result.reply,
             // Listen for an answer only when the reply invites one (or they trailed off): lib/voiceConversation.ts.
-            expectsReply: expectsReply(result.reply, heard, result.asks || asksWho || asksAsker) || (result.type === "not_understood" && !followUp),
+            expectsReply: expectsReply(result.reply, said, result.asks || asksWho || asksAsker) || (result.type === "not_understood" && !followUp),
           };
         });
         const first = await Promise.race([finished, lookingUp, startedEarly]);
@@ -2173,7 +2232,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         req.log.warn({ ms: Date.now() - started, errName: (err as Error)?.name, errStatus: (err as { status?: number })?.status }, "Wall screen voice AI step failed");
         if (done.length > 0) {
           // Some of it happened. Those replies can repeat names the model wrote, unchecked, so keep it plain.
-          remember(scope.householdId, { heard, reply: "Done." });
+          remember(scope.householdId, { heard: said, reply: "Done." });
           noteIssuedLine(scope.householdId, "Done.");
           res.json({ heard, action: { type: "done", done: done.every(item => item.ok) }, actions: done.map(item => item.action), reply: "Done." });
           return;
@@ -2186,25 +2245,29 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // or the day's cap): then it may have been a real question ("what about
     // tomorrow"), so say so rather than going silent.
     if (followUp && matched.type === "not_understood") {
-      req.log.info({ screen, matched: matched.type, followUp, aiWanted }, "Wall screen voice command");
+      req.log.info({ screen, matched: matched.type, followUp, aiWanted, ...(learnedUse ? { usedLearned: true } : {}) }, "Wall screen voice command");
       res.json(aiWanted
         ? { heard, action: { type: "not_understood" }, reply: AI_UNAVAILABLE_REPLY, expectsReply: false }
         : { heard, action: { type: "not_for_me" }, reply: "", expectsReply: false });
       return;
     }
     const matchedStarted = Date.now();
-    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace, false, voiceGuess);
+    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace, false, learnedUse ? null : voiceGuess);
     if (outcome.ok && matched.type !== "read" && matched.type !== "speaker.who") forgetAiData(scope.householdId);
     // speaker: how sure the tablet was on a wake turn; asked: this turn asked "Who's asking?". Counts only.
     const askedWho = pendingGroceryWho(scope.householdId)?.heard === "";
-    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp, speaker: guessKind, ...(askedWho ? { askedWho } : {}) }, "Wall screen voice command");
+    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp, speaker: guessKind, ...(askedWho ? { askedWho } : {}), ...(learnedUse ? { usedLearned: true } : {}) }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     // A name only guessed by voice is never kept (the next request's AI reads these turns).
     // (The vacuum's status and its lists of rooms or names are kept as noName placeholders: see runOne.)
-    remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.noName ?? outcome.reply });
-    if (matched.type === "vacuum.command" || matched.type === "vacuum.status" || aboutVacuum(heard)) noteVacuumTurn(scope.householdId);
-    claimReminderWho(scope.householdId, heard);
-    claimGroceryWho(scope.householdId, heard);
+    // "Didn't catch that" (the AI step couldn't run) is a miss; a matched request that worked may teach the miss before it.
+    const turnKind = matchedTurnKind(matched, outcome.ok, expectsReply(outcome.reply, said), didntCatch);
+    remember(scope.householdId, { heard: said, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.noName ?? outcome.reply });
+    if (turnKind === "miss") noteMissedTurn(scope.householdId, missed());
+    if (turnKind === "fix") learnFromThis();
+    if (matched.type === "vacuum.command" || matched.type === "vacuum.status" || aboutVacuum(said)) noteVacuumTurn(scope.householdId);
+    claimReminderWho(scope.householdId, said);
+    claimGroceryWho(scope.householdId, said);
     // Matched replies can repeat what was typed or outside text (calendar
     // titles), so speaking them moderates them first, unless the line is
     // wholly the server's own fixed wording (isOwnLine: "Paused.", "Timer
@@ -2215,7 +2278,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     if (own) noteIssuedLine(scope.householdId, outcome.reply);
     if (speakAhead && matched.type !== "timer.check" && matched.type !== "timer.cancel" && matched.type !== "timer.add") void prepareSpeech(scope.householdId, outcome.reply, own);
     // Not understood on a fresh turn: the reply asks them to try again, so listen for it.
-    res.json({ heard, action: outcome.action, reply: outcome.reply, expectsReply: expectsReply(outcome.reply, heard) || matched.type === "not_understood" });
+    res.json({ heard, action: outcome.action, reply: outcome.reply, expectsReply: expectsReply(outcome.reply, said) || matched.type === "not_understood" });
   } catch (err) {
     // Not the whole error: a database error's message includes the query's values (a spoken reminder title).
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to run wall screen voice command");

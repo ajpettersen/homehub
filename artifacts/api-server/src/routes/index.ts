@@ -20,6 +20,7 @@ import meRouter from "./me";
 import authRouter from "./auth";
 import householdRouter from "./household";
 import wakeVoicesRouter from "./wakeVoices";
+import voiceLearnedRouter from "./voiceLearned";
 import anniversaryRouter from "./anniversary";
 import onboardingRouter from "./onboarding";
 import recipesRouter from "./recipes";
@@ -121,6 +122,8 @@ router.use(requireApprovedHousehold);
 router.use(agentRouter);
 router.use(householdRouter);
 router.use(wakeVoicesRouter);
+// Settings → Voice → What Homie learned (signed-in admins only; never /api/kiosk).
+router.use(voiceLearnedRouter);
 router.use(anniversaryRouter);
 router.use(kioskScreensRouter);
 router.use(tickerSettingsRouter);

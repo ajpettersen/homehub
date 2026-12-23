@@ -362,7 +362,7 @@ check("no lookup after a household read in the same request", async () => {
 
 check("a web answer is never kept as follow-up memory (the next request can act)", () => {
   const route = src("routes/kioskVoice.ts");
-  assert.match(route, /remember\(scope\.householdId, \{ heard, reply: result\.web \? "\(I looked that up online and read out the answer\.\)" : result\.reply \}\)/);
+  assert.match(route, /remember\(scope\.householdId, \{ heard: said, reply: result\.web \? "\(I looked that up online and read out the answer\.\)" : result\.reply \}\)/);
 });
 
 check("lookups have their own per-household and server-wide caps, and AI_LIMITS are unchanged", () => {

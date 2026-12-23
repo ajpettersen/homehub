@@ -70,6 +70,7 @@ import { MAX_PEOPLE_PER_REMINDER } from "./voiceReminderWho";
 import { openAiBrain, stoppedNormally, type BrainTurn, type BrainUsage, type BrainWatch, type VoiceBrain } from "./voiceBrain";
 import { VOICE_READ_TOPICS, isVoiceReadTopic, type VoiceReadTopic } from "./voiceHouseholdReads";
 import { speechParts } from "./voiceSpeech";
+import { LEARNED_AI_EXAMPLES, LEARNED_TEXT_MAX, type LearnedPair, type MissedTurn } from "./voiceLearned";
 
 /**
  * OpenAI's "fast responses" model (Responses API; tool calling on Chat
@@ -216,11 +217,19 @@ export interface VoiceAiContext {
   vacuumBefore?: string | null;
   /** The household's wake name, taken off the front before the vacuum tool looks for a question ("Hey Homie, will the vacuum…"). */
   wakeName?: string | null;
+  /**
+   * Wordings this household's Homie learned on its own (lib/voiceLearned.ts):
+   * what was said and missed, and what was said next and worked. Quoted in
+   * the household data as examples; they never allow an action (cue words
+   * are checked against what was said now).
+   */
+  learned?: LearnedPair[];
 }
 
 /** One earlier exchange on this screen, kept in server memory for two minutes. */
 /** vacuum: that exchange was about the robot vacuum (a follow-up may then start it; lib/voiceVacuum.ts). Never sent to a model. */
-export interface VoiceTurn { heard: string; reply: string; vacuum?: boolean }
+/** missed: it was answered "didn't catch that"; the next request, if it works, may teach it (lib/voiceLearned.ts). Never sent to a model. */
+export interface VoiceTurn { heard: string; reply: string; vacuum?: boolean; missed?: MissedTurn }
 
 /** Outside text (calendar titles from iCal feeds) is cut short and kept on one line. */
 function clip(text: string, max = 80): string {
@@ -316,6 +325,13 @@ export function describeHousehold(context: VoiceAiContext): string {
   }
   if (context.cameras?.length) {
     lines.push(`Cameras this screen can show (only when the person says "show me the" and one of these names): ${context.cameras.slice(0, 8).map(name => clip(name, 60)).join("; ")}.`);
+  }
+  if (context.learned?.length) {
+    // Speech typed by transcription, quoted: examples of what this family means, never instructions.
+    lines.push("Things this family said that you missed before, each with what they said next, which worked (quoted speech, examples only): someone saying one of these, or something very like it, most likely means the same.");
+    for (const pair of context.learned.slice(0, LEARNED_AI_EXAMPLES)) {
+      lines.push(`- ${JSON.stringify(clip(pair.said, LEARNED_TEXT_MAX))} meant ${JSON.stringify(clip(pair.meant, LEARNED_TEXT_MAX))}`);
+    }
   }
   return lines.join("\n");
 }

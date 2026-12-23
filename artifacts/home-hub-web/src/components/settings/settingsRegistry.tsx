@@ -20,6 +20,7 @@ import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylist
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
+import { VoiceLearnedSection } from "@/components/settings/VoiceLearnedSection";
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
 import { WallScreenTickerSection } from "@/components/settings/WallScreenTickerSection";
@@ -193,6 +194,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Where music plays by voice", keywords: ["default room", "speaker", "play", "music"], find: "Music by voice" },
     ],
     render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name & voice"><WallScreenVoiceSection /></AccordionSection> },
+  // Hides itself until the server has migration 0143.
+  { id: "voice-learned", group: "voice", title: "What Homie learned", description: "Ways of asking Homie picked up on its own, to check or forget",
+    keywords: ["learn", "learned", "self learning", "misheard", "didn't catch that", "understand", "phrases", "forget", "homie", "voice"], icon: Mic, show: familyAdmin,
+    items: [
+      { label: "What Homie learned", keywords: ["learned phrases", "misheard", "understand"], find: "What Homie learned" },
+      { label: "Forget all", keywords: ["delete", "clear", "reset", "forget"], find: "Forget all" },
+    ],
+    render: () => <VoiceLearnedSection /> },
 
   // ── Calendars & weather
   { id: "calendars", group: "calendar", title: "Calendars", description: "The family's calendars on the wall screen and in the app",
