@@ -1233,7 +1233,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   a short paid transcription, in the daily limit). Mid-sentence pauses are
   common on wake turns, and with one try those waited for a whole new
   transcription after the person stopped.
-  **A busy room** (wake turns only, 2026-12-20, PR #274; the family's
+  **A busy room** (wake turns first, 2026-12-20, PR #274; the family's
   "everyone was trying and it didn't work": wake turns ran 9–10 s and came
   back "didn't catch that"): the person who said the name keeps the turn
   going (`askerGate`: their level from their first 0.6 s of talking;
@@ -1246,6 +1246,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   else needs 3 words (`busyRequest`). `dev/voice-turn-sim.mjs SIM_LIVE=1
   SIM_BUSY=1`: others talking after the request at −6/−12 dB, clean 33 →
   73/74 of 80, none to the 10 s cap (40 before); quiet turns unchanged.
+  **Every turn, not just wakes, since 2026-12-23** (PR #290; 5 of 12
+  production turns ran to the 10 s cap, 4 of them taps or follow-ups; the
+  rules now live in `lib/kioskTurnListener.ts`, which `KioskVoice` and
+  `dev/voice-turn-sim.mjs` both run, so the sim measures the tablet's own
+  code). Every turn follows the asker's level (`askerGate`); a follow-up
+  still opens on the room's gate and its 0.25 s of unbroken talking
+  (`FOLLOW_UP_SPEECH_MS`, tested in `test:kiosk-turn-listener`), then holds
+  to the level the turn before learned. With live transcription, when the
+  asker stops (no reading at half their level for 0.35 s) while others
+  talk on, what they said is committed and the turn ends with only their
+  segments once those make a whole request (a follow-up: any answer that
+  doesn't trail off): 1.2 s after they stopped if others talked over the
+  request, else 2 s and only while the room still talks, so a quieter
+  second half isn't taken for someone else. The 2.5 s busy cut covers
+  every turn. These only ever end a turn sooner and never start sending
+  sooner (security review, 2026-12-23). Sim (`SIM_LIVE=1 SIM_BUSY=1
+  SIM_KIND=all`, `SIM_ROOM=babble`): 2,880 busy turns ran to the cap
+  1,099 → 131, cut short 138 → 155; quiet-room cut-offs unchanged. Hardest
+  left: two or three kids at about the asker's level the whole time (cap
+  14–23 of 80). Without live transcription only the asker gate applies.
   **Clips are Ogg Opus** (`lib/kioskOpus.ts`, WebCodecs `AudioEncoder`,
   24 kbps, encoded as the sound arrives; WAV if the browser can't): about a
   tenth of WAV's size. On 2026-12-13 the tablet's uplink moved about 45 KB/s,
@@ -1680,7 +1700,9 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   voice's own plays and pauses, and what lowering the music for Talk found),
   and on wake turns `voiceBestRatio`, `voiceFirstRatio`, `voiceMargin`
   (taught voices' closeness, ratios only, never a voiceprint) and
-  `busyCut`. `voiceBestRatio` is how near any taught voice came to waking
+  `busyCut`, and on every turn `turnEnd` (why it ended: 1 quiet, 2
+  finished words, 3 busy cut, 4 the 10 s cap, 5 early try, 6 nobody, 7
+  Talk tapped, 8 mic stopped, 9 asker done) and `turnMs`. `voiceBestRatio` is how near any taught voice came to waking
   it (`closeness()`): a taught-voice wake is always under 1, but under 1
   alone doesn't mean one woke it (`voiceWakeCount` does). Values from before
   2026-12-21 (PR #282) meant something else and aren't comparable.
