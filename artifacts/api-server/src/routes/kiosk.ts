@@ -93,7 +93,7 @@ import { getPlaylistPeople } from "../lib/playlistTags";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
 import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
-import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
+import { didYouMeanFavorite, favoriteMayStandIn, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
@@ -1039,11 +1039,12 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }
+    const allowExplicit = await getAllowExplicit(scope.householdId);
     const result = await playIn({
       householdId: scope.householdId,
       spotify: { config, store: spotifyTokenStore },
       sonos: { config: sonos, store: sonosTokenStore },
-      allowExplicit: await getAllowExplicit(scope.householdId),
+      allowExplicit,
     }, roomIds, command);
     if (result.ok) {
       logPlay("rooms", `ok:${result.how}`);
@@ -1051,8 +1052,9 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       return;
     }
     if (result.problem === "unavailable") req.log.warn("Couldn't play in Sonos rooms");
-    if (result.problem === "spotify_not_found") {
-      // Spotify can't reach the room: the household's Sonos Favorite of the same name, if there is one.
+    if (result.problem === "spotify_not_found" && favoriteMayStandIn(command, allowExplicit)) {
+      // Spotify can't reach the room: the household's Sonos Favorite of the same name, if there is one
+      // (never for a song while explicit is off: it could be the explicit original).
       const name = command.kind === "play" && command.playlistId
         ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
         : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;

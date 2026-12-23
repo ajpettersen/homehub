@@ -2,11 +2,12 @@
 // Against the fake Sonos (with favorites) and a stubbed Spotify that, like the
 // owner's, lists no Sonos rooms at all.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { parseSonosFavorites, parseSonosPlaylists, SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
 import { SPOTIFY_WAKE, readyRoomsForSpotify, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, getSonosFavorites, getSonosState, playSonosFavorite, spotifyWakeFailed } from "../src/lib/kioskSonos";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
 import { forgetSearchCache } from "../src/lib/musicSearch";
-import { favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
+import { favoriteMayStandIn, favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
 import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voicePlaces";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
@@ -52,6 +53,23 @@ assert.equal(favoriteMissingReply("Shake It Off", ["Sport Court"], FAVS),
 assert.equal(favoriteMissingReply("x", ["Patio"], []), "Add x to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Patio any time.");
 assert.equal(noSuchPlaylistReply("holdy's", ["Dinner", "Road Trip"], []), "I couldn't find a playlist called holdy's. Your playlists include Dinner and Road Trip.");
 assert.ok(!favoriteMissingReply("<b>x</b>", ["Patio"], [{ ...FAVS[0], name: "<script>" }]).includes("<"), "names are cleaned");
+
+// A song tapped on the Music tab that Spotify can't get to the room never falls back to a Favorite by its name
+// while explicit is off (the Favorite could be the explicit original of a clean version). Everything else does.
+const song = { kind: "play_item", item: { type: "track", id: "t1" } };
+assert.equal(favoriteMayStandIn(song, false), false, "a song: no Favorite by its name");
+assert.equal(favoriteMayStandIn(song, true), true, "only while explicit is off");
+for (const type of ["album", "artist", "playlist"]) assert.equal(favoriteMayStandIn({ kind: "play_item", item: { type, id: "x" } }, false), true, type);
+assert.equal(favoriteMayStandIn({ kind: "play" }, false), true, "a household playlist or Play");
+// The Music tab's play route asks it before its Favorite fallback, and has no other way to a Favorite by name.
+{
+  const route = readFileSync(new URL("../src/routes/kiosk.ts", import.meta.url), "utf8");
+  assert.match(route, /result\.problem === "spotify_not_found" && favoriteMayStandIn\(command, allowExplicit\)\) \{/);
+  assert.equal(route.match(/matchFavorite\(/g)?.length, 1, "one Favorite-by-name fallback in routes/kiosk.ts");
+  const gate = route.indexOf("favoriteMayStandIn(command, allowExplicit)");
+  const fallback = route.indexOf("matchFavorite(");
+  assert.ok(gate > 0 && fallback > gate && fallback - gate < 800, "the fallback sits inside the gated branch");
+}
 
 // ── against the fake Sonos ──
 const SPORT = "RINCON_SPORT01400";
