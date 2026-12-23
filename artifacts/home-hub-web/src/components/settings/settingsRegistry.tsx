@@ -194,7 +194,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Where music plays by voice", keywords: ["default room", "speaker", "play", "music"], find: "Music by voice" },
     ],
     render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name & voice"><WallScreenVoiceSection /></AccordionSection> },
-  // Hides itself until the server has migration 0143.
+  // Before migration 0143 (or if the list can't load) the card says so in one line.
   { id: "voice-learned", group: "voice", title: "What Homie learned", description: "Ways of asking Homie picked up on its own, to check or forget",
     keywords: ["learn", "learned", "learned phrases", "self learning", "misheard", "didn't catch that", "understand", "phrases", "forget", "homie", "voice"], icon: Sparkles, show: familyAdmin,
     items: [
