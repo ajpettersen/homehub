@@ -84,6 +84,8 @@ const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
 const quietButton = "inline-flex items-center justify-center gap-2 min-h-11 px-3 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50";
 const label = "text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block";
+/** A bucket tile's button: a label too long for a narrow tile wraps to two even, centred lines. */
+const tileButton = "mt-1.5 w-full py-1.5 leading-tight text-balance";
 
 const LOOK: Record<MoneyBucket | "split", { name: string; Icon: typeof Coins; tile: string }> = {
   split: { name: "To split", Icon: Coins, tile: "bg-amber-400/25 text-amber-800 dark:text-amber-200" },
@@ -213,7 +215,8 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
           <ul className="divide-y divide-border">
             {data.asks.map(ask => (
               <li key={ask.id} className="flex flex-wrap items-center gap-3 py-2">
-                <p className="min-w-0 flex-1 text-sm">
+                {/* At least 16rem wide, so on phones the buttons wrap below rather than squeeze the words. */}
+                <p className="min-w-0 flex-1 basis-64 text-sm">
                   <span className="font-bold">{ask.memberName}</span> asked to move {dollarsExact(ask.amountCents)} from Invest to Spend
                   {ask.taxCents && ask.taxCents > 0 ? (
                     <span className="block text-xs text-muted-foreground">
@@ -222,8 +225,11 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
                     </span>
                   ) : null}
                 </p>
-                <button className={primaryButton} onClick={() => void decide(ask, true)}><Check className="h-4 w-4" /> Approve</button>
-                <button className={quietButton} onClick={() => void decide(ask, false)}>Decline</button>
+                {/* The two buttons wrap together. */}
+                <div className="flex shrink-0 gap-3">
+                  <button className={primaryButton} onClick={() => void decide(ask, true)}><Check className="h-4 w-4" /> Approve</button>
+                  <button className={quietButton} onClick={() => void decide(ask, false)}>Decline</button>
+                </div>
               </li>
             ))}
           </ul>
@@ -237,7 +243,8 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
       {kids.length === 0 ? (
         <p className="text-muted-foreground">No wallets yet.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 lg:gap-4 items-start">
+        // One card a row until 1024 px: beside the sidebar, two would cut off bucket names and amounts.
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3 lg:gap-4 items-start">
           {kids.map(kid => (
             <KidCard key={kid.memberId} kid={kid} manage={manage} canSplit={manage || kid.memberId === activeMemberId} isParent={isParent}
               canMoveFromSpend={manage && !!data.canMoveFromSpend} dailyPct={settings.investDailyPct} canGiveFromInvest={taxes}
@@ -249,7 +256,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
       {manage && (
         <section className="rounded-3xl border-2 border-border bg-card p-4 flex flex-wrap items-center gap-3">
           <Settings2 className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden="true" />
-          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+          <p className="min-w-0 flex-1 basis-64 text-sm text-muted-foreground">
             Invest earns <span className="font-bold text-foreground">{dailyRate(settings.investDailyPct)}</span>
             {thirtyDayPercent(settings.investDailyPct) ? <> (about {thirtyDayPercent(settings.investDailyPct)}% every 30 days)</> : null}, added every day.
             {" "}Locked for {settings.investLockDays} {settings.investLockDays === 1 ? "day" : "days"} after it goes in.
@@ -266,7 +273,7 @@ export function KidsMoney({ isParent, activeMemberId, fallback }: { isParent: bo
       {manage && data.canMoveFromSpend && data.wallMoves && (
         <section className="rounded-3xl border-2 border-border bg-card p-4 flex flex-wrap items-center gap-3">
           <Monitor className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden="true" />
-          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+          <p className="min-w-0 flex-1 basis-64 text-sm text-muted-foreground">
             Moving Spend money at the wall screen: <span className="font-bold text-foreground">{wallMovesText(data.wallMoves)}</span>.
           </p>
           <button className={quietButton} onClick={() => setModal({ kind: "wallMoves" })}>Change</button>
@@ -330,14 +337,19 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, dailyPct, 
                 <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tile}`}><Icon className="h-4 w-4" aria-hidden="true" /></span>
                 <span className="min-w-0 truncate text-sm font-bold">{name}</span>
               </div>
-              <p className={`mt-1 truncate font-serif text-xl font-bold tabular-nums ${cents < 0 ? "text-destructive" : ""}`}>{dollarsExact(cents)}</p>
+              {/* A step smaller in a narrow card (three across at 1280 px), so six-figure amounts aren't cut off. */}
+              <p className={`mt-1 truncate font-serif text-lg @[18rem]:text-xl font-bold tabular-nums ${cents < 0 ? "text-destructive" : ""}`}>{dollarsExact(cents)}</p>
               {bucket === "spend" && kid.spend < 0 && (
                 <p className="text-xs font-semibold text-destructive break-words">Owes {dollarsExact(-kid.spend)} in taxes</p>
               )}
               {bucket === "invest" && (growth > 0 || (kid.invest.invested > 0 && dailyPct > 0)) && (
+                // Two lines, and "0.75% a day" never breaks in the middle (three cards across leave a narrow tile).
                 <p className="flex items-start gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                   <TrendingUp className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 break-words">{growth > 0 ? `${dollarsExact(growth)} earned · ` : ""}growing {dailyRate(dailyPct)}</span>
+                  <span className="min-w-0 break-words">
+                    {growth > 0 && <><span className="block">{dollarsExact(growth)} earned</span>{" "}</>}
+                    <span className="block">Growing <span className="whitespace-nowrap">{dailyRate(dailyPct)}</span></span>
+                  </span>
                 </p>
               )}
               {bucket === "invest" && (
@@ -350,16 +362,16 @@ function KidCard({ kid, manage, canSplit, isParent, canMoveFromSpend, dailyPct, 
               )}
               {bucket === "invest" && kid.askedCents > 0 && <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">Asked to move {dollarsExact(kid.askedCents)}</p>}
               {bucket === "split" && kid.toSplit > 0 && canSplit && (
-                <button className={`${primaryButton} mt-1.5 w-full`} onClick={() => onOpen("split")}>Split</button>
+                <button className={`${primaryButton} ${tileButton}`} onClick={() => onOpen("split")}>Split</button>
               )}
               {bucket === "spend" && canMoveFromSpend && kid.spend > 0 && (
-                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("fromSpend")}>Move from Spend</button>
+                <button className={`${quietButton} ${tileButton}`} onClick={() => onOpen("fromSpend")}>Move from Spend</button>
               )}
               {bucket === "invest" && manage && kid.invest.unlocked > 0 && (
-                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("move")}>{canGiveFromInvest ? "Move to Spend or Give" : "Move to Spend"}</button>
+                <button className={`${quietButton} ${tileButton}`} onClick={() => onOpen("move")}>{canGiveFromInvest ? "Move to Spend or Give" : "Move to Spend"}</button>
               )}
               {bucket === "give" && manage && kid.give > 0 && (
-                <button className={`${quietButton} mt-1.5 w-full`} onClick={() => onOpen("donate")}>Record a donation</button>
+                <button className={`${quietButton} ${tileButton}`} onClick={() => onOpen("donate")}>Record a donation</button>
               )}
             </div>
           );
