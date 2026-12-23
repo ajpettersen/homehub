@@ -64,6 +64,13 @@ const PER_PAGE = 4;
 /** A kid's column at its narrowest, and at its widest (one kid on a wide screen stays readable). */
 const COLUMN_MIN = 300;
 const COLUMN_MAX = 480;
+/**
+ * Below this a column (about 330–365 px: three or four kids across a
+ * landscape tablet or laptop, two in portrait) says Invest's growth as
+ * "+$1.20", not "$1.20 earned": the wider line took the note's room, leaving
+ * the rate and opening at 10 px, or cut off.
+ */
+const NARROW_COLUMN = 400;
 /** Gaps between columns and rows, and the card's padding (p-3 on each side). */
 const GAP = 12;
 const PAD = 24;
@@ -195,10 +202,13 @@ export function MoneySection({ glass }: { glass: string }) {
     ? `repeat(${across}, calc((100% - ${(cols - 1) * GAP}px) / ${cols}))`
     : `repeat(${cols}, minmax(0, 1fr))`;
   const rows = pages > 1 ? `repeat(${gridRows}, minmax(${layout.columnHeight}px, auto))` : `repeat(${gridRows}, auto)`;
+  // Every page's column width (a short last page keeps it).
+  const columnWidth = (layout.width - PAD - (layout.sidePager ? SIDE_PAGER : 0) - (cols - 1) * GAP) / cols;
   const grid = (
     <div className="grid min-h-0 justify-center gap-3" style={{ gridTemplateColumns: columns, gridTemplateRows: rows }}>
       {onPage.map(kid => (
-        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} dailyPct={data?.dailyPct ?? 0} matchPct={data?.matchPct ?? 100} onSplit={() => setSplitting({ kid, from: "split" })}
+        <KidMoney key={kid.memberId} kid={kid} rowHeight={rowHeight} inline={inline} narrow={columnWidth < NARROW_COLUMN}
+          dailyPct={data?.dailyPct ?? 0} matchPct={data?.matchPct ?? 100} onSplit={() => setSplitting({ kid, from: "split" })}
           onMove={data?.canMove ? () => setSplitting({ kid, from: "spend" }) : null} canGive={!!data?.investToGive} onInvest={() => setInvesting(kid)} />
       ))}
     </div>
@@ -261,16 +271,21 @@ const NOTE_READABLE = 12;
 
 /**
  * Words that read as one stay on one line: a narrow note breaks before a
- * date, "Mom & Dad" or "match 50%", never inside them ("opens Sat, Jan" /
- * "16", "from Mom" / "& Dad"). Non-breaking spaces, so FitBlock still
- * wraps between the other words and shrinks as before.
+ * date, "Mom & Dad", "match 50%", "0.75% a day", "$11 ready", "keep it in
+ * Spend" or "in taxes", never inside them ("opens Sat, Jan" / "16", "from
+ * Mom" / "& Dad", "keep it" / "in Spend"). Non-breaking spaces, so FitBlock
+ * still wraps between the other words and shrinks as before.
  */
 export function keepTogether(text: string): string {
   return text
     .replace(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (?=(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d)/g, "$1,\u00a0")
     .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, "$1\u00a0$2")
     .replace(/Mom & Dad/g, "Mom\u00a0&\u00a0Dad")
-    .replace(/\bmatch (\d+%)/g, "match\u00a0$1");
+    .replace(/\bmatch (\d+%)/g, "match\u00a0$1")
+    .replace(/(\d%) a day\b/g, "$1\u00a0a\u00a0day")
+    .replace(/(\$[\d,.]+) ready\b/g, "$1\u00a0ready")
+    .replace(/\bkeep it in Spend\b/g, "keep\u00a0it\u00a0in\u00a0Spend")
+    .replace(/\bin taxes\b/g, "in\u00a0taxes");
 }
 
 /** Growth on the wall screen: green with an up arrow (Invest's rate and what it earned). */
@@ -278,32 +293,47 @@ const GROWTH_TEXT = "font-semibold text-emerald-800 dark:text-emerald-200";
 
 /**
  * `lead` (Invest's "Growing 0.75% a day") goes first, in green, then the
- * rest of the note after a "·".
+ * rest of the note after a "·". When the note won't fit at an easy reading
+ * size (12 px) it steps down: the short version ("0.75% a day · $5 opens
+ * Jan 16"), then without the rate, so the opening (which always shows) keeps
+ * a readable size in a narrow column; the green "+$1.20" beside the amount
+ * still says it grows. `leadIcon` shows while the rate does, else `restIcon`.
  */
-function FitNote({ full: fullText, short: shortText, height, lead }: {
+function FitNote({ full: fullText, short: shortText, height, lead, leadIcon, restIcon }: {
   full: string; short: string; height: number; lead?: { full: string; short: string } | null;
+  leadIcon?: React.ReactNode; restIcon?: React.ReactNode;
 }) {
   const full = keepTogether(fullText);
   const short = keepTogether(shortText);
   const leadFull = lead ? keepTogether(lead.full) : "";
   const leadShort = lead ? keepTogether(lead.short) : "";
+  // [rate, rest] at each step; the rate goes last only when there's something else to say.
+  const steps = ([[leadFull, full], [leadShort, short], [short ? "" : leadShort, short]] as const)
+    .filter((step, index, all) => index === 0 || `${step[0]}|${step[1]}` !== `${all[index - 1][0]}|${all[index - 1][1]}`);
   const key = `${leadFull}|${full}|${height}|${typeof window === "undefined" ? "" : `${window.innerWidth}x${window.innerHeight}`}`;
-  const [shortFor, setShortFor] = useState<string | null>(null);
-  const useShort = shortFor === key && `${leadShort}|${short}` !== `${leadFull}|${full}`;
-  // The short version also when the whole note would be smaller than easy reading (12 px).
-  const onFit = useCallback((fits: boolean, px: number) => { if (!fits || px < NOTE_READABLE) setShortFor(current => (current === key ? current : key)); }, [key]);
-  const leadText = useShort ? leadShort : leadFull;
-  const rest = useShort ? short : full;
+  const [stepFor, setStepFor] = useState<{ key: string; step: number } | null>(null);
+  const step = stepFor?.key === key ? Math.min(stepFor.step, steps.length - 1) : 0;
+  const onFit = useCallback((fits: boolean, px: number) => {
+    if (fits && px >= NOTE_READABLE) return;
+    setStepFor(current => (current?.key === key && current.step > step ? current : { key, step: step + 1 }));
+  }, [key, step]);
+  const [leadText, rest] = steps[step];
   return (
-    <FitBlock className="h-full min-w-0 flex-1 font-medium tabular-nums" max={16} min={10} lineHeight={1.2}
-      contentKey={`${leadText}|${rest}`} onFit={useShort ? undefined : onFit}>
-      {leadText && <span className={GROWTH_TEXT}>{leadText}</span>}{leadText && rest ? " · " : ""}{rest}
-    </FitBlock>
+    <>
+      {leadText ? leadIcon : restIcon}
+      <FitBlock className="h-full min-w-0 flex-1 font-medium tabular-nums" max={16} min={10} lineHeight={1.2}
+        contentKey={`${leadText}|${rest}`} onFit={step < steps.length - 1 ? onFit : undefined}>
+        {leadText && <span className={GROWTH_TEXT}>{leadText}</span>}{leadText && rest ? " · " : ""}{rest}
+      </FitBlock>
+    </>
   );
 }
 
-function KidMoney({ kid, rowHeight, inline, dailyPct, matchPct, onSplit, onMove, canGive, onInvest }: {
-  kid: KioskMoneyKid; rowHeight: number; inline: boolean; dailyPct: number; matchPct: number; onSplit: () => void;
+function KidMoney({ kid, rowHeight, inline, narrow, dailyPct, matchPct, onSplit, onMove, canGive, onInvest }: {
+  kid: KioskMoneyKid; rowHeight: number; inline: boolean;
+  /** A narrow column (NARROW_COLUMN): Invest's earned line is the short "+$1.20", so its note keeps room to be read. */
+  narrow: boolean;
+  dailyPct: number; matchPct: number; onSplit: () => void;
   /** Move Spend money into Invest or Give (null until the server has migration 0132). */
   onMove: (() => void) | null;
   /** Opened Invest money can go to Give here too (migration 0146), so the button says "Move", not "Ask". */
@@ -371,8 +401,9 @@ function KidMoney({ kid, rowHeight, inline, dailyPct, matchPct, onSplit, onMove,
           : bucket === "spend" ? (spendNote?.short ?? null)
             : coming ? `+${dollars(kid.giveComing?.match ?? 0)} from Mom & Dad` : `Match ${matchPct}%`;
         // The note under the label gets the rest of the row's height: it wraps and gets smaller to fit, never "…".
-        // A tight row's label takes one 24 px line, so a one-line note still fits under it.
-        const oneLineLabel = !!askedNote || (tight && note !== null);
+        // A row shorter than the tallest has its label on one 24 px line, so a tight row's one-line note fits
+        // under it, and a 60 px row's two lines of 12 px (Invest's rate and opening, Spend's tax) do too.
+        const oneLineLabel = !!askedNote || (rowHeight < ROW_MAX && note !== null);
         const noteHeight = Math.max(20, rowHeight - (oneLineLabel ? 24 : 28) - 4);
         // Invest's amount carries what it has earned under it, in green.
         const earnedNow = bucket === "invest" ? earned : null;
@@ -384,9 +415,9 @@ function KidMoney({ kid, rowHeight, inline, dailyPct, matchPct, onSplit, onMove,
               <FitText className={`text-lg font-semibold ${oneLineLabel ? "leading-6" : ""}`} min={0.75}>{label}</FitText>
               {note !== null && (
                 <span className={`flex items-start gap-1 ${bucket === "give" && coming ? "font-semibold text-rose-800 dark:text-rose-200" : "text-muted-foreground"}`} style={{ height: noteHeight }}>
-                  {lead ? <TrendingUp className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${GROWTH_TEXT}`} aria-hidden="true" />
-                    : !askedNote && bucket === "invest" && kid.invest.nextUnlock && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-                  <FitNote full={note} short={shortNote ?? note} height={noteHeight} lead={lead} />
+                  <FitNote full={note} short={shortNote ?? note} height={noteHeight} lead={lead}
+                    leadIcon={<TrendingUp className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${GROWTH_TEXT}`} aria-hidden="true" />}
+                    restIcon={!askedNote && bucket === "invest" && kid.invest.nextUnlock ? <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null} />
                 </span>
               )}
             </span>
@@ -395,7 +426,7 @@ function KidMoney({ kid, rowHeight, inline, dailyPct, matchPct, onSplit, onMove,
                 <FitText className={`max-w-full text-xl font-semibold tabular-nums ${tight ? "leading-6" : ""}`} min={0.6}>{dollarsExact(cents)}</FitText>
                 <span className={`flex max-w-full items-center gap-0.5 text-sm leading-5 tabular-nums ${GROWTH_TEXT}`}>
                   <TrendingUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <FitText className="min-w-0" min={0.7}>{tight ? `+${dollars(kid.invest.growth ?? 0)}` : earnedNow}</FitText>
+                  <FitText className="min-w-0" min={0.7}>{tight || narrow ? `+${dollars(kid.invest.growth ?? 0)}` : earnedNow}</FitText>
                 </span>
               </span>
             ) : (
