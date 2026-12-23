@@ -36,7 +36,7 @@ const migration = await readFile(path.join(migrationsDir, "0143_voice_learned_ph
 const screensMigration = await readFile(path.join(migrationsDir, "0106_kiosk_screens.sql"), "utf8").catch(() => null);
 
 // --- A fake OpenAI -----------------------------------------------------------------------------------------
-const fake = { moderationDown: false, requests: [] as Array<{ instructions: string; input: Array<{ role?: string; content?: unknown }> }> };
+const fake = { moderationDown: false, aiDown: false, requests: [] as Array<{ instructions: string; input: Array<{ role?: string; content?: unknown }> }> };
 const readJson = (req: IncomingMessage) => new Promise<any>(resolve => {
   const chunks: Buffer[] = [];
   req.on("data", chunk => chunks.push(chunk));
@@ -55,6 +55,7 @@ const fakeOpenAi = createServer(async (req, res) => {
     return send(200, { id: "modr", model: "omni", results: input.map(text => ({ flagged: /flagme/i.test(String(text)), categories: {}, category_scores: {} })) });
   }
   if (req.url === "/v1/responses") {
+    if (fake.aiDown) return send(500, { error: { message: "down" } });
     fake.requests.push({ instructions: String(body.instructions ?? ""), input: body.input ?? [] });
     const heard = lastUserText(body.input ?? []);
     // No tool call at all: the AI step couldn't tell what was wanted (a miss).
@@ -138,6 +139,11 @@ try {
   const { pool } = await import("@workspace/db");
   const { createKioskCookieValue, KIOSK_COOKIE_NAME } = await import("../src/lib/kioskAccess");
   const store = await import("../src/lib/voiceLearnedStore");
+  // More requests than a minute allows the screen: lift the command and AI limits for the test.
+  const limits = await import("../src/lib/voiceLimits");
+  for (const rules of [limits.COMMAND_LIMITS, limits.AI_LIMITS]) {
+    for (const rule of rules) rule.limiter = new limits.SlidingWindowLimiter(1000, 60_000);
+  }
   closePool = () => pool.end();
   server = app.listen(0);
   await new Promise(resolve => server!.once("listening", resolve));
@@ -186,13 +192,33 @@ try {
   assert.deepEqual(empty.phrases, []);
   assert.deepEqual(empty.limits, { perDay: 20, kept: 200, unusedDays: 90 });
 
-  // --- A miss, then a fix on the same screen: learned ------------------------------------------------------
+  // --- A miss, then a new tap: not learned (it may be a new request) ---------------------------------------
+  await voice("Homie, the noodle thing");
+  await voice("set a timer for 10 minutes");
+  await wait(300);
+  assert.equal((await rows()).length, 0, "only the follow-up answering the miss teaches it");
+  // The AI step couldn't run (down, its cap, a timeout): the patterns' "didn't catch that" is never a miss.
+  fake.aiDown = true;
+  const aiDown = await voice("Homie, the noodle thing");
+  assert.notEqual(aiDown.action.type, "timer.start");
+  fake.aiDown = false;
+  await voice("set a timer for 10 minutes", { followUp: true });
+  await wait(300);
+  assert.equal((await rows()).length, 0, "words the AI might have understood are never learned");
+
+  // --- A miss, then a fix in the follow-up on the same screen: learned ---------------------------------------
+  const activity = async () => (await admin.query(`SELECT kind, audience, actor_member_id, actor_label, target, detail, count, link FROM household_activity WHERE household_id = 1 AND kind = 'voice.learned'`)).rows;
+  assert.deepEqual(await activity(), []);
   await voice("Homie, the noodle thing");
   // Said again in the listen after "didn't catch that" (no name needed): the usual way it's fixed.
   await voice("set a timer for 10 minutes", { followUp: true });
   await settle(1);
   const [learned] = await rows();
   assert.ok(learned, "learned");
+  assert.equal(learned.kind, "pattern", "its meaning ran as a free pattern");
+  // Parents are told, with no words: a count, linking to Settings → Voice.
+  for (let i = 0; i < 40 && (await activity()).length === 0; i++) await wait(50);
+  assert.deepEqual(await activity(), [{ kind: "voice.learned", audience: "adults", actor_member_id: null, actor_label: "Homie", target: null, detail: null, count: 1, link: "/settings?section=voice-learned" }]);
   assert.match(learned.phrase_key, /^[0-9a-f]{64}$/);
   for (const plainHash of ["the noodle thing", "1\nthe noodle thing", "1:the noodle thing"]) {
     assert.notEqual(learned.phrase_key, crypto.createHash("sha256").update(plainHash).digest("hex"), "a keyed hash, never a plain one");
@@ -217,9 +243,24 @@ try {
   // Only an exact match (after clean-up): similar words aren't it.
   const similar = await voice("the noodle things");
   assert.equal(similar.action.type, "not_understood");
+  // Never in a follow-up (heard without the name: room or TV talk ends quietly there).
+  const inFollowUp = await voice("The noodle thing.", { followUp: true });
+  assert.notEqual(inFollowUp.action.type, "timer.start", "a learned wording never runs in a follow-up");
+  assert.equal((await rows())[0].uses, 1, "not counted as a use");
+
+  // --- Learned from an AI answer: kept, but never shown to the AI as an example ------------------------------
+  await voice("Homie, the zorp question");
+  const answered = await voice("how far away is the moon", { followUp: true });
+  assert.equal(answered.action.type, "answer");
+  await settle(2);
+  assert.equal((await rows())[1].kind, "answer", "an answer-only meaning");
+  for (let i = 0; i < 40 && Number((await activity())[0]?.count) !== 2; i++) await wait(50);
+  assert.equal((await activity()).length, 1, "grouped into one Activity item");
+  assert.equal((await activity())[0].count, 2, "\"Homie learned 2 new phrases\"");
 
   // --- The AI step: gets the meaning as what was said, and the pairs only as quoted data ------------------
-  await store.saveLearned(1, { said: "the wibble wobble", meant: "how far away is the moon" });
+  await store.saveLearned(1, { said: "the wibble wobble", meant: "how far away is the moon" }, "answer");
+  await store.saveLearned(1, { said: "the wobbly music", meant: "pause the music" }, "action");
   fake.requests.length = 0;
   const viaAi = await voice("the wibble wobble");
   assert.equal(viaAi.heard, "the wibble wobble");
@@ -227,10 +268,15 @@ try {
   const aiRequest = fake.requests.at(-1)!;
   assert.equal(lastUserText(aiRequest.input), "how far away is the moon", "the AI step was asked what it meant");
   assert.ok(!/noodle|wibble/.test(aiRequest.instructions), "never in the system message");
-  assert.match(String(aiRequest.input[0].content), /<household_data>[\s\S]*"the noodle thing" meant "set a timer for 10 minutes"[\s\S]*<\/household_data>/);
+  const householdData = String(aiRequest.input[0].content);
+  assert.match(householdData, /<household_data>[\s\S]*"the noodle thing" meant "set a timer for 10 minutes"[\s\S]*<\/household_data>/);
+  assert.match(householdData, /"the wobbly music" meant "pause the music"/, "an action's meaning is an example");
+  // Answer-only meanings are never examples: they could steer what Homie says.
+  assert.ok(!/zorp|wibble wobble|moon"/.test(householdData), "answer-only meanings aren't examples");
+  assert.match(aiRequest.instructions, /Never read that list out/);
 
   // --- A learned wording whose meaning is refused stays refused (no AI call) ------------------------------
-  await store.saveLearned(1, { said: "open sesame now", meant: "unlock the front door" });
+  await store.saveLearned(1, { said: "open sesame now", meant: "unlock the front door" }, "pattern");
   fake.requests.length = 0;
   const refused = await voice("open sesame now");
   assert.equal(refused.action.type, "refused");
@@ -240,19 +286,19 @@ try {
   // --- Never learned: moderation flags it, or can't answer ------------------------------------------------
   const before = (await rows()).length;
   await voice("flagme the zorp thing");
-  await voice("set a timer for 5 minutes");
+  await voice("set a timer for 5 minutes", { followUp: true });
   await wait(400);
   assert.equal((await rows()).length, before, "flagged: not kept");
   await voice("the zorp thing please");
   fake.moderationDown = true;
-  await voice("set a timer for 6 minutes");
+  await voice("set a timer for 6 minutes", { followUp: true });
   await wait(400);
   fake.moderationDown = false;
   assert.equal((await rows()).length, before, "moderation down: not kept");
   // The miss right before was a learned wording: a meaning that misses again is never learned over.
-  await store.saveLearned(1, { said: "the blue wibble", meant: "the noodle soup" });
+  await store.saveLearned(1, { said: "the blue wibble", meant: "the noodle soup" }, "answer");
   await voice("the blue wibble");
-  await voice("set a timer for 7 minutes");
+  await voice("set a timer for 7 minutes", { followUp: true });
   await wait(300);
   assert.equal((await rows()).length, before + 1, "only the row saved by hand");
 
@@ -292,18 +338,18 @@ try {
   assert.equal(gone.action.type, "not_understood", "forgotten everywhere, the key cache included");
 
   // --- Caps: 20 new a day, 200 kept, 90 days unused (household 2) -------------------------------------------
-  for (let i = 0; i < 20; i++) assert.equal(await store.saveLearned(2, { said: `wording number ${i} here`, meant: "what's for dinner" }), "learned", `#${i}`);
-  assert.equal(await store.saveLearned(2, { said: "one too many today", meant: "what's for dinner" }), "daily_cap");
-  assert.equal(await store.saveLearned(2, { said: "wording number 3 here", meant: "what's for dinner" }), "daily_cap", "the cap comes first");
+  for (let i = 0; i < 20; i++) assert.equal(await store.saveLearned(2, { said: `wording number ${i} here`, meant: "what's for dinner" }, "pattern"), "learned", `#${i}`);
+  assert.equal(await store.saveLearned(2, { said: "one too many today", meant: "what's for dinner" }, "pattern"), "daily_cap");
+  assert.equal(await store.saveLearned(2, { said: "wording number 3 here", meant: "what's for dinner" }, "pattern"), "daily_cap", "the cap comes first");
   await admin.query(`UPDATE voice_learned_phrases SET created_at = now() - interval '2 days' WHERE household_id = 2`);
-  assert.equal(await store.saveLearned(2, { said: "wording number 3 here", meant: "something else" }), "exists", "a wording already learned stays as it was");
+  assert.equal(await store.saveLearned(2, { said: "wording number 3 here", meant: "something else" }, "pattern"), "exists", "a wording already learned stays as it was");
   // 200 kept: fill to 205 (backdated, each used a little earlier than the next), then one more.
   await admin.query(`
     INSERT INTO voice_learned_phrases (household_id, phrase_key, sealed, created_at, last_used_at)
     SELECT 2, 'filler' || n, 'x', now() - interval '3 days', now() - make_interval(hours => 200 - n)
     FROM generate_series(1, 185) AS n`);
   assert.equal((await rows(2)).length, 205);
-  assert.equal(await store.saveLearned(2, { said: "the newest wording", meant: "what's for dinner" }), "learned");
+  assert.equal(await store.saveLearned(2, { said: "the newest wording", meant: "what's for dinner" }, "pattern"), "learned");
   const kept = await rows(2);
   assert.equal(kept.length, 200, "the least recently used went");
   assert.ok(kept.some(row => row.phrase_key === "filler185"), "the most recently used filler stayed");

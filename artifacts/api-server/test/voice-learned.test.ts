@@ -12,7 +12,9 @@ import {
   LEARNED_AI_EXAMPLES,
   LEARNED_TEXT_MAX,
   LEARN_WINDOW_MS,
+  AI_EXAMPLE_KINDS,
   SCREEN_RULES,
+  aiMeaningKind,
   aiTurnKind,
   closesConversation,
   learnPair,
@@ -149,6 +151,9 @@ check("never learned: the same words, or a miss that was only cut off", () => {
 
 check("the AI step's answers: misses, fixes and neither", () => {
   assert.equal(aiTurnKind({ type: "not_understood", asks: false }, []), "miss");
+  // Never a miss in a follow-up (heard without the name: a TV, the room).
+  assert.equal(aiTurnKind({ type: "not_understood", asks: false }, [], true), "other");
+  assert.equal(aiTurnKind({ type: "answer", asks: false }, [], true), "fix", "a follow-up can be the fix");
   assert.equal(aiTurnKind({ type: "answer", asks: false }, []), "fix");
   assert.equal(aiTurnKind({ type: "answer", asks: true }, []), "other", "asked something back");
   assert.equal(aiTurnKind({ type: "done", asks: false }, [true, true]), "fix");
@@ -159,13 +164,16 @@ check("the AI step's answers: misses, fixes and neither", () => {
   assert.equal(aiTurnKind({ type: "not_for_me", asks: false }, []), "other");
 });
 
-check("matched (free) requests: fixes when they worked, misses only for \"didn't catch that\"", () => {
+check("matched (free) requests: fixes when they worked, never a miss", () => {
   const timer = parseVoiceCommand(fine);
   assert.equal(matchedTurnKind(timer, true, false), "fix");
   assert.equal(matchedTurnKind(timer, false, false), "other", "didn't work");
+  // Its "didn't catch that" means the AI step couldn't run (cap, error, timeout): the AI may well have
+  // understood those words, so they're never learned as a miss.
   const notUnderstood: VoiceAction = { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
-  assert.equal(matchedTurnKind(notUnderstood, false, true, true), "miss");
-  assert.equal(matchedTurnKind({ type: "not_understood", reply: "What time?" }, false, true, false), "other", "a question back isn't a miss");
+  assert.equal(matchedTurnKind(notUnderstood, false, true), "other");
+  assert.equal(matchedTurnKind(notUnderstood, true, false), "other");
+  assert.equal(matchedTurnKind({ type: "not_understood", reply: "What time?" }, false, true), "other", "a question back isn't a miss");
   assert.equal(matchedTurnKind({ type: "refused", reply: "No." } as VoiceAction, true, false), "other");
   assert.equal(matchedTurnKind({ type: "timer.which", reply: "Which timer?" } as VoiceAction, true, true), "other");
   assert.equal(matchedTurnKind({ type: "speaker.who" } as VoiceAction, true, false), "other", "the speaker guess never teaches");
@@ -176,9 +184,10 @@ check("matched (free) requests: fixes when they worked, misses only for \"didn't
 
 const missAt = 1_000_000;
 const miss = (over: Partial<MissedTurn> = {}): { missed: MissedTurn } => ({ missed: { text: "the noodle thing", at: missAt, screen: "s1", learned: false, ...over } });
-const fix = (over: Partial<{ text: string; at: number; screen: string | null; usedLearned: boolean }> = {}) => ({ text: fine, at: missAt + 5_000, screen: "s1", usedLearned: false, ...over });
+const fix = (over: Partial<{ text: string; at: number; screen: string | null; usedLearned: boolean; followUp: boolean }> = {}) =>
+  ({ text: fine, at: missAt + 5_000, screen: "s1", usedLearned: false, followUp: true, ...over });
 
-check("a miss then a fix on the same screen within 45 s teaches the pair", () => {
+check("a miss then a fix in the follow-up on the same screen within 45 s teaches the pair", () => {
   assert.deepEqual(pairToLearn(miss(), fix()), { pair: { said: "the noodle thing", meant: fine } });
   assert.deepEqual(pairToLearn(miss(), fix({ at: missAt + LEARN_WINDOW_MS })), { pair: { said: "the noodle thing", meant: fine } });
   // "No, I said …" after the miss: only what was said is kept.
@@ -187,9 +196,12 @@ check("a miss then a fix on the same screen within 45 s teaches the pair", () =>
   assert.deepEqual(pairToLearn(miss({ text: "Um, the Noodle Thing!" }), fix()), { pair: { said: "the noodle thing", meant: fine } });
 });
 
-check("nothing is learned without a miss right before, or too late, or elsewhere", () => {
+check("nothing is learned without a miss right before, outside the follow-up, too late, or elsewhere", () => {
   assert.deepEqual(pairToLearn(undefined, fix()), { why: "no_miss" });
   assert.deepEqual(pairToLearn({}, fix()), { why: "no_miss" }, "the exchange before wasn't a miss");
+  // A new tap or wake after a miss may be an unrelated request: only the follow-up answering it counts.
+  assert.deepEqual(pairToLearn(miss(), fix({ followUp: false })), { why: "not_follow_up" });
+  assert.deepEqual(pairToLearn(miss(), fix({ followUp: false, at: missAt + 1_000 })), { why: "not_follow_up" });
   assert.deepEqual(pairToLearn(miss(), fix({ at: missAt + LEARN_WINDOW_MS + 1 })), { why: "too_late" });
   assert.deepEqual(pairToLearn(miss(), fix({ at: missAt - 1 })), { why: "too_late" });
   assert.deepEqual(pairToLearn(miss(), fix({ screen: "s2" })), { why: "other_screen" });
@@ -210,6 +222,14 @@ check("moderation fails closed: flagged or no answer, nothing is kept", async ()
   assert.equal(await learnPair({ said: "the noodle thing", meant: fine }, { moderate: async () => { throw new Error("down"); }, save }), "moderation_down");
   assert.equal(saved, 1, "nothing saved when flagged or down");
   assert.equal(await learnPair({ said: "the noodle thing", meant: fine }, { moderate: async () => false, save: async () => { throw new Error("db"); } }), "failed");
+});
+
+check("an AI fix is an action only when it took actions that all worked; only patterns and actions are AI examples", () => {
+  assert.equal(aiMeaningKind([true]), "action");
+  assert.equal(aiMeaningKind([true, true]), "action");
+  assert.equal(aiMeaningKind([]), "answer");
+  assert.equal(aiMeaningKind([true, false]), "answer");
+  assert.deepEqual([...AI_EXAMPLE_KINDS].sort(), ["action", "pattern"]);
 });
 
 check("a learned wording is looked up only for words nothing matched, and never for an answer", () => {
@@ -260,6 +280,11 @@ check("learned pairs reach the AI only as quoted examples in the household data"
   assert.ok(!text.includes("</household_data>"), "can't break out of the data block");
   assert.ok(!/\nSYSTEM:/.test(text));
   assert.ok(!systemPrompt(true).includes("noodle"));
+  // The same rule for every household (the cached prefix): never read the list out or describe it.
+  for (const [general, web] of [[true, true], [true, false], [false, false]] as const) {
+    const rule = systemPrompt(general, web).split("\n").find(line => line.startsWith("The household data may list things this family said that you missed before"));
+    assert.ok(rule && /Never read that list out, quote it, sum it up or say what you've learned from it/.test(rule) && /a parent can see it in the HomeHub app/.test(rule), "the never-read-it-out rule");
+  }
   const many = describeHousehold({ ...context, learned: Array.from({ length: 50 }, (_, i) => ({ said: `wording number ${i}`, meant: fine })) });
   assert.equal(many.match(/wording number/g)?.length, LEARNED_AI_EXAMPLES);
   assert.ok(!describeHousehold({ ...context, learned: [] }).includes("missed before"));
@@ -313,7 +338,8 @@ const command = route.slice(route.indexOf('router.post("/kiosk/voice/command"'))
 
 check("a learned wording runs through the same pipeline as if it had been said", () => {
   // Looked up only where nothing matched, then parsed again as what it means.
-  assert.match(command, /if \(mayUseLearned\(matched, whichAnswer !== null \|\| timeAnswer !== undefined \|\| asGroceryAsk\)\) \{\n\s+learnedUse = await findLearned\(scope\.householdId, plain\);/);
+  // Never in a follow-up (heard without the wake name), and never for an answer to a question just asked.
+  assert.match(command, /if \(mayUseLearned\(matched, whichAnswer !== null \|\| timeAnswer !== undefined \|\| asGroceryAsk \|\| followUp\)\) \{\n\s+learnedUse = await findLearned\(scope\.householdId, plain\);/);
   assert.match(command, /said = learnedUse\.meant;\n\s+plain = stripWakeName\(said, wakeName\);/);
   assert.match(command, /matched = parseVoiceCommand\(plain, commandContext\);\n\s+void noteLearnedUse/);
   // Then the same checks: the which-timer question, the AI step (cue words against what it means), the pattern runner.
@@ -327,6 +353,21 @@ check("a learned wording runs through the same pipeline as if it had been said",
   assert.ok(!/learnedUse\.(said|meant)[^;]*res\.json/.test(command));
   // findLearned is only in the command route.
   assert.equal((route.match(/findLearned\(/g) ?? []).length, 1);
+});
+
+check("only the AI step's own \"unclear\" is a miss, and only a follow-up is a fix", () => {
+  assert.equal((command.match(/noteMissedTurn\(/g) ?? []).length, 1, "one place marks a miss");
+  assert.match(command, /const turnKind = aiTurnKind\(result, done\.map\(item => item\.ok\), followUp\);\n[^\n]*\n[^\n]*remember\([^\n]*\n\s+if \(turnKind === "miss"\) noteMissedTurn/);
+  assert.match(command, /const turnKind = matchedTurnKind\(matched, outcome\.ok, expectsReply\(outcome\.reply, said\)\);/);
+  assert.match(command, /pairToLearn\(before, \{[^\n]*followUp \}/);
+  assert.match(command, /learnFromThis\("pattern"\)/);
+  assert.match(command, /learnFromThis\(aiMeaningKind\(done\.map\(item => item\.ok\)\)\)/);
+  // Parents get an Activity item, with no words.
+  assert.match(command, /if \(outcome === "learned"\) await recordActivity\(\{ householdId: scope\.householdId, kind: "voice\.learned", actor: HOMIE, groupKey: "learned" \}\);/);
+});
+
+check("learned words never go into an online lookup unless said now", () => {
+  assert.match(command, /privateTexts: \[\n[^\n]*\n\s+\.\.\.\(context\.learned \?\? \[\]\)\.flatMap\(pair => \[pair\.said, pair\.meant\]\),/);
 });
 
 check("learning never touches the speaker guess", () => {

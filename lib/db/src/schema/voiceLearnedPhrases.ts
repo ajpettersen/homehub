@@ -12,6 +12,8 @@ export const voiceLearnedPhrasesTable = pgTable("voice_learned_phrases", {
   householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
   phraseKey: text("phrase_key").notNull(),
   sealed: text("sealed").notNull(),
+  /** How the meaning ran when learned: "pattern", "action" or "answer" (only the first two are AI examples). */
+  kind: text("kind").notNull().default("answer"),
   uses: integer("uses").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),

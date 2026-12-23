@@ -55,6 +55,8 @@ export const ACTIVITY_KINDS = [
   "vacuum.started", "vacuum.paused", "vacuum.sent_home",
   // A parent marked a kid as staying home from school today, or took it back (routes/homeToday.ts).
   "kid.home_today",
+  // Homie learned a new wording at the wall screen (lib/voiceLearned.ts): a count only, never the words.
+  "voice.learned",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -81,6 +83,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "vacuum.started", "vacuum.paused", "vacuum.sent_home",
   // A kid home from school says who's in the house today, like the thermostats.
   "kid.home_today",
+  // What the family says to the wall screen is in Settings → Voice, for the admins who can see it there.
+  "voice.learned",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -129,6 +133,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "vacuum.paused": "/",
   "vacuum.sent_home": "/",
   "kid.home_today": "/kids",
+  "voice.learned": "/settings?section=voice-learned",
 };
 
 /**
@@ -154,6 +159,8 @@ export const KEEP_DAYS = 30;
 /** Who did it: a family member when known, else a short label ("Wall screen"). */
 export interface ActivityActor { memberId: number | null; label: string | null }
 export const WALL_SCREEN: ActivityActor = { memberId: null, label: "Wall screen" };
+/** The wall screen's voice, for what it did by itself (learning a wording). */
+export const HOMIE: ActivityActor = { memberId: null, label: "Homie" };
 /** A grocery ask's `detail` when Homie guessed the asker from their voice (Kitchen says "(by voice)"). */
 export const ACTIVITY_GUESSED_BY_VOICE = "by voice";
 
@@ -353,6 +360,8 @@ export function activityText(item: {
     case "vacuum.sent_home": return n > 1 ? `sent ${item.detail ?? "the vacuum"} home ${n} times` : `sent ${item.detail ?? "the vacuum"} home`;
     // detail "on" (home today) or "off" (taken back); the date is always that day's.
     case "kid.home_today": return item.detail === "off" ? `said ${who} is going to school today after all` : `said ${who} is home from school today`;
+    // A count only: the words are in Settings → Voice → What Homie learned, where the link goes.
+    case "voice.learned": return n > 1 ? `learned ${n} new phrases at the wall screen` : "learned a new phrase at the wall screen";
     default: return "did something";
   }
 }

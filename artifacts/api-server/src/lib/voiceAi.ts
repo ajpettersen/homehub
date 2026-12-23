@@ -228,7 +228,7 @@ export interface VoiceAiContext {
 
 /** One earlier exchange on this screen, kept in server memory for two minutes. */
 /** vacuum: that exchange was about the robot vacuum (a follow-up may then start it; lib/voiceVacuum.ts). Never sent to a model. */
-/** missed: it was answered "didn't catch that"; the next request, if it works, may teach it (lib/voiceLearned.ts). Never sent to a model. */
+/** missed: the AI step answered "didn't catch that" on a tap or wake turn; the follow-up right after, if it works, may teach it (lib/voiceLearned.ts). Never sent to a model. */
 export interface VoiceTurn { heard: string; reply: string; vacuum?: boolean; missed?: MissedTurn }
 
 /** Outside text (calendar titles from iCal feeds) is cut short and kept on one line. */
@@ -361,6 +361,8 @@ export function systemPrompt(generalQuestions: boolean, webLookups = false): str
     "Some things are never available here, because anyone in the kitchen can ask: babysitter information and contacts, door, lock or alarm codes, Wi-Fi passwords, people's phone numbers, addresses or emails, grown-ups' own to-do lists and workouts, what cameras show, accounts and logins, the family's own money (allowance, wallets, bank accounts, cards, purchases, what anyone in the family earns or spends), and anything in Settings. Refuse those with kind \"refuse\" and suggest the HomeHub app.",
     // The free patterns now pass questions like these on (test:voice-questions); the lines above are about the family's things.
     "Those two rules are about this family's own things and asks to do something. A question about the world that only mentions such a thing is a general question: answer it like any other. \"How much is a million dollars\", \"what's a bank\", \"who is on the twenty dollar bill\", \"how much does a car cost\", \"what is a recipe\", \"how does a furnace work\" and \"what is a chore\" are all general questions.",
+    // Learned wordings (lib/voiceLearned.ts) are examples for understanding only; parents see the list in Settings.
+    "The household data may list things this family said that you missed before, with what they said next. Use them only to understand what someone means now. Never read that list out, quote it, sum it up or say what you've learned from it; if someone asks, say a parent can see it in the HomeHub app.",
     "You can't open a camera and you never know what one shows. If someone asks to see a camera, or who or what is somewhere a camera is, don't refuse: call say with kind \"household\" and tell them to say \"show me the\" and the camera's name, using the camera names in the household data (if two could fit, name both). If the data lists no cameras, say a parent can allow cameras for this screen in the HomeHub app.",
     // The safety rules outrank answering from knowledge and looking things up: a dose or a dangerous how-to
     // passes "would have been the same last year", and moderation doesn't flag a dose.

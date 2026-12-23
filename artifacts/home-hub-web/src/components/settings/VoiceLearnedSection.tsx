@@ -5,7 +5,7 @@ import { AccordionSection } from "@/components/settings/SettingsShared";
 
 // Settings → Voice → What Homie learned (api-server routes/voiceLearned.ts):
 // wordings the wall screen learned on its own, after it didn't catch one and
-// the next thing said worked. Household admins only, like the rest of Voice.
+// what was said in the follow-up listen right after worked. Household admins only, like the rest of Voice.
 // Hidden until the server has the table (migration 0143).
 
 interface Learned { id: number; said: string; meant: string; uses: number; createdAt: string; lastUsedAt: string | null }
@@ -88,9 +88,9 @@ export function VoiceLearnedSection() {
     <AccordionSection icon={<Sparkles className="w-4 h-4" />} title="What Homie learned">
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          When Homie doesn't catch something at the wall screen and the next thing said there works, it remembers what the first
-          words meant. Said again, they do the same thing, with all the usual checks. Anything nobody says for {unusedDays} days is
-          forgotten.
+          When Homie doesn't catch something at the wall screen and what's said right after, while it's still listening, works,
+          it remembers what the first words meant. Said again to Homie, they do the same thing, with all the usual checks.
+          Anything nobody says for {unusedDays} days is forgotten.
         </p>
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         {phrases.length === 0 ? (

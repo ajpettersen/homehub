@@ -10,9 +10,9 @@
 // keys or anything sealed.
 import { createHmac } from "node:crypto";
 import { db, voiceLearnedPhrasesTable } from "@workspace/db";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { VOICE_LEARNED_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
-import { LEARNED_KEEP, LEARNED_PER_DAY, LEARNED_TEXT_MAX, LEARNED_UNUSED_DAYS, learnedForm, type LearnedPair, type SaveOutcome } from "./voiceLearned";
+import { AI_EXAMPLE_KINDS, LEARNED_KEEP, LEARNED_PER_DAY, LEARNED_TEXT_MAX, LEARNED_UNUSED_DAYS, MEANING_KINDS, learnedForm, type LearnedPair, type MeaningKind, type SaveOutcome } from "./voiceLearned";
 
 export class VoiceLearnedNeedsMigration extends Error {
   constructor() {
@@ -143,13 +143,15 @@ export async function noteLearnedUse(householdId: number, id: number): Promise<v
 }
 
 /**
- * Keeps a pair (already checked by lib/voiceLearned.ts and moderation). At
- * most LEARNED_PER_DAY new in 24 hours; past LEARNED_KEEP the least recently
- * used go. A wording already learned is left as it is. One household at a
- * time (an advisory lock), so two requests can't both pass the caps.
+ * Keeps a pair (already checked by lib/voiceLearned.ts and moderation), with
+ * how its meaning ran (`kind`). At most LEARNED_PER_DAY new in 24 hours; past
+ * LEARNED_KEEP the least recently used go. A wording already learned is left
+ * as it is. One household at a time (an advisory lock), so two requests
+ * can't both pass the caps.
  */
-export async function saveLearned(householdId: number, pair: LearnedPair): Promise<SaveOutcome> {
+export async function saveLearned(householdId: number, pair: LearnedPair, kind: MeaningKind): Promise<SaveOutcome> {
   if (isOff()) return "off";
+  if (!MEANING_KINDS.includes(kind)) return "off";
   const form = learnedForm(pair.said);
   const rowKey = learnedKey(householdId, form);
   const sealed = rowKey ? seal(householdId, rowKey, { said: form, meant: pair.meant }) : null;
@@ -161,7 +163,7 @@ export async function saveLearned(householdId: number, pair: LearnedPair): Promi
       const today = await tx.execute(sql`SELECT count(*)::int AS n FROM voice_learned_phrases
         WHERE household_id = ${householdId} AND created_at > now() - interval '1 day'`);
       if (Number((today.rows[0] as { n?: number } | undefined)?.n ?? 0) >= LEARNED_PER_DAY) return "daily_cap" as const;
-      const inserted = await tx.insert(voiceLearnedPhrasesTable).values({ householdId, phraseKey: rowKey, sealed })
+      const inserted = await tx.insert(voiceLearnedPhrasesTable).values({ householdId, phraseKey: rowKey, sealed, kind })
         .onConflictDoNothing().returning({ id: voiceLearnedPhrasesTable.id });
       if (inserted.length === 0) return "exists" as const;
       await tx.execute(sql`DELETE FROM voice_learned_phrases WHERE id IN (
@@ -177,12 +179,16 @@ export async function saveLearned(householdId: number, pair: LearnedPair): Promi
   }
 }
 
-/** Up to `max` pairs for the AI step's examples, most recently used or learned first. Never throws. */
+/**
+ * Up to `max` pairs for the AI step's examples, most recently used or learned
+ * first: only those whose meaning ran as a free pattern or an action, never
+ * an answer-only one (it could steer what Homie says). Never throws.
+ */
 export async function learnedExamples(householdId: number, max: number): Promise<LearnedPair[]> {
   try {
     if (isOff()) return [];
     const rows = await db.select({ key: voiceLearnedPhrasesTable.phraseKey, sealed: voiceLearnedPhrasesTable.sealed }).from(voiceLearnedPhrasesTable)
-      .where(eq(voiceLearnedPhrasesTable.householdId, householdId))
+      .where(and(eq(voiceLearnedPhrasesTable.householdId, householdId), inArray(voiceLearnedPhrasesTable.kind, [...AI_EXAMPLE_KINDS])))
       .orderBy(sql`coalesce(${voiceLearnedPhrasesTable.lastUsedAt}, ${voiceLearnedPhrasesTable.createdAt}) DESC`, desc(voiceLearnedPhrasesTable.id))
       .limit(max);
     return rows.flatMap(row => open(householdId, row.key, row.sealed) ?? []);

@@ -120,7 +120,7 @@ for (const [method, url] of [
 
 // Every route in src/routes that's about sign-in, access, the wall screen or
 // tokens must be refused, or be listed here on purpose with why it's fine.
-const SENSITIVE = /auth|admin|invite|join|password|credential|session|pin|pair|token|role|relay|merge|approv|onboard|account|sign|login|connection|^\/kiosk|kiosk-(pair|exit|screen)|member|setup|push|^\/me(\/|$)|^\/ai(\/|$)|^\/ring|thermostats\/change|babysitter|wake-voices|workout-(health|reminder)|parent-alerts|^\/properties\/:id$/i;
+const SENSITIVE = /auth|admin|invite|join|password|credential|session|pin|pair|token|role|relay|merge|approv|onboard|account|sign|login|connection|^\/kiosk|kiosk-(pair|exit|screen)|member|setup|push|^\/me(\/|$)|^\/ai(\/|$)|^\/ring|thermostats\/change|babysitter|wake-voices|workout-(health|reminder)|parent-alerts|voice-learned|^\/properties\/:id$/i;
 const OWNER = "allowed: owner gave Harper owner access 2026-12-15";
 const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /me": "who the key is (read only)",
@@ -175,6 +175,10 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "POST /maintenance-supplies/:id/shopping-list": "maintenance supplies",
   "PUT /babysitter/tonight": "tonight's sitter check-in notes, as a parent sets them in the app (AJ, 2026-12-15); the wall screen only reads them",
   "PUT /home-today/:memberId": "a kid staying home from school today, as a parent sets it in Kids or Calendar → Leaving (owner, 2026-12-22); the wall screen and voice only read it",
+  // What Homie learned at the wall screen (Settings → Voice; PR #288, project manager's decision on record 2026-12-23).
+  "GET /household/voice-learned": "acts as the owner; read and delete only (Settings → Voice → What Homie learned)",
+  "DELETE /household/voice-learned/:id": "acts as the owner; read and delete only (Settings → Voice → What Homie learned)",
+  "DELETE /household/voice-learned": "acts as the owner; read and delete only (Settings → Voice → What Homie learned)",
 };
 // Opened 2026-12-15: everything that was on the deny list before and isn't kept.
 const OPENED = [
@@ -226,7 +230,8 @@ if (process.env.AGENT_AUTH_LIST === "1") {
 for (const name of ["PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId"]) {
   ALLOWED_SENSITIVE[name] = "owner: Harper has owner access (Kids → Alarms; parents only, never the wall screen or voice)";
 }
-for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight", "PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId", "PUT /home-today/:memberId"]) {
+for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight", "PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId", "PUT /home-today/:memberId",
+  "GET /household/voice-learned", "DELETE /household/voice-learned/:id", "DELETE /household/voice-learned"]) {
   assert.ok(routes.has(name), `${name} not found`);
   assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
 }

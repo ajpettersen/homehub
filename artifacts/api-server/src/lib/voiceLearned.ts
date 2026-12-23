@@ -1,10 +1,19 @@
 // Homie learns on its own (the owner, 2026-12-23: "Voice still not good, can
-// it be self learning?"). He chose this: when the wall screen says "didn't
-// catch that" and the very next request on that household's screen, within
-// 45 seconds, works, Homie remembers that the first wording meant the second.
-// Parents see and delete what it learned (Settings → Voice → What Homie
-// learned). He accepted that this keeps words (nothing else in HomeHub keeps
-// what was said to the screen) and that kids could teach it odd things.
+// it be self learning?"). He chose this: when the AI step can't tell what was
+// asked ("didn't catch that") and what's said in the follow-up listen right
+// after it, on the same screen within 45 seconds, works, Homie remembers that
+// the first wording meant the second. Parents see and delete what it learned
+// (Settings → Voice → What Homie learned) and get an Activity item when it
+// learns something. He accepted that this keeps words (nothing else in
+// HomeHub keeps what was said to the screen) and that kids could teach it odd
+// things.
+//
+// Only the AI step's own "unclear" is a miss. The patterns' "didn't catch
+// that" (the AI couldn't run: its cap, an error, a timeout) is not: the AI
+// might well have understood it, and a wrong pair would then take its place
+// for good. And only a follow-up turn (heard without the wake name, right
+// after the miss) is a fix: a later tap or wake can't be told from a new,
+// unrelated request.
 //
 // This file is the rules, with no database: what a miss and a fix are, what
 // is never learned, the form a wording is kept and matched by, and when a
@@ -52,6 +61,16 @@ export interface MissedTurn {
 export interface LearnedPair { said: string; meant: string }
 
 /**
+ * How the meaning ran when it was learned: a free pattern, an AI action that
+ * worked, or an AI answer (words only). Only patterns and actions go to the
+ * AI step as examples: an answer-only meaning could steer what Homie says.
+ */
+export const MEANING_KINDS = ["pattern", "action", "answer"] as const;
+export type MeaningKind = typeof MEANING_KINDS[number];
+/** The kinds the AI step sees as examples. */
+export const AI_EXAMPLE_KINDS: readonly MeaningKind[] = ["pattern", "action"];
+
+/**
  * The form a wording is kept and matched by: lower case, no punctuation,
  * number words as digits, and the filler around a request ("um", "please",
  * "can you", a trailing "thanks") taken off (normalizeTranscript). Only an
@@ -75,7 +94,7 @@ export function rephrasingText(text: string): string {
 
 /** Why a pair wasn't learned: a fixed code for the log (never the words). */
 export type NotLearned =
-  | "no_miss" | "too_late" | "other_screen" | "learned_miss" | "fix_was_learned"
+  | "no_miss" | "not_follow_up" | "too_late" | "other_screen" | "learned_miss" | "fix_was_learned"
   | "empty" | "too_long" | "too_short" | "same" | "cut_off" | "not_plain" | "digits" | "code"
   | "closing" | "noise" | "kept_refused" | "refused"
   | "flagged" | "moderation_down";
@@ -150,30 +169,37 @@ export function whyNotLearn(first: string, meant: string, parse?: (text: string)
 export type TurnKind = "miss" | "fix" | "other";
 
 /**
- * What the AI step's answer was. A miss: it couldn't tell what they wanted
- * ("unclear", or nothing it could do: "didn't catch that"). A fix: it
+ * What the AI step's answer was. A miss: on a tap or wake turn, it couldn't
+ * tell what they wanted ("unclear": "didn't catch that"); never in a
+ * follow-up, which is heard without the name (a TV, the room). A fix: it
  * answered without asking anything back, or every action it tried worked.
  * Refusals, "can't answer right now", failed lookups and anything that
  * didn't work are neither. `actionsOk`: each action it tried, worked or not.
  */
-export function aiTurnKind(result: { type: string; asks: boolean }, actionsOk: boolean[]): TurnKind {
-  if (result.type === "not_understood") return "miss";
+export function aiTurnKind(result: { type: string; asks: boolean }, actionsOk: boolean[], followUp = false): TurnKind {
+  if (result.type === "not_understood") return followUp ? "other" : "miss";
   if (result.type === "answer") return result.asks ? "other" : "fix";
   if (result.type === "done") return actionsOk.length > 0 && actionsOk.every(Boolean) ? "fix" : "other";
   return "other";
+}
+
+/** How an AI-step fix ran: an action, when it took any (all of which worked), else an answer (words only). */
+export function aiMeaningKind(actionsOk: boolean[]): MeaningKind {
+  return actionsOk.length > 0 && actionsOk.every(Boolean) ? "action" : "answer";
 }
 
 /** Matched actions that never teach anything: not understood, refusals, a question back, and the speaker guess's own. */
 const NOT_A_FIX = new Set<VoiceAction["type"]>(["not_understood", "refused", "timer.which", "speaker.who"]);
 
 /**
- * What a matched (free pattern) request was. A miss: nothing matched and it
- * was answered "didn't catch that" (the AI step couldn't run: its cap, or it
- * failed). A fix: its action worked without asking anything back; a grocery
- * ask or reminder that worked and then asks who it's for still worked.
+ * What a matched (free pattern) request was: never a miss. Its "didn't catch
+ * that" means the AI step couldn't run (its cap, an error, a timeout), and
+ * the AI might have understood those words: learning them would put a wrong
+ * meaning ahead of the AI for good. A fix: its action worked without asking
+ * anything back; a grocery ask or reminder that worked and then asks who
+ * it's for still worked.
  */
-export function matchedTurnKind(action: VoiceAction, ok: boolean, asks: boolean, didntCatch = false): TurnKind {
-  if (didntCatch && action.type === "not_understood") return "miss";
+export function matchedTurnKind(action: VoiceAction, ok: boolean, asks: boolean): Exclude<TurnKind, "miss"> {
   if (NOT_A_FIX.has(action.type) || !ok) return "other";
   if (asks && action.type !== "grocery.ask" && action.type !== "reminder.add") return "other";
   return "fix";
@@ -181,16 +207,19 @@ export function matchedTurnKind(action: VoiceAction, ok: boolean, asks: boolean,
 
 /**
  * The pair a request that worked teaches, from the exchange just before it
- * (the route's memory), or why it teaches nothing. Only the very next
- * request counts: anything remembered in between replaces the miss.
+ * (the route's memory), or why it teaches nothing. Only the follow-up turn
+ * right after the miss counts (the screen listens after "didn't catch
+ * that"), within 45 seconds: anything remembered in between replaces the
+ * miss, and a later tap or wake may be a new request.
  */
 export function pairToLearn(
   previous: { missed?: MissedTurn } | undefined,
-  fix: { text: string; at: number; screen: string | null; usedLearned: boolean },
+  fix: { text: string; at: number; screen: string | null; usedLearned: boolean; followUp: boolean },
   parse?: (text: string) => VoiceAction,
 ): { pair: LearnedPair } | { why: NotLearned } {
   const missed = previous?.missed;
   if (!missed) return { why: "no_miss" };
+  if (!fix.followUp) return { why: "not_follow_up" };
   if (fix.at - missed.at > LEARN_WINDOW_MS || fix.at < missed.at) return { why: "too_late" };
   if (missed.screen !== fix.screen) return { why: "other_screen" };
   if (missed.learned) return { why: "learned_miss" };
@@ -224,8 +253,10 @@ export async function learnPair(
 /**
  * Whether a request's words may be looked up among the learned ones: only
  * words nothing matched ("didn't catch that"), before the AI step, and never
- * an answer to something the screen just asked. So a learned wording never
- * replaces a pattern that works.
+ * an answer to something the screen just asked or a follow-up (heard without
+ * the wake name: room or TV talk there ends quietly, and must never run a
+ * learned meaning). So a learned wording never replaces a pattern that works.
+ * The route passes `answering` true for follow-ups.
  */
 export function mayUseLearned(matched: VoiceAction, answering: boolean): boolean {
   return !answering && matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY;

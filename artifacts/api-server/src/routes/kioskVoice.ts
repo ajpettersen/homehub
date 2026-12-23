@@ -1,4 +1,4 @@
-import { ACTIVITY_GUESSED_BY_VOICE, WALL_SCREEN, recordActivity } from "../lib/householdActivity";
+import { ACTIVITY_GUESSED_BY_VOICE, HOMIE, WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { MEAL_TYPE_ORDER, mealTypeRank } from "../lib/mealPlanSlots";
 import { cleanPlaceName } from "../lib/musicPlaces";
@@ -25,7 +25,7 @@ import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply, nameAnswer } from "../lib/voiceConversation";
-import { LEARNED_AI_EXAMPLES, aiTurnKind, learnPair, matchedTurnKind, mayUseLearned, pairToLearn, type MissedTurn } from "../lib/voiceLearned";
+import { LEARNED_AI_EXAMPLES, aiMeaningKind, aiTurnKind, learnPair, matchedTurnKind, mayUseLearned, pairToLearn, type MeaningKind, type MissedTurn } from "../lib/voiceLearned";
 import { findLearned, learnedExamples, noteLearnedUse, onLearnedChange, saveLearned, type FoundLearned } from "../lib/voiceLearnedStore";
 import { SpeakerGuess, groceryAskerByVoice, reminderPersonByVoice, speakerLogKind, whoIsTalking } from "../lib/voiceSpeakerGuess";
 import { markGroceryAsker, markReminderWho, onAskerMarkError } from "../lib/voiceAskerMarks";
@@ -1463,7 +1463,7 @@ function noteVacuumTurn(householdId: number): void {
   if (last) last.vacuum = true;
 }
 
-/** The exchange just remembered was a miss ("didn't catch that"): the next request may teach it (lib/voiceLearned.ts). Never sent to a model. */
+/** The exchange just remembered was a miss (the AI step's "didn't catch that"): the follow-up right after may teach it (lib/voiceLearned.ts). Never sent to a model. */
 function noteMissedTurn(householdId: number, missed: MissedTurn): void {
   const last = memory.get(householdId)?.turns.at(-1);
   if (last) last.missed = missed;
@@ -1841,7 +1841,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
 
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
     // The exchange just before this one, and this screen: if that was a miss ("didn't catch that") on
-    // this screen, this request may teach Homie what it meant (lib/voiceLearned.ts).
+    // this screen and this is the follow-up right after it, this request may teach Homie what it meant
+    // (lib/voiceLearned.ts).
     const before = recentTurns(scope.householdId).at(-1);
     const screenId = scope.screen?.id ?? null;
     // Only start making the reply's audio when the screen says it can play it
@@ -1970,12 +1971,13 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     let matched = whichAnswer ?? parseVoiceCommand(plain, commandContext);
     // Words nothing matched may be a wording Homie learned on its own (lib/voiceLearned.ts): then what it
     // learned they mean runs instead, as if that had been said, through every usual check (the patterns,
-    // the AI step's cue words, moderation, limits, refusals). Never for an answer to something just asked.
+    // the AI step's cue words, moderation, limits, refusals). Never for an answer to something just asked,
+    // and never in a follow-up (heard without the wake name: room or TV talk there must end quietly).
     // The screen is still answered with what it heard; `said` is what the request runs.
     const missedPlain = plain;
     let said = heard;
     let learnedUse: FoundLearned | null = null;
-    if (mayUseLearned(matched, whichAnswer !== null || timeAnswer !== undefined || asGroceryAsk)) {
+    if (mayUseLearned(matched, whichAnswer !== null || timeAnswer !== undefined || asGroceryAsk || followUp)) {
       learnedUse = await findLearned(scope.householdId, plain);
       if (learnedUse) {
         said = learnedUse.meant;
@@ -1989,19 +1991,23 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         void noteLearnedUse(scope.householdId, learnedUse.id);
       }
     }
-    // This request answered "didn't catch that": kept with the exchange, so the next one may teach it.
+    // The AI step answered "didn't catch that": kept with the exchange, so the follow-up right after may teach it.
     const missed = (): MissedTurn => ({ text: missedPlain, at: Date.now(), screen: screenId, learned: learnedUse !== null });
-    // This request worked: if the one before it was a miss on this screen in the last 45 s, learn that the
-    // miss meant this (checked, moderated and kept in the background; never logged as words).
-    const learnFromThis = () => {
-      const found = pairToLearn(before, { text: stripWakeName(said, wakeName), at: Date.now(), screen: screenId, usedLearned: learnedUse !== null },
+    // This follow-up worked: if the exchange before it was a miss on this screen in the last 45 s, learn that
+    // the miss meant this (checked, moderated and kept in the background; never logged as words). Parents
+    // get an Activity item (no words) pointing at Settings → Voice.
+    const learnFromThis = (kind: MeaningKind) => {
+      const found = pairToLearn(before, { text: stripWakeName(said, wakeName), at: Date.now(), screen: screenId, usedLearned: learnedUse !== null, followUp },
         words => parseVoiceCommand(words, commandContext));
       if ("why" in found) {
         if (found.why !== "no_miss") req.log.info({ learned: false, why: found.why }, "Wall screen voice learning");
         return;
       }
-      void learnPair(found.pair, { moderate: texts => isFlagged(voiceAiClient, texts), save: pair => saveLearned(scope.householdId, pair) })
-        .then(outcome => req.log.info({ learned: outcome === "learned", outcome }, "Wall screen voice learning"));
+      void learnPair(found.pair, { moderate: texts => isFlagged(voiceAiClient, texts), save: pair => saveLearned(scope.householdId, pair, kind) })
+        .then(async outcome => {
+          req.log.info({ learned: outcome === "learned", outcome, kind }, "Wall screen voice learning");
+          if (outcome === "learned") await recordActivity({ householdId: scope.householdId, kind: "voice.learned", actor: HOMIE, groupKey: "learned" });
+        });
     };
     // Heard without the wake name (maybe a TV): starting the vacuum or cleaning rooms only right after
     // talk about it (the owner's default, 2026-12-18); pausing and sending it home always. Ends quietly.
@@ -2012,10 +2018,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     }
     // Several timers and no name: ask which (free, pattern only).
     if (needsWhichTimer(matched, contextTimers)) matched = { type: "timer.which", reply: whichTimerReply(contextTimers) };
-    // Nothing matched: answered "didn't catch that" unless the AI step understands it.
-    const didntCatch = matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY;
     // The short "didn't catch that", with one example only for a question.
-    if (didntCatch && matched.type === "not_understood") matched = { ...matched, reply: notUnderstoodReply(plain) };
+    if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };
 
     if (followUp && matched.type === "not_understood" && timeAnswer === null) {
       // Right after "What time?": say plainly that nothing was saved, rather than going quiet.
@@ -2088,6 +2092,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
               family: context.family,
               said: [said, ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
               privateTexts: [
+                // Learned wordings (lib/voiceLearned.ts) only leave in a question if said now.
+                ...(context.learned ?? []).flatMap(pair => [pair.said, pair.meant]),
                 ...(context.events ?? []).flatMap(event => [event.title, event.calendar ?? ""]),
                 ...context.reminders.map(reminder => reminder.title),
                 ...context.chores.map(chore => chore.title),
@@ -2153,12 +2159,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           const asksAsker = !asksWho && pendingGroceryWho(scope.householdId)?.heard === "";
           if (asksWho) forgetGroceryWho(scope.householdId);
           if (asksAsker && !/\?/.test(result.reply)) result.reply = `${result.reply} ${GROCERY_WHO_REPLY}`.trim();
-          // A miss is kept with its exchange (the next request may teach it); a request that worked may teach the one before.
-          const turnKind = aiTurnKind(result, done.map(item => item.ok));
+          // A miss (the AI's own "unclear" on a tap or wake turn) is kept with its exchange; a follow-up that worked may teach it.
+          const turnKind = aiTurnKind(result, done.map(item => item.ok), followUp);
           // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
           remember(scope.householdId, { heard: said, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
           if (turnKind === "miss") noteMissedTurn(scope.householdId, missed());
-          if (turnKind === "fix") learnFromThis();
+          if (turnKind === "fix") learnFromThis(aiMeaningKind(done.map(item => item.ok)));
           if (readVacuum || done.some(item => item.action.type === "vacuum.command") || aboutVacuum(said)) noteVacuumTurn(scope.householdId);
           claimReminderWho(scope.householdId, said);
           claimGroceryWho(scope.householdId, said);
@@ -2260,11 +2266,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     // A name only guessed by voice is never kept (the next request's AI reads these turns).
     // (The vacuum's status and its lists of rooms or names are kept as noName placeholders: see runOne.)
-    // "Didn't catch that" (the AI step couldn't run) is a miss; a matched request that worked may teach the miss before it.
-    const turnKind = matchedTurnKind(matched, outcome.ok, expectsReply(outcome.reply, said), didntCatch);
+    // A matched request is never a miss (its "didn't catch that" means the AI couldn't run); one that worked in a follow-up may teach the miss before it.
+    const turnKind = matchedTurnKind(matched, outcome.ok, expectsReply(outcome.reply, said));
     remember(scope.householdId, { heard: said, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.noName ?? outcome.reply });
-    if (turnKind === "miss") noteMissedTurn(scope.householdId, missed());
-    if (turnKind === "fix") learnFromThis();
+    if (turnKind === "fix") learnFromThis("pattern");
     if (matched.type === "vacuum.command" || matched.type === "vacuum.status" || aboutVacuum(said)) noteVacuumTurn(scope.householdId);
     claimReminderWho(scope.householdId, said);
     claimGroceryWho(scope.householdId, said);
