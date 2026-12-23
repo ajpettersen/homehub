@@ -14,6 +14,8 @@
 // point's dollar value, prices) or anything in Settings. test:voice-lookups checks
 // the topics and the loaders' imports.
 
+import { routineClock, routineWindow, type RoutineDay } from "./routineWindowRules";
+
 /** The topics the model may ask for. Adding one needs the owner's yes and a security review. */
 export const VOICE_READ_TOPICS = [
   "grocery_list",
@@ -220,6 +222,8 @@ export function formatPoints(points: PointsRow | null): string {
 export interface RoutineRow {
   name: string; kidName: string; startsAt: string; endsAt: string; finished: boolean;
   steps: Array<{ text: string; done: boolean }>;
+  /** When it's open today if not its set window (a morning on a day off, or a Hatch wake-up opening it early). */
+  when?: string;
 }
 
 export function formatRoutines(routines: RoutineRow[]): string {
@@ -228,9 +232,19 @@ export function formatRoutines(routines: RoutineRow[]): string {
   for (const routine of routines.slice(0, 20)) {
     const left = routine.steps.filter(step => !step.done).map(step => oneLine(step.text, 50));
     const state = routine.finished || left.length === 0 ? "finished" : `${routine.steps.length - left.length} of ${routine.steps.length} done; left: ${left.slice(0, 8).join(", ")}`;
-    lines.push(`- ${oneLine(routine.kidName, 30)}'s ${oneLine(routine.name, 40)} (${routine.startsAt}–${routine.endsAt}): ${state}`);
+    lines.push(`- ${oneLine(routine.kidName, 30)}'s ${oneLine(routine.name, 40)} (${routine.when ?? `${routine.startsAt}–${routine.endsAt}`}): ${state}`);
   }
   return done(lines);
+}
+
+/** Homie's words for when a routine is open today, when that isn't simply its set window. */
+export function routineWhen(routine: { startsAt: string; endsAt: string; startedAt: string | null }, day: RoutineDay): { when?: string } {
+  const window = routineWindow(routine, day);
+  if (window.kind === "set") return {};
+  const spans = window.spans.map(span => `${routineClock(span.start)}–${routineClock(span.end)}`).join(" and ");
+  if (window.kind === "school") return window.spans[0]?.by === "hatch" ? { when: `${spans}, opened early by the Hatch wake-up` } : {};
+  if (!spans) return { when: "no school today: not open yet; it opens with the first Hatch wake-up, or when a kid taps Start on the wall screen" };
+  return { when: `no school today: open ${spans}` };
 }
 
 export interface SchoolRangeRow { kind: "off" | "late" | "early"; from: string; to: string; time: string | null }

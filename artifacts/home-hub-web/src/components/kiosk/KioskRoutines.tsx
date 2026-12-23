@@ -3,8 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { celebrateStars } from "@/lib/kioskCelebrate";
 import { cheer } from "@/lib/kioskCheers";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, ChevronRight, Flame, PartyPopper, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Flame, PartyPopper, Play, Undo2, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { canStartAt, isMorningRoutine, nextSpanAfter, openSpanAt, routineClock, routineWindow, type RoutineDay, type RoutineSpan } from "@/lib/routineWindow";
 import { StarBadge } from "./StarBadge";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
@@ -16,6 +17,9 @@ import { PersonAvatar } from "@/components/PersonAvatar";
 // a full-screen view with one step at a time (big picture, big words, Done).
 // When a routine's window opens the screen pops it up, and Home keeps a small
 // "Morning · 2 left" pill while it's open (lib/kioskPopups.ts).
+// When it's open is lib/routineWindow.ts's rule: on a day off a morning
+// routine opens with the first kid's Hatch wake-up, or a kid's Start (a card
+// with a Start button in its place here), never at its set time.
 // Nothing scrolls: cards have a fixed height and page with Back/Next.
 
 /** `onlyWhen`: a step shown only on snowy or cold days (the server leaves it out on other days). */
@@ -30,20 +34,29 @@ export interface KioskRoutine {
   points: number;
   streak: number;
   finished: boolean;
+  /** When a kid tapped Start today ("HH:MM"; a morning routine on a day off), else null. Missing from older servers. */
+  startedAt?: string | null;
   steps: KioskRoutineStep[];
 }
 export interface KioskRoutines {
   routines: KioskRoutine[];
+  /** Today, for when each routine is open (lib/routineWindow.ts): a school day or not, and the kids' first Hatch wake-up. */
+  day: RoutineDay;
   /** Ticks a step done or not; resolves to what the server said (null = failed). */
   mark: (routineId: string, stepId: string, done: boolean) => Promise<{ justFinished: boolean; pointsEarned: number } | null>;
+  /** Start on a day off: opens the routine now for every kid in it. Resolves to whether it opened. */
+  start: (routineId: string) => Promise<boolean>;
   reload: () => void;
 }
 
 const POLL_MS = 60_000;
 
 /** Today's routines, polled every minute (and right after a tick). Empty until paired. */
-export function useKioskRoutines(enabled: boolean): KioskRoutines {
+export function useKioskRoutines(enabled: boolean, day: RoutineDay): KioskRoutines {
   const [routines, setRoutines] = useState<KioskRoutine[]>([]);
+  // What the screen thinks of today goes with every tick and Start: the server also counts a day off
+  // when the screen's isSchoolDay says so (a family calendar's "no school" event it doesn't read).
+  const schoolDay = day.schoolDay;
   const timeZone = useMemo(() => getResolvedTimeZone(), []);
   const [nonce, setNonce] = useState(0);
   const reload = useCallback(() => setNonce(n => n + 1), []);
@@ -78,7 +91,7 @@ export function useKioskRoutines(enabled: boolean): KioskRoutines {
       const response = await fetch(`/api/kiosk/routines/${encodeURIComponent(routineId)}/steps/${encodeURIComponent(stepId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ done, timezone: timeZone }),
+        body: JSON.stringify({ done, timezone: timeZone, schoolDay }),
       });
       const body = await response.json().catch(() => null) as { justFinished?: boolean; pointsEarned?: number } | null;
       reload();
@@ -94,20 +107,62 @@ export function useKioskRoutines(enabled: boolean): KioskRoutines {
       reload();
       return null;
     }
-  }, [timeZone, reload]);
+  }, [timeZone, schoolDay, reload]);
 
-  return { routines, mark, reload };
+  const start = useCallback(async (routineId: string) => {
+    const routine = latest.current.find(item => item.id === routineId);
+    if (!routine) return false;
+    try {
+      const response = await fetch(`/api/kiosk/routines/${encodeURIComponent(routineId)}/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ timezone: timeZone, schoolDay }),
+      });
+      const body = await response.json().catch(() => null) as { startedAt?: string | null } | null;
+      if (response.ok && typeof body?.startedAt === "string") {
+        // Open at once for every kid in it, as the server recorded; the reload settles it.
+        const startedAt = body.startedAt;
+        setRoutines(list => list.map(item => item.name === routine.name && isMorningRoutine(item.startsAt) && !item.startedAt ? { ...item, startedAt } : item));
+      }
+      reload();
+      return response.ok;
+    } catch {
+      reload();
+      return false;
+    }
+  }, [timeZone, schoolDay, reload]);
+
+  return useMemo(() => ({ routines, day, mark, start, reload }), [routines, day, mark, start, reload]);
 }
 
-function minutesOf(time: string): number {
-  const [hour, minute] = time.split(":").map(Number);
-  return hour * 60 + minute;
+/**
+ * The summary's routines (progress only, polled every minute) with this screen's latest Start times laid
+ * over them, so a routine a kid just started never pops up or misses Home's pill while the summary catches up.
+ */
+export function withStartedAt(summaryRoutines: unknown[] | undefined, routines: KioskRoutine[]): unknown[] {
+  const started = new Map(routines.filter(routine => routine.startedAt).map(routine => [routine.id, routine.startedAt!]));
+  return (summaryRoutines ?? []).map(item => {
+    const routine = item as { id?: unknown; startedAt?: unknown } | null;
+    if (!routine || typeof routine.id !== "string" || typeof routine.startedAt === "string") return item;
+    const at = started.get(routine.id);
+    return at ? { ...routine, startedAt: at } : item;
+  });
 }
 
-/** Whether a routine's window is open on the screen's own clock. */
-export function routineOpen(routine: Pick<KioskRoutine, "startsAt" | "endsAt">, now: Date): boolean {
-  const minute = now.getHours() * 60 + now.getMinutes();
-  return minute >= minutesOf(routine.startsAt) && minute < minutesOf(routine.endsAt);
+function minuteOf(now: Date): number {
+  return now.getHours() * 60 + now.getMinutes();
+}
+
+type RoutineTimes = Pick<KioskRoutine, "startsAt" | "endsAt" | "startedAt">;
+
+/** When it's open now, on the screen's own clock (lib/routineWindow.ts), or null. */
+export function routineOpenSpan(routine: RoutineTimes, now: Date, day: RoutineDay): RoutineSpan | null {
+  return openSpanAt(routineWindow(routine, day), minuteOf(now));
+}
+
+/** Whether a routine is open on the screen's own clock. */
+export function routineOpen(routine: RoutineTimes, now: Date, day: RoutineDay): boolean {
+  return routineOpenSpan(routine, now, day) !== null;
 }
 
 export function timeLabel(time: string): string {
@@ -119,16 +174,28 @@ function doneCount(routine: KioskRoutine): number {
   return routine.finished ? routine.steps.length : routine.steps.filter(step => step.done).length;
 }
 
-/** Open ones first, then those still to come, then the rest; by start time. */
-function ordered(routines: KioskRoutine[], now: Date): KioskRoutine[] {
-  const minute = now.getHours() * 60 + now.getMinutes();
-  const rank = (routine: KioskRoutine) => routineOpen(routine, now) ? 0 : minutesOf(routine.startsAt) > minute ? 1 : 2;
-  return [...routines].sort((a, b) => rank(a) - rank(b) || a.startsAt.localeCompare(b.startsAt) || a.kidName.localeCompare(b.kidName));
+/** By when they opened, then by kid. */
+function ordered(routines: KioskRoutine[], now: Date, day: RoutineDay): KioskRoutine[] {
+  const opened = (routine: KioskRoutine) => routineOpenSpan(routine, now, day)?.start ?? 24 * 60;
+  return [...routines].sort((a, b) => opened(a) - opened(b) || a.startsAt.localeCompare(b.startsAt) || a.kidName.localeCompare(b.kidName));
 }
 
 /** Open routines not yet finished (the Kids switch's count). */
-export function openRoutinesLeft(routines: KioskRoutine[], now: Date): number {
-  return routines.filter(routine => routineOpen(routine, now) && !routine.finished).length;
+export function openRoutinesLeft(routines: KioskRoutine[], now: Date, day: RoutineDay): number {
+  return routines.filter(routine => routineOpen(routine, now, day) && !routine.finished).length;
+}
+
+/** A morning routine a kid can Start now (a day off), one per routine name with every kid in it who hasn't finished. */
+export interface StartableRoutine { id: string; name: string; kids: Array<{ name: string; color: string | null }> }
+
+export function startableRoutines(routines: KioskRoutine[], now: Date, day: RoutineDay): StartableRoutine[] {
+  const minute = minuteOf(now);
+  const groups = new Map<string, KioskRoutine[]>();
+  for (const routine of routines) {
+    if (routine.finished || !canStartAt(routineWindow(routine, day), minute)) continue;
+    groups.set(routine.name, [...(groups.get(routine.name) ?? []), routine]);
+  }
+  return [...groups.values()].map(group => ({ id: group[0].id, name: group[0].name, kids: group.map(routine => ({ name: routine.kidName, color: routine.kidColor })) }));
 }
 
 function KidDot({ name, color, size = 40 }: { name: string; color: string | null; size?: number }) {
@@ -156,20 +223,25 @@ const STEP_GAP = 10;
 const GAP = 12;
 const PAGER = 56;
 
-/** The next routine to open later today (the earliest start; several kids' share one line). */
-export function nextRoutine(routines: KioskRoutine[], now: Date): { name: string; startsAt: string } | null {
-  const minute = now.getHours() * 60 + now.getMinutes();
-  const later = routines.filter(routine => minutesOf(routine.startsAt) > minute).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  return later[0] ? { name: later[0].name, startsAt: later[0].startsAt } : null;
+/** The next routine to open later today (the earliest; several kids' share one line). A day off's morning shows only once a Hatch wake-up will open it. */
+export function nextRoutine(routines: KioskRoutine[], now: Date, day: RoutineDay): { name: string; startsAt: string } | null {
+  const minute = minuteOf(now);
+  const later = routines.flatMap(routine => {
+    const span = nextSpanAfter(routineWindow(routine, day), minute);
+    return span ? [{ name: routine.name, start: span.start }] : [];
+  }).sort((a, b) => a.start - b.start);
+  return later[0] ? { name: later[0].name, startsAt: routineClock(later[0].start) } : null;
 }
 
 /** "Next: Bedtime 7:30 pm", one fixed line. */
 const NEXT_ROW = 48;
 
 export function RoutinesSection({ data, now, glass, compact, wide }: { data: KioskRoutines; now: Date; glass: string; compact: boolean; wide: boolean }) {
-  // Only what's open now; the rest of the day is one "Next" line.
-  const list = useMemo(() => ordered(data.routines.filter(routine => routineOpen(routine, now)), now), [data.routines, now]);
-  const next = nextRoutine(data.routines, now);
+  // Only what's open now; the rest of the day is one "Next" line. On a day off a morning routine nobody has
+  // started is a card with Start in its place (one per routine, every kid in it).
+  const list = useMemo(() => ordered(data.routines.filter(routine => routineOpen(routine, now, data.day)), now, data.day), [data.routines, now, data.day]);
+  const startable = useMemo(() => startableRoutines(data.routines, now, data.day), [data.routines, now, data.day]);
+  const next = nextRoutine(data.routines, now, data.day);
   const [openId, setOpenId] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -190,8 +262,8 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   // (family survey, 2026-12-15: collapsed cards hid the steps). Only when a card row still fits below it.
   // A kid partway through is most likely the one at the screen, so a started routine comes before one not begun.
   const current = list.find(routine => !routine.finished && doneCount(routine) > 0) ?? list.find(routine => !routine.finished) ?? null;
-  const expanded = current && roomAll >= expandedHeight + (list.length > 1 ? GAP + cardHeight : 0) ? current : null;
-  const rest = expanded ? list.filter(routine => routine !== expanded) : list;
+  const expanded = current && roomAll >= expandedHeight + (list.length - 1 + startable.length > 0 ? GAP + cardHeight : 0) ? current : null;
+  const rest: Array<KioskRoutine | StartableRoutine> = [...(expanded ? list.filter(routine => routine !== expanded) : list), ...startable];
   const space = roomAll - (expanded ? expandedHeight + GAP : 0);
   const pageOf = (height: number) => {
     const fit = (room: number) => Math.max(1, Math.floor((room + GAP) / (height + GAP)));
@@ -210,7 +282,8 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   const [page, setPage] = useState(0);
   const shownPage = Math.min(page, pages - 1);
   const shown = rest.slice(shownPage * perPage, shownPage * perPage + perPage);
-  const opened = openId ? data.routines.find(routine => routine.id === openId) ?? null : null;
+  // The full-screen steps only while it's open (a window that closes underneath it closes the view).
+  const opened = openId ? data.routines.find(routine => routine.id === openId && routineOpen(routine, now, data.day)) ?? null : null;
 
   return (
     <div ref={box} className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
@@ -221,15 +294,18 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
           <span className={`shrink-0 ${KIOSK_TEXT.meta}`}>{timeLabel(next.startsAt)}</span>
         </p>
       )}
-      {list.length === 0 ? (
+      {rest.length === 0 && !expanded ? (
         <p className={`shrink-0 rounded-3xl px-5 py-4 ${glass} ${KIOSK_TEXT.body} text-muted-foreground`}>
-          {data.routines.length === 0 ? "No routines today. A parent can set them up in the HomeHub app." : next ? "No routine right now." : "All done with routines for today."}
+          {data.routines.length === 0 ? "No routines today. A parent can set them up in the HomeHub app."
+            : next || data.routines.some(routine => !routine.finished) ? "No routine right now." : "All done with routines for today."}
         </p>
       ) : (
         <>
           {expanded && <ExpandedRoutine routine={expanded} mark={data.mark} glass={glass} compact={compact} height={expandedHeight} onOpen={() => setOpenId(expanded.id)} />}
           <div className="grid min-h-0 content-start gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
-            {shown.map(routine => <RoutineCard key={routine.id} routine={routine} now={now} glass={glass} compact={cardsCompact} onOpen={() => setOpenId(routine.id)} />)}
+            {shown.map(routine => "steps" in routine
+              ? <RoutineCard key={routine.id} routine={routine} now={now} day={data.day} glass={glass} compact={cardsCompact} onOpen={() => setOpenId(routine.id)} />
+              : <StartCard key={`start:${routine.name}`} routine={routine} start={data.start} glass={glass} compact={cardsCompact} />)}
           </div>
           {/* Under the open routine the pager follows the cards: a short page leaves photo below it, not empty glass above it. */}
           {pages > 1 && (
@@ -318,8 +394,10 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
   );
 }
 
-function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskRoutine; now: Date; glass: string; compact: boolean; onOpen: () => void }) {
-  const open = routineOpen(routine, now);
+function RoutineCard({ routine, now, day, glass, compact, onOpen }: { routine: KioskRoutine; now: Date; day: RoutineDay; glass: string; compact: boolean; onOpen: () => void }) {
+  // Its window today: the set one, or from the Hatch wake-up or a kid's Start.
+  const span = routineOpenSpan(routine, now, day);
+  const open = span !== null;
   const done = doneCount(routine);
   const next = routine.steps.find(step => !step.done);
   const NextIcon = next ? routineIcon(next.icon) : Check;
@@ -334,7 +412,7 @@ function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskR
           {/* A long routine name gets smaller (then wraps); the window after it always shows. */}
           <p className={`flex min-w-0 whitespace-nowrap ${KIOSK_TEXT.meta} text-muted-foreground`}>
             <FitText min={0.8}>{routine.name}</FitText>
-            <span className="shrink-0">&nbsp;· {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)}</span>
+            <span className="shrink-0">&nbsp;· {timeLabel(span ? routineClock(span.start) : routine.startsAt)}–{timeLabel(span ? routineClock(span.end) : routine.endsAt)}</span>
           </p>
         </div>
         <StarBadge stars={routine.points} size={compact ? "sm" : "md"} />
@@ -351,6 +429,43 @@ function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskR
         {routine.finished && <Check className="h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />}
       </div>
     </button>
+  );
+}
+
+/**
+ * A morning routine on a day off that nobody has started: who's in it, its name, and a calm Start.
+ * Any kid may tap it; it opens for all of them (once a day, the server records it).
+ */
+function StartCard({ routine, start, glass, compact }: { routine: StartableRoutine; start: KioskRoutines["start"]; glass: string; compact: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const shownKids = routine.kids.slice(0, 3);
+  const size = compact ? 32 : 40;
+  const tap = async () => {
+    if (busy) return;
+    setBusy(true);
+    await start(routine.id);
+    setBusy(false);
+  };
+  return (
+    <div className={`flex min-w-0 items-center gap-3 overflow-hidden rounded-[1.75rem] px-5 py-3 ${glass}`}
+      aria-label={`${routine.name}: no school today. ${routine.kids.map(kid => kid.name).join(", ")}.`}>
+      <span className="flex shrink-0 items-center" aria-hidden="true">
+        {shownKids.map((kid, index) => (
+          <span key={kid.name} className="rounded-full ring-2 ring-background/70" style={{ marginLeft: index ? -size * 0.3 : 0 }}>
+            <KidDot name={kid.name} color={kid.color} size={size} />
+          </span>
+        ))}
+        {routine.kids.length > shownKids.length && <span className={`ml-1 ${KIOSK_TEXT.meta} text-muted-foreground`}>+{routine.kids.length - shownKids.length}</span>}
+      </span>
+      <div className="min-w-0 flex-1">
+        <FitText className={`${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`} min={0.8}>{routine.name}</FitText>
+        <FitText className={`${KIOSK_TEXT.meta} text-muted-foreground`} min={0.8}>No school today</FitText>
+      </div>
+      <button type="button" onClick={() => void tap()} disabled={busy} style={{ minHeight: KIOSK_TAP }}
+        className={`flex shrink-0 items-center gap-2 rounded-2xl border-2 border-primary/40 bg-background/60 px-5 text-primary active:scale-95 disabled:opacity-60 ${KIOSK_TEXT.button}`}>
+        <Play className="h-5 w-5" aria-hidden="true" /> Start
+      </button>
+    </div>
   );
 }
 

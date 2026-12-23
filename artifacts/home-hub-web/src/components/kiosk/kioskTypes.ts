@@ -88,6 +88,12 @@ export interface KioskSummary {
   upForGrabs?: KioskPosting[];
   /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */
   routines?: unknown[];
+  /**
+   * When morning routines open today (lib/routineWindow.ts): `schoolDay` is the server's verdict (the school
+   * calendar and Calendar's one-tap "No school today"), which the screen ANDs with its own isSchoolDay;
+   * `hatchWake` the kids' first Hatch wake-up today, "HH:MM" or null. Missing from older servers.
+   */
+  routineDay?: { schoolDay?: boolean; hatchWake?: string | null } | null;
   /** The web build this server serves (production only, else null): a new one makes the screen reload when idle (lib/kioskVersionReload.ts). */
   buildId?: string | null;
   /** Home's Tomorrow tile: tomorrow's first morning departure ("HH:MM") and garbage night. Missing from older servers. */

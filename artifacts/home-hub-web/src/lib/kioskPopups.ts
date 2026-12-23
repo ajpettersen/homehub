@@ -1,4 +1,5 @@
 import { DEPARTURE_SOON_MIN, clockText, nextLeaveBy, type LeaveByEvent } from "../components/kiosk/departureTimes.ts";
+import { openSpanAt, routineClock, routineMinutes, routineWindow, type RoutineDay, type RoutineOpenedBy, type RoutineSpan } from "./routineWindow.ts";
 
 // ── Wall screen pop-ups and Home's small pills ──────────────────────────────
 //
@@ -155,48 +156,75 @@ export function thermostatPill(data: ThermostatsLike | null | undefined): HomePi
 }
 
 // ── Kids' routines (summary.routines) ───────────────────────────────────────
+//
+// When a routine is open is lib/routineWindow.ts's rule (the server checks
+// ticks with the same one): on a day off a morning routine opens only with
+// the first kid's Hatch wake-up or a kid's Start, never at its set time, and
+// one a kid started never pops up (they're already at the screen).
 
-export interface RoutineLike { name: string; kidName: string; startsAt: string; endsAt: string; finished: boolean; done: number; total: number }
+/** `startedAt`: when a kid tapped Start today (a morning routine on a day off), else null or missing. */
+export interface RoutineLike { name: string; kidName: string; startsAt: string; endsAt: string; finished: boolean; done: number; total: number; startedAt?: string | null }
 
-function minutesOf(time: string): number {
-  const [hour, minute] = time.split(":").map(Number);
-  return hour * 60 + minute;
-}
+/** Older callers and tests: a school day with no Hatch wake-up, which is each routine's set window. */
+const SET_WINDOWS: RoutineDay = { schoolDay: true, hatchWake: null };
 
 function isRoutine(value: unknown): value is RoutineLike {
   const r = value as RoutineLike;
   return !!r && typeof r.name === "string" && typeof r.kidName === "string" && typeof r.startsAt === "string" && typeof r.endsAt === "string";
 }
 
-/** Routines whose window is open now, grouped by name (one group per routine, every kid in it), soonest-ending first. */
-export function openRoutineGroups(routines: unknown, now: Date): Array<{ name: string; startsAt: string; endsAt: string; kids: RoutineLike[] }> {
+export interface OpenRoutineGroup {
+  name: string;
+  /** When it opened today and when it closes ("HH:MM"): the set window, or the Hatch's or Start's. */
+  startsAt: string;
+  endsAt: string;
+  /** What opened it: its set time, the first Hatch wake-up, or a kid's Start. */
+  by: RoutineOpenedBy;
+  kids: RoutineLike[];
+}
+
+/** Routines open now, grouped by name (one group per routine, every kid in it), soonest-ending first. */
+export function openRoutineGroups(routines: unknown, now: Date, day: RoutineDay = SET_WINDOWS): OpenRoutineGroup[] {
   const list = Array.isArray(routines) ? routines.filter(isRoutine) : [];
   const minute = now.getHours() * 60 + now.getMinutes();
-  const groups = new Map<string, RoutineLike[]>();
+  const groups = new Map<string, Array<{ routine: RoutineLike; span: RoutineSpan }>>();
   for (const routine of list) {
-    if (minute < minutesOf(routine.startsAt) || minute >= minutesOf(routine.endsAt)) continue;
-    groups.set(routine.name, [...(groups.get(routine.name) ?? []), routine]);
+    const span = openSpanAt(routineWindow(routine, day), minute);
+    if (!span) continue;
+    groups.set(routine.name, [...(groups.get(routine.name) ?? []), { routine, span }]);
   }
   return [...groups.entries()]
-    .map(([name, kids]) => ({
-      name, kids,
-      startsAt: kids.map(kid => kid.startsAt).sort()[0],
-      endsAt: kids.map(kid => kid.endsAt).sort().reverse()[0],
-    }))
+    .map(([name, members]) => {
+      const first = members.reduce((a, b) => b.span.start < a.span.start ? b : a);
+      return {
+        name,
+        kids: members.map(member => member.routine),
+        startsAt: routineClock(first.span.start),
+        endsAt: routineClock(Math.max(...members.map(member => member.span.end))),
+        by: first.span.by,
+      };
+    })
     .filter(group => !group.kids.every(kid => kid.finished))
-    .sort((a, b) => minutesOf(a.endsAt) - minutesOf(b.endsAt));
+    .sort((a, b) => a.endsAt.localeCompare(b.endsAt));
 }
 
 function routineName(name: string): string {
   return /routine/i.test(name) ? name : `${name} routine`;
 }
 
-export function routinePopups(routines: unknown, now: Date, today: string): PopupItem[] {
+/** The key a routine's pop-up is remembered by: by when it opened, so a Hatch opening on a day off is its own. */
+function routineKey(group: OpenRoutineGroup, today: string): string {
+  return `routine:${group.name}:${group.startsAt}:${today}`;
+}
+
+export function routinePopups(routines: unknown, now: Date, today: string, day: RoutineDay = SET_WINDOWS): PopupItem[] {
   const minute = now.getHours() * 60 + now.getMinutes();
-  return openRoutineGroups(routines, now)
-    .filter(group => minute - minutesOf(group.startsAt) < ROUTINE_POPUP_WITHIN_MIN)
+  return openRoutineGroups(routines, now, day)
+    // Opened by a kid's Start: they're at the screen already, so no pop-up or chime.
+    .filter(group => group.by !== "start")
+    .filter(group => minute - (routineMinutes(group.startsAt) ?? 0) < ROUTINE_POPUP_WITHIN_MIN)
     .map(group => ({
-      key: `routine:${group.name}:${group.startsAt}:${today}`,
+      key: routineKey(group, today),
       kind: "routine" as const,
       tone: "primary" as const,
       title: `Time for the ${routineName(group.name).toLowerCase()}`,
@@ -205,11 +233,10 @@ export function routinePopups(routines: unknown, now: Date, today: string): Popu
     }));
 }
 
-export function routinePill(routines: unknown, now: Date, today: string): HomePill | null {
-  const [group] = openRoutineGroups(routines, now);
+export function routinePill(routines: unknown, now: Date, today: string, day: RoutineDay = SET_WINDOWS): HomePill | null {
+  const [group] = openRoutineGroups(routines, now, day);
   if (!group) return null;
   const going = group.kids.filter(kid => !kid.finished);
-  const left = going.length;
   // Who's still going, by first name (the survey: "2 left" didn't say who): "Holden", "Holden & Brody", "Holden +2".
   const firsts = going.map(kid => kid.kidName.trim().split(/\s+/)[0]);
   const who = firsts.length <= 1 ? firsts[0] ?? "" : firsts.length === 2 ? `${firsts[0]} & ${firsts[1]}` : `${firsts[0]} +${firsts.length - 1}`;
@@ -217,7 +244,7 @@ export function routinePill(routines: unknown, now: Date, today: string): HomePi
     key: "pill:routine", kind: "routine", tone: "primary",
     text: `${group.name} · ${who}`,
     label: `${routineName(group.name)}: ${firsts.join(", ")} still going`,
-    popupKey: `routine:${group.name}:${group.startsAt}:${today}`,
+    popupKey: routineKey(group, today),
   };
 }
 

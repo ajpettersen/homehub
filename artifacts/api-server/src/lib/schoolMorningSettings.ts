@@ -78,13 +78,21 @@ const WAKE_WAIT_MS = 1_500;
 /** After Hatch fails (down, refused, no login), the wall screen's polls don't ask again for this long. */
 const WAKE_FAILURE_HOLD_MS = 15 * 60_000;
 const wakeFailures = new Map<number, number>();
+/**
+ * The last wake-up read for each household's day. While Hatch is held off or
+ * slow, the same day's answer stands, so a morning routine that the Hatch
+ * opened on a day off (lib/routineWindowRules.ts) doesn't close because one
+ * read failed. Only "HH:MM" or null; a new day starts empty.
+ */
+const lastWake = new Map<number, { day: string; wake: string | null }>();
 
-/** Today's earliest kids' Hatch wake-up, "HH:MM", or null (no Hatch, nothing today, or Hatch slow or down). */
+/** Today's earliest kids' Hatch wake-up, "HH:MM", or null (no Hatch, nothing today, or Hatch slow or down with nothing read today). */
 export async function hatchWakeToday(householdId: number, today: string): Promise<string | null> {
+  const remembered = () => { const last = lastWake.get(householdId); return last?.day === today ? last.wake : null; };
   const failedAt = wakeFailures.get(householdId);
-  if (failedAt !== undefined && Date.now() - failedAt < WAKE_FAILURE_HOLD_MS) return null;
+  if (failedAt !== undefined && Date.now() - failedAt < WAKE_FAILURE_HOLD_MS) return remembered();
   const found = await loadHatchAccount(householdId);
-  if (!found) return null;
+  if (!found) { lastWake.delete(householdId); return null; }
   const loading = getHatchSnapshot(found.account, hatchFailuresOnly(logger), { freshMs: WAKE_FRESH_MS })
     .then(snapshot => {
       // Null: Hatch refused or couldn't be reached and nothing is cached. Hold off, as the login back-off does.
@@ -95,7 +103,10 @@ export async function hatchWakeToday(householdId: number, today: string): Promis
   // Slow: answer without it; the read carries on and the next poll finds it in Hatch's cache.
   const snapshot = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), WAKE_WAIT_MS); timer.unref?.(); })]);
   clearTimeout(timer);
+  if (!snapshot) return remembered();
   // Whose light is whose, when a parent said (a kid's original Restore then counts; a parent's light never does).
-  const owners = snapshot ? await loadHatchLightOwners(householdId).catch(() => undefined) : undefined;
-  return earliestKidWake(snapshot, today, owners);
+  const owners = await loadHatchLightOwners(householdId).catch(() => undefined);
+  const wake = earliestKidWake(snapshot, today, owners);
+  lastWake.set(householdId, { day: today, wake });
+  return wake;
 }

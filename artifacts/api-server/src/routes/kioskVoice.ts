@@ -2024,7 +2024,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           // More of the app, read-only (lib/voiceHouseholdReads.ts lists what, and what never).
           readHousehold: (topic, name) => {
             if (topic === "vacuum") readVacuum = true;
-            return readHouseholdTopic(scope, topic, name, today);
+            return readHouseholdTopic(scope, topic, name, today, timeZone);
           },
           // Answer-only online lookups: the switch, the caps, and the question without family names.
           lookUpOnline: async raw => {
