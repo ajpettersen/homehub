@@ -3,7 +3,7 @@
 // talking across the room. dev/voice-turn-sim.mjs runs the same rules on
 // real clips; these pin down the shapes.
 import assert from "node:assert/strict";
-import { TURN_END, TURN_RULES, TurnListener, OVERLAP_MS } from "../src/lib/kioskTurnListener.ts";
+import { FOLLOW_UP_SPEECH_MS, TURN_END, TURN_RULES, TurnListener, OVERLAP_MS } from "../src/lib/kioskTurnListener.ts";
 import { LiveTurn, LIVE_COMMIT_QUIET_MS } from "../src/lib/kioskLiveTurn.ts";
 
 const MS = 20;
@@ -26,7 +26,7 @@ function levels(script) {
  * Runs one turn. `texts(n)`: what segment n says; segments come back 600 ms
  * after their commit. Returns why and when it ended, and the words it ended with.
  */
-function run({ kind = "tap", script, texts, rules, askerLevel = 0, live = true }) {
+function run({ kind = "tap", script, texts, rules, askerLevel = 0, live = true, onHeard = () => undefined }) {
   const commitsAt = new Map();
   let now = 0;
   const turn = live ? new LiveTurn(n => commitsAt.set(n, now)) : null;
@@ -36,6 +36,7 @@ function run({ kind = "tap", script, texts, rules, askerLevel = 0, live = true }
     now += MS;
     for (const [n, at] of commitsAt) if (now - at >= 600) { turn.segment(n, texts(n)); commitsAt.delete(n); }
     const heard = listener.hear(level, MS, now, now);
+    onHeard(heard);
     if (heard.end) {
       // Ended on quiet: the screen waits for the words still coming back (KioskVoice liveWords).
       if (turn && heard.end !== "askerDone" && heard.end !== "busy") {
@@ -129,6 +130,24 @@ const OTHERS = 0.07; // over a quarter of the asker (so not filtered out), under
   assert.equal(answer.speechSeen, true);
   assert.equal(answer.end, "askerDone");
   assert.equal(answer.words, "Holden.");
+}
+
+// The follow-up gate: 0.25 s of unbroken talking opens a follow-up (a door
+// bang, a clatter or a word from the TV doesn't), whatever level the turn
+// before left, so the carried level never loosens or tightens what opens it.
+{
+  assert.equal(FOLLOW_UP_SPEECH_MS, 250);
+  for (const askerLevel of [0, 0.2, 0.01]) {
+    const short = run({ kind: "followUp", script: [[0.004, 400], [ASKER, 200], [0.004, 5_000]], texts: () => "Okay.", askerLevel });
+    assert.equal(short.speechSeen, false, `200 ms doesn't open it (carried ${askerLevel})`);
+    assert.equal(short.end, "nobody", `and it ends quietly (carried ${askerLevel})`);
+    const opened = [];
+    const long = run({ kind: "followUp", script: [[0.004, 400], [ASKER, 260], [0.004, 5_000]], texts: () => "Okay.", askerLevel, onHeard: heard => opened.push(heard.started) });
+    assert.equal(long.speechSeen, true, `260 ms opens it (carried ${askerLevel})`);
+    assert.equal(opened.filter(Boolean).length, 1, `started once (carried ${askerLevel})`);
+    assert.equal(opened.indexOf(true), (400 + 260) / MS - 1, `on the reading that makes 0.25 s (carried ${askerLevel})`);
+    assert.notEqual(long.end, "nobody");
+  }
 }
 
 // Pieces the rule leans on.
