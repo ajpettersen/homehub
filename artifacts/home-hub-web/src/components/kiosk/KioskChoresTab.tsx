@@ -1,6 +1,6 @@
 // The Kids tab's Chores section: one column per kid, chores as tiles with Done.
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ListChecks, PartyPopper } from "lucide-react";
 import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { PointsBar, RewardsSheet } from "@/components/kiosk/KioskPoints";
@@ -9,8 +9,8 @@ import { UpForGrabsSheet } from "@/components/kiosk/UpForGrabs";
 import { DropGrabSheet } from "@/components/kiosk/DropGrab";
 import { KidPicture } from "@/components/kiosk/KidPicture";
 import { choreColumns, choreDueLater, columnGrid, dueLaterLabel } from "@/components/kiosk/kidChoreColumns";
-import { pagesByHeight, ROW_TYPE } from "./kioskTextFit";
-import { MEASURER, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
+import { nextStep, pagesByHeight, ROW_TYPE } from "./kioskTextFit";
+import { type Measured, MEASURER, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
 import type { KioskChore, KioskSummary } from "./kioskTypes";
 import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLayout";
 import { ChoreActionsContext, DoneButton, OverdueMark } from "./KioskChoreRow";
@@ -131,6 +131,23 @@ function KidChoreColumns({ chores, kids, today, compact, focusKid, onDrop }: {
   );
 }
 
+/**
+ * The type step a column needs because one row is taller than the whole column (a long name plus a grabbed
+ * chore's Drop, in a short cell): paging can't help a row that doesn't fit alone, so the type steps down even
+ * when the column would page anyway (useStepNeed keeps its size then). Kept while the content stays the same.
+ */
+function useTallRowNeed(content: string, level: number, measured: Measured | null, room: number): number {
+  const [asked, setAsked] = useState<{ content: string; need: number }>({ content, need: 0 });
+  const current = asked.content === content ? asked.need : 0;
+  useLayoutEffect(() => {
+    if (!measured || room <= 0 || !measured.heights.length) return;
+    const fits = Math.max(...measured.heights) <= room || !measured.wraps;
+    const need = nextStep(current, level, fits);
+    if (need !== current || asked.content !== content) setAsked({ content, need });
+  });
+  return current;
+}
+
 function KidChoreColumn({ person, chores, today, kid, room, head, tile, small, narrow, tight, marked, level, onNeed, onDrop }: {
   person: string | null; chores: KioskChore[]; today: string; kid: KioskKid | null; room: number; head: number; tile: number; small: boolean; narrow: boolean; tight: boolean; marked: boolean;
   level: number; onNeed: (id: string, need: number) => void; onDrop: (chore: KioskChore, memberId: string) => void;
@@ -143,9 +160,10 @@ function KidChoreColumn({ person, chores, today, kid, room, head, tile, small, n
   const content = JSON.stringify([chores.map(chore => [chore.id, chore.title, chore.awaitingApproval, chore.points, !!chore.grab]), listSize.width, room, narrow, tight, small]);
   const measured = useMeasured(measurer, `${content}|${level}`);
   const need = useStepNeed(content, level, measured, room);
+  const tallNeed = useTallRowNeed(content, level, measured, room);
   const heights = measured?.heights ?? null;
   const id = person ?? "";
-  useEffect(() => { onNeed(id, need); }, [id, need, onNeed]);
+  useEffect(() => { onNeed(id, Math.max(need, tallNeed)); }, [id, need, tallNeed, onNeed]);
   const pages = heights ? pagesByHeight(heights, room) : [[0, chores.length] as [number, number]];
   const current = Math.min(page, pages.length - 1);
   const [from, to] = pages[current];
@@ -209,8 +227,11 @@ function ChoreTile({ chore, today, small, narrow, tight = false, level, still = 
   dropRoom?: boolean;
 }) {
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
-  // Drop: a kid's own grabbed copy, still to do. The measurer keeps the same room so the page plan holds.
-  const canDrop = !!chore.grab && !chore.awaitingApproval && !justDone && (still ? dropRoom : !!onDrop);
+  // Drop: a kid's own grabbed copy, still to do. The measurer keeps the same room so the page plan holds, and
+  // so does a copy just checked off (Undo showing): its room stays, unseen, so the row doesn't shrink and move
+  // Undo out from under the finger.
+  const dropSlot = !!chore.grab && !chore.awaitingApproval && (still ? dropRoom : !!onDrop);
+  const canDrop = dropSlot && !justDone && !still;
   // Due later (a weekly chore due Friday, listed all week): a quiet "Due Fri" on the picture, no extra line.
   const later = dueLaterLabel(chore.dueDate, today);
   const stars = <StarBadge stars={chore.points} size={narrow || small ? "sm" : "md"} />;
@@ -240,9 +261,9 @@ function ChoreTile({ chore, today, small, narrow, tight = false, level, still = 
         {/* Tight: no breaking inside a word (a word too long for the line beside the picture moves under it). */}
           <p data-fit-text className={`${tight ? "" : "break-words"} ${ROW_TYPE[level]} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>
         {chore.awaitingApproval && <p className="clear-left text-sm font-medium text-amber-700 dark:text-amber-300">Check pending</p>}
-        {canDrop && (still
-          ? <span className={DROP_BUTTON} aria-hidden="true">Drop</span>
-          : <button type="button" onClick={onDrop} className={DROP_BUTTON} aria-label={`Drop ${chore.title}`}>Drop</button>)}
+        {dropSlot && (canDrop
+          ? <button type="button" onClick={onDrop} className={DROP_BUTTON} aria-label={`Drop ${chore.title}`}>Drop</button>
+          : <span className={`${DROP_BUTTON} ${still ? "" : "invisible"}`} aria-hidden="true">Drop</span>)}
       </div>
       {narrow ? (
         // Narrow: the stars sit above Done, so the name keeps the width.
