@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { getKioskScope, requireWorkoutScreen } from "../lib/kioskAccess";
-import { allowStepMark, gymKidWorkouts, markGymSet } from "../lib/kidRoutines";
+import { allowGymSetTap, gymKidWorkouts, markGymSet } from "../lib/kidRoutines";
 import { recordActivity } from "../lib/householdActivity";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { snowOrColdToday } from "../lib/routineWeather";
@@ -20,8 +20,8 @@ import { snowOrColdToday } from "../lib/routineWeather";
 //
 // Finishing the last set pays the routine's stars at once, once a day, with
 // no parent's approval (AJ's choice, 2026-12-24, as the kitchen's routines
-// do), through the kitchen routines' own payout. Set taps share the kitchen's
-// step allowance (allowStepMark). The day is the screen's own, from
+// do), through the kitchen routines' own payout. Set taps have their own
+// allowance (allowGymSetTap, 300 an hour), apart from the kitchen's. The day is the screen's own, from
 // `timezone`, like the kitchen's routines. Logs only error names: never a
 // routine, exercise or kid's name.
 
@@ -72,7 +72,7 @@ router.post("/kiosk/gym/kids/:id/sets/:set", requireWorkoutScreen, async (req, r
       res.status(400).json({ error: "Say done or not" });
       return;
     }
-    if (!allowStepMark(scope.householdId)) {
+    if (!allowGymSetTap(scope.householdId)) {
       res.status(429).json({ error: "That's a lot of taps. Try again in a bit." });
       return;
     }

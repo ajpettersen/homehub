@@ -834,22 +834,35 @@ export function allowRoutineStart(householdId: number, now = Date.now()): boolea
 }
 
 /**
- * Step changes one household's screens may make per hour (a busy morning with three kids is ~50).
- * The gym screen's set taps count toward the same allowance.
+ * Step changes one household's screens may make per hour (a busy morning with three kids is ~50). The gym screen's
+ * set taps have an allowance of their own (allowGymSetTap), so a kid flipping a set on and off at the gym can't use
+ * up the kitchen's on a school morning.
  */
 export const STEP_MARKS_PER_HOUR = 300;
+/** Set taps one household's gym screens may make per hour. */
+export const GYM_SET_TAPS_PER_HOUR = 300;
 const markTimes = new Map<number, number[]>();
+const gymTapTimes = new Map<number, number[]>();
 
-/** In-memory limit on step marks per household; true = allowed (and counted). */
-export function allowStepMark(householdId: number, now = Date.now()): boolean {
+function allowIn(times: Map<number, number[]>, perHour: number, householdId: number, now: number): boolean {
   const since = now - 60 * 60 * 1000;
-  const recent = (markTimes.get(householdId) ?? []).filter(at => at > since);
-  if (recent.length >= STEP_MARKS_PER_HOUR) {
-    markTimes.set(householdId, recent);
+  const recent = (times.get(householdId) ?? []).filter(at => at > since);
+  if (recent.length >= perHour) {
+    times.set(householdId, recent);
     return false;
   }
   recent.push(now);
-  markTimes.set(householdId, recent);
-  if (markTimes.size > 1000) for (const [key, times] of markTimes) if (!times.some(at => at > since)) markTimes.delete(key);
+  times.set(householdId, recent);
+  if (times.size > 1000) for (const [key, list] of times) if (!list.some(at => at > since)) times.delete(key);
   return true;
+}
+
+/** In-memory limit on step marks per household; true = allowed (and counted). */
+export function allowStepMark(householdId: number, now = Date.now()): boolean {
+  return allowIn(markTimes, STEP_MARKS_PER_HOUR, householdId, now);
+}
+
+/** In-memory limit on the gym screen's set taps per household, apart from the kitchen's; true = allowed (and counted). */
+export function allowGymSetTap(householdId: number, now = Date.now()): boolean {
+  return allowIn(gymTapTimes, GYM_SET_TAPS_PER_HOUR, householdId, now);
 }
