@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { applyTheme } from "@/lib/themes";
 import { applyClockFont } from "@/lib/kioskClockFonts";
 import { GymPreviewNotAdmin, loadGymPreview, type GymPreviewData } from "@/lib/gymPreview";
-import type { GymToday, GymWorkout } from "@/lib/gymScreen";
+import type { GymToday, GymWeather, GymWorkout } from "@/lib/gymScreen";
 import { answerHere, withAnswer, type GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymScreen } from "@/components/kiosk/KioskGymScreen";
 import type { MusicSource, MusicSpeaker } from "@/components/kiosk/KioskMusic";
@@ -10,7 +10,7 @@ import type { MusicSource, MusicSpeaker } from "@/components/kiosk/KioskMusic";
 // The gym screen inside the preview (pages/GymPreview.tsx draws this page in a frame the tablet's size). It is
 // the screen's own code, fed from the signed-in app's routes instead of /api/kiosk (lib/gymPreview.ts): today's
 // workouts for the screen's people, the kids' gym workouts from Kids → Routines, the wall screen's look, and a
-// made-up song for the music. Nothing is sent anywhere: any four digits open the keypad, Done, a kid's sets and
+// made-up song for the music and made-up weather for the resting screen. Nothing is sent anywhere: any four digits open the keypad, Done, a kid's sets and
 // Lock change only what this page shows (no stars are given), and the music's buttons are off.
 
 /** A made-up song in the screen's room, every control off (no new music power: AJ's preview only shows it). */
@@ -37,6 +37,9 @@ function sampleMusic(room: string | null): MusicSource {
     },
   };
 }
+
+/** Made-up weather for the resting screen (the app has no weather route; the gym screen reads the household's). */
+const sampleWeather = (night: boolean): GymWeather => ({ temperatureF: 28, code: 3, isDay: !night, highF: 34, lowF: 19 });
 
 export default function GymPreviewFrame() {
   const [params] = useState(() => new URLSearchParams(window.location.search));
@@ -101,7 +104,7 @@ export default function GymPreviewFrame() {
   const kids = data.kids.map(workout => kidSets[workout.id] ?? workout);
   return (
     <KioskGymScreen
-      state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, kids, problem: null }}
+      state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, kids, problem: null, weather: sampleWeather(night) }}
       music={sampleMusic(data.room)}
       photoPath="/api/household/kiosk-photo"
       preview

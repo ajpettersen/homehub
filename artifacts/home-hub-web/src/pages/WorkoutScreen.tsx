@@ -5,7 +5,7 @@ import { applyClockFont } from "@/lib/kioskClockFonts";
 import { playChime } from "@/lib/kioskAudio";
 import { memberAvatarsKey } from "@/lib/memberAvatars";
 import { isWallScreenApp, signedInToApp } from "@/lib/wallScreen";
-import { stillHereWhen, type GymLook, type GymToday, type GymWorkout } from "@/lib/gymScreen";
+import { gymWeatherOf, stillHereWhen, type GymLook, type GymToday, type GymWeather, type GymWorkout } from "@/lib/gymScreen";
 import { afterTap, setAnswerOf, withAnswer, type GymKidWorkout, type GymKidsToday, type SetAnswer } from "@/lib/gymKids";
 import { KioskGymScreen, type GymScreenState } from "@/components/kiosk/KioskGymScreen";
 import { ExitContext } from "@/components/kiosk/KioskHoldToExit";
@@ -25,6 +25,8 @@ import { useGymCheers } from "@/components/kiosk/useGymCheers";
 
 const GYM_MUSIC: MusicSource = { base: "/api/kiosk/gym/music", fixed: true };
 const REFRESH_MS = 60_000;
+/** The resting screen's weather is read this often (the server keeps its forecast 15 minutes). */
+const WEATHER_MS = 15 * 60_000;
 const DEFAULT_LOOK: GymLook = { background: null, photoVersion: null, theme: null, clockFont: null, display: null };
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -43,11 +45,26 @@ export default function WorkoutScreen() {
   const [todayProblem, setTodayProblem] = useState<string | null>(null);
   const [kids, setKids] = useState<GymKidsToday | null>(null);
   const [signedIn, setSignedIn] = useState(false);
+  const [weather, setWeather] = useState<GymWeather | null>(null);
   const goFullscreen = useKioskFullscreen(!signedIn);
   // A kid's congratulations, said in this screen's voice (cheer() where their workout finishes).
   useGymCheers(true);
   const lastStillHere = useRef(0);
   const stillHereTimer = useRef<number | undefined>(undefined);
+
+  // The resting screen's weather (open while locked): a failed read keeps the last one.
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      try {
+        const response = await fetch("/api/kiosk/gym/weather", { cache: "no-store", credentials: "include" });
+        if (response.ok && live) setWeather(gymWeatherOf(await response.json().catch(() => null)));
+      } catch { /* keep the last reading */ }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), WEATHER_MS);
+    return () => { live = false; window.clearInterval(timer); };
+  }, []);
 
   const markLocked = useCallback(() => {
     setLock(current => current && { ...current, locked: true });
@@ -232,6 +249,7 @@ export default function WorkoutScreen() {
     today: open ? today : null,
     kids: kids?.workouts ?? null,
     problem: lock ? todayProblem : lockProblem,
+    weather,
   };
   const exit = signedIn ? () => window.location.assign(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/`) : undefined;
   return (

@@ -11,7 +11,7 @@ const SHOW_MS = 5_000;
  * clock (useLongPress in Kiosk.tsx), which keeps Exit away from small fingers
  * and from the buttons under the label.
  */
-export function KioskModeBar({ exitHint, inHero = false, oneLine = false }: {
+export function KioskModeBar({ exitHint, inHero = false, oneLine = false, inGap = false }: {
   exitHint: boolean;
   /**
    * Landscape Home: the top centre is where the right column's first card
@@ -24,6 +24,11 @@ export function KioskModeBar({ exitHint, inHero = false, oneLine = false }: {
   inHero?: false | "top" | "bottom" | "inline";
   /** "inline" in a short bar with pills: one line ("Kiosk mode · hold the clock to exit"), so it fits under them. */
   oneLine?: boolean;
+  /**
+   * The gym screen, which has no clock bar: a slim label centred on the 8 px gap above its tab bar (its parent), over
+   * nothing but the cards' bottom edge and the bar's padding.
+   */
+  inGap?: boolean;
 }) {
   const [shown, setShown] = useState(true);
   const hideTimer = useRef<number | undefined>(undefined);
@@ -43,6 +48,16 @@ export function KioskModeBar({ exitHint, inHero = false, oneLine = false }: {
   }, []);
 
   const fade = `pointer-events-none transition-opacity duration-500 ${shown ? "opacity-100" : "opacity-0"}`;
+  if (inGap) {
+    return (
+      <div className={`absolute inset-x-0 -top-3 z-40 flex justify-center ${fade}`} aria-hidden={!shown}>
+        <span data-wall-corner-avoid="" className="flex h-4 items-center gap-1.5 rounded-full bg-black/60 px-2.5 text-[11px] font-medium uppercase leading-none tracking-[0.14em] text-white/90">
+          <span className="h-1 w-1 rounded-full bg-white/70" aria-hidden="true" />
+          Kiosk mode
+        </span>
+      </div>
+    );
+  }
   if (inHero) {
     // "inline": Home places it itself, in a column with its pills.
     const place = inHero === "inline" ? "" : `absolute right-2 z-10 ${inHero === "top" ? "top-2" : "bottom-2"}`;

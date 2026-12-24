@@ -184,6 +184,7 @@
     "test:home-setup": "node ./test/run-test.mjs home-setup.test.ts",
     "test:home-setup-add": "node ./test/run-test.mjs home-setup-add.integration.ts",
     "test:sonos-household-pick": "node test/run-test.mjs sonos-household-pick.test.ts",
+    "test:weather-cache": "node test/run-test.mjs weather-cache.test.ts",
     "test:sonos-state-limits": "node test/run-test.mjs sonos-state-limits.test.ts"
   },
   "dependencies": {

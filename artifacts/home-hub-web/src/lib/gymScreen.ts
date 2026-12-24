@@ -30,6 +30,29 @@ export interface GymWorkout {
 export interface GymToday { date: string; people: GymPerson[]; workouts: GymWorkout[] }
 
 /** The look the kitchen wall screen has (Settings → Wall screen): background, theme, clock font, light and dark. */
+/**
+ * The weather now on the gym screen's resting screen (GET /api/kiosk/gym/weather, the server's gymWeatherView): only
+ * what it shows, never the place.
+ */
+export interface GymWeather {
+  temperatureF: number;
+  code: number;
+  isDay: boolean;
+  highF: number | null;
+  lowF: number | null;
+}
+
+/** The answer of GET /api/kiosk/gym/weather, checked: a reading, else null. */
+export function gymWeatherOf(body: unknown): GymWeather | null {
+  const weather = body && typeof body === "object" ? (body as { weather?: unknown }).weather : null;
+  if (!weather || typeof weather !== "object") return null;
+  const w = weather as Record<string, unknown>;
+  const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const temperatureF = num(w.temperatureF), code = num(w.code);
+  if (temperatureF === null || code === null) return null;
+  return { temperatureF, code, isDay: w.isDay === true, highF: num(w.highF), lowF: num(w.lowF) };
+}
+
 export interface GymLook {
   background: string | null;
   photoVersion: string | null;

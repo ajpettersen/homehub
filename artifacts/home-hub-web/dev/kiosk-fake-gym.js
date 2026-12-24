@@ -18,7 +18,11 @@
 //                      (one logged) · "many" twelve, the most the server sends: ten on Workout (more than fit
 //                      across: they page as a group), two on Run · "long" very long names, titles and notes ·
 //                      "huge" a strength workout of 16 exercises with long notes, and the run · "empty" nothing
-//                      planned today (Rest day) · "nobody" no people picked for the screen
+//                      planned today (Rest day) · "nobody" no people picked for the screen · "real" the shape AJ
+//                      tried on the iPad (2026-12-24), with made-up values: one Together workout for AJ and Emily
+//                      ("W9 Lift – Total Body", 6:30 AM, 45 min, 11 exercises of 2 sets, nine with short notes),
+//                      Holden and Brody on the same 5 exercises (2 sets, 1 star) and Daphne on 5 others (2 sets)
+//                      · "real-split" the same, but AJ and Emily each on their own 11-exercise workout
 //   window.__gymFakeExercises = N   the strength workout has N exercises (its list again, numbered), in any mode
 //   window.__gymFakeLongNotes = true  every exercise of the strength workout has a long note (about 120 letters)
 //   window.__gymFakeDone = ["101"]  these workouts start checked off (the first not done is the screen's default)
@@ -28,6 +32,8 @@
 //                           ticked) · "nospotify" (nothing on, and a play answers as the server does when Spotify
 //                           can't reach the rooms: AJ's two Sport Court rooms before Spotify is set up in the Sonos app)
 //   window.__gymFakeRooms = 1 (only "Sport Court") · 2 (default: "Sport Court" and "Sport Court 2")
+//   window.__gymFakeWeather = "snow" (default: light snow, 28°, high 31 and low 18) · "sun" · false (no weather place
+//                             set: the resting screen shows only the date)
 //   window.__gymFakeTheme = "light" | "dark" (else automatic, dark 7 PM to 7 AM)
 //   window.__gymFakeBackground = a preset ("aurora", "winter", "seasonal"…) or "theme"; default "forest".
 //     A photo background needs the photo route itself (/api/kiosk/gym/photo is an <img>, not a fetch).
@@ -92,6 +98,27 @@
           .map(exercise => ({ ...exercise, notes: LONG_NOTE }));
       }
       return kind === "one" ? [strength] : [strength, easyRun("102", AJ, "17:30")];
+    }
+    if (kind === "real" || kind === "real-split") {
+      // Made-up values in the real day's shape: 11 exercises of 2 sets, nine with notes of up to 16 letters.
+      const lift = prefix => [
+        ex(`${prefix}1`, "Goblet squat", 2, 10, null, null, "3 sec down"),
+        ex(`${prefix}2`, "Standing single-arm shoulder press", 2, 8, null, null, "8 each side"),
+        ex(`${prefix}3`, "Box jump", 2, 6, null, null, "Plyo"),
+        ex(`${prefix}4`, "Romanian deadlift", 2, 10, null, null, "Squeeze each rep"),
+        ex(`${prefix}5`, "Bulgarian split squat", 2, 8, null, null, "8 each side"),
+        ex(`${prefix}6`, "Push-up", 2, 12, null, null),
+        ex(`${prefix}7`, "Single-arm dumbbell row", 2, 10, null, null, "10 each side"),
+        ex(`${prefix}8`, "Lateral bound", 2, 6, null, null, "Plyo"),
+        ex(`${prefix}9`, "Glute bridge", 2, 12, null, null, "Squeeze at top"),
+        ex(`${prefix}10`, "Pallof press", 2, 10, null, null, "Each side"),
+        ex(`${prefix}11`, "Dead bug", 2, 10, null, null),
+      ];
+      const workout = (id, participants) => ({
+        id, title: "W9 Lift – Total Body", scheduledTime: "06:30", planned: true, done: false, status: "scheduled", durationMinutes: 45,
+        participants, exercises: lift(id),
+      });
+      return kind === "real" ? [workout("101", [AJ, EMILY])] : [workout("101", [AJ]), workout("103", [EMILY])];
     }
     if (kind === "five") {
       const card = (id, title, who, time, exercises) => ({ id, title, scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 20, participants: [who], exercises });
@@ -255,6 +282,15 @@
   const KID_WORKOUT_NAMES = ["After-school workout", "Hockey strength", "Little workout", "Wiggle workout"];
   const KID_WORKOUT_NAMES_LONG = ["After-school strength and conditioning circuit", "Hockey off-ice strength and balance training", "Daphne's super-duper wiggle workout", "Juniper's first workout"];
   function kidRoutines() {
+    if ((mode() === "real" || mode() === "real-split") && window.__gymFakeKids === undefined) {
+      const boys = [["Sprint to the cone and back", "run"], ["10 squat jumps", "jump"], ["20-second plank", "timer"], ["10 push-ups", "dumbbell"], ["Bear crawl to the wall", "stretch"]];
+      const daphne = [["10 jumping jacks", "jump"], ["5 frog jumps", "jump"], ["Crab walk", "run"], ["10 sit-ups", "heart"], ["Toe touches", "stretch"]];
+      const routine = (k, name, list) => ({
+        id: String(201 + k), kid: KIDS[k], name, points: 1, sets: 2,
+        steps: list.map(([text, icon], i) => ({ id: String((201 + k) * 100 + i), text, icon, onlyWhen: null })),
+      });
+      return [routine(0, "Boys Gym Test – Speed & Strength", boys), routine(1, "Boys Gym Test – Speed & Strength", boys), routine(2, "Daphne's workout", daphne)];
+    }
     const list = kidsLong() ? KID_EXERCISES_LONG : KID_EXERCISES;
     return KIDS.slice(0, kidCount()).map((kid, k) => ({
       id: String(201 + k), kid, name: (kidsLong() ? KID_WORKOUT_NAMES_LONG : KID_WORKOUT_NAMES)[k], points: k === 1 ? 5 : 1, sets: kidSets(),
@@ -296,6 +332,11 @@
     if (path === "/api/kiosk/gym/lock" && method === "POST") { state.locked = true; return json(200, { ok: true }); }
     if (path === "/api/kiosk/gym/still-here") return pinSet() && state.locked ? json(423, { error: "Locked." }) : json(200, { locked: false, remainingMs: 600_000 });
     if (path === "/api/kiosk/gym/avatars") return json(200, { avatars: [] });
+    if (path === "/api/kiosk/gym/weather") {
+      const kind = window.__gymFakeWeather ?? "snow";
+      if (kind === false || kind === "none") return json(200, { weather: null });
+      return json(200, { weather: kind === "sun" ? { temperatureF: 64, code: 0, isDay: true, highF: 71, lowF: 48 } : { temperatureF: 28, code: 71, isDay: true, highF: 31, lowF: 18 } });
+    }
     if (path === "/api/kiosk/workout/today") {
       if (pinSet() && state.locked) return json(423, { error: "Locked." });
       const people = mode() === "nobody" ? [] : [AJ, EMILY];

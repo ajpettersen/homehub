@@ -8,7 +8,7 @@ import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
   GYM_KINDS, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS, cardsAcross, cardsGeometry, columnLadder, columnWidthIn,
   cardGroups, defaultKind, durationText, exerciseColumns, exerciseLine, exerciseParts, gymActivePlace, gymBarPlaces, gymRoomsLabel, gymWorkoutOf, kindsToday, localDate,
-  musicRoomsFailure, nextTypeStep, peopleText, planCards, restDue, shownKind, stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutKind,
+  gymWeatherOf, musicRoomsFailure, nextTypeStep, peopleText, planCards, restDue, shownKind, stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutKind,
   workoutScreenOrder, workoutTimeText, workoutsOfKind,
 } from "../src/lib/gymScreen.ts";
 
@@ -407,6 +407,17 @@ assert.equal(localDate(new Date(2026, 0, 5, 23, 30)), "2026-01-05");
   assert.deepEqual([data.look.theme, data.look.background, data.today.people.length, data.pinSet], [null, null, 0, true]);
   data = await loadGymPreview(null, false, app({ "/api/household/kiosk-screens": 500 }));
   assert.deepEqual([data.pinSet, data.room, exercises(data)], [false, null, [["21", ["Squat"]]]], "no screen: every parent's workouts");
+}
+
+// The resting screen's weather (GET /api/kiosk/gym/weather): a reading of only what's shown, else nothing.
+{
+  assert.deepEqual(gymWeatherOf({ weather: { temperatureF: 28, code: 71, isDay: true, highF: 31, lowF: 18, place: "x" } }),
+    { temperatureF: 28, code: 71, isDay: true, highF: 31, lowF: 18 }, "only the five shown things are kept");
+  assert.equal(gymWeatherOf({ weather: null }), null, "no weather place set");
+  assert.equal(gymWeatherOf(null), null, "no answer");
+  assert.equal(gymWeatherOf({ weather: { temperatureF: "28", code: 71 } }), null, "a reading that isn't numbers");
+  assert.deepEqual(gymWeatherOf({ weather: { temperatureF: 28, code: 3, isDay: false } }),
+    { temperatureF: 28, code: 3, isDay: false, highF: null, lowF: null }, "no high or low: the rest still shows");
 }
 
 console.log("kiosk gym tests passed");

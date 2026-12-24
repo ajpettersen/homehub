@@ -4,6 +4,7 @@
 // bar in pages/Kiosk.tsx, which can switch to it (one agent edits Kiosk.tsx
 // at a time).
 
+import { Children } from "react";
 import type { LucideIcon } from "lucide-react";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_NAV } from "./kioskSizes";
@@ -22,14 +23,20 @@ export function KioskTabBar<T extends string>({ tabs, active, onPick, compact, t
   onPick: (id: T) => void;
   /** A short window: slimmer buttons, icon beside the word from 900 px wide. */
   compact: boolean;
-  /** One more button after the tabs, in a slightly wider column (the kitchen's Talk, the gym's Lock). */
+  /**
+   * More buttons after the tabs, each in a column of its own on the same row: one alone in a slightly wider one (the
+   * kitchen's Talk, the gym's Lock), two as wide as the tabs (the gym's Lock and Exit). An array, not a fragment
+   * (which counts as one).
+   */
   trailing?: React.ReactNode;
   label?: string;
 }) {
+  const extras = Children.toArray(trailing);
+  const columns = extras.length === 1 ? `repeat(${tabs.length},minmax(0,1fr)) minmax(0,1.35fr)` : `repeat(${tabs.length + extras.length},minmax(0,1fr))`;
   return (
     <nav
       className={`mx-4 ${compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`}
-      style={{ gridTemplateColumns: `repeat(${tabs.length},minmax(0,1fr))${trailing ? " minmax(0,1.35fr)" : ""}` }}
+      style={{ gridTemplateColumns: columns }}
       aria-label={label}
     >
       {tabs.map(({ id, label: name, Icon }) => (
@@ -46,7 +53,7 @@ export function KioskTabBar<T extends string>({ tabs, active, onPick, compact, t
           <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>{name}</span>
         </button>
       ))}
-      {trailing}
+      {extras}
     </nav>
   );
 }

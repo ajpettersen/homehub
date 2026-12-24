@@ -7,7 +7,7 @@ import { starsChipName } from "@/lib/kioskCelebrate";
 import { KioskAvatar } from "./KioskAvatar";
 import { KIOSK_TAP } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
-import { StarBadge } from "./StarBadge";
+import { StarBadge, starBadgeFitPx } from "./StarBadge";
 
 // A kid's workout card on the gym screen's Workout tab, beside the parents' (components/kiosk/KioskGymWorkouts.tsx
 // lays them out and measures them): the header (the kid's letter and first name, the workout's name, then a row of
@@ -24,9 +24,9 @@ export interface GymType { title: string; name: string; detail: string }
 export type OnKidSet = (workout: GymKidWorkout, set: number, done: boolean) => Promise<SetAnswer>;
 
 /** The space around an exercise's row, and its picture's size, as the type steps down (0 largest). */
-const ROW_SPACE = ["gap-3 py-2", "gap-3 py-2", "gap-2.5 py-1.5", "gap-2.5 py-1.5", "gap-2 py-1", "gap-2 py-1", "gap-1.5 py-1", "gap-1.5 py-0.5", "gap-1.5 py-0.5"] as const;
+const ROW_SPACE = ["gap-2 py-1.5", "gap-2 py-1.5", "gap-2 py-1", "gap-2 py-1", "gap-2 py-1", "gap-1.5 py-1", "gap-1.5 py-0.5", "gap-1.5 py-0.5", "gap-1.5 py-0.5"] as const;
 const PICTURE = [
-  "h-10 w-10 rounded-xl [&>svg]:h-6 [&>svg]:w-6", "h-10 w-10 rounded-xl [&>svg]:h-6 [&>svg]:w-6", "h-9 w-9 rounded-xl [&>svg]:h-5 [&>svg]:w-5",
+  "h-9 w-9 rounded-xl [&>svg]:h-6 [&>svg]:w-6", "h-9 w-9 rounded-xl [&>svg]:h-6 [&>svg]:w-6", "h-9 w-9 rounded-xl [&>svg]:h-5 [&>svg]:w-5",
   "h-9 w-9 rounded-xl [&>svg]:h-5 [&>svg]:w-5", "h-8 w-8 rounded-lg [&>svg]:h-5 [&>svg]:w-5", "h-7 w-7 rounded-lg [&>svg]:h-4 [&>svg]:w-4",
   "h-7 w-7 rounded-lg [&>svg]:h-4 [&>svg]:w-4", "h-6 w-6 rounded-md [&>svg]:h-4 [&>svg]:w-4", "h-6 w-6 rounded-md [&>svg]:h-3.5 [&>svg]:w-3.5",
 ] as const;
@@ -39,35 +39,64 @@ const SET_GAP_PX = 6;
  * column (90 px, lib/gymScreen.ts cardsGeometry).
  */
 const SET_BUTTON = { width: 42, height: KIOSK_TAP } as const;
+/** The row of `sets` set buttons, px. */
+const setsWidth = (sets: number) => sets * SET_BUTTON.width + Math.max(0, sets - 1) * SET_GAP_PX;
+/** Whether `badge` px fits after the last set, whose row holds only what wrapped onto it (Set 3 alone, say). */
+const fitsAfterSets = (sets: number, width: number, badge: number) => {
+  const across = Math.max(1, Math.floor((width + SET_GAP_PX) / (SET_BUTTON.width + SET_GAP_PX)));
+  return setsWidth(sets % across || Math.min(sets, across)) + SET_GAP_PX + badge <= width;
+};
 
 /**
  * A kid's card header: their letter in their colour and first name, the workout's name (whole, wrapping between
  * words), then their sets and what finishing is worth. As tall in every state, so nothing moves under a finger when a
  * set is done; measured with the parents' headers (`still`: a measuring copy, no taps).
  */
-export function KidCardHeader({ workout, type, minHeight, onSet, still = false }: {
+export function KidCardHeader({ workout, type, shape = "after", width = null, minHeight, onSet, still = false }: {
   workout: GymKidWorkout; type: GymType;
+  /**
+   * Where what it's worth goes when it doesn't fit after the sets, so it never takes a row of its own (2026-12-24):
+   * "beside" the name, on the letter's line; "after" the workout's name, ending its last line. The card wears whichever
+   * is shorter at its width, of those whose words fit (KioskGymWorkouts.tsx measures both).
+   */
+  shape?: "beside" | "after";
+  /** The header's width, px, when known: what it's worth goes after the sets when they leave room for it. */
+  width?: number | null;
   /** The tallest header among the cards, so their lists start level. */
   minHeight?: number;
   onSet: OnKidSet;
   still?: boolean;
 }) {
+  const place = workout.points > 0 && width !== null && fitsAfterSets(workout.sets, width, starBadgeFitPx(workout.points)) ? "sets" : shape;
+  const beside = place === "beside";
+  // Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name).
+  const stars = workout.points > 0 ? (
+    <span className={`${place === "after" ? "inline-flex translate-y-[-1px] align-middle" : "flex shrink-0"} items-center`} data-kid-stars-name={still ? undefined : starsChipName(workout.kidName)}>
+      <StarBadge stars={workout.points} size="fit" />
+    </span>
+  ) : null;
   return (
-    <header className="flex shrink-0 flex-col gap-1 border-b border-border/60 pt-2" style={minHeight ? { minHeight } : undefined}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <KioskAvatar memberId={null} name={workout.kidName} initials={null} color={workout.kidColor} className="h-10 w-10 text-base font-bold" />
-        {/* First names only. One too long for beside the letter goes under it (never broken in two there); wider
-            than the whole card, it wraps, never "…". */}
-        <h2 className={`min-w-0 flex-[1_1_auto] break-words font-semibold ${type.title}`}>{workout.kidName}</h2>
-      </div>
-      <p className={`break-words font-medium text-foreground/75 ${type.detail}`}>{workout.name}</p>
-      <KidSets workout={workout} onSet={onSet} still={still} trailing={workout.points > 0 && (
-        // Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name).
-        // On a row of its own (a narrow card) it's only as tall as itself, which leaves the exercises 20 px more.
-        <span className="flex shrink-0 items-center" data-kid-stars-name={still ? undefined : starsChipName(workout.kidName)}>
-          <StarBadge stars={workout.points} size="sm" />
-        </span>
-      )} />
+    <header className="flex shrink-0 flex-col gap-1 border-b border-border/60 pt-1.5" style={minHeight ? { minHeight } : undefined}>
+      {beside ? (
+        // The letter, the name (wrapping between words) and what it's worth, on one line.
+        <div className="flex items-center gap-1.5">
+          <KioskAvatar memberId={null} name={workout.kidName} initials={null} color={workout.kidColor} className="h-10 w-10 shrink-0 text-base font-bold" />
+          <h2 className={`min-w-0 flex-1 break-words font-semibold ${type.title}`}>{workout.kidName}</h2>
+          {stars}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <KioskAvatar memberId={null} name={workout.kidName} initials={null} color={workout.kidColor} className="h-10 w-10 text-base font-bold" />
+          {/* First names only. One too long for beside the letter goes under it (never broken in two there); wider
+              than the whole card, it wraps, never "…". */}
+          <h2 className={`min-w-0 flex-[1_1_auto] break-words font-semibold ${type.title}`}>{workout.kidName}</h2>
+        </div>
+      )}
+      <p className={`break-words font-medium text-foreground/75 ${type.detail}`}>
+        {workout.name}
+        {place === "after" && stars && <>{" "}{stars}</>}
+      </p>
+      <KidSets workout={workout} onSet={onSet} still={still} trailing={place === "sets" ? stars : undefined} />
     </header>
   );
 }

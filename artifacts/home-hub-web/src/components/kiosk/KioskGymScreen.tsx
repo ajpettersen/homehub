@@ -6,10 +6,13 @@
 // (Settings → Wall screen → Screens). While the workouts are locked, loading
 // or there are none today, one Workouts tab stands for them. With an unlock
 // PIN set, the PIN guards only the workouts; music is open to anyone at the
-// screen. Ten minutes untouched, the workouts lock again and the screen rests
-// on a big clock (with the music tile while music is on); a tap wakes it to
+// screen. There's no clock bar (AJ, 2026-12-24: "remove the time and date at
+// the top, we have a clock down there"): the cards start at the top. Ten
+// minutes untouched, the workouts lock again and the screen rests on a big
+// date and the weather now (with the music tile while music is on); a tap wakes it to
 // Workout whenever anyone has a workout on it today, else Run, else Music
-// (wakeTab).
+// (wakeTab). Leaving (only on a browser signed in to HomeHub) is the Exit
+// button in the tab bar, or holding the date on the resting screen.
 //
 // The kids' workouts (Kids → Routines → Shows on: Gym screen) are cards on
 // Workout after the parents', done in sets, and open while the parents' are
@@ -22,13 +25,13 @@
 // sent anywhere. Either way this file is the screen.
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Dumbbell, Loader2, Lock, Music, X } from "lucide-react";
+import { Dumbbell, LogOut, Loader2, Lock, Music, X } from "lucide-react";
 import { kioskIsDark } from "@/lib/kioskTheme";
 import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
 import {
   gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab,
-  type GymLook, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
+  type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
 import { kindsWithKids, shownKindWithKids, type GymKidWorkout } from "@/lib/gymKids";
 import { workoutKindIcon } from "./gymKindIcon";
@@ -39,13 +42,12 @@ import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
 import { KioskGymWorkouts } from "./KioskGymWorkouts";
 import { ExitContext } from "./KioskHoldToExit";
-import { GLASS, useNow, useScreenShape } from "./kioskLayout";
+import { GLASS, useScreenShape } from "./kioskLayout";
 import { KioskModeBar } from "./KioskModeBar";
 import { MusicTab, useQuickMusic, type MusicSource } from "./KioskMusic";
 import { KIOSK_NAV, KIOSK_TEXT } from "./kioskSizes";
 import { KioskTabBar, tabButtonClass, type KioskTabItem } from "./KioskTabBar";
 import { KioskTabBoundary } from "./KioskTabBoundary";
-import { TopBar } from "./KioskTopBar";
 import type { KioskSummary } from "./kioskTypes";
 
 /** Each tab's picture; the tabs themselves, and their order, come from gymBarPlaces. */
@@ -75,6 +77,8 @@ export interface GymScreenState {
   kids: GymKidWorkout[] | null;
   /** Why they couldn't be loaded, when there's nothing to show. */
   problem: string | null;
+  /** The weather now for the resting screen (GET /api/kiosk/gym/weather); null with no weather place set. */
+  weather?: GymWeather | null;
 }
 
 export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onTouch, onRest }: {
@@ -98,8 +102,9 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   onRest: () => void;
 }) {
   const shape = useScreenShape();
-  // Holding the clock leaves, only where the page offers it (a browser signed in to HomeHub).
-  const canExit = useContext(ExitContext) !== undefined;
+  // Leaving, only where the page offers it (a browser signed in to HomeHub): Exit in the tab bar, or holding the
+  // date on the resting screen. Never on the paired tablet.
+  const exit = useContext(ExitContext);
   const [tab, setTab] = useState<GymTab>("workouts");
   // Tapping the tab you're on draws it again from the top (its pagers back to the first page), like the kitchen.
   const [tabReset, setTabReset] = useState(0);
@@ -167,12 +172,19 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   };
 
   const lockButton = state.pinSet && !state.locked ? (
-    <button type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
+    <button key="lock" type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
       className={tabButtonClass(false, shape.compact)}>
       <Lock className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
       <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Lock</span>
     </button>
-  ) : undefined;
+  ) : null;
+  // The clock bar held the way out; with it gone, a browser signed in to HomeHub gets a button (the tablet never does).
+  const exitButton = exit ? (
+    <button key="exit" type="button" onClick={exit} aria-label="Exit the gym screen" className={tabButtonClass(false, shape.compact)} data-testid="kiosk-exit-button">
+      <LogOut className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
+      <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Exit</span>
+    </button>
+  ) : null;
 
   return (
     <div
@@ -186,14 +198,12 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
       {/* Still: nothing under the frosted cards moves while the screen waits (a small tablet's GPU). */}
       <Backdrop summary={backdropSummary(state.look)} isDay={!isDark} calm now={new Date()} photoPath={photoPath} still />
       {resting ? (
-        <KioskGymRest music={quickMusic} compact={shape.compact} onWake={wake} onOpenMusic={openMusic} />
+        <KioskGymRest music={quickMusic} weather={state.weather ?? null} compact={shape.compact} onWake={wake} onOpenMusic={openMusic} />
       ) : (
         <>
-          {/* The label sits at the clock's right end, not the top centre, where a short screen's date runs under it.
-              With the keyboard up the clock and the tab bar step aside, so Music keeps rows of results above the keys
-              (any tap on a button there closes the keyboard, and they come back). */}
-          {!keyboardUp && <GymClock compact={shape.compact} trailing={<div className="shrink-0"><KioskModeBar exitHint={canExit} inHero="inline" /></div>} />}
-          <main className={`min-h-0 flex-1 overflow-hidden px-4 pb-3 ${keyboardUp ? "pt-3" : ""}`}>
+          {/* With the keyboard up the tab bar steps aside, so Music keeps rows of results above the keys (any tap on a
+              button there closes the keyboard, and it comes back). */}
+          <main className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-3">
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
                 // Locked, the keypad stands for the workouts; with kids' workouts today, theirs show beside one
@@ -211,7 +221,14 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
-          {!keyboardUp && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={lockButton} />}
+          {!keyboardUp && (
+            <div className="relative shrink-0">
+              <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={[lockButton, exitButton]} />
+              {/* The label fades in for a few seconds after a tap in the gap above the tabs, taking no room and no taps:
+                  at the top it would sit on the cards' names and Done. */}
+              <KioskModeBar exitHint={false} inGap />
+            </div>
+          )}
           {keypad && state.locked && (
             // The parents' keypad over the kids' cards; the X, or the right PIN, closes it.
             <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/60 p-4 backdrop-blur-md"
@@ -236,11 +253,6 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
 /** Backdrop takes a summary; the gym's look carries the same three fields. */
 function backdropSummary(look: GymLook): Pick<KioskSummary, "background" | "photoVersion" | "theme"> {
   return { background: (look.background ?? undefined) as KioskSummary["background"], photoVersion: look.photoVersion, theme: look.theme ?? undefined };
-}
-/** The slim clock and date, with its own minute tick so nothing else is drawn again. */
-function GymClock({ compact, trailing }: { compact: boolean; trailing: React.ReactNode }) {
-  const now = useNow(15_000);
-  return <TopBar now={now} size={compact ? "compact" : "normal"} trailing={trailing} />;
 }
 
 /** True while a text box has the focus in a short window: an on-screen keyboard is up (it makes the window shorter). */
