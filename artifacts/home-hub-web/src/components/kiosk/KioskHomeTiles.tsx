@@ -2,6 +2,7 @@ import { FitBlock, FitText } from "./KioskFitText";
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cctv, Loader2, Music, Pause, Play, ShoppingCart } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
+import { useFontsReady } from "./useTextFit";
 import { CAMERA_NAME_SEPARATOR, type MeasureText, planCamerasTile } from "./camerasTileFit";
 import type { KioskGroceryRequest } from "./KidRequests";
 import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
@@ -116,6 +117,8 @@ function textMeasure(family: string): MeasureText {
 /** The tile's content row: its width, the height its words may use, and the font they're drawn in. */
 function useCameraTileRoom(size: TileSize) {
   const ref = useRef<HTMLSpanElement>(null);
+  // The wall screen's font changing (Settings → Wall screen → Font), or its file arriving late, changes every width.
+  const fonts = useFontsReady();
   const [room, setRoom] = useState({ width: 0, height: 0, family: "", fonts: 0 });
   useLayoutEffect(() => {
     const element = ref.current;
@@ -128,17 +131,14 @@ function useCameraTileRoom(size: TileSize) {
         : Math.max(0, (element.closest("button")?.clientHeight ?? 0) - 16 - 8);
       const width = element.clientWidth;
       const family = getComputedStyle(element).fontFamily;
-      setRoom(old => old.width === width && old.height === height && old.family === family ? old : { ...old, width, height, family });
+      setRoom(old => old.width === width && old.height === height && old.family === family && old.fonts === fonts ? old : { width, height, family, fonts });
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
     if (element.parentElement) observer.observe(element.parentElement);
-    let live = true;
-    // A web font that arrives late changes every width.
-    void document.fonts?.ready.then(() => { if (live) setRoom(old => ({ ...old, fonts: old.fonts + 1 })); });
-    return () => { live = false; observer.disconnect(); };
-  }, [size]);
+    return () => observer.disconnect();
+  }, [size, fonts]);
   return { ref, room };
 }
 
@@ -152,7 +152,7 @@ export function CamerasTile({ size, glass, tone, cameras, onOpen, narrow = false
   const namesKey = names.join("\n");
   const plan = useMemo(
     () => planCamerasTile({ names: namesKey.split("\n"), size, width: room.width, height: room.height, narrow, measure: textMeasure(room.family || "sans-serif") }),
-    // room.fonts: measure again once the web font is in.
+    // room.fonts: measure again once the web font is in, and whenever the wall screen's font changes.
     [namesKey, size, room.width, room.height, room.family, room.fonts, narrow],
   );
   const one = cameras.length === 1 ? cameras[0] : null;

@@ -24,6 +24,7 @@ import { createKioskScreen } from "../lib/kioskScreens";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
+import { getClockFont } from "../lib/kioskClockFont";
 
 // The gym screen (a paired screen whose role is "workout", picked in Settings
 // → Wall screen → Screens). It sees today's workouts for the adults picked for
@@ -33,7 +34,11 @@ import { getHouseholdTheme } from "../lib/householdThemeSettings";
 
 const router = Router();
 
-/** Which screen this is, so /kiosk can open the right page. Any paired screen. */
+/**
+ * Which screen this is, so /kiosk can open the right page, and the household's
+ * font (Settings → Wall screen → Font: an id only), which both pages wear. Any
+ * paired screen.
+ */
 router.get("/kiosk/screen", requireAnyKioskScreen, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const scope = getKioskScope(res);
@@ -55,7 +60,7 @@ router.get("/kiosk/screen", requireAnyKioskScreen, async (req, res) => {
       screen = scope.screen;
     }
   }
-  res.json({ role: screen?.role ?? scope.role, name: screen?.name ?? "Wall screen" });
+  res.json({ role: screen?.role ?? scope.role, name: screen?.name ?? "Wall screen", clockFont: await getClockFont(scope.householdId) });
 });
 
 function screenToday(timezone: string): string {

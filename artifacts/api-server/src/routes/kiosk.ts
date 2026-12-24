@@ -219,7 +219,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
-    // Which bundled face the clocks use (Settings → Wall screen → Clock font); the default on any failure.
+    // Which bundled font family the wall screen wears (Settings → Wall screen → Font); the default on any failure.
     const clockFont = getClockFont(scope.householdId);
     // How the timer-done alarm sounds (Settings → Wall screen → Timer alarm); never takes the summary down.
     const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));

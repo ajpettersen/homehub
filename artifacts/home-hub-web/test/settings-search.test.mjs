@@ -54,6 +54,11 @@ assert.ok(finds("colour", "appearance") && finds("color", "appearance"), "both s
 assert.ok(finds("airbnb", "rental-calendars"));
 assert.ok(finds("forgot password", "accounts"));
 assert.ok(finds("hatch", "hatch") && finds("start here", "setup"));
+// The wall screen's lettering (was "Clock font" until 2026-12-23): its old name still finds it.
+assert.equal(top("font"), "clock-font");
+assert.equal(top("clock font"), "clock-font");
+assert.ok(finds("lettering", "clock-font") && finds("typeface", "clock-font"));
+assert.equal(sections.find(section => section.id === "clock-font").title, "Font");
 assert.equal(search("   ").length, 0);
 assert.equal(search("zzzz qqq").length, 0);
 // A setting needs one of the typed words in its own words: "voice" lands in Voice, and lists

@@ -1,4 +1,5 @@
 import { FitText } from "./KioskFitText";
+import { textWidth, useFontsReady } from "./useTextFit";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, Briefcase, Bus, CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
@@ -310,15 +311,6 @@ function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, Size | nu
   return [ref, size];
 }
 
-let textCanvas: CanvasRenderingContext2D | null | undefined;
-/** A title's width at `px` in the page's own font (0 where there's no canvas). */
-function textWidth(text: string, px: number): number {
-  if (textCanvas === undefined) textCanvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-  if (!textCanvas) return 0;
-  textCanvas.font = `400 ${px}px ${getComputedStyle(document.body).fontFamily}`;
-  return textCanvas.measureText(text).width;
-}
-
 /**
  * Lines a title needs (1 to 3; past three is the "…" last resort) in `width`
  * px, with spare room for where words break. The paged lists (portrait, the
@@ -337,17 +329,6 @@ function linesAt(text: string, px: number, width: number): 1 | 2 | 3 | 4 {
   return across <= width * 0.9 ? 1 : across <= width * 1.75 ? 2 : across <= width * 2.55 ? 3 : 4;
 }
 
-/** Bumps once the web fonts have loaded, so measured titles are measured again in the real font. */
-function useFontsReady(): boolean {
-  const [ready, setReady] = useState(() => typeof document === "undefined" || !document.fonts || document.fonts.status === "loaded");
-  useEffect(() => {
-    if (ready || !document.fonts) return;
-    let live = true;
-    void document.fonts.ready.then(() => { if (live) setReady(true); });
-    return () => { live = false; };
-  }, [ready]);
-  return ready;
-}
 
 // ---------------------------------------------------------------------------
 // Pieces
@@ -731,7 +712,7 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
       });
     }
     return result;
-    // fontsReady: measured again in the real font once it has loaded.
+    // fontsReady: measured again in the wall screen's font once it has loaded, and whenever it changes.
   }, [weeks, colors, now, today, size, shape.compact, loading, onOpen, box?.width, fontsReady]);
   return (
     <div ref={boxRef} className="flex min-h-0 flex-1 flex-col rounded-2xl bg-white/85 px-3 pb-2 dark:bg-neutral-900/80">
@@ -801,7 +782,7 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
       });
     }
     return result;
-    // fontsReady: measured again in the real font once it has loaded.
+    // fontsReady: measured again in the wall screen's font once it has loaded, and whenever it changes.
   }, [week, index, colors, now, day, rowHeight, twoLineHeight, threeLineHeight, sheet?.width, tight, fontsReady]);
 
   const heading = day === today ? "Today"

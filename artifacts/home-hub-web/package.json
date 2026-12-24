@@ -60,6 +60,7 @@
     "test:reminder-list": "node ./test/reminder-list.test.mjs",
     "test:kiosk-calendar-fit": "node ./test/kiosk-calendar-fit.test.mjs",
     "test:kiosk-text-fit": "node ./test/kiosk-text-fit.test.mjs",
+    "test:kiosk-home-header-fit": "node ./test/kiosk-home-header-fit.test.mjs",
     "test:kiosk-no-cutoff": "node ./test/kiosk-no-cutoff.test.mjs",
     "test:kiosk-tab-reset": "node ./test/kiosk-tab-reset.test.mjs",
     "test:kiosk-maintenance": "node ./test/kiosk-maintenance.test.mjs",

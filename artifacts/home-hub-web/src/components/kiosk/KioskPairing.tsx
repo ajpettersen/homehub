@@ -6,7 +6,7 @@ import { isWallScreenApp, openWallScreen, signedInToApp as checkSignedInToApp, t
 
 export function Notice({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-10 text-center">
+    <div data-kiosk-lettering className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-10 text-center">
       <h1 className="font-serif text-4xl font-semibold">{title}</h1>
       <div className="max-w-xl space-y-3 text-xl text-muted-foreground">{children}</div>
     </div>
@@ -69,7 +69,7 @@ export function PairingScreen({ initialMessage, onPaired, linkKey }: {
   }, [pairWithSignIn]);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-10 text-center">
+    <div data-kiosk-lettering className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-10 text-center">
       <h1 className="font-serif text-4xl font-bold">Pair this screen</h1>
       <p className="max-w-xl text-xl text-muted-foreground">Enter the HomeHub screen key once. This screen will remember it.</p>
       <form className="flex w-full max-w-xl flex-col gap-4" onSubmit={event => { event.preventDefault(); void pair(key); }}>

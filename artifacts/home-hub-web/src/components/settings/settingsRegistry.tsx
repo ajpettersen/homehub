@@ -4,7 +4,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 import {
   AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle, Sparkles,
-  Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
+  Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, Type, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -180,9 +180,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Picture frame after no one touches it", keywords: ["idle", "screensaver", "minutes"], find: "Show it after no one has touched the screen for" },
     ],
     render: () => <AccordionSection icon={<Frame className="w-4 h-4" />} title="Picture frame"><WallScreenFrameSection /></AccordionSection> },
-  { id: "clock-font", group: "wall-screen", subgroup: "How it looks", title: "Clock font", description: "The lettering for the clock, the night clock and countdowns",
-    keywords: ["font", "clock", "time", "numbers", "digits", "lettering", "block", "typeface", "read", "night clock", "timer", "countdown"], icon: Clock3, show: familyAdmin,
-    render: () => <AccordionSection icon={<Clock3 className="w-4 h-4" />} title="Clock font"><WallScreenClockFontSection /></AccordionSection> },
+  { id: "clock-font", group: "wall-screen", subgroup: "How it looks", title: "Font", description: "The wall screen's lettering, clocks and all",
+    keywords: ["font", "clock font", "fonts", "clock", "time", "numbers", "digits", "lettering", "letters", "text", "words", "style", "block", "rounded", "typeface", "read", "night clock", "timer", "countdown"], icon: Type, show: familyAdmin,
+    render: () => <AccordionSection icon={<Type className="w-4 h-4" />} title="Font"><WallScreenClockFontSection /></AccordionSection> },
   // ── Voice
   { id: "voice", group: "voice", title: "Wake name & voice", description: "How Homie sounds, where music plays, and the name that wakes it",
     keywords: ["wake word", "talk", "tap to talk", "ai", "microphone", "speech", "questions", "homie", "alexa", "test", "sample", "teach"], icon: Mic, show: familyAdmin, legacy: ["voice"],

@@ -608,7 +608,7 @@
     if (bgFake) { s.background = bgFake; if (bgFake === "theme") s.photoVersion = null; }
     // window.__kioskFakeTheme: "light" or "dark" (the screen's Light & dark setting), for checking both.
     if (window.__kioskFakeTheme) s.display = { ...(s.display || {}), themeMode: window.__kioskFakeTheme };
-    // window.__kioskFakeClockFont: "block", "tall", "clear" or "rounded" (Settings → Wall screen → Clock font).
+    // window.__kioskFakeClockFont: "block", "tall", "clear" or "rounded" (Settings → Wall screen → Font).
     if (window.__kioskFakeClockFont) s.clockFont = window.__kioskFakeClockFont;
     // window.__kioskFakeAwake: the resting clock's minutes awake after a touch (Settings → Wall screen → Resting
     // clock; default 15, 1–120). A freshly loaded screen rests at once outside the morning and the night clock.

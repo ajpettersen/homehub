@@ -10,7 +10,7 @@ import { AlarmClock, Check, ChevronLeft, ChevronRight, Hourglass, Loader2, Undo2
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { ROW_TYPE, pagesByHeight } from "./kioskTextFit";
-import { MEASURER, linesFor, textWidth, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
+import { MEASURER, linesFor, textWidth, useBoxSize, useFontsReady, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
 import { columnGrid } from "./kidChoreColumns";
 import { GLASS, Card, Empty, type ScreenShape, useSize } from "./kioskLayout";
 import { FitText } from "./KioskFitText";
@@ -161,6 +161,8 @@ function HomeColumns({ homes, today, compact, actions }: { homes: WallMaintenanc
   const { cols, rows } = columnGrid(homes.length, size.width, size.height, sizes);
   // Stacked (one column): each home's share of the height follows its tasks, so a short list
   // doesn't hold half the screen empty while a long one pages. Side by side: one height for all.
+  // The guesses measure titles in the wall screen's font: guessed again once it has loaded, or when it changes.
+  useFontsReady();
   const heights = stackedHeights(homes, cols, rows, size.width, size.height, tile, today);
   // A lone home on a wide screen reads as two halves of one list, not rows a screen wide with Done far from its words.
   const split = homes.length === 1 && landscape && size.width >= 2 * COLUMN_SIZES.wideMinWidth + SPLIT_GAP ? 2 : 1;

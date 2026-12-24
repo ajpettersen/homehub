@@ -3,7 +3,8 @@
 // step until they fit or the floor is reached. Hooks stay above every early
 // return (test:kiosk-hooks).
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { appliedTextFontStack, kioskFontsVersion, subscribeKioskFonts } from "@/lib/kioskClockFonts";
 import { allFit, nextStep, ROW_TYPE_SMALLEST } from "./kioskTextFit";
 
 /**
@@ -12,16 +13,14 @@ import { allFit, nextStep, ROW_TYPE_SMALLEST } from "./kioskTextFit";
  */
 export const MEASURER = "pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden";
 
-/** True once the web fonts have loaded, so rows are measured again in the real font. */
-export function useFontsReady(): boolean {
-  const [ready, setReady] = useState(() => typeof document === "undefined" || !document.fonts || document.fonts.status === "loaded");
-  useEffect(() => {
-    if (ready || !document.fonts) return;
-    let live = true;
-    void document.fonts.ready.then(() => { if (live) setReady(true); });
-    return () => { live = false; };
-  }, [ready]);
-  return ready;
+/**
+ * 0 until the web fonts have loaded, then a number that changes whenever the
+ * wall screen's font changes (Settings → Wall screen → Font) or a font file
+ * finishes loading, so rows are measured again in the letters they're drawn in.
+ * Use it as a key or a dependency; it's truthy once there's something to measure.
+ */
+export function useFontsReady(): number {
+  return useSyncExternalStore(subscribeKioskFonts, kioskFontsVersion, kioskFontsVersion);
 }
 
 /** What a measurer read: each row's height, and whether any text marked `data-fit-text` wraps. */
@@ -106,12 +105,17 @@ export function useBoxSize<T extends HTMLElement>(): [(element: T | null) => voi
 }
 
 let textCanvas: CanvasRenderingContext2D | null | undefined;
-/** A line of text's width at `px` in the page's own font (0 where there's no canvas). */
+/** A line of text's width at `px` in the wall screen's own font (0 where there's no canvas). */
 export function textWidth(text: string, px: number, weight = 400): number {
   if (textCanvas === undefined) textCanvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
   if (!textCanvas) return 0;
-  textCanvas.font = `${weight} ${px}px ${getComputedStyle(document.body).fontFamily}`;
+  textCanvas.font = `${weight} ${px}px ${kioskTextFamily()}`;
   return textCanvas.measureText(text).width;
+}
+
+/** The family the wall screen's text is drawn in: the chosen font's text face, else the page's own. */
+export function kioskTextFamily(): string {
+  return appliedTextFontStack() ?? getComputedStyle(document.body).fontFamily;
 }
 
 /**
