@@ -16,7 +16,19 @@ export type RelayCommand =
   /** `shuffle`: the speaker turns its shuffle on once it plays (an older relay ignores it; the links are already shuffled). */
   | { kind: "play"; rooms: string[]; links: string[]; shuffle?: boolean }
   | { kind: "pause" | "resume" | "next" | "previous"; room: string }
+  /** Shuffle and repeat, in Sonos's own words. An app from before this answers "refused" and changes nothing. */
+  | { kind: "playmode"; room: string; mode: RelayPlayMode }
   | { kind: "volume"; rooms: string[]; percent: number };
+
+export const RELAY_PLAY_MODES = ["NORMAL", "REPEAT_ALL", "REPEAT_ONE", "SHUFFLE_NOREPEAT", "SHUFFLE", "SHUFFLE_REPEAT_ONE"] as const;
+export type RelayPlayMode = (typeof RELAY_PLAY_MODES)[number];
+
+/** Sonos's one word for shuffle and repeat together ("SHUFFLE" is shuffle with repeat all). */
+export function relayPlayMode(shuffle: boolean, repeat: "off" | "all" | "one"): RelayPlayMode {
+  if (repeat === "one") return shuffle ? "SHUFFLE_REPEAT_ONE" : "REPEAT_ONE";
+  if (repeat === "all") return shuffle ? "SHUFFLE" : "REPEAT_ALL";
+  return shuffle ? "SHUFFLE_NOREPEAT" : "NORMAL";
+}
 
 export type RelayProblem =
   | "spotify_not_added" | "unknown_room" | "speaker_unreachable" | "refused" | "failed"
@@ -51,8 +63,8 @@ const REVOKED_KEEP_MS = 5 * 60_000;
 
 /**
  * The rooms a relay reported, cleaned: Sonos ids and short plain names only. An odd entry (say, some other
- * device answering on the Wi-Fi) is dropped rather than refusing the whole list. Names are only ever shown
- * to a household admin in Settings; the wall screen and voice use the Sonos account's own names.
+ * device answering on the Wi-Fi) is dropped rather than refusing the whole list. While Sonos is
+ * busy these names stand in for its own: on the wall screen, for voice and in Settings' list of music rooms.
  */
 export function cleanRelayRooms(value: unknown): RelayRoom[] | null {
   if (!Array.isArray(value)) return null;
@@ -63,7 +75,7 @@ export function cleanRelayRooms(value: unknown): RelayRoom[] | null {
     if (typeof room?.uuid !== "string" || !ROOM_UUID.test(room.uuid) || typeof room.name !== "string") continue;
     // Shown on the wall screen and spoken while Sonos is busy (lib/kioskSonos.ts): the same cleaning as the
     // relay's track titles, and never a link or an address a leaked relay token could put on the screen.
-    const name = room.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
+    const name = room.name.replace(/\p{Cf}/gu, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
     if (!name || /:\/\/|www\.|@|\.(com|net|org|io|co)\b/i.test(name) || rooms.some(item => item.uuid === room.uuid)) continue;
     rooms.push({ uuid: room.uuid, name });
   }
@@ -82,6 +94,8 @@ export function validRelayCommand(command: RelayCommand, rooms: RelayRoom[]): bo
       return command.rooms.length > 0 && command.rooms.every(known) && Number.isInteger(command.percent) && command.percent >= 0 && command.percent <= 100;
     case "pause": case "resume": case "next": case "previous":
       return known(command.room);
+    case "playmode":
+      return known(command.room) && RELAY_PLAY_MODES.includes(command.mode);
     default:
       return false;
   }

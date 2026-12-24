@@ -412,6 +412,7 @@ function GymVoice({ screen, busy, options, onSave }: {
 const ROOMS_PROBLEM: Record<string, string> = {
   not_set_up: "Connect Sonos first: Settings → Music → Sonos speakers.",
   reconnect: "Sonos needs reconnecting: Settings → Music → Sonos speakers.",
+  busy: "Sonos is busy right now. Try again in a few minutes.",
   none_found: "Sonos didn't list any rooms just now. Check the speakers are on, then refresh.",
 };
 

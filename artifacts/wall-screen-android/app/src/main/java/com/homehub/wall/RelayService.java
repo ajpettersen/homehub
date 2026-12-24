@@ -284,6 +284,15 @@ public class RelayService extends Service {
                     reportSoon();
                     break;
                 }
+                case "playmode": {
+                    // Shuffle and repeat, for when Sonos's cloud refuses HomeHub. SonosLan takes only its fixed list of modes.
+                    SonosLan.Room room = SonosLan.find(known, command.optString("room", ""));
+                    if (room == null) return result.put("problem", "unknown_room");
+                    SonosLan.Room lead = SonosLan.find(known, room.coordinatorUuid);
+                    SonosLan.playMode(lead != null ? lead.ip : room.ip, command.optString("mode", ""));
+                    reportSoon();
+                    break;
+                }
                 case "volume": {
                     List<SonosLan.Room> targets = roomsFrom(command.optJSONArray("rooms"), known);
                     int percent = command.optInt("percent", -1);

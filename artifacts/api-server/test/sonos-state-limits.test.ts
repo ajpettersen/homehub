@@ -2,7 +2,7 @@
 // one read serves every screen for STATE_FRESH_MS, a 429 holds every caller off for Sonos's pause,
 // and the rooms never vanish meanwhile (the last good ones, or after a restart the relay's).
 import assert from "node:assert/strict";
-import { STATE_FRESH_MS, forgetSonosCache, getSonosState, reportSpeakerEventsTo, type SpeakerEvent } from "../src/lib/kioskSonos";
+import { RATE_HOLD_MAX_MS, STATE_FRESH_MS, forgetSonosCache, getSonosState, rateHoldMs, reportSpeakerEventsTo, type SpeakerEvent } from "../src/lib/kioskSonos";
 import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
 import type { SonosTokenStore } from "../src/lib/sonosClient";
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
@@ -84,6 +84,33 @@ try {
   for (let i = 0; i < 10; i++) await getSonosState(44, config, store);
   assert.equal(fakeState.tokenLimited, 1, "one token request, then held off");
   assert.equal(fakeState.calls.length, callsBefore, "and no API calls");
+
+  // Refused again and again (2026-12-24, one try a minute): the polling waits twice as long each time, up to ten
+  // minutes, never less than Sonos asked for.
+  assert.deepEqual([1, 2, 3, 4, 5, 50].map(n => rateHoldMs(60_000, n) / 60_000), [1, 2, 4, 8, 10, 10]);
+  assert.equal(rateHoldMs(undefined, 1), 20_000);
+  assert.equal(rateHoldMs(RATE_HOLD_MAX_MS * 2, 3), RATE_HOLD_MAX_MS * 2);
+  {
+    const realNow = Date.now;
+    try {
+      fakeState.tokenRateLimit = 0;
+      await getSonosState(45, config, store); // a token first, so what's counted is the groups read
+      fakeState.rateLimit = 100;
+      let clock = realNow();
+      Date.now = () => clock;
+      const tries: number[] = [];
+      for (let second = 0; second < 40 * 60; second += 10) {
+        clock += 10_000;
+        const sent = fakeState.calls.length;
+        await getSonosState(45, config, store);
+        if (fakeState.calls.length > sent) tries.push(second);
+      }
+      assert.ok(tries.length >= 3 && tries.length <= 10, `40 minutes refused: ${tries.length} tries`);
+      fakeState.rateLimit = 0;
+      clock += RATE_HOLD_MAX_MS + 1_000;
+      assert.equal((await getSonosState(45, config, store)).error, null, "read again once Sonos answers");
+    } finally { Date.now = realNow; }
+  }
   console.log("sonos-state-limits: ok");
 } finally {
   resetRelays();
