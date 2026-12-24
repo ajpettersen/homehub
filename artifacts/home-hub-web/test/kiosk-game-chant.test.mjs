@@ -170,10 +170,29 @@ assert.equal(popup.speak, undefined, "no line of its own: the chant says it");
     assert.ok(hook.includes(check), `waits on ${check}`);
   }
   assert.match(hook, /speak\(line, OWNER/, "said through the normal speech path (the server clears it)");
-  // The guard sits after the five-minute check and before anything waits or is remembered.
-  const order = ['if (phase === "before")', "if (chantedLately(memory, parsed!, now)) { later(parsed!.at - now + 50); return; }", "if (waiting())", "writeMemory(chantMemoryAfter("]
-    .map(text => hook.indexOf(text));
-  assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `guard order: ${order}`);
+  // Each guard sits after its window's check and before anything waits or is remembered: the pop-up's
+  // arrival fifteen minutes before (lib/kioskGameHype.ts), then the chant five minutes before, which also
+  // gives way to a hype.
+  const inOrder = (label, texts) => {
+    const order = texts.map(text => hook.indexOf(text));
+    assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `${label} guard order: ${order}`);
+    return order;
+  };
+  const arrival = inOrder("arrival", [
+    'if (hypeWindow(parsed!, now) === "before")',
+    "if (arrivedLately(hypeMemory, parsed!, now)) { later(parsed!.at - now + 50); return; }",
+    "if (somethingElse()) { later(RETRY_MS); return; }",
+    "writeHypeMemory(hypeMemoryAfterArrival(hypeMemory, parsed!, now));",
+    "setArrived(chantKey(parsed!));",
+  ]);
+  const chanting = inOrder("chant", [
+    'if (chantWindow(parsed!, now) === "before")',
+    "if (chantedLately(memory, parsed!, now)) { later(parsed!.at - now + 50); return; }",
+    "if (hypeQuietsChant(hyped, parsed!, now))",
+    "if (somethingElse() || kioskAudioLocked()) { later(RETRY_MS); return; }",
+    "writeMemory(chantMemoryAfter(memory, parsed!, now));",
+  ]);
+  assert.ok(arrival.at(-1) < chanting[0], "the chant only comes once the pop-up has arrived");
   // While it runs, a camera or a full-screen overlay (the bus countdown) stops it, not only Talk, a timer, cooking or a PIN pad.
   assert.match(hook, /setInterval\(\(\) => \{\s*if \(run\.current !== token\) window\.clearInterval\(watch\);\s*else if \(overlayUp\(\) \|\| kioskCameraOpen\(\)\) stop\(\);/);
   assert.match(hook, /useEffect\(\(\) => \{ if \(busy\) stop\(\); \}, \[busy, stop\]\);/);

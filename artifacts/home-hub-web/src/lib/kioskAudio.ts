@@ -36,6 +36,21 @@ export function unlockKioskAudio(): void {
   }
 }
 
+/**
+ * Lets sound play if it can: call it inside a tap (the game hype's button),
+ * so the browser counts the touch. Resolves true once sound plays, false if
+ * it's still held back after `waitMs`.
+ */
+export async function kioskAudioReady(waitMs = 1_500): Promise<boolean> {
+  unlockKioskAudio();
+  const ctx = audioContext();
+  if (!ctx) return false;
+  if (ctx.state !== "running") {
+    await Promise.race([ctx.resume().catch(() => undefined), new Promise(resolve => window.setTimeout(resolve, waitMs))]);
+  }
+  return !kioskAudioLocked();
+}
+
 const NOTES = {
   // A gentle rising three-note chime for reminders, a brighter pair for timers.
   reminder: [523.25, 659.25, 783.99],
@@ -53,10 +68,30 @@ function soundFor(ms: number) {
   soundUntil = Math.max(soundUntil, Date.now() + ms);
 }
 
+/** Held while something longer than one line plays (the game hype: claps, lines, claps). */
+let soundHolds = 0;
+
+/**
+ * The screen counts as making sound (kioskMakingSound) until the returned
+ * release is called, gaps between lines included, so nothing else (a cheer,
+ * the chant, a follow-up listen) starts in one. Not a chime: the wake
+ * listener keeps hearing through it, so its name and "stop" still work.
+ */
+export function holdKioskSound(): () => void {
+  soundHolds += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    soundHolds -= 1;
+    soundFor(700);
+  };
+}
+
 /** True while (or just after) the screen chimes, rings or talks. */
 export function kioskMakingSound(): boolean {
   const speaking = current !== null || ("speechSynthesis" in window && window.speechSynthesis.speaking);
-  return speaking || alarmTimer !== null || Date.now() < soundUntil;
+  return speaking || soundHolds > 0 || alarmTimer !== null || Date.now() < soundUntil;
 }
 
 /**
@@ -399,6 +434,10 @@ type Line = {
   text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void;
   /** Asked for when the line was queued (speak's `prefetch`), so it's ready the moment the line before it ends. */
   streams?: StreamedPart[];
+  /** Those asks, so dropping the line before its turn stops paying for them too. */
+  fetches?: AbortController[];
+  /** A part of the game hype (speak's `purpose`): the server also counts it against the hype's own cap. */
+  hype?: boolean;
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -584,7 +623,7 @@ interface StreamedPart {
   wake: () => void;
 }
 
-function streamPart(text: string): StreamedPart {
+function streamPart(text: string, line?: Line): StreamedPart {
   // Said before in this voice (lib/kioskSpeechMemory.ts): play it at once.
   const kept = rememberedSpeech(text);
   if (kept) {
@@ -594,6 +633,7 @@ function streamPart(text: string): StreamedPart {
   const part: StreamedPart = { pieces: [], finished: false, ok: true, wake: () => undefined };
   const controller = new AbortController();
   currentFetches.add(controller);
+  line?.fetches?.push(controller);
   const timer = window.setTimeout(() => controller.abort(), SERVER_SPEECH_TIMEOUT_MS);
   const done = (ok: boolean) => {
     part.ok = part.ok && (ok || part.pieces.length > 0);
@@ -607,7 +647,7 @@ function streamPart(text: string): StreamedPart {
       const response = await fetch("/api/kiosk/voice/speak-stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(line?.hype ? { text, hype: true } : { text }),
         cache: "no-store",
         signal: controller.signal,
       });
@@ -721,7 +761,7 @@ async function speakNow(line: Line): Promise<void> {
     }
     // Ask for every part at once (the server makes them side by side); play
     // each as it streams in, once the ones before it have been said.
-    const streams = line.streams ?? line.parts.map(part => streamPart(part));
+    const streams = line.streams ?? line.parts.map(part => streamPart(part, line));
     for (let i = 0; i < line.parts.length; i++) {
       if (line.cancelled) return;
       const outcome = await playStreamed(line, streams[i], ctx);
@@ -745,16 +785,22 @@ async function speakNow(line: Line): Promise<void> {
  * `after`: it waits for that too (the game-time chant's claps), while its
  * audio is already being asked for (use with `prefetch`).
  */
-export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void, options: { prefetch?: boolean; after?: Promise<unknown> } = {}): Promise<void> {
+export function speak(
+  text: string,
+  owner: string | null = null,
+  onFirstSound?: (at: number) => void,
+  options: { prefetch?: boolean; after?: Promise<unknown>; purpose?: "hype" } = {},
+): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound };
+  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound, ...(options.purpose === "hype" ? { hype: true } : {}) };
   if (tabletVoiceInUse()) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.
     void clearedForDevice(line);
   } else if (options.prefetch && audioContext()?.state === "running") {
     // The rest of an answer whose first sentence is being said: fetch it now, so it follows on without a gap.
-    line.streams = line.parts.map(part => streamPart(part));
+    line.fetches = [];
+    line.streams = line.parts.map(part => streamPart(part, line));
   }
   pending.add(line);
   const after = options.after;
@@ -787,13 +833,27 @@ function queueOnDevice(text: string, owner: string | null, fixed: boolean): Prom
   return next;
 }
 
+/** Times everything was stopped at once (stopSpeaking() with no owner: Talk starting). */
+let stoppedAll = 0;
+
+/** So a run of lines (the game hype) can tell that everything was stopped while it waited between lines. */
+export function kioskSpeechStoppedAll(): number {
+  return stoppedAll;
+}
+
 /**
  * Stops speech. With an owner, only that owner's lines (said now or waiting);
  * without one, everything, e.g. when someone taps Talk.
  */
 export function stopSpeaking(owner?: string): void {
+  if (owner === undefined) stoppedAll++;
   const matches = (line: Line) => owner === undefined || line.owner === owner;
-  for (const line of pending) if (matches(line)) line.cancelled = true;
+  for (const line of pending) {
+    if (!matches(line)) continue;
+    line.cancelled = true;
+    // Asked for ahead (prefetch) and now never said: stop paying for it.
+    for (const controller of line.fetches ?? []) controller.abort();
+  }
   if (!current || !matches(current)) return;
   current.cancelled = true;
   for (const controller of currentFetches) controller.abort();

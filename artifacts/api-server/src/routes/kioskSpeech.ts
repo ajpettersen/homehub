@@ -6,7 +6,7 @@ import { getTickerSettings } from "../lib/kioskTickerSettings";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { hypeCheerSets } from "../lib/voiceCheerSeason";
 import { isFlagged } from "../lib/voiceAi";
-import { SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { HYPE_SPEECH_RULES, SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { createSpeechChecker } from "../lib/voiceSpeechCheck";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { isCheerLine, mightBeCheer } from "../lib/voiceCheers";
@@ -385,7 +385,7 @@ router.post("/kiosk/voice/speak-check", requireKioskPairing, async (req, res) =>
 });
 
 /**
- * POST /api/kiosk/voice/speak-stream {text} — the same line as raw 24 kHz
+ * POST /api/kiosk/voice/speak-stream {text, hype?} — the same line as raw 24 kHz
  * 16-bit mono PCM, streamed as it's made, so the screen starts talking about
  * a second sooner. Same checks, caps, cache and sharing as /speak; audio goes
  * out only as far as the model's transcript matches the line. Fails before
@@ -422,6 +422,9 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
       res.status(400).json({ error: "Send { text } (a short line)." });
       return;
     }
+    // A part of the game hype (the "Hype us up!" button): checked like any line, and made fresh
+    // it also counts against the hype's own cap (HYPE_SPEECH_LIMITS).
+    const hype = req.body?.hype === true;
     const sound = speechSoundOf(await getVoiceSettings(scope.householdId));
     // Voice and style ("marin", "marin+hype"): the screen keeps lines only for the sound they were said in.
     voiceName = speechSoundId(sound);
@@ -429,7 +432,7 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, sound, {
       checked: await alreadyChecked(scope.householdId, text),
-      limits: SPEECH_LIMITS,
+      limits: hype ? HYPE_SPEECH_RULES : SPEECH_LIMITS,
       signal: cancel.signal,
       onAudio: send,
     });
@@ -437,8 +440,8 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     req.log.info(
       outcome.ok
         // gateMs: how long the first audio waited for its words (lib/voiceSpeech.ts heldMs), on the line that made it.
-        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true, ...(outcome.heldMs != null && !outcome.cached ? { gateMs: outcome.heldMs } : {}) }
-        : { ms: outcome.ms, firstAudioMs, reason: outcome.reason, streamed: true },
+        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true, ...(hype ? { hype: true } : {}), ...(outcome.heldMs != null && !outcome.cached ? { gateMs: outcome.heldMs } : {}) }
+        : { ms: outcome.ms, firstAudioMs, reason: outcome.reason, streamed: true, ...(hype ? { hype: true } : {}) },
       "Wall screen speech",
     );
     if (!res.headersSent) {

@@ -21,7 +21,11 @@ import type { PopupItem } from "./kioskPopups.ts";
 export type ChantSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
 const SPORTS: readonly ChantSport[] = ["basketball", "football", "hockey", "baseball", "soccer", "other"];
 
-export interface ChantGame { teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number }
+export interface ChantGame {
+  teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number;
+  /** A Vikings football game in the NFL's months (the server's rule): the game hype may end "Skol!". Only present when true. */
+  skol?: true;
+}
 
 /** The chant starts this long before the game, and its pop-up stays until the start. */
 export const CHANT_LEAD_MS = 5 * 60_000;
@@ -37,14 +41,14 @@ export const CHANTS_PER_DAY = 3;
 /** summary.game, checked (it's the server's, but an odd one must never break the screen). */
 export function chantGame(value: unknown): ChantGame | null {
   if (!value || typeof value !== "object") return null;
-  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown };
+  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown };
   const teamShort = typeof game.teamShort === "string" ? game.teamShort.replace(/\s+/g, " ").trim() : "";
   // No ":" (the server never sends one): chantedLately reads the team back out of "game:<team>:<start>".
   if (!teamShort || teamShort.length > 40 || teamShort.includes(":")) return null;
   const at = typeof game.startsAt === "string" ? Date.parse(game.startsAt) : Number.NaN;
   if (!Number.isFinite(at)) return null;
   const sport = SPORTS.includes(game.sport as ChantSport) ? game.sport as ChantSport : "other";
-  return { teamShort, sport, startsAt: game.startsAt as string, at };
+  return { teamShort, sport, startsAt: game.startsAt as string, at, ...(game.skol === true && sport === "football" ? { skol: true as const } : {}) };
 }
 
 /** One per game: the team and its start. */
@@ -59,7 +63,7 @@ export function chantWindow(game: ChantGame, now: number): "before" | "open" | "
 }
 
 /** The pop-up's word for the start: "tip-off at 7:00". */
-const START_WORD: Record<ChantSport, string> = {
+export const START_WORD: Record<ChantSport, string> = {
   basketball: "tip-off", football: "kickoff", hockey: "puck drop", baseball: "first pitch", soccer: "kickoff", other: "game",
 };
 
