@@ -27,7 +27,8 @@ export function VoiceSettingRow({ label, htmlFor, labelId, description, descript
   const words = (
     <span className="block min-w-0 flex-1 space-y-0.5">
       {name}
-      {description && <span id={descriptionId} className="block text-xs text-muted-foreground">{description}</span>}
+      {/* text-pretty: a line that wraps never leaves one word alone on its last line. */}
+      {description && <span id={descriptionId} className="block text-pretty text-xs text-muted-foreground">{description}</span>}
     </span>
   );
   return (
