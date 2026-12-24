@@ -54,21 +54,66 @@ const OTHER_GATES: Record<string, string> = {
   "GET /kiosk/workout/today": "requireWorkoutScreen",
   "POST /kiosk/workout/:id/complete": "requireWorkoutScreen",
   "POST /kiosk/workout/:id/reopen": "requireWorkoutScreen",
+  // The gym screen's lock, look and music (routes/kioskGym.ts).
+  "GET /kiosk/gym/lock": "requireWorkoutScreen",
+  "POST /kiosk/gym/unlock": "requireWorkoutScreen",
+  "POST /kiosk/gym/lock": "requireWorkoutScreen",
+  "POST /kiosk/gym/still-here": "requireWorkoutScreen",
+  "GET /kiosk/gym/photo": "requireWorkoutScreen",
+  "GET /kiosk/gym/avatars": "requireWorkoutScreen",
+  "GET /kiosk/gym/avatars/:memberId": "requireWorkoutScreen",
+  "GET /kiosk/gym/music": "requireWorkoutScreen",
+  "GET /kiosk/gym/music/search": "requireWorkoutScreen",
+  "POST /kiosk/gym/music/:action": "requireWorkoutScreen",
+};
+// The gym screen's PIN guards its workouts (lib/gymScreen.ts): every
+// workout-screen route needs the screen unlocked, except these, which are
+// open to anyone at the screen: the lock itself, the wall background photo
+// and the music (AJ, 2026-12-23: "Music should be fully open"). A new gym
+// route is behind the lock unless it's added here.
+const OPEN_GYM_ROUTES: Record<string, string | null> = {
+  "GET /kiosk/gym/lock": null,
+  "POST /kiosk/gym/unlock": null,
+  "POST /kiosk/gym/lock": null,
+  "GET /kiosk/gym/photo": null,
+  // The music reads the screen's own room (withGymSettings), never the lock.
+  "GET /kiosk/gym/music": "withGymSettings",
+  "GET /kiosk/gym/music/search": null,
+  "POST /kiosk/gym/music/:action": "withGymSettings",
 };
 const UNGATED = new Set(["POST /kiosk/pair"]);
 let seen = 0;
+let workoutRoutes = 0;
 for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
   const source = readFileSync(path.join(routesDir, file), "utf8");
-  for (const match of source.matchAll(/router\.(get|post|put|patch|delete|use)\(\s*"([^"]+)"\s*,\s*([A-Za-z]+)?/g)) {
-    const [, method, route, gate] = match;
+  for (const match of source.matchAll(/router\.(get|post|put|patch|delete|use)\(\s*"([^"]+)"\s*,\s*([A-Za-z]+)?(?:\s*,\s*([A-Za-z]+))?/g)) {
+    const [, method, route, gate, second] = match;
     if (!route.startsWith("/kiosk")) continue;
     seen += 1;
     const name = `${method.toUpperCase()} ${route}`;
     if (UNGATED.has(name)) continue;
     assert.equal(gate, OTHER_GATES[name] ?? "requireKioskPairing", `${file}: ${name} uses ${gate}`);
+    if (gate === "requireWorkoutScreen") {
+      if (name in OPEN_GYM_ROUTES) {
+        // `async` is the handler itself, not a middleware.
+        const middleware = second && second !== "async" ? second : null;
+        assert.equal(middleware, OPEN_GYM_ROUTES[name], `${file}: ${name} is open while locked, with only its listed middleware`);
+      } else {
+        workoutRoutes += 1;
+        assert.equal(second, "requireGymUnlocked", `${file}: ${name} must check the gym screen's lock`);
+      }
+    }
   }
 }
 assert.ok(seen > 40, `found only ${seen} kiosk routes`);
+assert.ok(workoutRoutes >= 6, `found only ${workoutRoutes} unlocked-only workout routes`);
+// requireGymUnlocked is only ever used after requireWorkoutScreen (it needs the screen's id).
+for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
+  const source = readFileSync(path.join(routesDir, file), "utf8");
+  for (const match of source.matchAll(/router\.\w+\(\s*"[^"]+"\s*,\s*((?:[A-Za-z]+\s*,\s*)*)requireGymUnlocked\b/g)) {
+    assert.equal(match[1].replace(/[\s,]+$/, ""), "requireWorkoutScreen", `${file}: requireGymUnlocked after ${match[1]}`);
+  }
+}
 // Sockets aren't Express routes, so the check above can't see them. Anything
 // anywhere in src/ that takes WebSocket upgrades is listed here, and the one
 // under /api/kiosk checks the screen with kioskScopeFor, home only, before

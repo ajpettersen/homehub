@@ -15,8 +15,11 @@ import { cleanPlaceName, spokenPlace } from "./musicPlaces";
 //   2. Sonos's groups and Spotify's device list are read together. If Spotify
 //      lists a room, exactly those rooms are grouped under it (no regroup when
 //      they already are) and Spotify plays there.
-//   3. If not: Spotify is asked to move to the room's old id (only when nothing
-//      plays elsewhere), else the room is woken with a favorite (lib/kioskSonos.ts).
+//   3. If not: the room leading its group plays for it, else another idle room
+//      Spotify lists (muted, it hands over and leaves), else Spotify is asked to
+//      move to the room's old id (only when nothing plays elsewhere), else the
+//      room is woken with a favorite (lib/kioskSonos.ts). A play with
+//      `wake: false` (the gym screen's) gets only the first of those.
 //   4. Each outcome is reported (counts, times; never names) for the server log.
 
 export type RoomPlay = Extract<MusicCommand, { kind: "play" | "play_item" }>;
@@ -26,6 +29,19 @@ export interface PlayLinks {
   spotify: { config: SpotifyAppConfig; store: SpotifyTokenStore };
   sonos: { config: SonosAppConfig; store: SonosTokenStore };
   allowExplicit: boolean;
+}
+
+export interface PlayInOptions {
+  /**
+   * false: a room Spotify can't see is never woken (no move to its old Spotify id, no Sonos favorite
+   * started on it) and never reached through another room (an idle one borrowed, muted, to hand the music
+   * over): only through the room leading a group it's already in. So nothing is added to the household's
+   * memory of failed wakes, and the reply doesn't draw on a wake tried elsewhere. For the gym screen's
+   * plays (routes/kioskGym.ts), which anyone at that screen can start: a favorite can't be checked for
+   * explicit songs, a failed wake would hold off the kitchen's wakes for an hour, and a hand-over that
+   * went wrong could leave the gym's music in a bedroom.
+   */
+  wake?: boolean;
 }
 
 export type PlayInResult =
@@ -42,7 +58,7 @@ export function forgetLastPlaylist(householdId?: number): void {
   else lastPlaylist.delete(householdId);
 }
 
-export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPlay): Promise<PlayInResult> {
+export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPlay, options: PlayInOptions = {}): Promise<PlayInResult> {
   const { householdId, spotify, sonos, allowExplicit } = links;
   let command = asked;
   const started = Date.now();
@@ -139,7 +155,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
 
   let ready;
   try {
-    ready = await readyRoomsForSpotify(householdId, roomIds, sonos.config, sonos.store, spotify, beforeChange);
+    ready = await readyRoomsForSpotify(householdId, roomIds, sonos.config, sonos.store, spotify, beforeChange, { wake: options.wake });
   } catch (error) {
     // A play the checks refused is reported as that, whatever Sonos said meanwhile.
     const refused = await checked;
@@ -147,10 +163,12 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
     if (error instanceof SonosError && error.problem === "spotify_not_found") {
       const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
       const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
-      const reply = names.length ? roomUnreachableReply(names, spotifyWakeFailed(householdId)) : sonosProblemMessage("spotify_not_found");
+      // A play that never wakes says nothing about a wake tried elsewhere (that memory is the household's).
+      const woke = options.wake === false ? null : spotifyWakeFailed(householdId);
+      const reply = names.length ? roomUnreachableReply(names, woke) : sonosProblemMessage("spotify_not_found");
       // Nothing HomeHub did is playing there; say so when the room is playing something of its own.
       const busy = state?.groups.find(group => group.playback === "playing" && group.roomIds.some(id => roomIds.includes(id)));
-      const own = busy && !(spotifyWakeFailed(householdId)?.stillPlaying)
+      const own = busy && !(woke?.stillPlaying)
         ? ` ${spokenPlace(names.slice(0, 1))} is still playing ${busy.nowPlaying?.title ? cleanPlaceName(busy.nowPlaying.title) : "what it had on"} from the Sonos app; I left that alone.`.replace(/^ the /, " The ")
         : "";
       return done({ ok: false, problem: "spotify_not_found", from: "sonos", reply: reply + own });

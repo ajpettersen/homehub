@@ -8,7 +8,11 @@ import { HoldToExit } from "./KioskHoldToExit";
  * Clock, date and weather straight on the photo. Big on Home, smaller
  * elsewhere, and one slim line on a short window so it never crowds the content.
  */
-export function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "compact" }) {
+export function TopBar({ now, size, trailing }: {
+  now: Date; size: "big" | "normal" | "compact";
+  /** At the right end (the gym screen's "Kiosk mode" label, which would sit over a long date at the top centre). */
+  trailing?: React.ReactNode;
+}) {
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   const big = size === "big";
   const compact = size === "compact";
@@ -23,6 +27,7 @@ export function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "com
         </FitText>
       </HoldToExit>
       {/* Weather lives on Home only. */}
+      {trailing}
     </header>
   );
 }

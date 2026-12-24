@@ -13,6 +13,7 @@ const kiosk = join(web, "src/components/kiosk");
 const files = [
   ...readdirSync(kiosk).filter(name => /\.tsx?$/.test(name)).map(name => join("src/components/kiosk", name)),
   "src/pages/Kiosk.tsx",
+  "src/pages/WorkoutScreen.tsx",
 ];
 
 // How many lines with a cut-off each file may have, and why. Lower a count when you remove one.

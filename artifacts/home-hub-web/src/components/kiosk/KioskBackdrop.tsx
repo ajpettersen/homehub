@@ -11,8 +11,14 @@ export function backdropIsPhoto(summary: Pick<KioskSummary, "background" | "phot
   return background === "photo" && !!summary.photoVersion;
 }
 
-/** The house photo or a preset, covering the whole screen behind everything. */
-export function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay: boolean; calm: boolean; now: Date }) {
+/**
+ * The house photo or a preset, covering the whole screen behind everything. `photoPath`: where this screen
+ * reads the photo (the gym screen has its own route; the signed-in preview the app's). `still`: no slow
+ * drift (the gym screen, so nothing under its frosted cards moves while it waits).
+ */
+export function Backdrop({ summary, isDay, calm, now, photoPath = "/api/kiosk/photo", still = false }: {
+  summary: Pick<KioskSummary, "background" | "photoVersion" | "theme">; isDay: boolean; calm: boolean; now: Date; photoPath?: string; still?: boolean;
+}) {
   const background = summary.background ?? (summary.photoVersion ? "photo" : "theme");
   const usePhoto = backdropIsPhoto(summary);
   const themed = !usePhoto && (background === "theme" || background === "photo");
@@ -20,9 +26,9 @@ export function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary;
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
       {usePhoto ? (
         <img
-          src={`/api/kiosk/photo?v=${encodeURIComponent(summary.photoVersion ?? "")}`}
+          src={`${photoPath}?v=${encodeURIComponent(summary.photoVersion ?? "")}`}
           alt=""
-          className="h-full w-full scale-105 object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
+          className={`h-full w-full scale-105 object-cover ${still ? "" : "motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"}`}
         />
       ) : (
         <div className="h-full w-full" style={themed ? themeBackdropStyle(themeById(summary.theme), isDay) : presetStyle(presetFor(summary.background, now), isDay)} />

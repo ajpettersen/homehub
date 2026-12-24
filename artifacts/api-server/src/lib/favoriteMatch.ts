@@ -79,7 +79,7 @@ export function roomUnreachableReply(roomNames: string[], woke: { outcome: strin
   if (woke?.outcome === "not_listed" && woke.spotifyWaker) return spotifyAccountReply(roomNames, woke.favoriteName, []) + still;
   // Calm, and the fix is one tap away: the wall screen's "Fix" button, or Settings → Music → Sonos speakers.
   const Place = place.charAt(0).toUpperCase() + place.slice(1);
-  return `${Place} isn't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.${still}`;
+  return `${Place} ${roomNames.length > 1 ? "aren't" : "isn't"} set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.${still}`;
 }
 
 export function didYouMeanFavorite(options: SonosFavorite[]): string {
