@@ -3124,6 +3124,26 @@ doing (AJ's ask, 2026-12-18). `lib/roborockClient.ts`,
   around. Limits: 5 steps per household and 20 server-wide per 15 minutes,
   6 wrong codes or emails per household a day, python-roborock's own pace
   server-wide, home-data reads 5 an hour and 40 a day per household.
+- **Roborock refusing codes** (`roborockCodeHold` in `lib/roborockClient.ts`):
+  after a 9002 ("too many codes"), Roborock's own HTTP 429
+  (`too_many_requests`, not HomeHub's `rate_limited`) or a robot check when
+  a code is asked for or used (`code/send`, `login/code`; never
+  `getUrlByEmail`), HomeHub sends Roborock no sign-in request at all,
+  server-wide, in memory (a deploy resets it): 2 hours, doubled by each
+  refusal after a hold ends, up to a day; a 3011 (no more code emails today)
+  holds a day. A refusal that was already on its way leaves the hold as it
+  is. A code sent successfully clears an older hold (and the doubling),
+  never one that began while it was on its way. It's checked before
+  anything is sent and before the pace spends a slot (and again just before
+  each call), and the routes check it before the household's own limits, so
+  pressing Connect meanwhile spends nothing. The refusal and
+  `GET /api/roborock/connection` (admins only; other parents get null) carry
+  `codeHold {problem, until}`, `until` rounded up to the minute; Settings
+  says when to try once more in local time and keeps Connect disabled until
+  then. The 2026-12-24 9002 came on the first try, so it may be Roborock
+  refusing Railway's shared address (python-roborock issue 360): never try
+  to get around it (no other servers, proxies or addresses). The sign-in log
+  adds `holdMinutes`; `outcome: "held"` means nothing was sent.
 - **Cloud MQTT, not the local network** (the server is on Railway): a small
   MQTT v5 client, V1 "1.0" frames (AES-128-ECB per message, CRC32). Only
   `.roborock.com` over https/ssl in production; `ROBOROCK_IOT_URL` is ignored
@@ -3178,8 +3198,10 @@ doing (AJ's ask, 2026-12-18). `lib/roborockClient.ts`,
 - `ROBOROCK_IOT_URL` points at a fake Roborock for local work:
   `node artifacts/api-server/scripts/fake-roborock.mjs` (HTTP 5078, MQTT 5079;
   sign in with `FAKE_EMAIL`/`FAKE_CODE` from `test/fakeRoborock.mjs`;
-  `FAKE_ROBOROCK_MODE_FILE` for robot_check, revoked, silent…). Tests:
-  `test:roborock-client`, `test:voice-vacuum`.
+  `FAKE_ROBOROCK_MODE_FILE` for robot_check, too_many_codes,
+  too_many_requests, revoked, silent…; the full list is in
+  `test/fakeRoborock.mjs`). Tests: `test:roborock-client`,
+  `test:voice-vacuum`.
 - Not verified on a real account yet: the sign-in steps from Railway, the
   broker accepting the login, the status, room mapping and clean-summary
   shapes on the owner's model.

@@ -6,8 +6,10 @@ import { actorForAccount } from "../lib/householdActivity";
 import {
   RoborockError,
   requestRoborockCode,
+  roborockCodeHold,
   signInWithRoborockCode,
   type PendingRoborockSignIn,
+  type RoborockCodeHold,
   type RoborockProblem,
 } from "../lib/roborockClient";
 import { deleteRoborockConnection, getRoborockConnectionInfo, roborockReady, saveRoborockConnection } from "../lib/roborockConnection";
@@ -40,6 +42,13 @@ const attempts = new Map<string, number[]>();
 const failures = new Map<number, number[]>();
 /** Sign-ins waiting for the emailed code. The browser only ever holds the random id. */
 const pending = new Map<string, { householdId: number; clerkId: string; email: string; signIn: PendingRoborockSignIn; expiresAt: number; tries: number }>();
+
+// The database reads below; a test swaps in its own.
+let reads = { ready: roborockReady, connection: getRoborockConnectionInfo };
+/** Tests only: stand-ins for the database reads (null puts the real ones back). */
+export function setRoborockRouteReadsForTests(next: typeof reads | null): void {
+  reads = next ?? { ready: roborockReady, connection: getRoborockConnectionInfo };
+}
 
 function allowAttempt(householdId: number, now = Date.now()): boolean {
   const fresh = (key: string) => (attempts.get(key) ?? []).filter(at => at > now - WINDOW_MS);
@@ -93,11 +102,32 @@ function reason(err: unknown): string {
   return err instanceof RoborockError ? err.problem : err instanceof Error ? err.name : "unknown";
 }
 
-export function roborockProblemMessage(problem: RoborockProblem | "too_many_today" | "expired"): string {
+/** The sign-in log's outcome: "held" when HomeHub's own hold answered and nothing reached Roborock. */
+function outcomeOf(err: unknown): string {
+  return err instanceof RoborockError && err.held ? "held" : reason(err);
+}
+
+/** A code hold's length in minutes, for the log. */
+function holdMinutesOf(err: unknown): number | null {
+  return err instanceof RoborockError && err.hold ? Math.round(err.hold.ms / 60_000) : null;
+}
+
+/** "in about 2 hours": until the hold ends, for an answer with no clock (Settings shows its own time). */
+function waitWords(hold: RoborockCodeHold | null, now = Date.now()): string {
+  if (!hold) return "later";
+  const minutes = Math.max(1, Math.ceil((hold.until - now) / 60_000));
+  if (minutes < 60) return `in about ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const hours = Math.round(minutes / 60);
+  return `in about ${hours} hour${hours === 1 ? "" : "s"}`;
+}
+
+export function roborockProblemMessage(problem: RoborockProblem | "too_many_today" | "expired", hold: RoborockCodeHold | null = null): string {
   switch (problem) {
     case "bad_email": return "Roborock doesn't know that email. Use the email you sign in to the Roborock app with.";
     case "wrong_code": return "That code didn't work. Check the newest email from Roborock, or ask for a new code.";
-    case "too_many_codes": return "Roborock says too many codes were asked for. Wait a while, then try again.";
+    case "too_many_codes": return `Roborock is refusing new codes right now. Try once more ${waitWords(hold)}.`;
+    case "too_many_codes_today": return `Roborock won't send any more codes today. Try once more ${waitWords(hold)}.`;
+    case "too_many_requests": return `Roborock asked HomeHub to slow down. Try once more ${waitWords(hold)}.`;
     case "agreement": return "Open the Roborock app and accept its user agreement first, then try again. (A Mi Home account can't be used here.)";
     case "robot_check": return "Roborock wants a robot check that HomeHub can't do. Try again later; HomeHub won't try to get around it.";
     case "login_changed": return "Roborock's sign-in answered in a way HomeHub doesn't understand. It may have changed; try again later.";
@@ -109,27 +139,36 @@ export function roborockProblemMessage(problem: RoborockProblem | "too_many_toda
   }
 }
 
+/** What an admin's browser is told about a hold: why, and when it ends (ISO, rounded up to the minute). */
+function codeHoldAnswer(hold: RoborockCodeHold): { problem: RoborockCodeHold["problem"]; until: string } {
+  return { problem: hold.problem, until: new Date(Math.ceil(hold.until / 60_000) * 60_000).toISOString() };
+}
+
 function sendProblem(res: Response, err: unknown): void {
   const problem: RoborockProblem = err instanceof RoborockError ? err.problem : "unavailable";
+  const hold = err instanceof RoborockError ? err.hold : null;
   const status = problem === "wrong_code" || problem === "bad_email" ? 401
     : problem === "agreement" || problem === "robot_check" ? 422
-      : problem === "rate_limited" || problem === "too_many_codes" ? 429
+      : problem === "rate_limited" || problem === "too_many_codes" || problem === "too_many_codes_today" || problem === "too_many_requests" ? 429
         : 502;
-  res.status(status).json({ problem, error: roborockProblemMessage(problem) });
+  res.status(status).json({ problem, error: roborockProblemMessage(problem, hold), ...(hold ? { codeHold: codeHoldAnswer(hold) } : {}) });
 }
 
 router.get("/roborock/connection", async (req, res) => {
   const scope = requireParent(res);
   if (!scope) return;
   try {
-    const ready = await roborockReady();
-    const connection = ready ? await getRoborockConnectionInfo(scope.householdId) : null;
+    const ready = await reads.ready();
+    const connection = ready ? await reads.connection(scope.householdId) : null;
+    const hold = roborockCodeHold();
     res.json({
       ready,
       canManage: scope.isAdmin,
       connected: connection !== null,
       needsReconnect: connection?.needsReconnect ?? false,
       vacuums: connection?.vacuums ?? [],
+      // While HomeHub holds off signing in to Roborock (server-wide), and until when: for admins, who connect.
+      codeHold: hold && scope.isAdmin ? codeHoldAnswer(hold) : null,
     });
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load Roborock connection");
@@ -147,13 +186,21 @@ router.post("/roborock/connection/code", async (req, res) => {
     return;
   }
   try {
-    if (!(await roborockReady())) {
+    if (!(await reads.ready())) {
       res.status(503).json({ problem: "not_ready", error: "Roborock isn't switched on in HomeHub yet." });
       return;
     }
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to check Roborock table");
     res.status(500).json({ error: "Internal server error" });
+    return;
+  }
+  // After Roborock refused codes nothing is sent until the hold ends, and this household's tries aren't spent.
+  const held = roborockCodeHold();
+  if (held) {
+    const err = new RoborockError(held.problem, null, held, true);
+    req.log.info({ outcome: "held", holdMinutes: holdMinutesOf(err) }, "Roborock sign-in");
+    sendProblem(res, err);
     return;
   }
   if (recentFailures(scope.householdId).length >= HOUSEHOLD_DAILY_FAILURES) {
@@ -174,7 +221,7 @@ router.post("/roborock/connection/code", async (req, res) => {
     res.json({ id });
   } catch (err) {
     noteFailure(scope.householdId, err);
-    req.log.warn({ outcome: reason(err), roborockCode: err instanceof RoborockError ? err.code : null, ms: Date.now() - started }, "Roborock sign-in");
+    req.log.warn({ outcome: outcomeOf(err), roborockCode: err instanceof RoborockError ? err.code : null, holdMinutes: holdMinutesOf(err), ms: Date.now() - started }, "Roborock sign-in");
     sendProblem(res, err);
   }
 });
@@ -193,6 +240,15 @@ router.post("/roborock/connection", async (req, res) => {
   }
   if (!/^\d{4,8}$/.test(code)) {
     res.status(400).json({ error: "Enter the code from Roborock's email." });
+    return;
+  }
+  // While codes are held not even a code already emailed is sent: start over once the hold ends.
+  const held = roborockCodeHold();
+  if (held) {
+    pending.delete(id);
+    const err = new RoborockError(held.problem, null, held, true);
+    req.log.info({ outcome: "held", holdMinutes: holdMinutesOf(err) }, "Roborock sign-in");
+    sendProblem(res, err);
     return;
   }
   if (recentFailures(scope.householdId).length >= HOUSEHOLD_DAILY_FAILURES) {
@@ -219,7 +275,7 @@ router.post("/roborock/connection", async (req, res) => {
     noteFailure(scope.householdId, err);
     // A robot check or a changed sign-in ends this attempt: never tried again on its own.
     if (err instanceof RoborockError && err.problem !== "wrong_code") pending.delete(id);
-    req.log.warn({ outcome: reason(err), roborockCode: err instanceof RoborockError ? err.code : null, ms: Date.now() - started }, "Roborock sign-in");
+    req.log.warn({ outcome: outcomeOf(err), roborockCode: err instanceof RoborockError ? err.code : null, holdMinutes: holdMinutesOf(err), ms: Date.now() - started }, "Roborock sign-in");
     sendProblem(res, err);
   }
 });
