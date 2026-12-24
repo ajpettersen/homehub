@@ -7,10 +7,10 @@ import { PeopleDots, WORK_TITLE, WorkMark, colorOf, isWorkEvent, type CalendarCo
 import type { KioskChore, KioskMaintenance, KioskSummary, Tab } from "./kioskTypes";
 import { shortDay, GLASS, TONES, Avatar, byKidOrder } from "./kioskLayout";
 import { CHORE_ROW, ChoreRow } from "./KioskChoreRow";
-import { fitCount, ROW_TYPE } from "./kioskTextFit";
-import { MEASURER, useBoxSize, useMeasured, useStepNeed } from "./useTextFit";
-import { useEffect, useRef, useState } from "react";
-import { TODAY_HEAD } from "./kioskHomeFit";
+import { allFit, fitCount, nextStep, ROW_TYPE } from "./kioskTextFit";
+import { MEASURER, type Measured, useBoxSize, useMeasured, useStepNeed } from "./useTextFit";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { TODAY_HEAD, TODAY_MIN_ROWS, TODAY_NARROW_BELOW } from "./kioskHomeFit";
 import { morningRoutines } from "./schoolMorningView";
 
 /** "HH:MM" on the screen's clock, for putting events and reminders in one list. */
@@ -70,6 +70,33 @@ export function TodayRow({ item, now, today, day = today, colors, compact = fals
 interface RoutineSummary { kidName: string; kidColor?: string | null; startsAt: string; finished: boolean; done?: number; total?: number }
 
 /**
+ * How many of the first chores the Today card always makes room for: the TODAY_MIN_ROWS Home sizes it for, as
+ * far as its room holds rows of the usual height (and never more than there are).
+ */
+export function todayRowsKept(chores: number, room: number): number {
+  return Math.min(chores, Math.max(1, Math.min(TODAY_MIN_ROWS, Math.floor(room / CHORE_ROW))));
+}
+
+/**
+ * The type step the Today card needs so its first `kept` chores fit whole: one smaller while they don't and a
+ * name wraps. useStepNeed keeps the size when a long list can't all fit anyway (the rest is "+N more"), but a
+ * font whose letters run wider (Settings → Wall screen → Font) can wrap the first names onto one more line,
+ * leaving one chore where Home made room for two, or a first chore taller than the whole list and cut off.
+ * Smaller type comes first then (owner, 2026-12-17). Kept while the content stays the same.
+ */
+function useFirstRowsNeed(content: string, level: number, measured: Measured | null, room: number, kept: number): number {
+  const [asked, setAsked] = useState<{ content: string; need: number }>({ content, need: 0 });
+  const current = asked.content === content ? asked.need : 0;
+  useLayoutEffect(() => {
+    if (!measured || room < CHORE_ROW || kept <= 0) return;
+    const fits = allFit(measured.heights.slice(0, kept), room) || !measured.wraps;
+    const need = nextStep(current, level, fits);
+    if (need !== current || asked.content !== content) setAsked({ content, need });
+  });
+  return current;
+}
+
+/**
  * Today: tonight's dinner as one line, then today's chores with Done buttons
  * (kids check off from Home), oldest kid first. Whole rows only; whatever
  * doesn't fit is "+N more" in the chores title, which opens Kids.
@@ -109,14 +136,18 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
   const [level, setLevel] = useState(compact ? 1 : 0);
   const measured = useMeasured(measurer, `${content}|${level}`);
   const need = useStepNeed(content, level, measured, room);
+  // And the first chores Home made room for always fit whole: smaller type before fewer of them.
+  const firstNeed = useFirstRowsNeed(content, level, measured, room, todayRowsKept(chores.length, room));
   const start = compact ? 1 : 0;
-  useEffect(() => { setLevel(Math.max(start, need)); }, [start, need]);
+  useEffect(() => { setLevel(Math.max(start, need, firstNeed)); }, [start, need, firstNeed]);
   const shownCount = choresAfter ? 0 : measured ? fitCount(measured.heights, room) : Math.min(chores.length, fits);
   // A list whose first chore alone is taller than the room still shows it (fitCount keeps one), never just a title.
   const shown = chores.slice(0, shownCount);
   const hidden = chores.length - shown.length;
   const text = compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row;
   const choreType = ROW_TYPE[level];
+  // A half-width card on a small landscape screen: small stars and a round Done, so names keep their width.
+  const narrow = listSize.width > 0 && listSize.width < TODAY_NARROW_BELOW;
   // Before the bus: each kid's morning routine, oldest first.
   const routineRows = choresAfter
     ? morningRoutines(((summary as { routines?: unknown[] }).routines ?? []) as RoutineSummary[])
@@ -199,11 +230,11 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
           <div ref={listRef} className="relative min-h-0 flex-1">
             <div className={MEASURER} aria-hidden="true">
               <div ref={measurer} className="flex flex-col">
-                {chores.map(chore => <div key={chore.id} className="flex"><ChoreRow chore={chore} type={choreType} still /></div>)}
+                {chores.map(chore => <div key={chore.id} className="flex"><ChoreRow chore={chore} type={choreType} narrow={narrow} still /></div>)}
               </div>
             </div>
             <ul className="min-h-0">
-              {shown.map(chore => <li key={chore.id} className="flex items-center"><ChoreRow chore={chore} type={choreType} /></li>)}
+              {shown.map(chore => <li key={chore.id} className="flex items-center"><ChoreRow chore={chore} type={choreType} narrow={narrow} /></li>)}
               {/* Nothing to do: one calm line, and the card keeps its height (level with "Coming up"). */}
               {chores.length === 0 && fits > 0 && (
                 <li style={{ height: CHORE_ROW }} className={`flex items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else to do today.</li>

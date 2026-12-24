@@ -74,3 +74,24 @@ export function fitDayRows({ barHeights, eventHeights, room, moreHeight, start }
   const [from, to] = pickRange(eventHeights, budget - used, start);
   return { bars: barCount, from, to, hidden: bars - barCount + events - (to - from) };
 }
+
+/** A day's rows measured one way: its bars, then its events. */
+export interface DayHeights { barHeights: number[]; eventHeights: number[] }
+
+/**
+ * Whether a day shows its titles on two lines or three, and what of it fits that way, from its two measured
+ * copies. Three lines whenever all of the day fits so. Otherwise two while the week can still step its type
+ * down (it will), and three at the smallest step: "…" is the last resort (owner, 2026-12-17: nothing on the
+ * wall screen is cut off), so a whole title and a longer "+N more" beat a title cut short at two lines. Two
+ * only if three would leave the day showing no event at all where two shows one.
+ */
+export function fitDayLines({ two, three, room, moreHeight, start, smallest }: {
+  two: DayHeights; three: DayHeights; room: number; moreHeight: number; start: number; smallest: boolean;
+}): { lines: 2 | 3; bars: number; from: number; to: number; hidden: number } {
+  const total = (day: DayHeights) => [...day.barHeights, ...day.eventHeights].reduce((sum, height) => sum + height, 0);
+  const byThree = fitDayRows({ ...three, room, moreHeight, start });
+  if (total(three) <= room) return { lines: 3, ...byThree };
+  const byTwo = fitDayRows({ ...two, room, moreHeight, start });
+  if (smallest && (byThree.to > byThree.from || byTwo.to === byTwo.from)) return { lines: 3, ...byThree };
+  return { lines: 2, ...byTwo };
+}

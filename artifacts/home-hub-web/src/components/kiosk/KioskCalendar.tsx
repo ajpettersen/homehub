@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Bell, Briefcase, Bus, CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { personVars } from "@/lib/personColors";
-import { CALENDAR_TYPE, SMALLEST_TYPE, WEEK_START_STEP, fitDayRows, shortTime } from "./kioskCalendarFit";
+import { CALENDAR_TYPE, SMALLEST_TYPE, WEEK_START_STEP, fitDayLines, shortTime } from "./kioskCalendarFit";
 
 /**
  * The wall screen's Calendar tab, readable from across the room. Wide
@@ -569,11 +569,8 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
     // Three lines when every title is whole that way and the day still has room.
     const whole = !three.clamped && three.total <= size.height;
     const need = !whole && level < SMALLEST_TYPE ? Math.max(own, level + 1) : own;
-    // At the smallest step: three lines if they fit (fewer "…"), else two and "+N more".
-    const lines: 2 | 3 = whole || three.total <= size.height ? 3 : 2;
-    const used = lines === 3 ? three : two;
-    const rowsFit = fitDayRows({ barHeights: used.barHeights, eventHeights: used.eventHeights, room: size.height, moreHeight, start: firstUpcoming });
-    const next: DayFit = { key, need, lines, ...rowsFit };
+    // Three lines when they fit; at the smallest step three anyway, with "+N more" ("…" is the last resort).
+    const next: DayFit = { key, need, ...fitDayLines({ two, three, room: size.height, moreHeight, start: firstUpcoming, smallest: level >= SMALLEST_TYPE }) };
     setFit(old => old && old.key === next.key && old.need === next.need && old.lines === next.lines && old.bars === next.bars && old.from === next.from && old.to === next.to ? old : next);
   });
   // Until measured: everything (the column clips it), for one frame at most.

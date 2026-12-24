@@ -34,6 +34,11 @@ const TODAY_BORDER = 2;
 export const TODAY_HEAD = 44;
 /** On a school morning or a short window the chores list can shrink to this many rows (plus "+N more"). */
 export const TODAY_MIN_ROWS = 2;
+/**
+ * A chores list narrower than this (px; Today's half of a 1024 px landscape screen) gets the narrow rows (small
+ * stars, round Done): with the usual ones a chore's name had about 130 px, and a long one didn't fit whole.
+ */
+export const TODAY_NARROW_BELOW = 500;
 export function todayCardHeight(compact: boolean, choreRows: number): number {
   return TODAY_PAD[compact ? "compact" : "normal"] + TODAY_BORDER + KIOSK_ROW[compact ? "compact" : "normal"] + TODAY_HEAD + choreRows * CHORE_ROW;
 }

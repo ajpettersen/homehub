@@ -145,18 +145,22 @@ export const CHORE_ROW = KIOSK_ROW.normal;
 /**
  * A chore on Home's Today card: whose, its picture, its whole name (wrapping, at `type`, a ROW_TYPE step the
  * card picks by measuring), its stars and Done. `still`: the measurer's copy, with a stand-in for Done.
+ * `narrow` (a half-width card on a small landscape screen, where the name had about 130 px): the small stars and
+ * the round Done of Kids → Chores' narrow columns, and tighter gaps, so the name keeps the width to read whole.
  */
-export function ChoreRow({ chore, showPerson = true, type = KIOSK_TEXT.row, still = false }: { chore: KioskChore; showPerson?: boolean; type?: string; still?: boolean }) {
+export function ChoreRow({ chore, showPerson = true, type = KIOSK_TEXT.row, still = false, narrow = false }: { chore: KioskChore; showPerson?: boolean; type?: string; still?: boolean; narrow?: boolean }) {
   const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
   return (
-    <div className="flex w-full items-center gap-3 border-b border-border/60 py-1 last:border-0" style={{ minHeight: CHORE_ROW }}>
+    <div className={`flex w-full items-center ${narrow ? "gap-2" : "gap-3"} border-b border-border/60 py-1 last:border-0`} style={{ minHeight: CHORE_ROW }}>
       {showPerson && <Avatar name={chore.assigneeName} initials={chore.assigneeInitials} color={chore.assigneeColor} />}
       <KidPicture icon={chore.icon} size="sm" done={justDone} />
       <span data-fit-text className={`min-w-0 flex-1 break-words ${type} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</span>
       {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
       {chore.isOverdue && <OverdueMark />}
-      <StarBadge stars={chore.points} />
-      {still ? (!chore.awaitingApproval && <span className="block h-12 w-[7.25rem] shrink-0" />) : <DoneButton chore={chore} />}
+      <StarBadge stars={chore.points} size={narrow ? "sm" : "md"} />
+      {still
+        ? (!chore.awaitingApproval && <span className={`block h-12 shrink-0 ${narrow ? "w-12" : "w-[7.25rem]"}`} />)
+        : <DoneButton chore={chore} tile={narrow ? "narrow" : false} />}
     </div>
   );
 }
