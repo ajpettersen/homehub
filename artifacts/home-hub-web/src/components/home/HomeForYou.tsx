@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { CalendarCheck, Check, ChevronRight, CircleCheck, X } from "lucide-react";
 import {
-  ACTIVITY_QUERY_KEY, SEEN_AFTER_MS, loadActivity, markItem, markReadUpTo, timeAgo,
+  ACTIVITY_QUERY_KEY, SEEN_AFTER_MS, loadActivity, markItem, markReadUpTo, noticedOf, timeAgo,
   type ActivityFeed, type ActivityItem, type NeedsLookRow,
 } from "@/components/activity/HomeActivity";
+import { closePushes } from "@/lib/pushClose";
+import { HOME_SNOOZES_KEY, readHomeRow } from "@/components/home/useNeedsLookRows";
 import { useSetupSuggestions } from "@/components/settings/SettingsSuggestions";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -19,15 +21,18 @@ import {
  * have not set up yet, with an ability to cross them off or ignore them"):
  *
  * - **Needs a look**: what still waits on a parent (overdue maintenance from the
- *   dashboard, then activity items the server marks `needsAction`: kids' asks,
- *   the hot tablet, thermostat alerts, broken connections, low Ring camera
- *   batteries). They leave by
- *   themselves once dealt with, so the only button is "Not today", which hides
- *   one for this person until their midnight (routes/homeSnoozes.ts, migration
- *   0123; not offered before it's applied).
- * - **New**: unread activity. The check marks one read for this account
- *   (migration 0113); ignoring is the same thing. Once the list has been on
- *   screen a moment, what it shows counts as read (archived on the next visit).
+ *   dashboard and homes due for their check, then activity items the server
+ *   marks `needsAction`: kids' asks, the hot tablet, thermostat alerts, broken
+ *   connections, low Ring camera batteries).
+ * - **New**: unread activity.
+ *
+ * Read means archived (owner, 2026-12-24): once the list has been on screen a
+ * moment, what it shows counts as read, "Needs a look" too, and it's in the
+ * Archive (/activity) from the next visit. The check (or a swipe left)
+ * archives one at once (migration 0113 for activity items, 0123 for Home's
+ * own rows); opening one reads it too. What's still happening comes back as
+ * new on its interval (api-server lib/comeBackRules.ts). Reading one here
+ * closes its push on this phone (lib/pushClose.ts).
  * - **Get ready**: prep ideas from tomorrow's and the next day's family events
  *   (lib/calendarIdeas.ts; parents only, the server sends nobody else any).
  *   "Add as chore" (one each for the kids it's for, 0 stars), "Add to-do"
@@ -40,7 +45,8 @@ import {
  * suggestion's hide is sent to the server only once that Undo has gone.
  */
 
-const SNOOZES_KEY = ["home-snoozes"] as const;
+const SNOOZES_KEY = HOME_SNOOZES_KEY;
+const readNamed = readHomeRow;
 const NOTIFICATIONS_AT_FIRST = 6;
 const SETUP_AT_FIRST = 3;
 const UNDO_MS = 6000;
@@ -53,28 +59,13 @@ async function loadSnoozes(): Promise<Snoozes> {
   return response.json() as Promise<Snoozes>;
 }
 
-/** This device's next midnight: "Not today" ends with the person's own day. */
-export function nextLocalMidnight(now = new Date()): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-}
-
-async function snooze(key: string): Promise<void> {
-  const response = await fetch("/api/home/snoozes", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key, until: nextLocalMidnight().toISOString() }),
-  });
-  if (!response.ok) throw new Error(`Snooze failed: ${response.status}`);
-}
-
 async function unsnooze(key: string): Promise<void> {
   await fetch(`/api/home/snoozes/${encodeURIComponent(key)}`, { method: "DELETE", credentials: "include" });
 }
 
 type Crossed =
   | { kind: "read"; item: ActivityItem }
-  | { kind: "snooze"; key: string }
+  | { kind: "named"; key: string }
   | { kind: "setup"; id: string }
   | { kind: "idea"; id: number; did: "chore" | "todo" | "dismiss" };
 
@@ -96,7 +87,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   const activity = useQuery({
     queryKey: activityKey,
     queryFn: async () => {
-      const feed = await loadActivity(keepFrom.current);
+      const feed = await loadActivity(keepFrom.current, getResolvedTimeZone());
       keepFrom.current ??= feed.readAt;
       return feed;
     },
@@ -106,13 +97,16 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   const feed = activity.data;
   const canMark = feed?.canMarkItems === true;
 
-  // ── Not today
+  // ── Home's own rows read (and older "Not today"s): hidden until they come back
   const snoozes = useQuery({ queryKey: SNOOZES_KEY, queryFn: loadSnoozes, retry: false, refetchOnWindowFocus: true });
-  const canSnooze = snoozes.data?.canSnooze === true;
+  const canReadNamed = snoozes.data?.canSnooze === true;
+  /** Checked off here: gone at once. */
   const [snoozedHere, setSnoozedHere] = useState<ReadonlySet<string>>(new Set());
+  /** Seen here: read, but kept on screen until the next visit, like activity items. */
+  const [keptNamed, setKeptNamed] = useState<ReadonlySet<string>>(new Set());
   const now = Date.now();
   const snoozed = new Set([
-    ...(snoozes.data?.snoozed ?? []).filter(entry => new Date(entry.until).getTime() > now).map(entry => entry.key),
+    ...(snoozes.data?.snoozed ?? []).filter(entry => new Date(entry.until).getTime() > now && !keptNamed.has(entry.key)).map(entry => entry.key),
     ...snoozedHere,
   ]);
 
@@ -154,7 +148,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
 
   const setRead = (item: ActivityItem, on: boolean) => setReadHere(before => {
     const next = new Map(before);
-    if (on) next.set(item.id, item.at); else next.delete(item.id);
+    if (on) next.set(item.id, noticedOf(item)); else next.delete(item.id);
     return next;
   });
   const setSnoozed = (key: string, on: boolean) => setSnoozedHere(before => {
@@ -166,18 +160,30 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   const markRead = (item: ActivityItem) => {
     setRead(item, true);
     addCrossed({ kind: "read", item });
+    closePushes([item.pushTag]);
     markItem(item.id, true).catch(() => {
       setRead(item, false);
       showUndo({ crossed: [], failed: "Couldn’t mark that read. Try again in a moment." });
     });
   };
-  const notToday = (key: string) => {
-    setSnoozed(key, true);
-    addCrossed({ kind: "snooze", key });
-    snooze(key).catch(() => {
-      setSnoozed(key, false);
-      showUndo({ crossed: [], failed: "Couldn’t hide that. Try again in a moment." });
+  const markNamedRead = (row: NeedsLookRow) => {
+    setSnoozed(row.id, true);
+    addCrossed({ kind: "named", key: row.id });
+    closePushes([row.pushTag]);
+    readNamed(row.id).catch(() => {
+      setSnoozed(row.id, false);
+      showUndo({ crossed: [], failed: "Couldn’t mark that read. Try again in a moment." });
     });
+  };
+  /** Opening one reads it (it's gone from Home on the next visit, like one seen). */
+  const opened = (entry: { item: ActivityItem } | { row: NeedsLookRow }) => {
+    if ("item" in entry) {
+      closePushes([entry.item.pushTag]);
+      if (canMark && entry.item.unread) void markItem(entry.item.id, true).catch(() => undefined);
+    } else {
+      closePushes([entry.row.pushTag]);
+      if (canReadNamed) void readNamed(entry.row.id).catch(() => undefined);
+    }
   };
   const setIdeaDone = (id: number, on: boolean) => setIdeasDoneHere(before => {
     const next = new Set(before);
@@ -207,7 +213,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     const reads: Promise<unknown>[] = [];
     for (const entry of crossed) {
       if (entry.kind === "read") { setRead(entry.item, false); reads.push(markItem(entry.item.id, false)); }
-      if (entry.kind === "snooze") {
+      if (entry.kind === "named") {
         setSnoozed(entry.key, false);
         void unsnooze(entry.key).finally(() => void queryClient.invalidateQueries({ queryKey: SNOOZES_KEY }));
       }
@@ -224,15 +230,19 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   };
 
   const markAllRead = useMutation({
-    mutationFn: () => markReadUpTo(null),
+    mutationFn: async () => {
+      // Home's own rows too: read like the rest, back at their next 9 AM if still true.
+      const named = canReadNamed ? needsLook.filter(row => !snoozed.has(row.id)) : [];
+      await Promise.all([markReadUpTo(null), ...named.map(row => readNamed(row.id))]);
+    },
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: activityKey });
       const before = queryClient.getQueryData<ActivityFeed>(activityKey);
-      if (before) {
-        const left = before.items.filter(item => item.needsAction).map(item => ({ ...item, unread: false }));
-        queryClient.setQueryData<ActivityFeed>(activityKey, { ...before, items: left, unreadCount: 0, hasEarlier: true });
-      }
-      return { before };
+      closePushes([...(before?.items ?? []).map(item => item.pushTag), ...needsLook.map(row => row.pushTag)]);
+      if (before) queryClient.setQueryData<ActivityFeed>(activityKey, { ...before, items: [], unreadCount: 0, hasEarlier: true });
+      const hidden = canReadNamed ? needsLook.map(row => row.id) : [];
+      for (const key of hidden) setSnoozed(key, true);
+      return { before, hidden };
     },
     // Archive now, not on the next visit: the next load starts from the new read time.
     onSuccess: () => {
@@ -241,13 +251,16 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     },
     onError: (_err, _vars, context) => {
       if (context?.before) queryClient.setQueryData(activityKey, context.before);
+      for (const key of context?.hidden ?? []) setSnoozed(key, false);
     },
   });
 
   // ── What's listed
-  const items = (feed?.items ?? []).filter(item => readHere.get(item.id) !== item.at);
+  const items = (feed?.items ?? []).filter(item => readHere.get(item.id) !== noticedOf(item));
+  const namedShown = needsLook.filter(row => !snoozed.has(row.id));
   const needing = [
-    ...needsLook.filter(row => !snoozed.has(row.id)).map(row => ({ type: "row" as const, row })),
+    ...namedShown.map(row => ({ type: "row" as const, row })),
+    // An older "Not today" still hides its item until it runs out.
     ...items.filter(item => item.needsAction && !snoozed.has(`activity:${item.id}`)).map(item => ({ type: "item" as const, item })),
   ];
   const fresh = items.filter(item => !item.needsAction);
@@ -258,37 +271,55 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   const shownNeeds = shownNotifications.filter(row => row.group === "needs").map(row => row.entry!);
   const shownNew = shownNotifications.filter(row => row.group === "new").map(row => row.item!);
   const shownSetup = allSetup ? setup.shown : setup.shown.slice(0, SETUP_AT_FIRST);
-  const unread = items.filter(item => item.unread).length;
+  const unread = items.filter(item => item.unread).length + (canReadNamed ? namedShown.filter(row => !keptNamed.has(row.id)).length : 0);
 
-  // Seen: once the list has been on screen a moment, what it shows is read
-  // (up to the newest item shown, so anything arriving later is still new).
-  // It waits while any new item is folded behind "Show more".
+  // Seen: once the list has been on screen a moment, what it shows is read,
+  // "Needs a look" too (up to the newest item shown, so anything arriving or
+  // coming back later is still new). It waits while any of them is folded
+  // behind "Show more". What was read stays on screen until the next visit.
   const listRef = useRef<HTMLElement>(null);
   const seenUpTo = useRef<string | null>(null);
   const visibleUnread = items.filter(item => item.unread && (item.needsAction ? !snoozed.has(`activity:${item.id}`) : true));
-  const allNewShown = visibleUnread.every(item => shownNew.includes(item) || shownNeeds.some(entry => entry.type === "item" && entry.item === item));
+  const namedUnread = canReadNamed ? namedShown.filter(row => !keptNamed.has(row.id)) : [];
+  const allNewShown = visibleUnread.every(item => shownNew.includes(item) || shownNeeds.some(entry => entry.type === "item" && entry.item === item))
+    && namedUnread.every(row => shownNeeds.some(entry => entry.type === "row" && entry.row.id === row.id));
   const newestUnread = allNewShown
-    ? visibleUnread.reduce<string | null>((newest, item) => (!newest || item.at > newest ? item.at : newest), null)
+    ? visibleUnread.reduce<string | null>((newest, item) => (!newest || noticedOf(item) > newest ? noticedOf(item) : newest), null)
     : null;
+  const seenUnreadItems = useRef<ActivityItem[]>([]);
+  seenUnreadItems.current = visibleUnread;
+  const namedToRead = allNewShown ? namedUnread : [];
+  const namedKeys = namedToRead.map(row => row.id).join(",");
+  const namedRows = useRef<NeedsLookRow[]>([]);
+  namedRows.current = namedToRead;
   useEffect(() => {
     const list = listRef.current;
-    if (!list || !newestUnread || (seenUpTo.current && seenUpTo.current >= newestUnread)) return;
+    const itemsDue = !!newestUnread && !(seenUpTo.current && seenUpTo.current >= newestUnread);
+    if (!list || (!itemsDue && !namedKeys)) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver(([entry]) => {
       clearTimeout(timer);
       if (!entry?.isIntersecting) return;
       timer = setTimeout(() => {
-        seenUpTo.current = newestUnread;
-        void markReadUpTo(newestUnread).catch(() => { seenUpTo.current = null; });
+        const rows = namedRows.current;
+        closePushes([...(itemsDue ? seenUnreadItems.current.map(item => item.pushTag) : []), ...rows.map(row => row.pushTag)]);
+        if (itemsDue && newestUnread) {
+          seenUpTo.current = newestUnread;
+          void markReadUpTo(newestUnread).catch(() => { seenUpTo.current = null; });
+        }
+        if (rows.length > 0) {
+          setKeptNamed(before => new Set([...before, ...rows.map(row => row.id)]));
+          for (const row of rows) void readNamed(row.id).catch(() => undefined);
+        }
       }, SEEN_AFTER_MS);
     }, { threshold: 0.25 });
     observer.observe(list);
     return () => { clearTimeout(timer); observer.disconnect(); };
-  }, [newestUnread]);
+  }, [newestUnread, namedKeys]);
 
   const historyLink = (
     <Link href="/activity" className="inline-flex min-h-11 shrink-0 sm:min-h-10 items-center gap-0.5 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
-      All activity <ChevronRight className="h-4 w-4" aria-hidden />
+      Archive <ChevronRight className="h-4 w-4" aria-hidden />
     </Link>
   );
   const undoLine = undo && <UndoLine undo={undo} onUndo={undoAll} />;
@@ -347,8 +378,10 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
               <Row
                 key={entry.row.id}
                 href={entry.row.link}
+                onOpen={() => opened({ row: entry.row })}
                 lead={<IconLead quiet={entry.row.quiet}><entry.row.icon className="h-4 w-4" /></IconLead>}
-                action={canSnooze ? <NotTodayButton label={entry.row.text} onClick={() => notToday(entry.row.id)} /> : null}
+                onSwipe={canReadNamed ? () => markNamedRead(entry.row) : undefined}
+                action={canReadNamed ? <ReadButton label={entry.row.text} onClick={() => markNamedRead(entry.row)} /> : null}
               >
                 <span className="break-words">{entry.row.text}</span>
               </Row>
@@ -356,9 +389,11 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
               <Row
                 key={entry.item.id}
                 href={entry.item.link}
+                onOpen={() => opened({ item: entry.item })}
                 lead={<Avatar item={entry.item} />}
                 meta={entry.item.at}
-                action={canSnooze ? <NotTodayButton label={`${entry.item.actorName} ${entry.item.text}`} onClick={() => notToday(`activity:${entry.item.id}`)} /> : null}
+                onSwipe={canMark ? () => markRead(entry.item) : undefined}
+                action={canMark ? <ReadButton label={`${entry.item.mine ? "You" : entry.item.actorName} ${entry.item.text}`} onClick={() => markRead(entry.item)} /> : null}
               >
                 <ActivityText item={entry.item} />
               </Row>
@@ -378,16 +413,11 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
               <Row
                 key={item.id}
                 href={item.link}
+                onOpen={() => opened({ item })}
                 lead={<Avatar item={item} />}
                 meta={item.at}
                 onSwipe={canMark ? () => markRead(item) : undefined}
-                action={canMark ? (
-                  <RowButton label={`Mark read: ${item.mine ? "You" : item.actorName} ${item.text}`} title="Mark read" onClick={() => markRead(item)}>
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-border transition-colors group-hover:border-primary group-hover:bg-primary/10">
-                      <Check className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                  </RowButton>
-                ) : null}
+                action={canMark ? <ReadButton label={`${item.mine ? "You" : item.actorName} ${item.text}`} onClick={() => markRead(item)} /> : null}
               >
                 <ActivityText item={item} />
               </Row>
@@ -442,7 +472,7 @@ function Group({ title, divided = false, children }: { title: string; divided?: 
  * where it points; the button sits outside the link. `onSwipe` (a phone's swipe
  * left) does the same as the button.
  */
-function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
+function Row({ href, lead, meta, hint, cta, action, onSwipe, onOpen, children }: {
   href: string | null;
   lead: ReactNode;
   /** An ISO time, shown as "5m". */
@@ -453,6 +483,8 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
   cta?: string;
   action: ReactNode;
   onSwipe?: () => void;
+  /** Opening it (following its link). */
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
@@ -488,12 +520,12 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
       } : undefined}
     >
       {href ? (
-        <Link href={href} className="block min-w-0 flex-1 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+        <Link href={href} onClick={onOpen} className="block min-w-0 flex-1 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
           {body}
         </Link>
       ) : <div className="min-w-0 flex-1">{body}</div>}
-      {/* One width from sm up, so times, arrows and buttons line up across the groups
-          ("Not today" is wider than a round button); kept even with no button (before its migration). */}
+      {/* One width from sm up, so times, arrows and buttons line up across the groups;
+          kept even with no button (before its migration). */}
       <div className="flex min-w-2 shrink-0 items-center justify-center pr-1.5 sm:w-[5.25rem]">{action}</div>
     </li>
   );
@@ -560,17 +592,14 @@ function RowButton({ label, title, onClick, children }: { label: string; title: 
   );
 }
 
-function NotTodayButton({ label, onClick }: { label: string; onClick: () => void }) {
+/** The check: read it now, so it's in the Archive (it comes back if it's still happening). */
+function ReadButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={`Hide for today: ${label}`}
-      title="Hide until tomorrow"
-      className="min-h-11 shrink-0 whitespace-nowrap rounded-full px-2.5 sm:min-h-10 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-    >
-      Not today
-    </button>
+    <RowButton label={`Mark read: ${label}`} title="Mark read" onClick={onClick}>
+      <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-border transition-colors group-hover:border-primary group-hover:bg-primary/10">
+        <Check className="h-3.5 w-3.5" aria-hidden />
+      </span>
+    </RowButton>
   );
 }
 
@@ -622,7 +651,7 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
 function undoText(crossed: Crossed[]): string {
   if (crossed.length > 1) return `${crossed.length} cleared.`;
   const only = crossed[0];
-  if (only?.kind === "snooze") return "Hidden until tomorrow.";
+  if (only?.kind === "named") return "Marked read.";
   if (only?.kind === "setup") return "Hidden here and in Settings.";
   if (only?.kind === "idea") {
     if (only.did === "chore") return "Added to Kids → Chores, 0 stars.";

@@ -1,20 +1,41 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { Bell } from "lucide-react";
-import { ACTIVITY_QUERY_KEY, ActivityRow, type ActivityItem } from "@/components/activity/HomeActivity";
+import { useState } from "react";
+import { Link } from "wouter";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { Archive, ChevronRight } from "lucide-react";
+import {
+  ACTIVITY_QUERY_KEY, ActivityRow, StillHappening, markItem, type ActivityItem, type NeedsLookRow,
+} from "@/components/activity/HomeActivity";
+import { HOME_SNOOZES_KEY, readHomeRow, useNeedsLookRows } from "@/components/home/useNeedsLookRows";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { closePushes } from "@/lib/pushClose";
 
 interface HistoryPage { items: ActivityItem[]; next: string | null }
 
 async function loadPage(before: string | null): Promise<HistoryPage> {
-  const query = before ? `?before=${encodeURIComponent(before)}` : "";
-  const response = await fetch(`/api/activity/history${query}`, { credentials: "include" });
+  const params = new URLSearchParams({ timezone: getResolvedTimeZone() });
+  if (before) params.set("before", before);
+  const response = await fetch(`/api/activity/history?${params}`, { credentials: "include" });
   if (!response.ok) throw new Error(`Activity history failed: ${response.status}`);
   return response.json() as Promise<HistoryPage>;
 }
 
+interface Snoozes { snoozed: { key: string; until: string }[]; canSnooze: boolean }
+
+async function loadSnoozes(): Promise<Snoozes> {
+  const response = await fetch("/api/home/snoozes", { credentials: "include", cache: "no-store" });
+  if (!response.ok) throw new Error(`Snoozes failed: ${response.status}`);
+  return response.json() as Promise<Snoozes>;
+}
+
 /**
- * Everything from the last 30 days, read or not, newest first (GET
- * /api/activity/history). Home keeps only what's new; this is where the
- * rest goes. Looking here marks nothing read.
+ * The Archive (owner, 2026-12-24: "I just want them to go to an archived
+ * section once read"): everything from the last 30 days, read or not,
+ * newest first (GET /api/activity/history). Home keeps only what this
+ * person hasn't read; once read it's here. What's still happening (a
+ * thermostat past its limit, a kid's ask, overdue maintenance) says so and
+ * keeps its link, and comes back on Home on its interval
+ * (api-server lib/comeBackRules.ts). Looking here marks nothing read;
+ * opening one does, and closes its push on this phone.
  */
 export default function ActivityHistory() {
   const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
@@ -24,14 +45,30 @@ export default function ActivityHistory() {
     getNextPageParam: last => last.next,
   });
   const items = data?.pages.flatMap(page => page.items) ?? [];
+  // Home's own rows (overdue maintenance, a home due for its check) aren't activity items: while they're true they're listed first.
+  const homeRows = useNeedsLookRows();
+  const snoozes = useQuery({ queryKey: HOME_SNOOZES_KEY, queryFn: loadSnoozes, retry: false });
+  const [openedHere, setOpenedHere] = useState<ReadonlySet<string>>(new Set());
+
+  const openItem = (item: ActivityItem) => {
+    closePushes([item.pushTag]);
+    if (item.unread) {
+      setOpenedHere(before => new Set([...before, item.id]));
+      void markItem(item.id, true).catch(() => undefined);
+    }
+  };
+  const openRow = (row: NeedsLookRow) => {
+    closePushes([row.pushTag]);
+    if (snoozes.data?.canSnooze) void readHomeRow(row.id).catch(() => undefined);
+  };
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
         <h1 className="flex items-center gap-3 font-serif text-3xl font-bold text-foreground sm:text-4xl">
-          <Bell className="h-8 w-8 text-primary" /> All activity
+          <Archive className="h-8 w-8 text-primary" /> Archive
         </h1>
-        <p className="mt-2 text-lg text-muted-foreground">What the family did in the last 30 days, newest first.</p>
+        <p className="mt-2 text-lg text-muted-foreground">Everything from the last 30 days, newest first. What’s still happening comes back on Home.</p>
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card">
@@ -41,16 +78,19 @@ export default function ActivityHistory() {
           </div>
         ) : isError && items.length === 0 ? (
           <div className="flex items-center justify-between gap-3 p-4 text-sm text-muted-foreground" role="alert">
-            Couldn’t load activity.
+            Couldn’t load the archive.
             <button type="button" onClick={() => void refetch()} className="min-h-10 rounded-lg border border-border px-3 font-semibold text-foreground hover:bg-muted">
               Try again
             </button>
           </div>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && homeRows.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">Nothing in the last 30 days.</p>
         ) : (
           <ul className="divide-y divide-border">
-            {items.map(item => <ActivityRow key={item.id} item={item} />)}
+            {homeRows.map(row => <HomeRowLine key={row.id} row={row} onOpen={() => openRow(row)} />)}
+            {items.map(item => (
+              <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
+            ))}
           </ul>
         )}
         {hasNextPage && (
@@ -65,5 +105,26 @@ export default function ActivityHistory() {
         )}
       </div>
     </div>
+  );
+}
+
+/** One of Home's own rows, while it's still true: its icon, its words, "Still happening" and its link. */
+function HomeRowLine({ row, onOpen }: { row: NeedsLookRow; onOpen: () => void }) {
+  return (
+    <li>
+      <Link href={row.link} onClick={onOpen} className="block min-w-0 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+        <div className="flex min-h-14 items-center gap-3 py-2.5 pl-4 pr-4">
+          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${row.quiet ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"}`} aria-hidden>
+            <row.icon className="h-4 w-4" />
+          </span>
+          <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
+            <span className="break-words">{row.text}</span>
+            <StillHappening />
+          </p>
+          <span className="w-2.5 shrink-0" aria-hidden />
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        </div>
+      </Link>
+    </li>
   );
 }

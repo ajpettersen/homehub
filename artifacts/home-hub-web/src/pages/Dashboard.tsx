@@ -1,5 +1,5 @@
 import { Bone, CardBones, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetDashboard,
   getGetDashboardQueryKey,
@@ -7,16 +7,14 @@ import {
 } from "@workspace/api-client-react";
 import { HomeThermostats } from "@/components/thermostats/Thermostats";
 import { HomeToday } from "@/components/calendar/HomeToday";
-import { type NeedsLookRow } from "@/components/activity/HomeActivity";
 import { HomeForYou } from "@/components/home/HomeForYou";
+import { useNeedsLookRows } from "@/components/home/useNeedsLookRows";
 import { HomeQuickActions } from "@/components/home/HomeQuickActions";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import { HomeRing } from "@/components/ring/Ring";
 import { HomeVacuums } from "@/components/vacuum/Vacuums";
 import { HomeRentalCleanings } from "@/components/rentals/HomeRentalCleanings";
-import { AlertTriangle, Camera, Wrench } from "lucide-react";
-import { dueHomeChecks, homeCheckStartHref } from "@/lib/homeCheck";
-import { dueCheckText } from "@/lib/homeCheckRules";
+import { AlertTriangle } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
 function greeting(hour: number, name?: string | null): string {
@@ -34,7 +32,6 @@ export default function Dashboard() {
   const tabOn = (tab: HomeHubWebTab) => !me?.visibleTabs || me.visibleTabs.includes(tab);
   const showMeals = tabOn("meals");
   const showTodos = tabOn("tasks");
-  const showMaintenance = tabOn("properties");
   const dashboardParams = { timezone: getResolvedTimeZone() };
   const {
     data: dashboard,
@@ -43,11 +40,8 @@ export default function Dashboard() {
     isError,
     refetch: retryDashboard,
   } = useGetDashboard(dashboardParams, { query: { queryKey: getGetDashboardQueryKey(dashboardParams), retry: false } });
-  // Homes whose photo check-up came due (parents only; the server answers nobody else).
-  const canCheckHomes = me?.role === "family" && (!!me?.isAdmin || !!me?.linkedFamilyMemberId) && showMaintenance;
-  const { data: homeChecksDue = [] } = useQuery({
-    queryKey: ["home-checks-due"], queryFn: dueHomeChecks, enabled: canCheckHomes, retry: false, staleTime: 60_000,
-  });
+  // Overdue maintenance and homes due for their check (parents only): For you's own "Needs a look" rows.
+  const needsLook = useNeedsLookRows();
   if (isLoading) {
     // Home's own shape: the greeting, the quick actions, For you, then today.
     return (
@@ -85,29 +79,6 @@ export default function Dashboard() {
     );
   }
 
-  // Overdue maintenance waits in For you's "Needs a look" until it's done (its id is its "Not today" key).
-  const overdue = showMaintenance ? dashboard.maintenanceOverdue : 0;
-  const needsLook: NeedsLookRow[] = [
-    ...(overdue > 0
-      ? [{
-          id: "maintenance-overdue",
-          text: overdue === 1
-            ? `${dashboard.upcomingMaintenance.find(task => task.isOverdue)?.title ?? "A maintenance job"} is overdue`
-            : `${overdue} maintenance jobs are overdue`,
-          link: "/tasks?view=maintenance",
-          icon: Wrench,
-        }]
-      : []),
-    // A home due for its check: for two weeks, or until the check is done (lib/homeCheckReminderRules.ts on the server).
-    ...(canCheckHomes ? homeChecksDue : []).map(home => ({
-      id: `home-check-due:${home.propertyId}`,
-      text: dueCheckText(home.name),
-      link: homeCheckStartHref(home.propertyId),
-      icon: Camera,
-      // Due, not overdue: red stays for what's late or broken.
-      quiet: true,
-    })),
-  ];
   const family = me?.role === "family";
   const parent = family && (!!me?.isAdmin || !!me?.linkedFamilyMemberId);
 
