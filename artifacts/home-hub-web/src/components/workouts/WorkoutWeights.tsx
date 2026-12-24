@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, X } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { WEIGHT_MAX_LBS, weightText } from "@/lib/gymScreen";
+import { useUndo } from "@/components/meals/useUndo";
 
 export interface LoggedWeight { exerciseId: string; memberId: string; lbs: number }
 type Person = { id: string; name: string; color?: string | null };
@@ -40,16 +41,35 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const logged = people.map(person => ({ person, lbs: weights.find(entry => entry.exerciseId === exerciseId && entry.memberId === person.id)?.lbs ?? null }));
+  // A removed weight waits a few seconds behind Undo (useUndo), hidden here meanwhile.
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const undo = useUndo(message => setProblem(message));
+  const logged = people.map(person => ({ person, lbs: removing.has(person.id) ? null : weights.find(entry => entry.exerciseId === exerciseId && entry.memberId === person.id)?.lbs ?? null }));
+  const remove = (person: Person, lbs: number) => {
+    setEditing(null);
+    setProblem(null);
+    const back = () => setRemoving(current => { const next = new Set(current); next.delete(person.id); return next; });
+    setRemoving(current => new Set(current).add(person.id));
+    undo.offer(`Removed ${person.name.split(/\s+/)[0]}'s ${weightText(lbs)} lb`, async () => {
+      const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, {
+        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId, memberId: person.id, lbs: null }),
+      });
+      if (!response.ok) throw new Error("Couldn't remove that weight. Try again.");
+      await queryClient.invalidateQueries({ queryKey: key(workoutId) });
+      back();
+    }, back);
+  };
   if (!logged.some(entry => entry.lbs !== null) && editing === null) {
     return (
       <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {undo.bar}
         {people.map(person => (
           <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(""); setProblem(null); }}
             className="rounded-full border border-dashed border-border px-2 py-0.5 text-xs font-semibold text-muted-foreground hover:text-foreground">
             + {person.name.split(/\s+/)[0]}'s weight
           </button>
         ))}
+        {problem && <p role="alert" className="w-full text-xs font-medium text-destructive">{problem}</p>}
       </div>
     );
   }
@@ -80,7 +100,7 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
               className="h-7 w-20 rounded-md border border-border bg-background px-2 text-sm tabular-nums" />
             <span className="text-xs text-muted-foreground">lb</span>
             <button type="submit" disabled={busy} aria-label="Save weight" className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:opacity-50"><Check className="h-4 w-4" /></button>
-            {lbs !== null && <button type="button" disabled={busy} onClick={() => void save(person.id, null)} className="h-7 rounded-md px-2 text-xs font-semibold text-muted-foreground hover:text-foreground">Remove</button>}
+            {lbs !== null && <button type="button" disabled={busy} onClick={() => remove(person, lbs)} className="h-7 rounded-md px-2 text-xs font-semibold text-muted-foreground hover:text-foreground">Remove</button>}
             <button type="button" onClick={() => { setEditing(null); setProblem(null); }} aria-label="Cancel" className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground"><X className="h-4 w-4" /></button>
           </form>
         ) : (
@@ -94,6 +114,7 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
         ))}
       </div>
       {problem && <p role="alert" className="text-xs font-medium text-destructive">{problem}</p>}
+      {undo.bar}
     </div>
   );
 }

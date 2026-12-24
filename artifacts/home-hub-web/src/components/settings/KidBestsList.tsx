@@ -1,10 +1,12 @@
 // Kids → Routines → Personal bests (parents only; GET /api/routines/bests, DELETE /api/routines/bests/scores/:id).
 // Each kid's bests on the gym screen, with their recent scores; a wrong one can be deleted and the best is worked out
-// again. Scores pay no stars, so deleting one changes nothing else.
+// again. Scores pay no stars, so deleting one changes nothing else. A delete waits a few seconds behind Undo
+// (useUndo, as Kitchen does), so a mistaken tap costs nothing.
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, Loader2, Trash2, Trophy } from "lucide-react";
+import { ChevronDown, Trash2, Trophy } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { useUndo } from "@/components/meals/useUndo";
 
 type Kind = "highest" | "fastest" | "longest";
 interface Score { id: string; value: number; day: string; best: boolean }
@@ -18,32 +20,45 @@ const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString
 
 export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colors: ReadonlyMap<string, string | null | undefined> }) {
   const [kids, setKids] = useState<KidBests[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  // Scores deleted but still waiting behind Undo: hidden here until the delete is sent (or undone).
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
+  const undo = useUndo(message => setProblem(message));
 
   const load = useCallback(async () => {
     try {
       const response = await fetch("/api/routines/bests");
-      if (!response.ok) { setKids([]); return; }
+      // 403: not a parent, so nothing to show. Anything else is a failure worth saying.
+      if (response.status === 403) { setKids([]); setFailed(false); return; }
+      if (!response.ok) { setFailed(true); return; }
       const body = await response.json() as { kids?: KidBests[] };
       setKids(Array.isArray(body.kids) ? body.kids : []);
-    } catch { setKids([]); }
+      setFailed(false);
+    } catch { setFailed(true); }
   }, []);
   useEffect(() => { void load(); }, [load, refreshKey]);
 
-  const remove = async (score: Score) => {
-    setBusy(score.id);
+  const remove = (kind: Kind, score: Score) => {
     setProblem(null);
-    try {
+    const unhide = () => setHidden(current => { const next = new Set(current); next.delete(score.id); return next; });
+    setHidden(current => new Set(current).add(score.id));
+    undo.offer(`Deleted ${show(kind, score.value)} from ${dayLabel(score.day)}`, async () => {
       const response = await fetch(`/api/routines/bests/scores/${encodeURIComponent(score.id)}`, { method: "DELETE" });
-      if (!response.ok && response.status !== 404) setProblem("Couldn't delete that score. Try again.");
+      if (!response.ok && response.status !== 404) throw new Error("Couldn't delete that score. Try again.");
       await load();
-    } catch {
-      setProblem("Couldn't reach HomeHub. Try again.");
-    } finally { setBusy(null); }
+      unhide();
+    }, unhide);
   };
 
+  if (failed && kids === null) {
+    return (
+      <p className="text-sm text-muted-foreground" data-testid="kid-bests-failed">
+        Personal bests didn't load. <button type="button" onClick={() => void load()} className="font-semibold text-primary hover:underline">Try again</button>
+      </p>
+    );
+  }
   if (kids === null) return null;
   if (kids.length === 0) return null;
   return (
@@ -70,13 +85,13 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
                     </button>
                     {expanded && (
                       <ul className="-mr-3.5 pb-2">
-                        {entry.scores.map(score => (
+                        {entry.scores.filter(score => !hidden.has(score.id)).map(score => (
                           <li key={score.id} className="flex items-center gap-2 text-sm">
                             <span className="w-16 shrink-0 text-muted-foreground">{dayLabel(score.day)}</span>
                             <span className={`flex-1 tabular-nums ${score.best ? "font-semibold" : ""}`}>{show(entry.kind, score.value)}{score.best ? " · best" : ""}</span>
-                            <button type="button" disabled={busy !== null} onClick={() => void remove(score)} aria-label={`Delete ${show(entry.kind, score.value)} from ${dayLabel(score.day)}`}
+                            <button type="button" onClick={() => remove(entry.kind, score)} aria-label={`Delete ${show(entry.kind, score.value)} from ${dayLabel(score.day)}`}
                               className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-40 md:h-9 md:w-9">
-                              {busy === score.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           </li>
                         ))}
@@ -89,7 +104,9 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
           </div>
         ))}
       </div>
+      {failed && <p className="text-sm text-muted-foreground">Couldn't refresh personal bests. <button type="button" onClick={() => void load()} className="font-semibold text-primary hover:underline">Try again</button></p>}
       {problem && <p role="alert" className="text-sm font-semibold text-destructive">{problem}</p>}
+      {undo.bar}
     </div>
   );
 }
