@@ -26,6 +26,7 @@ import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type PgModule from "pg";
+import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
 import { FAKE_HOUSEHOLD, createFakeSonosState, fakePlay, startFakeSonos } from "./fake-sonos.mjs";
 
 const pg = createRequire(path.resolve(process.cwd(), "../../lib/db/package.json"))("pg") as typeof PgModule;
@@ -316,9 +317,20 @@ try {
     // Unticking a saved room works even while Sonos doesn't answer; ticking a new one then doesn't.
     sonosState.rateLimit = 1;
     forgetSonosCache(1);
-    ok(await put({ roomIds: [SPORT, KITCHEN] }), 400, "a new room needs Sonos's list");
+    ok(await put({ roomIds: [SPORT, KITCHEN] }), 400, "a new room needs a list, Sonos's or the relay's");
+    const busy = ok(await call("GET", "/household/kiosk-screens/music-rooms"), 200, "rooms with Sonos busy");
+    assert.deepEqual(busy, { rooms: [], problem: "busy" });
     const unticked = ok(await put({ roomIds: [SPORT] }), 200, "untick Sport Court 2 with Sonos away");
     assert.deepEqual(unticked.screens.find((screen: { id: string }) => screen.id === gymId).gym.musicRooms, [{ id: SPORT, name: "Sport Court" }]);
+    // The wall screen app's relay is on (AJ's iPad, 2026-12-24): its rooms can be ticked while Sonos is busy.
+    void relayPoll(1, 9, [{ uuid: SPORT, name: "Sport Court" }, { uuid: SPORT2, name: "Sport Court 2" }], [], { waitMs: 1 });
+    const relayed = ok(await call("GET", "/household/kiosk-screens/music-rooms"), 200, "the relay's rooms");
+    assert.deepEqual(relayed, { rooms: [{ id: SPORT, name: "Sport Court" }, { id: SPORT2, name: "Sport Court 2" }], problem: null });
+    ok(await put({ roomIds: [SPORT, SPORT2] }), 200, "tick a relay room with Sonos busy");
+    ok(await put({ roomIds: [SPORT, "RINCON_NOPE01400"] }), 400, "still only a listed room");
+    const kept = ok(await call("GET", "/kiosk/gym/music", undefined, gym), 200, "gym music with Sonos busy");
+    assert.notEqual(kept.problem, "rate_limited", "no Sonos problem while the relay stands in");
+    resetRelays();
     sonosState.rateLimit = 0;
     forgetSonosSession(1);
     forgetSonosCache(1);

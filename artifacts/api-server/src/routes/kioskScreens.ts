@@ -276,14 +276,16 @@ router.put("/household/kiosk-screens/:id/gym-voice", async (req, res) => {
  * Sonos cloud now, so a room saved is always a real one. Not the relay's rooms (what a device on the
  * Wi-Fi reports) while Sonos is down: then nothing new can be picked, and the saved rooms stay.
  */
-async function sonosRoomsNow(householdId: number): Promise<{ rooms: Array<{ id: string; name: string }>; problem: "not_set_up" | "reconnect" | "none_found" | null }> {
+async function sonosRoomsNow(householdId: number): Promise<{ rooms: Array<{ id: string; name: string }>; problem: "not_set_up" | "reconnect" | "busy" | "none_found" | null }> {
   const config = sonosConfig();
   if (!config) return { rooms: [], problem: "not_set_up" };
   const state = await getSonosState(householdId, config, sonosTokenStore).catch(() => null);
-  if (!state || state.error) {
-    const problem = state?.error?.problem;
-    return { rooms: [], problem: problem === "not_connected" ? "not_set_up" : problem === "reconnect" ? "reconnect" : "none_found" };
-  }
+  const problem = state ? state.error?.problem : "unavailable";
+  if (problem === "not_connected") return { rooms: [], problem: "not_set_up" };
+  if (problem === "reconnect") return { rooms: [], problem: "reconnect" };
+  // Sonos busy (it rate-limits HomeHub) or down for a moment: the last rooms it listed, else the ones the wall
+  // screen app's relay found at home (the same ids, names cleaned), exactly what the wall screen plays in then.
+  if (!state || (problem && !state.rooms.length)) return { rooms: [], problem: "busy" };
   const rooms = state.rooms.slice(0, 60).map(room => ({ id: room.id, name: room.name }));
   return { rooms, problem: rooms.length ? null : "none_found" };
 }

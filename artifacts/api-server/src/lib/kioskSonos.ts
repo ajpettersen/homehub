@@ -45,6 +45,17 @@ import { relayRooms } from "./sonosRelay";
 export const STATE_FRESH_MS = 12_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
 const OUTAGE_HOLD_MS = 20_000;
+/**
+ * Sonos still refusing (429) after its own pause: the polling waits twice as long each time, up to this. On
+ * 2026-12-24 it answered 429 to every look for at least 15 minutes, one a minute. Only the screens' polling
+ * waits; a command goes as soon as Sonos's own pause is over.
+ */
+export const RATE_HOLD_MAX_MS = 10 * 60_000;
+export function rateHoldMs(retryAfterMs: number | undefined, refusalsInARow: number): number {
+  const base = Math.max(OUTAGE_HOLD_MS, retryAfterMs ?? 0);
+  return Math.max(base, Math.min(RATE_HOLD_MAX_MS, base * 2 ** Math.min(10, Math.max(0, refusalsInARow - 1))));
+}
+const refusals = new Map<number, number>();
 const COMMAND_WINDOW_MS = 60_000;
 const MAX_COMMANDS_PER_WINDOW = 40;
 /** A household with more groups than this is unusual; don't fan out further per poll. */
@@ -145,6 +156,7 @@ export function forgetSonosCache(householdId: number): void {
   stateCache.delete(householdId);
   forgetHouseholdPick(householdId);
   lastGood.delete(householdId);
+  refusals.delete(householdId);
   commandTimes.delete(householdId);
 }
 
@@ -220,13 +232,16 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
       // Rate limited: nobody asks again until Sonos's own pause (Retry-After) is over.
       else if (error instanceof SonosError && error.problem === "rate_limited") {
         entry.failedAt = Date.now();
-        entry.holdMs = Math.max(OUTAGE_HOLD_MS, error.retryAfterMs ?? 0);
+        const inARow = (refusals.get(householdId) ?? 0) + 1;
+        refusals.set(householdId, inARow);
+        entry.holdMs = rateHoldMs(error.retryAfterMs, inARow);
       } else stateCache.delete(householdId);
     });
   }
   try {
     const state = await cached!.value;
     lastGood.set(householdId, state);
+    refusals.delete(householdId);
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
     rememberSonosRooms(householdId, state.rooms.map(room => room.name));
     // What the wall screen app's relay sees on the speakers: music it started over the home network included.
