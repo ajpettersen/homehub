@@ -645,7 +645,7 @@ export function homeCheckDueAlert(row: { householdId: number; propertyId: number
     title: "Time for a home check",
     body: `${name || "One of your homes"} is due for its photo check-up. Tap to start.`,
     url: `/home-check/start/${row.propertyId}`,
-    tag: `home-check-${row.propertyId}`,
+    tag: homeCheckPushTag(row.propertyId),
     between: [REMIND_PUSH_FROM, REMIND_PUSH_UNTIL],
     ttlSeconds: 12 * 60 * 60,
   };
@@ -669,6 +669,31 @@ export function ringBatteryAlert(row: { id: number; householdId: number; name: s
     ttlSeconds: 12 * 60 * 60,
   };
 }
+
+/**
+ * The tag the push about a Home → Activity row wears (the builders above),
+ * so reading the row in the app can close that push on this phone
+ * (public/sw.js). Null when it has none. Kids' asks share one per kind,
+ * since their pushes are grouped.
+ */
+export function activityPushTag(row: { id: number; kind: string }, thermostatAlertId: number | null = null): string | null {
+  switch (row.kind) {
+    case "thermostat.low":
+    case "thermostat.high":
+    case "thermostat.offline": return thermostatAlertId === null ? null : `thermo-${thermostatAlertId}`;
+    case "tablet.hot":
+    case "tablet.ok": return "tablet-heat";
+    case "connection.broken": return `conn-${row.id}`;
+    case "ring.battery-low": return `ring-battery-${row.id}`;
+    case "request.grocery": return "kids-grocery";
+    case "request.reward": return "kids-reward";
+    case "money.ask": return "kids-money";
+    default: return null;
+  }
+}
+
+/** A home due for its check: the tag of its push (homeCheckDueAlert). */
+export const homeCheckPushTag = (propertyId: number) => `home-check-${propertyId}`;
 
 // ── coming back (lib/comeBackRules.ts) ─────────────────────────────────────────
 

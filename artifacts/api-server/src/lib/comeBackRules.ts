@@ -97,6 +97,16 @@ export function dailyComeBack(sinceDay: string, now: number, prefs: ClockPrefs, 
   return { day, at: zonedTime(day, mark, zone) };
 }
 
+/** The next daily come-back after `now` (a read now lasts until then): today's if it's still ahead, else tomorrow's. */
+export function nextDailyComeBack(now: number, prefs: ClockPrefs, zone: string): number {
+  const at = new Date(now);
+  const mark = dailyMarkTime(prefs);
+  const today = localDay(at, zone);
+  if (localTime(at, zone) < mark) return zonedTime(today, mark, zone);
+  const [year, month, date] = today.split("-").map(Number);
+  return zonedTime(new Date(Date.UTC(year!, month! - 1, date! + 1)).toISOString().slice(0, 10), mark, zone);
+}
+
 export interface TimedComeBackInput {
   kind: "low" | "high" | "offline" | "tablet";
   /** When it was last put in front of this parent: their last come-back, else when it started. */
