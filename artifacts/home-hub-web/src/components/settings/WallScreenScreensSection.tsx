@@ -236,7 +236,7 @@ function GymPin({ screen, busy, onSave }: { screen: Screen; busy: boolean; onSav
             autoComplete="off"
             aria-label={`New PIN for ${screen.name}`}
             placeholder="4 digits"
-            className="h-11 w-28 rounded-xl border border-input bg-background px-3 text-center text-sm tracking-[0.3em] md:h-10"
+            className="h-11 w-28 rounded-xl border border-input bg-background px-3 text-center text-sm tracking-[0.3em] placeholder:tracking-normal md:h-10"
             autoFocus
           />
           <button type="button" disabled={busy || pin.length !== 4} onClick={() => void save()}
