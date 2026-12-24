@@ -6,7 +6,7 @@ import {
   onKidFinished, setAnswerOf, setLooks, setTap, setsDoneOf, shownKindWithKids, starsLine, withAnswer,
 } from "../src/lib/gymKids.ts";
 import {
-  announceKidBest, beatsBest, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreSavedLine, scoreText, withBest,
+  announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreSavedLine, scoreText, withBest,
 } from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
@@ -191,6 +191,15 @@ assert.equal(beatsBest("highest", 5, null), true, "a first score is the best");
 assert.equal(beatsBest("highest", 5, 5), false, "a tie isn't a new best");
 assert.equal(beatsBest("fastest", 37, 38), true, "faster is better");
 assert.equal(beatsBest("fastest", 39, 38), false);
+assert.equal(beatsBest("longest", 66, 65), true, "longest: more is better");
+assert.equal(beatsBest("longest", 64, 65), false);
+assert.equal(beatsBest("longest", 65, 65), false, "a tie isn't a new best");
+assert.equal(scoreText("longest", 65), "1:05", "a longest time reads as a time");
+assert.equal(scoreChipText({ kind: "longest", best: 65 }), "Best 1:05");
+assert.equal(bestToBeatLine("highest", 6), "Best to beat: 6");
+assert.equal(bestToBeatLine("fastest", 38), "Time to beat: 0:38 (faster wins)");
+assert.equal(bestToBeatLine("longest", 65), "Time to beat: 1:05 (longer wins)");
+assert.equal(scoreAnswerOf(200, { ok: true, scoreId: "1", kind: "longest", value: 70, previousBest: 65, best: 70, newBest: true }).ok, true);
 {
   const answer = scoreAnswerOf(200, { ok: true, scoreId: "9", kind: "highest", value: 8, previousBest: 6, best: 8, newBest: true });
   assert.deepEqual(answer, { ok: true, scoreId: "9", kind: "highest", value: 8, previousBest: 6, best: 8, newBest: true });

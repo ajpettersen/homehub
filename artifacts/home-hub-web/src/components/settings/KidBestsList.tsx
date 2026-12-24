@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Trash2, Trophy } from "lucide-react";
 
-type Kind = "highest" | "fastest";
+type Kind = "highest" | "fastest" | "longest";
 interface Score { id: string; value: number; day: string; best: boolean }
 interface ExerciseBests { key: string; exercise: string; kind: Kind; best: number; scores: Score[] }
 interface KidBests { memberId: string; name: string; exercises: ExerciseBests[] }

@@ -36,7 +36,7 @@ import {
   type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
 import {
-  announceKidBest, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
+  announceKidBest, bestToBeatLine, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
   type GymKidExercise, type GymKidWorkout, type ScoreAnswer,
 } from "@/lib/gymKids";
 import { workoutKindIcon } from "./gymKindIcon";
@@ -299,10 +299,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               )}
               aside={scoring.exercise.score?.best != null && (
                 <p className="mt-2 text-lg font-medium leading-snug">
-                  Best to beat: <span className="font-bold tabular-nums">{scoreText(scoring.exercise.score.kind, scoring.exercise.score.best)}</span>
+                  {bestToBeatLine(scoring.exercise.score.kind, scoring.exercise.score.best)}
                 </p>
               )}
-              format={scoring.exercise.score?.kind === "fastest"
+              format={scoring.exercise.score && scoring.exercise.score.kind !== "highest"
                 ? { maxDigits: 4, display: digits => padDisplay("fastest", digits), value: digits => padValue("fastest", digits), hint: "Minutes and seconds: 1 3 8 is 1:38" }
                 : { maxDigits: 4, display: digits => padDisplay("highest", digits), value: digits => padValue("highest", digits) }}
               compact={shape.compact} wide={shape.wide}

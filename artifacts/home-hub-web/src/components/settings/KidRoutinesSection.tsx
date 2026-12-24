@@ -71,10 +71,11 @@ const STARTERS: Starter[] = [
   ] },
 ];
 
-/** Personal bests on the gym screen (migration 0155): an exercise keeps no score, the highest number, or the fastest time. */
-type KeepScore = "highest" | "fastest";
+/** Personal bests on the gym screen (migration 0155): an exercise keeps no score, the highest number, the fastest time
+ * or the longest time. */
+type KeepScore = "highest" | "fastest" | "longest";
 const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
-  { value: null, label: "Off" }, { value: "highest", label: "Highest number" }, { value: "fastest", label: "Fastest time" },
+  { value: null, label: "Off" }, { value: "highest", label: "Highest number" }, { value: "fastest", label: "Fastest time" }, { value: "longest", label: "Longest time" },
 ];
 type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null };
 type Draft = {

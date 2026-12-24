@@ -1,14 +1,14 @@
 /**
  * Personal bests for the kids' gym exercises (AJ, 2026-12-24: "Build personal
  * bests"; migration 0155). A parent marks an exercise of a kid's gym workout
- * as keeping score (Kids → Routines: highest number or fastest time); at the
+ * as keeping score (Kids → Routines: highest number, fastest or longest time); at the
  * gym screen the kid types a number and the card shows the best to beat.
  *
  * - Scores are kept by household, kid and the exercise's words as they
  *   normalize (exerciseKey) plus the kind, never by step row: editing a
  *   workout rewrites its steps, and next week's copy is new rows, but "Make
  *   10 free throws" keeps its best.
- * - The best is worked out from the rows (the highest, or the fastest), so
+ * - The best is worked out from the rows (the highest or longest, or the fastest), so
  *   deleting a wrong score in the app, or the screen's Undo, puts the right
  *   best back by itself. A tie isn't a new best.
  * - Bounded: each kid's exercise keeps its best plus the latest
@@ -22,7 +22,10 @@
 import { sql } from "drizzle-orm";
 import type { db } from "@workspace/db";
 import { isMissingTable } from "./dbErrors";
-import { runsOn, type ScoreKind } from "./kidRoutines";
+import { isScoreKind, runsOn, type ScoreKind } from "./kidRoutines";
+
+/** Highest number and longest time: more is better. Fastest time: less is. */
+export const biggerIsBetter = (kind: ScoreKind): boolean => kind !== "fastest";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -32,7 +35,7 @@ type Executor = Db | Tx;
 export const SCORES_KEPT = 20;
 /** A highest score: a whole number 0–9999. */
 export const HIGHEST_MAX = 9999;
-/** A fastest score: whole seconds, 0:01 to 59:59. */
+/** A time (fastest or longest): whole seconds, 0:01 to 59:59. */
 export const FASTEST_MAX_SECONDS = 59 * 60 + 59;
 /** The words a key keeps at most. */
 const KEY_MAX = 80;
@@ -51,7 +54,7 @@ export function validScore(kind: ScoreKind, value: unknown): value is number {
 
 /** Whether `value` beats `best` for `kind` (a first score always does; a tie never). */
 export function beats(kind: ScoreKind, value: number, best: number | null): boolean {
-  return best === null || (kind === "highest" ? value > best : value < best);
+  return best === null || (biggerIsBetter(kind) ? value > best : value < best);
 }
 
 export const bestKey = (memberId: number, key: string, kind: ScoreKind) => `${memberId}|${kind}|${key}`;
@@ -65,7 +68,7 @@ export async function bestsFor(ex: Executor, householdId: number, wanted: Array<
   try {
     const result = await ex.execute(sql`
       SELECT member_id AS "memberId", exercise_key AS "key", kind,
-        CASE WHEN kind = 'highest' THEN max(value) ELSE min(value) END AS best
+        CASE WHEN kind = 'fastest' THEN min(value) ELSE max(value) END AS best
       FROM kid_exercise_scores
       WHERE household_id = ${householdId}
         AND member_id IN (${sql.join(members.map(id => sql`${id}`), sql`, `)})
@@ -109,7 +112,7 @@ export async function saveScore(
         LIMIT 1`);
       const step = found.rows[0] as { memberId: number; days: number; text: string; keepScore: string | null } | undefined;
       if (!step || !runsOn(Number(step.days), args.day)) return { kind: "missing" as const };
-      const scoreKind = step.keepScore === "highest" || step.keepScore === "fastest" ? step.keepScore : null;
+      const scoreKind = isScoreKind(step.keepScore) ? step.keepScore : null;
       if (!scoreKind) return { kind: "missing" as const };
       if (!validScore(scoreKind, args.value)) return { kind: "invalid" as const };
       const value = args.value;
@@ -135,7 +138,7 @@ export async function saveScore(
 
 /** Keeps one kid's exercise to its best plus the latest SCORES_KEPT. */
 async function trim(tx: Tx, householdId: number, memberId: number, key: string, kind: ScoreKind): Promise<void> {
-  const order = kind === "highest" ? sql`value DESC, id ASC` : sql`value ASC, id ASC`;
+  const order = biggerIsBetter(kind) ? sql`value DESC, id ASC` : sql`value ASC, id ASC`;
   await tx.execute(sql`
     DELETE FROM kid_exercise_scores
     WHERE household_id = ${householdId} AND member_id = ${memberId} AND exercise_key = ${key} AND kind = ${kind}
@@ -185,6 +188,9 @@ export interface KidBests { memberId: string; name: string; exercises: KidBest[]
  * Every kid's bests in the household for the app (Kids → Routines → Personal bests): kids oldest first, each
  * exercise by its words. Empty before migration 0155. Parents only (the route checks).
  */
+/** The app's list shows each kid's newest this many exercises. */
+export const BESTS_LIST_EXERCISES = 40;
+
 export async function listBests(ex: Executor, householdId: number): Promise<KidBests[]> {
   let rows: Array<{ id: number; memberId: number; name: string; key: string; kind: ScoreKind; value: number; exercise: string; day: string }>;
   try {
@@ -193,7 +199,8 @@ export async function listBests(ex: Executor, householdId: number): Promise<KidB
       FROM kid_exercise_scores s
       JOIN family_members m ON m.id = s.member_id AND m.household_id = s.household_id AND m.role = 'child'
       WHERE s.household_id = ${householdId}
-      ORDER BY m.birth_date ASC NULLS LAST, m.name ASC, m.id ASC, s.created_at DESC, s.id DESC`);
+      ORDER BY m.birth_date ASC NULLS LAST, m.name ASC, m.id ASC, s.created_at DESC, s.id DESC
+      LIMIT 20000`);
     rows = result.rows as typeof rows;
   } catch (err) {
     if (isMissingTable(err)) return [];
@@ -205,6 +212,8 @@ export async function listBests(ex: Executor, householdId: number): Promise<KidB
     const kid = kids.get(memberId) ?? { memberId: String(memberId), name: row.name.trim().split(/\s+/)[0] ?? "", exercises: new Map() };
     kids.set(memberId, kid);
     const at = `${row.kind}|${row.key}`;
+    // The newest BESTS_LIST_EXERCISES exercises a kid scored (rows come newest first), so reworded ones can't grow it forever.
+    if (!kid.exercises.has(at) && kid.exercises.size >= BESTS_LIST_EXERCISES) continue;
     const value = Number(row.value);
     const entry = kid.exercises.get(at) ?? { key: row.key, exercise: row.exercise, kind: row.kind, best: value, bestId: Number(row.id), scores: [] };
     if (beats(row.kind, value, entry.best) || (value === entry.best && Number(row.id) < entry.bestId)) { entry.best = value; entry.bestId = Number(row.id); }
@@ -267,38 +276,48 @@ export function resetScoreMemory(): void {
 
 
 /**
- * "Keep score" when a save doesn't say it (Harper replaces the kids' workouts every day through the agent API and
- * may leave it out): an exercise with the same words for the same kid keeps its setting. First what that kid's gym
- * workouts have now (before this save changes them), else the kind of the kid's latest score for those words, else
- * off. Returns each step's setting, in order; steps that said it are left as said.
+ * "Keep score" when a save doesn't say it (Harper replaces the kids' workouts every day through the agent API, by
+ * date, and may leave it out): the same words for the same kid keep their setting. In order: the parent's last choice
+ * for those words (kid_exercise_score_settings, Off included), else what the kid's gym workouts say now, newest
+ * first (Off included), else the kind of the kid's latest score for those words, else off. Steps that said it are
+ * left as said. Read before the save changes anything.
  */
 export async function settleKeepScore(ex: Executor, householdId: number, memberId: number, steps: Array<{ text: string; keepScore?: ScoreKind | null }>): Promise<Array<ScoreKind | null>> {
   if (steps.every(step => step.keepScore !== undefined)) return steps.map(step => step.keepScore ?? null);
-  const known = new Map<string, ScoreKind>();
-  const kindOf = (value: unknown): ScoreKind | null => (value === "highest" || value === "fastest" ? value : null);
   // Asked first, not caught: inside the save's transaction a failed read would spoil everything after it.
-  const ready = await ex.execute(sql`SELECT to_regclass('kid_exercise_scores') IS NOT NULL AS ready`);
-  if (!(ready.rows[0] as { ready?: boolean } | undefined)?.ready) return steps.map(step => step.keepScore ?? null);
-  try {
-    const now = await ex.execute(sql`
-      SELECT s.text, to_jsonb(s)->>'keeps_score' AS kind
-      FROM kid_routine_steps s JOIN kid_routines r ON r.id = s.routine_id
-      WHERE r.household_id = ${householdId} AND r.member_id = ${memberId} AND to_jsonb(s)->>'keeps_score' IS NOT NULL
-      ORDER BY s.id DESC`);
-    for (const row of now.rows as Array<{ text: string; kind: unknown }>) {
-      const key = exerciseKey(row.text), kind = kindOf(row.kind);
-      if (key && kind && !known.has(key)) known.set(key, kind);
-    }
-    const scored = await ex.execute(sql`
-      SELECT DISTINCT ON (exercise_key) exercise_key AS key, kind FROM kid_exercise_scores
-      WHERE household_id = ${householdId} AND member_id = ${memberId}
-      ORDER BY exercise_key, created_at DESC, id DESC`);
-    for (const row of scored.rows as Array<{ key: string; kind: unknown }>) {
-      const kind = kindOf(row.kind);
-      if (kind && !known.has(row.key)) known.set(row.key, kind);
-    }
-  } catch (err) {
-    if (!isMissingTable(err)) throw err;
-  }
+  if (!(await tablesReady(ex))) return steps.map(step => step.keepScore ?? null);
+  const known = new Map<string, ScoreKind | null>();
+  const note = (key: string, kind: unknown) => { if (key && !known.has(key)) known.set(key, isScoreKind(kind) ? kind : null); };
+  const chosen = await ex.execute(sql`
+    SELECT exercise_key AS key, kind FROM kid_exercise_score_settings WHERE household_id = ${householdId} AND member_id = ${memberId}`);
+  for (const row of chosen.rows as Array<{ key: string; kind: unknown }>) note(row.key, row.kind);
+  const now = await ex.execute(sql`
+    SELECT s.text, to_jsonb(s)->>'keeps_score' AS kind
+    FROM kid_routine_steps s JOIN kid_routines r ON r.id = s.routine_id
+    WHERE r.household_id = ${householdId} AND r.member_id = ${memberId} AND to_jsonb(r)->>'shows_on' = 'gym'
+    ORDER BY r.updated_at DESC NULLS LAST, s.id DESC
+    LIMIT 2000`);
+  for (const row of now.rows as Array<{ text: string; kind: unknown }>) note(exerciseKey(row.text), row.kind);
+  const scored = await ex.execute(sql`
+    SELECT DISTINCT ON (exercise_key) exercise_key AS key, kind FROM kid_exercise_scores
+    WHERE household_id = ${householdId} AND member_id = ${memberId}
+    ORDER BY exercise_key, created_at DESC, id DESC`);
+  for (const row of scored.rows as Array<{ key: string; kind: unknown }>) note(row.key, row.kind);
   return steps.map(step => step.keepScore !== undefined ? step.keepScore : known.get(exerciseKey(step.text)) ?? null);
+}
+
+/** Remembers a parent's Keep score choice (a save that said it) for each of a kid's exercise words. */
+export async function rememberKeepScore(ex: Executor, householdId: number, memberId: number, steps: Array<{ text: string; keepScore?: ScoreKind | null }>): Promise<void> {
+  const said = new Map<string, ScoreKind | null>();
+  for (const step of steps) if (step.keepScore !== undefined) { const key = exerciseKey(step.text); if (key) said.set(key, step.keepScore); }
+  if (!said.size || !(await tablesReady(ex))) return;
+  const values = sql.join([...said].map(([key, kind]) => sql`(${householdId}, ${memberId}, ${key}, ${kind}, now())`), sql`, `);
+  await ex.execute(sql`
+    INSERT INTO kid_exercise_score_settings (household_id, member_id, exercise_key, kind, updated_at) VALUES ${values}
+    ON CONFLICT (household_id, member_id, exercise_key) DO UPDATE SET kind = EXCLUDED.kind, updated_at = now()`);
+}
+
+async function tablesReady(ex: Executor): Promise<boolean> {
+  const ready = await ex.execute(sql`SELECT to_regclass('kid_exercise_scores') IS NOT NULL AND to_regclass('kid_exercise_score_settings') IS NOT NULL AS ready`);
+  return (ready.rows[0] as { ready?: boolean } | undefined)?.ready === true;
 }
