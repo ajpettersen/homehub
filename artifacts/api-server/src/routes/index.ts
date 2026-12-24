@@ -88,6 +88,7 @@ import kidPicturesRouter from "./kidPictures";
 import memberAvatarsRouter from "./memberAvatars";
 import kioskAvatarsRouter from "./kioskAvatars";
 import kioskMaintenanceRouter from "./kioskMaintenance";
+import kioskVacuumRouter from "./kioskVacuum";
 import rentalsRouter from "./rentals";
 import schoolCalendarRouter from "./schoolCalendar";
 import agentRouter from "./agent";
@@ -121,6 +122,7 @@ router.use(kioskWorkoutRouter);
 router.use(kioskGymRouter);
 router.use(kioskAvatarsRouter);
 router.use(kioskMaintenanceRouter);
+router.use(kioskVacuumRouter);
 // The wall screen app's Sonos relay: a relay token, not a sign-in (routes/sonosRelayDevice.ts).
 router.use(sonosRelayDeviceRouter);
 router.use(requireApprovedHousehold);

@@ -56,8 +56,8 @@ export const ACTIVITY_KINDS = [
   "harper.workouts", "harper.maintenance", "harper.todos", "harper.other",
   // A parent changed a Hatch alarm in Kids → Alarms (routes/hatch.ts).
   "alarm.changed",
-  // The Roborock vacuum, from Home or by voice at the wall screen (lib/vacuums.ts).
-  "vacuum.started", "vacuum.paused", "vacuum.sent_home",
+  // The Roborock vacuum, from Home, by voice at the wall screen, or its pop-up's buttons (lib/vacuums.ts).
+  "vacuum.started", "vacuum.paused", "vacuum.resumed", "vacuum.sent_home",
   // A parent marked a kid as staying home from school today, or took it back (routes/homeToday.ts).
   "kid.home_today",
   // Maintenance marked done at the wall screen, and its Undo (routes/kioskMaintenance.ts).
@@ -92,7 +92,7 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   // When the kids wake up and go to bed is for parents.
   "alarm.changed",
   // When the vacuum runs says when the house is empty or busy, like the thermostats.
-  "vacuum.started", "vacuum.paused", "vacuum.sent_home",
+  "vacuum.started", "vacuum.paused", "vacuum.resumed", "vacuum.sent_home",
   // A kid home from school says who's in the house today, like the thermostats.
   "kid.home_today",
   // Stars waiting for a parent's yes, like a kid's ask.
@@ -152,6 +152,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "alarm.changed": "/kids?view=alarms",
   "vacuum.started": "/",
   "vacuum.paused": "/",
+  "vacuum.resumed": "/",
   "vacuum.sent_home": "/",
   "kid.home_today": "/kids",
   "maintenance.done": "/tasks?view=maintenance",
@@ -390,6 +391,7 @@ export function activityText(item: {
       return item.target ? `started ${which} in ${item.target}` : `started ${which}`;
     }
     case "vacuum.paused": return n > 1 ? `paused ${item.detail ?? "the vacuum"} ${n} times` : `paused ${item.detail ?? "the vacuum"}`;
+    case "vacuum.resumed": return n > 1 ? `resumed ${item.detail ?? "the vacuum"} ${n} times` : `resumed ${item.detail ?? "the vacuum"}`;
     case "vacuum.sent_home": return n > 1 ? `sent ${item.detail ?? "the vacuum"} home ${n} times` : `sent ${item.detail ?? "the vacuum"} home`;
     // detail "on" (home today) or "off" (taken back); the date is always that day's.
     case "kid.home_today": return item.detail === "off" ? `said ${who} is going to school today after all` : `said ${who} is home from school today`;

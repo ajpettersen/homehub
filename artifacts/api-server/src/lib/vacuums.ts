@@ -2,7 +2,9 @@
 //
 // Reads go to the vacuum at most every 30 seconds per household, and only
 // when someone asks (Home's card while it's open, a question to Homie, a
-// command): there is no background polling. Room names come from the stored
+// command, the kitchen wall screen's pop-up): there is no background polling.
+// The wall screen asks for less: status only, at most every 5 minutes while
+// nothing is going and every 45 seconds while a vacuum is (readVacuumsForWall). Room names come from the stored
 // login (the home's room list), matched to the vacuum's rooms
 // (get_room_mapping). Never the map.
 //
@@ -26,6 +28,7 @@ import {
   type StoredVacuum,
 } from "./roborockClient";
 import { roborockLoginStore, type RoborockLoginStore } from "./roborockConnection";
+import { vacuumGoing, wallScreenName, wallVacuumWords, type WallVacuum, type WallVacuumAction, type WallVacuumsAnswer } from "./kioskVacuum";
 import type { VacuumMethod } from "./roborockProtocol";
 import {
   describeVacuum,
@@ -48,6 +51,16 @@ const KEEP_STALE_MS = 60 * 60_000;
 /** "Cleaning the kitchen": the rooms HomeHub last asked for, while that clean can still be going. */
 const ASKED_ROOMS_MS = 3 * 60 * 60_000;
 export const MAX_VACUUMS = 4;
+/** The wall screen's pop-up while nothing is going: a reading this old is fine (a scheduled clean shows within about 5 minutes). */
+export const WALL_IDLE_READ_MS = 5 * 60_000;
+/** While a vacuum is going (cleaning, paused, on its way back, needing help): a reading at most this old. */
+export const WALL_ACTIVE_READ_MS = 45_000;
+/** Reading that often for at most this long in one go (a vacuum left paused or stuck all day), then every 5 minutes again. */
+export const WALL_ACTIVE_FOR_MS = 3 * 60 * 60_000;
+/** A reading older than this (Roborock not answering) isn't shown on the wall screen: it could say "cleaning" long after. */
+export const WALL_STALE_MS = 10 * 60_000;
+/** After a command, the next look reads the vacuum again once it has had this long to change. */
+const RECHECK_AFTER_COMMAND_MS = 8_000;
 
 export interface VacuumCard {
   /** An HMAC of the vacuum's id (SESSION_SECRET): the page names a vacuum by this, never its id. */
@@ -90,6 +103,10 @@ interface HouseholdCache {
   status: VacuumsStatus;
   stale: boolean;
   devices: Map<string, DeviceState>;
+  /** The wall screen's status-only read skipped rooms or the clean summary that were due: Home's card reads again. */
+  statusOnly?: boolean;
+  /** A command was sent: read again from this time on, whatever the cadence (so the wall screen sees it soon too). */
+  recheckAt?: number | null;
 }
 
 export interface VacuumDeps {
@@ -109,6 +126,8 @@ const lastAnswers = new Map<number, VacuumsAnswer>();
 /** Homie waits at most this long for a fresh reading, then answers from the last one. */
 export const VOICE_READ_DEADLINE_MS = 4_000;
 const askedRooms = new Map<string, { at: number; rooms: string[] }>();
+/** Since when the wall screen has seen a vacuum going without a break (the 45-second reads stop after 3 hours). */
+const wallGoingSince = new Map<number, number>();
 
 const defaultDeps: VacuumDeps = {
   store: roborockLoginStore,
@@ -129,6 +148,7 @@ export function forgetVacuums(householdId: number): void {
   lastAnswers.delete(householdId);
   voiceInfo.delete(householdId);
   reading.delete(householdId);
+  wallGoingSince.delete(householdId);
   for (const key of askedRooms.keys()) if (key.startsWith(`${householdId}:`)) askedRooms.delete(key);
   forgetRoborockSession(householdId);
 }
@@ -170,6 +190,44 @@ function cardOf(householdId: number, login: RoborockLogin, vacuum: StoredVacuum,
     rooms: roomNamesFor(login, device),
     readAt: device?.readAt ? new Date(device.readAt).toISOString() : null,
   };
+}
+
+/**
+ * For the kitchen wall screen's pop-up (routes/kioskVacuum.ts): the vacuums
+ * that are going, in the few fields it shows; empty when Roborock isn't
+ * connected, needs a parent, isn't answering, or nothing is going. From the
+ * shared cache, read again (status only) when it's older than 5 minutes, or
+ * 45 seconds while a vacuum is going (for at most 3 hours in one go), and a
+ * few seconds after any command. Never throws for Roborock's problems.
+ */
+export async function readVacuumsForWall(householdId: number, deps?: VacuumDeps): Promise<WallVacuumsAnswer> {
+  const d = depsOr(deps);
+  const stored = await d.store.load(householdId);
+  const login = stored?.login;
+  if (!stored || stored.needsReconnect || !login) {
+    wallGoingSince.delete(householdId);
+    return { vacuums: [] };
+  }
+  const cache = await freshCache(householdId, login, stored.version, d, "wall");
+  const now = d.now();
+  if (cache.status !== "ok") {
+    wallGoingSince.delete(householdId);
+    return { vacuums: [] };
+  }
+  const usable = login.vacuums.slice(0, MAX_VACUUMS).filter(isV1);
+  const vacuums: WallVacuum[] = [];
+  for (const vacuum of usable) {
+    const device = cache.devices.get(vacuum.duid);
+    if (!device?.answered || !device.readAt || now - device.readAt > WALL_STALE_MS) continue;
+    const asked = askedRooms.get(`${householdId}:${vacuum.duid}`);
+    const words = wallVacuumWords(device.status, asked && now - asked.at < ASKED_ROOMS_MS ? asked.rooms : []);
+    if (!words) continue;
+    // One vacuum is "the vacuum"; with more, Roborock's name for each, cleaned (a name that won't clean is "the vacuum" too).
+    vacuums.push({ key: vacuumKey(householdId, vacuum.duid), name: usable.length > 1 ? wallScreenName(vacuum.name) : null, ...words });
+  }
+  if (vacuums.length === 0) wallGoingSince.delete(householdId);
+  else if (!wallGoingSince.has(householdId)) wallGoingSince.set(householdId, now);
+  return { vacuums };
 }
 
 /** The household's vacuums, read from the vacuums if the last reading is older than 30 s. Never throws for Roborock's problems. */
@@ -216,22 +274,41 @@ export async function readVacuumsWithin(householdId: number, ms = VOICE_READ_DEA
   return last ? { ...last, stale: true } : { status: "unavailable", vacuums: [], stale: true };
 }
 
-async function freshCache(householdId: number, login: RoborockLogin, version: Date, d: VacuumDeps): Promise<HouseholdCache> {
+/** How old a reading the wall screen takes: 45 s while a vacuum is going (for at most 3 hours in one go), else 5 minutes. */
+function wallReadMs(householdId: number, cache: HouseholdCache, now: number): number {
+  const going = [...cache.devices.values()].some(device => device.answered && vacuumGoing(device.status));
+  const since = wallGoingSince.get(householdId);
+  return going && (since === undefined || now - since < WALL_ACTIVE_FOR_MS) ? WALL_ACTIVE_READ_MS : WALL_IDLE_READ_MS;
+}
+
+/**
+ * The shared reading, read again when it's too old: 30 s for Home's card and
+ * Homie ("full", which also reads rooms and the clean summary when they're
+ * due), the wall screen's cadence for "wall" (status only). A read already
+ * under way is shared, whichever kind.
+ */
+async function freshCache(householdId: number, login: RoborockLogin, version: Date, d: VacuumDeps, mode: "full" | "wall" = "full"): Promise<HouseholdCache> {
   const cached = caches.get(householdId);
-  if (cached && cached.version === version.getTime() && d.now() - cached.at < VACUUM_READ_MS) return cached;
+  const now = d.now();
+  if (cached && cached.version === version.getTime()) {
+    const recheck = cached.recheckAt != null && now >= cached.recheckAt;
+    if (mode === "full" && now - cached.at < VACUUM_READ_MS && !cached.statusOnly) return cached;
+    if (mode === "wall" && !recheck && now - cached.at < wallReadMs(householdId, cached, now)) return cached;
+  }
   const running = reading.get(householdId);
   if (running) return running;
-  const read = readAll(householdId, login, version, cached?.version === version.getTime() ? cached : undefined, d)
+  const read = readAll(householdId, login, version, cached?.version === version.getTime() ? cached : undefined, d, mode === "wall")
     .finally(() => reading.delete(householdId));
   reading.set(householdId, read);
   return read;
 }
 
-async function readAll(householdId: number, login: RoborockLogin, version: Date, previous: HouseholdCache | undefined, d: VacuumDeps): Promise<HouseholdCache> {
+async function readAll(householdId: number, login: RoborockLogin, version: Date, previous: HouseholdCache | undefined, d: VacuumDeps, statusOnly = false): Promise<HouseholdCache> {
   const now = d.now();
   const devices = new Map(previous?.devices ?? []);
   let status: VacuumsStatus = "ok";
   let stale = false;
+  let skipped = false;
   let current = login;
   for (const vacuum of login.vacuums.slice(0, MAX_VACUUMS)) {
     if (!isV1(vacuum)) continue;
@@ -241,11 +318,17 @@ async function readAll(householdId: number, login: RoborockLogin, version: Date,
       device.status = parseVacuumStatus(await d.rpc(householdId, login, vacuum.duid, "get_status"));
       device.answered = true;
       device.readAt = now;
-      if (!device.segments || now - device.segments.at > SLOW_READ_MS) {
-        device.segments = { at: now, list: parseRoomMapping(await d.rpc(householdId, login, vacuum.duid, "get_room_mapping").catch(slowReadFailed)) };
-      }
-      if (!device.lastCleaned || now - device.lastCleaned.at > SLOW_READ_MS) {
-        device.lastCleaned = { at: now, value: parseLastCleaned(await d.rpc(householdId, login, vacuum.duid, "get_clean_summary").catch(slowReadFailed), now) };
+      const roomsDue = !device.segments || now - device.segments.at > SLOW_READ_MS;
+      const summaryDue = !device.lastCleaned || now - device.lastCleaned.at > SLOW_READ_MS;
+      // The wall screen's read is the status only: it shows neither the room list nor "last cleaned".
+      if (statusOnly) skipped ||= roomsDue || summaryDue;
+      else {
+        if (roomsDue) {
+          device.segments = { at: now, list: parseRoomMapping(await d.rpc(householdId, login, vacuum.duid, "get_room_mapping").catch(slowReadFailed)) };
+        }
+        if (summaryDue) {
+          device.lastCleaned = { at: now, value: parseLastCleaned(await d.rpc(householdId, login, vacuum.duid, "get_clean_summary").catch(slowReadFailed), now) };
+        }
       }
     } catch (err) {
       const problem = err instanceof RoborockError ? err.problem : "unavailable";
@@ -274,7 +357,8 @@ async function readAll(householdId: number, login: RoborockLogin, version: Date,
   // A room the vacuum knows but HomeHub has no name for: read the home's room names again (rarely).
   const known = new Set(current.rooms.map(room => room.id));
   const unknown = [...devices.values()].some(device => device.segments?.list.some(item => !known.has(item.roomId)));
-  if (unknown && now - current.roomsReadAt > ROOM_NAMES_MS) {
+  if (unknown && now - current.roomsReadAt > ROOM_NAMES_MS && statusOnly) skipped = true;
+  else if (unknown && now - current.roomsReadAt > ROOM_NAMES_MS) {
     try {
       current = await d.refreshHome(householdId, current);
       await d.store.update(householdId, current, version);
@@ -288,7 +372,7 @@ async function readAll(householdId: number, login: RoborockLogin, version: Date,
       }
     }
   }
-  const result: HouseholdCache = { at: now, version: version.getTime(), status, stale, devices };
+  const result: HouseholdCache = { at: now, version: version.getTime(), status, stale, devices, statusOnly: skipped, recheckAt: null };
   caches.set(householdId, result);
   return result;
 }
@@ -302,7 +386,8 @@ function slowReadFailed(err: unknown): null {
 // ---------------------------------------------------------------------------
 // Commands
 
-export type VacuumAction = "start" | "pause" | "home" | "rooms";
+/** "resume" is the wall screen's: a paused clean carries on, and it never starts a new one. */
+export type VacuumAction = "start" | "pause" | "home" | "rooms" | "resume";
 
 export type VacuumCommandProblem =
   | "not_connected"
@@ -317,7 +402,11 @@ export type VacuumCommandProblem =
   | "no_answer"
   | "vacuum_refused"
   | "unavailable"
-  | "rate_limited";
+  | "rate_limited"
+  /** The wall screen's resume, when the vacuum isn't paused in the middle of a clean (nothing is sent). */
+  | "not_paused"
+  /** The wall screen asked for something its vacuum can't do now (nothing is sent). */
+  | "not_now";
 
 export type VacuumCommandResult =
   | { ok: true; action: VacuumAction; name: string; rooms: string[]; onlyOne: boolean }
@@ -405,6 +494,14 @@ export async function runVacuumCommand(
       const paused = status?.state === 10;
       method = paused && status?.inCleaning === 3 ? "resume_segment_clean" : paused && status?.inCleaning === 2 ? "resume_zoned_clean" : "app_start";
       if (method === "resume_segment_clean") named = askedRooms.get(`${householdId}:${vacuum.duid}`)?.rooms ?? [];
+    } else if (action === "resume") {
+      // The wall screen's Resume: always read afresh, so an old reading can never turn into a new clean.
+      // Only a clean paused part-way carries on, the way the app's play button does it; anything else sends nothing.
+      const status = parseVacuumStatus(await d.rpc(householdId, login, vacuum.duid, "get_status"));
+      const kind = status?.state === 10 ? status.inCleaning : null;
+      if (kind !== 1 && kind !== 2 && kind !== 3) return { ok: false, problem: "not_paused" };
+      method = kind === 3 ? "resume_segment_clean" : kind === 2 ? "resume_zoned_clean" : "app_start";
+      if (method === "resume_segment_clean") named = askedRooms.get(`${householdId}:${vacuum.duid}`)?.rooms ?? [];
     } else if (action === "pause") {
       method = "app_pause";
     } else {
@@ -415,11 +512,14 @@ export async function runVacuumCommand(
     if (action === "start" && method === "app_start") askedRooms.delete(`${householdId}:${vacuum.duid}`);
     // The next look reads it again soon, once it has had a moment to change.
     const entry = caches.get(householdId);
-    if (entry) entry.at = Math.min(entry.at, d.now() - VACUUM_READ_MS + 8_000);
+    if (entry) {
+      entry.at = Math.min(entry.at, d.now() - VACUUM_READ_MS + RECHECK_AFTER_COMMAND_MS);
+      entry.recheckAt = d.now() + RECHECK_AFTER_COMMAND_MS;
+    }
     const onlyOne = login.vacuums.filter(isV1).length <= 1;
     await (d.record ?? recordActivity)({
       householdId,
-      kind: action === "pause" ? "vacuum.paused" : action === "home" ? "vacuum.sent_home" : "vacuum.started",
+      kind: action === "pause" ? "vacuum.paused" : action === "home" ? "vacuum.sent_home" : action === "resume" ? "vacuum.resumed" : "vacuum.started",
       actor,
       target: named.length ? roomList(named) : null,
       detail: onlyOne ? null : vacuum.name,
@@ -437,6 +537,21 @@ export async function runVacuumCommand(
     if (problem === "no_answer" || problem === "vacuum_refused" || problem === "not_supported" || problem === "rate_limited") return { ok: false, problem };
     return { ok: false, problem: "unavailable" };
   }
+}
+
+/**
+ * The kitchen wall screen's buttons (routes/kioskVacuum.ts): Pause, Resume and
+ * Send home, by the vacuum's key, only when the wall screen's reading says
+ * that's what it can do now (the pop-up's buttons), as the "Wall screen" in
+ * Activity. Resume reads the vacuum again first and only carries on a paused
+ * clean. The caller takes the wall screen's allowance (takeWallVacuumCommand)
+ * first, shared with voice.
+ */
+export async function runWallVacuumCommand(householdId: number, key: string, action: WallVacuumAction, actor: ActivityActor, deps?: VacuumDeps): Promise<VacuumCommandResult> {
+  const shown = await readVacuumsForWall(householdId, deps);
+  const vacuum = shown.vacuums.find(item => item.key === key);
+  if (!vacuum || !vacuum.can.includes(action)) return { ok: false, problem: "not_now" };
+  return runVacuumCommand(householdId, { key }, action, [], actor, deps);
 }
 
 // ---------------------------------------------------------------------------
@@ -461,7 +576,7 @@ class CommandWindow {
   }
 }
 
-/** From the wall screen (Homie): 4 a minute and 20 a day per household. */
+/** From the wall screen (Homie and the pop-up's buttons, one allowance): 4 a minute and 20 a day per household. */
 export const WALL_VACUUM_LIMITS = [{ ms: 60_000, max: 4 }, { ms: 24 * 60 * 60_000, max: 20 }];
 /** From the signed-in app: generous, just a guard against a stuck button. */
 export const APP_VACUUM_LIMITS = [{ ms: 60_000, max: 10 }, { ms: 24 * 60 * 60_000, max: 200 }];
@@ -482,6 +597,7 @@ export function resetVacuums(): void {
   voiceInfo.clear();
   reading.clear();
   askedRooms.clear();
+  wallGoingSince.clear();
   wallWindow.reset();
   appWindow.reset();
 }
