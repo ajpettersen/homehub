@@ -149,7 +149,7 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
             <ul className="min-h-0">
               {routineRows.length > 0 && routineRows.length <= fits - 1 ? (routineRows.map(row => (
                 <li key={row.key} style={{ minHeight: CHORE_ROW }} className="flex items-center">
-                  <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-4 text-left active:opacity-70">
+                  <button type="button" onClick={() => onOpen("kids")} className="flex w-full min-w-0 items-center gap-4 self-stretch text-left active:opacity-70">
                     <Avatar name={row.name} initials={row.initials} color={row.color} />
                     <span className={`min-w-0 flex-1 break-words ${text}`}>{row.name}</span>
                     {row.done
@@ -160,7 +160,7 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
               ))) : routineUsed === 1 ? (
                 // More kids than rows: side by side on one row.
                 <li style={{ minHeight: CHORE_ROW }} className="flex items-center">
-                  <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-5 text-left active:opacity-70">
+                  <button type="button" onClick={() => onOpen("kids")} className="flex w-full min-w-0 items-center gap-5 self-stretch text-left active:opacity-70">
                     {routineRows.slice(0, 4).map(row => (
                       <span key={row.key} className="flex min-w-0 items-center gap-2">
                         <Avatar name={row.name} initials={row.initials} color={row.color} size="h-9 w-9 text-sm" />
@@ -189,7 +189,7 @@ export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresA
             {chores.length === 0 ? (
               setAside ? null : <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
             ) : hidden > 0 ? (
-              <button type="button" onClick={() => (onOpenKid ? onOpenKid(chores[shown.length]?.assigneeName ?? null) : onOpen("kids"))} className={`-mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
+              <button type="button" onClick={() => (onOpenKid ? onOpenKid(chores[shown.length]?.assigneeName ?? null) : onOpen("kids"))} className={`relative z-[1] -my-0.5 -mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
                 +{hidden} more <ChevronRight className="h-5 w-5" />
               </button>
             ) : (
