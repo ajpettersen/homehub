@@ -45,7 +45,7 @@ function firstAudio(text: string, t0: number, gate: Promise<boolean>): Promise<n
     let made: number | null = null;
     const done = (at: number | null) => { if (!heard) { heard = true; resolve(at); } };
     let finished = false;
-    void synthesizeSpeech(openRealtimeLink, speechParts(text)[0], "marin", undefined, () => {
+    void synthesizeSpeech(openRealtimeLink, speechParts(text)[0], { voice: "marin", style: "calm" }, undefined, () => {
       if (made === null) made = performance.now() - t0;
     }).then(() => undefined, err => { if (process.env.SIM_DEBUG) console.error("speech failed", err); }).finally(() => { finished = true; });
     // Nothing is heard before the line passes moderation.

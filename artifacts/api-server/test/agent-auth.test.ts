@@ -114,6 +114,8 @@ for (const [method, url] of [
   ["GET", "/workout-health"], ["PUT", "/workout-reminder"], ["POST", "/workout-reminders/3/answer"],
   ["PUT", "/parent-alerts"], ["POST", "/web-push/subscriptions"], ["POST", "/push-tokens"],
   ["GET", "/household/kiosk-screens"], ["PUT", "/household/kiosk-voice"], ["GET", "/admin/users/x/password-links"],
+  // Homie's style (Calm / Hype), an ordinary household voice setting like the one above.
+  ["PUT", "/household/kiosk-voice/style"],
 ]) {
   assert.ok(!denied(method, url), `${method} ${url} should be allowed`);
 }

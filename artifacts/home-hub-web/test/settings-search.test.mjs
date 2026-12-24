@@ -46,6 +46,9 @@ assert.equal(top("wake name"), "voice/Wake name");
 // The Talk heading and its paragraphs left the Voice page (2026-12-21); searching for Talk still lands there.
 assert.equal(search("talk")[0].section.id, "voice");
 assert.ok(search("test voice").some(m => m.section.id === "voice" && m.item?.label === "Speaking voice"));
+assert.equal(top("hype"), "voice/Homie's style");
+assert.ok(search("announcer").some(m => m.section.id === "voice" && m.item?.label === "Homie's style"));
+assert.ok(search("homie style").some(m => m.section.id === "voice" && m.item?.label === "Homie's style"));
 assert.equal(top("sonos relay"), "sonos/Sonos relay");
 assert.ok(finds("colour", "appearance") && finds("color", "appearance"), "both spellings");
 assert.ok(finds("airbnb", "rental-calendars"));

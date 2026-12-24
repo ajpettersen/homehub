@@ -20,6 +20,7 @@ import webPushRouter from "./webPush";
 import meRouter from "./me";
 import authRouter from "./auth";
 import householdRouter from "./household";
+import householdVoiceStyleRouter from "./householdVoiceStyle";
 import wakeVoicesRouter from "./wakeVoices";
 import voiceLearnedRouter from "./voiceLearned";
 import anniversaryRouter from "./anniversary";
@@ -126,6 +127,7 @@ router.use(requireApprovedHousehold);
 // The owner's assistant, with its API key only (lib/agentAuth.ts).
 router.use(agentRouter);
 router.use(householdRouter);
+router.use(householdVoiceStyleRouter);
 router.use(wakeVoicesRouter);
 // Settings → Voice → What Homie learned (signed-in admins only; never /api/kiosk).
 router.use(voiceLearnedRouter);
