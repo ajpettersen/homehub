@@ -75,8 +75,9 @@ export function RingWatchButtons() {
   return (
     <div className="flex flex-wrap gap-2" data-testid="ring-watch-buttons">
       {list.cameras.map(camera => (
-        <Button key={camera.key} type="button" variant="outline" className="min-h-11 max-w-full" onClick={() => setWatching(camera)}>
-          <Video className="h-4 w-4 shrink-0" /> <span className="truncate">{label(camera)}</span>
+        // A long camera name wraps inside its button on a phone rather than ending in "…".
+        <Button key={camera.key} type="button" variant="outline" className="h-auto min-h-11 max-w-full gap-2 whitespace-normal py-2 text-left" onClick={() => setWatching(camera)}>
+          <Video className="h-4 w-4 shrink-0" /> <span className="min-w-0 break-words">{label(camera)}</span>
         </Button>
       ))}
       <RingWatchDialog camera={watching} onClose={() => setWatching(null)} />
@@ -182,16 +183,18 @@ export function RingCameraSettings() {
       {error && <p className="text-sm font-semibold text-destructive" role="alert">{error}</p>}
       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
         {list.cameras.map(camera => (
-          <li key={camera.key} className="space-y-3 px-4 py-3">
+          <li key={camera.key} className="@container space-y-3 px-4 py-3">
             <div className="flex items-center gap-3">
               {camera.kind === "doorbell" ? <BellRing className="h-5 w-5 shrink-0 text-muted-foreground" /> : <Cctv className="h-5 w-5 shrink-0 text-muted-foreground" />}
-              <p className="min-w-0 flex-1 truncate font-semibold text-foreground">{camera.name}</p>
-              <Button type="button" variant="outline" className="min-h-11 shrink-0" onClick={() => setWatching(camera)}>
+              <p className="min-w-0 flex-1 break-words font-semibold text-foreground">{camera.name}</p>
+              <Button type="button" variant="outline" className="min-h-11 shrink-0 gap-2" onClick={() => setWatching(camera)}>
                 <Video className="h-4 w-4" /> Watch
               </Button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-              <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground">
+            {/* "Pop up on motion" sits right under "Allow on the wall screen" (it depends on it): one column on
+                phones, and two only once the row is wide enough that neither label wraps, with the name on the right. */}
+            <div className="grid gap-3 @lg:grid-cols-2 @lg:items-end">
+              <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground @lg:col-start-1">
                 <span>Allow on the wall screen</span>
                 <Switch
                   checked={camera.onWallScreen}
@@ -200,9 +203,8 @@ export function RingCameraSettings() {
                   aria-label={`Allow ${camera.name} on the wall screen`}
                 />
               </label>
-              <SpokenName camera={camera} disabled={!list.canManage} onSaved={replace} />
               {list.motionReady && camera.onWallScreen && (
-                <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground">
+                <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground @lg:col-start-1">
                   <span>Pop up on motion</span>
                   <Switch
                     checked={camera.motionPopups === true}
@@ -212,6 +214,9 @@ export function RingCameraSettings() {
                   />
                 </label>
               )}
+              <div className="@lg:col-start-2 @lg:row-start-1">
+                <SpokenName camera={camera} disabled={!list.canManage} onSaved={replace} />
+              </div>
             </div>
           </li>
         ))}

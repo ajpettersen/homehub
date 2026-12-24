@@ -133,7 +133,9 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
           <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
             <button type="button" onClick={() => { closePopup(item.key); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
-              <span className="min-w-0 flex-1">
+              {/* Room above and below the words, so a title that wraps (a long camera name, a narrow screen) grows the
+                  card instead of touching its edges; one line still fits the 64 px card. */}
+              <span className="min-w-0 flex-1 py-1.5">
                 <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
                 {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
               </span>

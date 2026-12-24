@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { RingWatchButtons } from "@/components/ring/RingCameras";
 import { AlertTriangle, BatteryFull, BatteryLow, BatteryMedium, Bell, BellRing, Cctv, PersonStanding, Plug, Wifi, WifiOff } from "lucide-react";
@@ -130,8 +130,11 @@ export function eventText(event: RingEvent): string {
   return event.kind === "ding" ? `Ring at ${event.device}` : `Motion at ${event.device}`;
 }
 
-/** Dings and motion, newest first, under Today / Yesterday / a date. Words and times only. */
-export function RingEventList({ events, limit }: { events: RingEvent[]; limit?: number }) {
+/**
+ * Dings and motion, newest first, under Today / Yesterday / a date. Words and times only.
+ * `dense` is Home's "See all": the same small rows and corners as the card's lines above it.
+ */
+export function RingEventList({ events, limit, dense = false }: { events: RingEvent[]; limit?: number; dense?: boolean }) {
   const groups = useMemo(() => {
     const today = new Date();
     const result: { label: string; events: RingEvent[] }[] = [];
@@ -149,12 +152,12 @@ export function RingEventList({ events, limit }: { events: RingEvent[]; limit?: 
       {groups.map(group => (
         <div key={group.label}>
           <p className="mb-1 text-[11px] font-bold uppercase tracking-[.13em] text-muted-foreground">{group.label}</p>
-          <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+          <ul className={dense ? "divide-y divide-border/70 rounded-2xl border border-border bg-card" : "divide-y divide-border rounded-xl border border-border bg-card"}>
             {group.events.map((event, index) => (
-              <li key={index} className="flex items-center gap-3 px-4 py-2.5">
+              <li key={index} className={dense ? "flex items-center gap-2.5 px-4 py-2 text-sm" : "flex items-center gap-3 px-4 py-2.5"}>
                 {event.kind === "ding"
-                  ? <BellRing className="h-5 w-5 shrink-0 text-primary" />
-                  : <PersonStanding className="h-5 w-5 shrink-0 text-muted-foreground" />}
+                  ? <BellRing className={`${dense ? "h-4 w-4" : "h-5 w-5"} shrink-0 text-primary`} />
+                  : <PersonStanding className={`${dense ? "h-4 w-4" : "h-5 w-5"} shrink-0 text-muted-foreground`} />}
                 <span className={`min-w-0 flex-1 break-words ${event.kind === "ding" ? "font-semibold text-foreground" : "text-foreground"}`}>{eventText(event)}</span>
                 <time dateTime={event.at} className="shrink-0 text-sm tabular-nums text-muted-foreground">
                   {new Date(event.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
@@ -186,18 +189,30 @@ function LineIcon({ line }: { line: RingLine }) {
   return <DeviceIcon kind={line.kind} className={`${className} text-muted-foreground`} />;
 }
 
-/** One camera's line: "Driveway · motion 6:12 PM · 4 today", with what's wrong in red. */
+/**
+ * One camera's line: "Driveway · motion 6:12 PM · 4 today", with what's wrong in red.
+ * Each part after the name stays whole and the dot stays with what comes before it, so a
+ * line that wraps on a phone breaks after a dot, never between "9:40" and "PM".
+ */
 function RingLineRow({ line, now }: { line: RingLine; now: Date }) {
   // A chime has no rings or motion of its own: it's only listed when something's wrong.
   const what = line.kind === "chime" ? null : ringLineText(line, now);
   const trouble = ringLineTrouble(line);
+  const parts = [
+    ...(what ? what.split(" · ").map(text => ({ text, className: "text-muted-foreground" })) : []),
+    ...(trouble ? [{ text: trouble, className: "font-semibold text-destructive" }] : []),
+  ];
   return (
-    <li className="flex items-start gap-2.5 px-3.5 py-2 text-sm">
+    <li className="flex items-start gap-2.5 px-4 py-2 text-sm">
       <LineIcon line={line} />
       <p className="min-w-0 flex-1 break-words leading-snug">
         <span className={line.ringAt ? "font-semibold text-foreground" : "font-medium text-foreground"}>{line.name}</span>
-        {what && <span className="text-muted-foreground"> · {what}</span>}
-        {trouble && <span className="font-semibold text-destructive"> · {trouble}</span>}
+        {parts.map((part, index) => (
+          <Fragment key={index}>
+            <span className="text-muted-foreground" aria-hidden>{"\u00a0·"}</span>{" "}
+            <span className={`${part.text.length <= 28 ? "whitespace-nowrap" : ""} ${part.className}`}>{part.text}</span>
+          </Fragment>
+        ))}
       </p>
     </li>
   );
@@ -215,6 +230,9 @@ export function HomeRing({ className = "" }: { className?: string }) {
   if (!snapshot?.connected) return null;
   const now = new Date();
   const lines = ringLines(snapshot.devices, snapshot.events, now);
+  // Nothing listed and nothing wrong: one calm line, not a row of "nothing lately" per camera.
+  // Any listed ring or motion keeps the card (and its "See all").
+  const quiet = snapshot.events.length === 0 && lines.every(line => !line.trouble);
   return (
     <section className={`space-y-2 ${className}`} aria-label="Ring" data-testid="home-ring">
       <div className="flex items-center justify-between">
@@ -223,19 +241,31 @@ export function HomeRing({ className = "" }: { className?: string }) {
       </div>
       <RingProblem snapshot={snapshot} />
       <RingWatchButtons />
-      {lines.length > 0 && (
-        <ul className="divide-y divide-border rounded-xl border border-border bg-card" data-testid="ring-lines">
-          {lines.map(line => <RingLineRow key={line.name} line={line} now={now} />)}
-        </ul>
+      {!quiet && (
+        // Home's card shape (For you, Today): 16 px corners, rows inset 16 px, "See all" as its footer.
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
+          <ul className="divide-y divide-border/70" data-testid="ring-lines">
+            {lines.map(line => <RingLineRow key={line.name} line={line} now={now} />)}
+          </ul>
+          {snapshot.events.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAll(value => !value)}
+              aria-expanded={all}
+              className="flex min-h-11 w-full items-center justify-center border-t border-border/70 text-sm font-medium text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:min-h-10"
+            >
+              {all ? "Hide the list" : `See all ${snapshot.events.length}`}
+            </button>
+          )}
+        </div>
       )}
-      {lines.length === 0 && !snapshot.problemMessage && <p className="text-sm text-muted-foreground">No rings or motion lately.</p>}
+      {quiet && !snapshot.problemMessage && (
+        <p className="flex min-h-12 items-center gap-2.5 rounded-2xl border border-border/70 bg-card/60 px-4 py-1 text-sm text-muted-foreground">
+          <BellRing className="h-4 w-4 shrink-0" aria-hidden /> No rings or motion lately.
+        </p>
+      )}
       {snapshot.eventsPartial && <p className="text-xs text-muted-foreground">Ring didn't answer for every camera, so some may be missing.</p>}
-      {snapshot.events.length > 0 && (
-        <button type="button" onClick={() => setAll(value => !value)} className="min-h-11 text-sm font-semibold text-primary hover:underline" aria-expanded={all}>
-          {all ? "Hide the list" : `See all ${snapshot.events.length}`}
-        </button>
-      )}
-      {all && <RingEventList events={snapshot.events} />}
+      {all && !quiet && <RingEventList events={snapshot.events} dense />}
     </section>
   );
 }
