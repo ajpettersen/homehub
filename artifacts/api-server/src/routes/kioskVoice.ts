@@ -13,7 +13,6 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
-import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
 import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
 import { readHouseholdTopic } from "../lib/voiceHouseholdData";
@@ -1632,13 +1631,6 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const answer = await readVacuumsWithin(scope.householdId).catch(() => null);
       // Follow-ups keep a placeholder, never its words (the vacuum's name and rooms).
       return { action: { type: action.type }, reply: answer ? vacuumStatusReply(answer, action.vacuum) : VACUUM_UNAVAILABLE_REPLY, ok: answer?.status === "ok", noName: VACUUM_STATUS_MEMORY };
-    }
-    case "coloring.make": {
-      // The screen draws it in Kids → Coloring (POST /api/kiosk/coloring), which checks the words,
-      // moderation and the limits. Here only whether it's on, and never the words said back.
-      const enabled = await getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
-      if (!enabled) return { action: { type: action.type, done: false }, reply: "Coloring pages aren't turned on. A parent can turn them on in the HomeHub app.", ok: false };
-      return { action: { ...action, done: true }, reply: "Okay, let's make a coloring page. Watch the screen.", ok: true };
     }
     case "camera.show":
       // The screen opens it (components/kiosk/KioskCameraView.tsx) through /api/kiosk/ring/view, which checks the camera again.

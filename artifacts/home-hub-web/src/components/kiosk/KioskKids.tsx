@@ -1,15 +1,15 @@
 import { FitText } from "./KioskFitText";
-import { ListChecks, ListTodo, Palette, PiggyBank, ShoppingCart, Trophy, type LucideIcon } from "lucide-react";
+import { ListChecks, ListTodo, PiggyBank, ShoppingCart, Trophy, type LucideIcon } from "lucide-react";
 
 // The wall screen's Kids tab gathers the kids' things: chores, their fantasy
 // teams and grocery asks. Nothing scrolls, so a row of big buttons at the top
 // switches between them (styled like the Teams section's "Whose team" row).
 // Chores is the default; Routines shows when a kid has one today, Teams only
 // when a parent set up fantasy teams, Grocery only when the household has
-// kids to ask, Coloring only when a parent turned coloring pages on.
+// kids to ask.
 
 // Money only when the household uses wallets (Spend, Invest and Give, KioskMoney.tsx).
-export type KidsSection = "chores" | "routines" | "money" | "teams" | "grocery" | "coloring";
+export type KidsSection = "chores" | "routines" | "money" | "teams" | "grocery";
 
 const SECTIONS: Record<KidsSection, { label: string; Icon: LucideIcon }> = {
   chores: { label: "Chores", Icon: ListChecks },
@@ -17,7 +17,6 @@ const SECTIONS: Record<KidsSection, { label: string; Icon: LucideIcon }> = {
   money: { label: "Money", Icon: PiggyBank },
   teams: { label: "Teams", Icon: Trophy },
   grocery: { label: "Grocery", Icon: ShoppingCart },
-  coloring: { label: "Coloring", Icon: Palette },
 };
 
 export function KidsSectionSwitch({ sections, current, onSelect, glass, live = false, waiting = 0, routinesLeft = 0, compact = false, vertical = false }: {

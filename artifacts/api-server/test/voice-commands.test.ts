@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   calendarReply,
   choresReply,
+  COLORING_PUT_AWAY_REPLY,
   describeDuration,
   matchChore,
   mealsReply,
@@ -338,18 +339,27 @@ expectAction("What's happening today?", { type: "read", topic: "today" });
 expectAction("Good morning", { type: "read", topic: "today" });
 expectAction("Tell me about today", { type: "read", topic: "today" });
 
-// --- Coloring pages: only with "coloring page" (or sheet/picture); the screen asks for it ---
-expectAction("Make a coloring page of a dragon playing hockey", { type: "coloring.make", subject: "a dragon playing hockey" });
-expectAction("Can you make me a coloring page of a unicorn, please?", { type: "coloring.make", subject: "a unicorn" });
-expectAction("I want a colouring page with a rocket ship", { type: "coloring.make", subject: "a rocket ship" });
-expectAction("coloring sheet of two puppies", { type: "coloring.make", subject: "2 puppies" });
-expectAction("make a dinosaur coloring page", { type: "coloring.make", subject: "dinosaur" });
-expectAction("Print a princess castle coloring page please", { type: "coloring.make", subject: "princess castle" });
-expectAction("make a coloring page of a cat and a dog", { type: "coloring.make", subject: "a cat and a dog" });
-expectType("make a coloring page", "refused");
-expectType("make me a coloring page of something", "refused");
-expectType(`coloring page of ${"a very ".repeat(10)}big dog`, "refused");
-// Without the cue it's never a coloring page.
+// --- Coloring pages are put away: asking for one gets one fixed line, never the AI ---
+for (const said of [
+  "Make a coloring page of a dragon playing hockey",
+  "Can you make me a coloring page of a unicorn, please?",
+  "I want a colouring page with a rocket ship",
+  "coloring sheet of two puppies",
+  "make a dinosaur coloring page",
+  "Print a princess castle coloring page please",
+  "make a coloring page",
+  `coloring page of ${"a very ".repeat(10)}big dog`,
+]) {
+  expectAction(said, { type: "refused", reply: COLORING_PUT_AWAY_REPLY });
+  check(`"${said}" stays with the pattern`, () => assert.equal(voiceNeedsAi(parse(said), said), false));
+}
+// Asking about them is a question for the AI, not a request.
+check("questions about coloring pages reach the AI", () => {
+  for (const said of ["how do I make a coloring page", "where can I print a coloring page"]) {
+    assert.equal(voiceNeedsAi(parse(said), said), true, said);
+  }
+});
+// Without the cue it's never about coloring pages.
 expectType("draw a dragon", "not_understood");
 expectType("make a picture of a dragon", "not_understood");
 

@@ -77,7 +77,6 @@ import { IDLE_CLOCK_DEFAULT_MINUTES, getIdleClockSettings } from "../lib/kioskId
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { TIMER_ALARM_DEFAULTS, getTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
-import { getColoringSettings } from "../lib/coloringPages";
 import { moneyShown } from "../lib/walletBuckets";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
@@ -100,7 +99,6 @@ import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
 import { didYouMeanFavorite, favoriteMayStandIn, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
-import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 import { kioskRoutines } from "../lib/kidRoutines";
 import { buildTicker } from "../lib/kioskTickerFeed";
 
@@ -223,8 +221,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const clockFont = getClockFont(scope.householdId);
     // How the timer-done alarm sounds (Settings → Wall screen → Timer alarm); never takes the summary down.
     const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));
-    // Whether Kids → Coloring shows (Settings → Wall screen → Coloring pages); off on any failure.
-    const coloringPages = getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
     // Whether Kids → Money shows (lib/walletBuckets.ts): buckets switched on and the household uses wallets.
     const money = moneyShown(scope.householdId);
     // The picture frame (Settings → Wall screen → Picture frame): null unless it has a photo and
@@ -298,9 +294,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
       })
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school morning"); return null; });
-    // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
-    const notes = screenBoard(scope.householdId)
-      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
     // Kids' routines today, for Home's "now" strip (lib/kioskNowRoutines.ts on the
     // screen): progress only; Kids → Routines loads the steps itself.
     // `startedAt`: when a kid tapped Start on a day off ("HH:MM"), else null.
@@ -452,6 +445,12 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       kids: members.filter(member => member.role === "child").map(member => ({
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
+      // The household's people, parents and kids, oldest first (never pets): so two people never share a
+      // dot's letters, and a parent's photo shows where only a name is known. (The message board's
+      // `notes.people` until it was put away, 2026-12-23: the same people and fields.)
+      people: members.filter(member => member.role === "parent" || member.role === "child").map(member => ({
+        id: String(member.id), name: member.name, color: member.color, initials: member.initials,
+      })),
       // Which of those kids are home from school today (a parent's switch in the app), by id.
       // Only on a school day: none on a weekend, a school day off or Calendar's one-tap "No school today" (homeTodayCounts).
       homeToday: serverSchoolDay
@@ -463,13 +462,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       // `schoolDay` is the server's verdict (school calendar and Calendar's one-tap "No school today"),
       // which the screen ANDs with its own isSchoolDay; `hatchWake` is "HH:MM" or null.
       routineDay: { schoolDay: serverSchoolDay, hatchWake: await routineHatchWake },
-      // The message board, and who a note can be from (the household's people, oldest first; never pets).
-      notes: {
-        ...(await notes),
-        people: members.filter(member => member.role === "parent" || member.role === "child").map(member => ({
-          id: String(member.id), name: member.name, color: member.color, initials: member.initials,
-        })),
-      },
       groceryRequests: (await groceryRequests).map(request => ({
         id: String(request.id),
         text: request.text,
@@ -507,8 +499,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       clockFont: await clockFont,
       // The timer-done alarm: a built-in sound name, volume, seconds it rings, and whether it says "done" first.
       timerAlarm: await timerAlarm,
-      // Kids → Coloring is on (never the daily limit or anything else).
-      coloringPages: await coloringPages,
       money: await money,
       // The picture frame: after idleMinutes untouched and/or on its schedule, the frame photo (null: never).
       frame: await frame,
@@ -830,36 +820,6 @@ router.post("/kiosk/grocery-requests", requireKioskPairing, async (req, res) => 
     res.status(201).json({ ok: true, id: String(result.id), text: result.text });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a grocery request from the wall screen");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-// A note on the family message board, left at the screen (lib/kioskNotes.ts).
-// memberId null means "Someone". The text passes moderation before it's
-// saved; never log it.
-router.post("/kiosk/notes", requireKioskPairing, async (req, res) => {
-  try {
-    const scope = getKioskScope(res);
-    // null/absent = "Someone"; otherwise a plain positive id (a number or digits), within Postgres's integer.
-    const rawMember = req.body?.memberId;
-    const memberId = rawMember === null || rawMember === undefined ? null
-      : typeof rawMember === "number" || (typeof rawMember === "string" && /^\d{1,10}$/.test(rawMember)) ? Number(rawMember) : NaN;
-    if (memberId !== null && (!Number.isInteger(memberId) || memberId <= 0 || memberId > 2_147_483_647)) {
-      res.status(400).json({ error: "Invalid request" });
-      return;
-    }
-    const result = await addNote({ householdId: scope.householdId, memberId, text: req.body?.text });
-    if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.status(201).json({ ok: true, note: result.note });
-  } catch (err) {
-    if (notesNeedMigration(err)) {
-      res.status(503).json({ error: "The message board isn't ready yet. Ask a parent." });
-      return;
-    }
-    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a note from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

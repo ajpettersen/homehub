@@ -16,7 +16,6 @@ import { wakeTurnWas } from "@/lib/kioskWakeBurst";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 import { speakerForWake, voiceFitForWake } from "@/lib/kioskWakeSpeaker";
 import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
-import { coloringFromVoice } from "./KioskColoring";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -604,8 +603,6 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       }
       // "Show me the sport court": the camera view opens over the screen (KioskCameraView).
       showCameraFromVoice([action, ...(result.actions ?? [])]);
-      // "Make a coloring page of …": Kids → Coloring draws it (and checks the words again).
-      coloringFromVoice([action, ...(result.actions ?? [])]);
       let ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
       if (result.actions) {
         // The AI step already worded the reply; the screen only runs its
