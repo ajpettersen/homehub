@@ -5,13 +5,20 @@
 // can't hide here. Never a real account.
 //
 // Modes (set `fake.mode`, or FAKE_ROBOROCK_MODE_FILE for the script):
-//   "ok"                normal
-//   "robot_check"       sign-in answers with a captcha web page
-//   "too_many_codes"    asking for a code answers 9002
-//   "revoked"           the login is refused (getHomeDetail 2010, home 401, broker 135)
-//   "mqtt_unauthorized" the broker says 135 but the sign-in API still takes the login (Roborock's rate limit)
-//   "silent"            the vacuum never answers
-//   "refuses"           the vacuum answers every action with an error
+//   "ok"                      normal
+//   "robot_check"             sign-in answers with a captcha web page (from the first call, getUrlByEmail)
+//   "code_robot_check"        asking for a code answers with a captcha web page
+//   "login_robot_check"       signing in with the code answers with a captcha web page
+//   "too_many_codes"          asking for a code answers 9002
+//   "too_many_codes_today"    asking for a code answers 3011 (no more code emails today)
+//   "login_too_many_codes"    signing in with the code answers 9002
+//   "url_too_many_requests"   getUrlByEmail answers HTTP 429
+//   "too_many_requests"       asking for a code answers HTTP 429
+//   "login_too_many_requests" signing in with the code answers HTTP 429
+//   "revoked"                 the login is refused (getHomeDetail 2010, home 401, broker 135)
+//   "mqtt_unauthorized"       the broker says 135 but the sign-in API still takes the login (Roborock's rate limit)
+//   "silent"                  the vacuum never answers
+//   "refuses"                 the vacuum answers every action with an error
 
 import { createCipheriv, createDecipheriv, createHash, createHmac } from "node:crypto";
 import { createServer } from "node:http";
@@ -130,12 +137,14 @@ export async function startFakeRoborock({ port = 0, mqttPort = 0, host = "127.0.
     const url = new URL(req.url, base);
     const form = new URLSearchParams(await readBody(req));
     state.requests.push(`${req.method} ${url.pathname}`);
-    if (state.mode === "robot_check" && url.pathname.startsWith("/api/")) {
+    const robotCheck = () => {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end("<html><body>Please complete the captcha to continue</body></html>");
-      return;
-    }
+    };
+    const slowDown = () => json(res, 429, { msg: "Too Many Requests" });
+    if (state.mode === "robot_check" && url.pathname.startsWith("/api/")) return robotCheck();
     if (req.method === "POST" && url.pathname === "/api/v1/getUrlByEmail") {
+      if (state.mode === "url_too_many_requests") return slowDown();
       const email = url.searchParams.get("email");
       state.seenEmails.push(email);
       if (email !== FAKE_EMAIL) return json(res, 200, { code: 2003, msg: "email is invalid" });
@@ -143,7 +152,10 @@ export async function startFakeRoborock({ port = 0, mqttPort = 0, host = "127.0.
     }
     if (req.method === "POST" && url.pathname === "/api/v4/email/code/send") {
       if (!req.headers.header_clientid) return json(res, 200, { code: 1001, msg: "missing" });
+      if (state.mode === "code_robot_check") return robotCheck();
+      if (state.mode === "too_many_requests") return slowDown();
       if (state.mode === "too_many_codes") return json(res, 200, { code: 9002, msg: "too many" });
+      if (state.mode === "too_many_codes_today") return json(res, 200, { code: 3011, msg: "email send exceed daily limits" });
       if (form.get("email") !== FAKE_EMAIL || form.get("type") !== "login") return json(res, 200, { code: 2008, msg: "no account" });
       state.codesSent++;
       return json(res, 200, { code: 200, data: null });
@@ -157,6 +169,9 @@ export async function startFakeRoborock({ port = 0, mqttPort = 0, host = "127.0.
     }
     if (req.method === "POST" && url.pathname === "/api/v4/auth/email/login/code") {
       if (req.headers["x-mercy-k"] !== "fake-mercy-k" || !req.headers["x-mercy-ks"]) return json(res, 200, { code: 1001 });
+      if (state.mode === "login_robot_check") return robotCheck();
+      if (state.mode === "login_too_many_requests") return slowDown();
+      if (state.mode === "login_too_many_codes") return json(res, 200, { code: 9002, msg: "request too frequency" });
       if (form.get("code") !== FAKE_CODE) return json(res, 200, { code: 2018, msg: "wrong code" });
       if (form.get("email") !== FAKE_EMAIL || form.get("country") !== "US" || form.get("countryCode") !== "1") return json(res, 200, { code: 2008 });
       state.signIns++;

@@ -6,8 +6,8 @@
 // its MQTT broker at tcp://127.0.0.1:5079 when you sign in). Sign in with
 // FAKE_EMAIL and FAKE_CODE from test/fakeRoborock.mjs.
 // FAKE_ROBOROCK_MODE_FILE=/path/to/file: the file's text picks a mode
-// ("robot_check", "too_many_codes", "revoked", "mqtt_unauthorized",
-// "silent", "refuses"), read every second.
+// (see the list in test/fakeRoborock.mjs: "robot_check", "too_many_codes",
+// "too_many_requests", "revoked", "silent"…), read every second.
 import { readFileSync } from "node:fs";
 import { FAKE_CODE, FAKE_EMAIL, startFakeRoborock } from "../test/fakeRoborock.mjs";
 

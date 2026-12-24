@@ -1,20 +1,27 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
+import express from "express";
 import {
+  CODE_HOLD_FIRST_MS,
+  CODE_HOLD_MAX_MS,
   RoborockError,
   forgetRoborockSession,
+  holdRoborockCodes,
   parseStoredLogin,
   refreshRoborockHome,
   requestRoborockCode,
   resetRoborockLimits,
   roborockBaseUrls,
+  roborockCodeHold,
   roborockRpc,
   roborockUrlAllowed,
   setRoborockRpcTimeout,
   signInWithRoborockCode,
   type RoborockLogin,
 } from "../src/lib/roborockClient";
+import roborockRouter, { setRoborockRouteReadsForTests } from "../src/routes/roborock";
 import { VACUUM_COMMANDS, decodeV1Message, encodeV1Message, hawkHeader, mqttParams, rpcAnswer, rpcRequest } from "../src/lib/roborockProtocol";
 import { MiniMqtt, MqttError } from "../src/lib/roborockMqtt";
 import { createServer, type Socket as NetSocket } from "node:net";
@@ -61,7 +68,7 @@ for (const file of ["routes/kioskVoice.ts", "lib/voiceAi.ts", "lib/voiceCommands
   assert.doesNotMatch(read(file), /from "\.\.?\/(?:lib\/)?roborock(?:Client|Protocol|Mqtt|Connection)"/, `${file} goes through lib/vacuums.ts`);
 }
 // Logs: outcome codes, counts and milliseconds only. Never the error object, the email, the code, a token, a key, a vacuum or a room.
-const LOG_KEYS = new Set(["reason", "outcome", "roborockCode", "ms", "vacuums", "supported", "rooms", "action", "event", "problem"]);
+const LOG_KEYS = new Set(["reason", "outcome", "roborockCode", "holdMinutes", "ms", "vacuums", "supported", "rooms", "action", "event", "problem"]);
 for (const file of ["routes/roborock.ts", "lib/vacuums.ts", "lib/voiceVacuum.ts"]) {
   const body = code(read(file));
   for (const call of body.matchAll(/(?:req\.log|logger)\.\w+\(\{([^}]*)\}/g)) {
@@ -209,6 +216,7 @@ try {
   const asked = fake.state.requests.length;
   await assert.rejects(paced(() => requestRoborockCode(FAKE_EMAIL)), isProblem("robot_check"));
   assert.equal(fake.state.requests.length, asked + 1, "one request, then it stops");
+  assert.equal(roborockCodeHold(), null, "a robot check at getUrlByEmail doesn't hold codes");
   fake.state.mode = "too_many_codes";
   resetRoborockLimits();
   await assert.rejects(paced(() => requestRoborockCode(FAKE_EMAIL)), isProblem("too_many_codes"));
@@ -410,6 +418,276 @@ try {
   forgetRoborockSession(HOUSEHOLD);
   resetVacuums();
   await fake.close();
+}
+
+// ── Roborock refusing codes: HomeHub holds off signing in, server-wide ──────
+{
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  assert.equal(CODE_HOLD_FIRST_MS, 2 * HOUR);
+  assert.equal(CODE_HOLD_MAX_MS, DAY);
+  const fake = await startFakeRoborock();
+  process.env.ROBOROCK_IOT_URL = fake.url;
+  const failed = (run: () => Promise<unknown>) => run().then(() => assert.fail("expected a refusal"), (err: unknown) => {
+    assert.ok(err instanceof RoborockError, String(err));
+    return err;
+  });
+  try {
+    // A 9002 holds every sign-in request for 2 hours.
+    resetRoborockLimits();
+    fake.state.mode = "too_many_codes";
+    const refusedAt = Date.now();
+    const refused = await failed(() => paced(() => requestRoborockCode(FAKE_EMAIL)));
+    assert.equal(refused.problem, "too_many_codes");
+    assert.equal(refused.code, 9002);
+    assert.equal(refused.hold?.problem, "too_many_codes");
+    assert.equal(refused.hold?.ms, 2 * HOUR);
+    assert.equal(refused.held, false);
+    assert.ok(refused.hold!.until >= refusedAt + 2 * HOUR && refused.hold!.until <= Date.now() + 2 * HOUR, "2 hours from the refusal");
+    assert.deepEqual(roborockCodeHold(), refused.hold);
+    // A try during it never reaches Roborock, neither asking for a code nor using one. These come
+    // straight after the refused one, so they'd be rate_limited had they got as far as takeSignIn.
+    fake.state.mode = "ok";
+    const asked = fake.state.requests.length;
+    for (let i = 0; i < 3; i++) {
+      const held = await failed(() => requestRoborockCode(FAKE_EMAIL));
+      assert.equal(held.problem, "too_many_codes", "held, not rate_limited");
+      assert.equal(held.code, null, "nothing was asked of Roborock");
+      assert.equal(held.held, true);
+      assert.deepEqual(held.hold, refused.hold);
+    }
+    const heldSignIn = await failed(() => signInWithRoborockCode({ baseUrl: fake.url, country: "US", countryCode: "1", clientId: "held" }, FAKE_EMAIL, FAKE_CODE, HOUSEHOLD));
+    assert.equal(heldSignIn.problem, "too_many_codes");
+    assert.equal(heldSignIn.code, null);
+    assert.equal(fake.state.requests.length, asked, "nothing reaches Roborock while codes are held");
+    assert.equal(fake.state.codesSent + fake.state.signIns, 0);
+    // A hold that begins while a sign-in is on its way (another refused meanwhile) stops it before the code is asked for or used.
+    resetRoborockLimits();
+    let from = fake.state.requests.length;
+    const asking = requestRoborockCode(FAKE_EMAIL);
+    holdRoborockCodes("too_many_codes");
+    assert.equal((await failed(() => asking)).code, null);
+    assert.deepEqual(fake.state.requests.slice(from), ["POST /api/v1/getUrlByEmail"], "the code itself is never asked for");
+    resetRoborockLimits();
+    const emailedFirst = await paced(() => requestRoborockCode(FAKE_EMAIL));
+    await wait(1_050);
+    from = fake.state.requests.length;
+    const using = signInWithRoborockCode(emailedFirst, FAKE_EMAIL, FAKE_CODE, HOUSEHOLD);
+    holdRoborockCodes("too_many_codes");
+    assert.equal((await failed(() => using)).code, null);
+    assert.ok(!fake.state.requests.slice(from).includes("POST /api/v4/auth/email/login/code"), "the code is never used");
+    assert.equal(fake.state.signIns, 0);
+
+    // Each 9002 after a hold ends doubles it, up to a day; one already on its way while held doesn't.
+    resetRoborockLimits();
+    let at = Date.UTC(2026, 11, 24, 15);
+    const lengths: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const hold = holdRoborockCodes("too_many_codes", at);
+      lengths.push(hold.ms / HOUR);
+      assert.equal(hold.until, at + hold.ms);
+      assert.equal(holdRoborockCodes("too_many_codes", at + 1_000).ms, hold.ms, "a refusal while held doesn't double it");
+      const end = roborockCodeHold(at + 1_000)!.until;
+      assert.ok(roborockCodeHold(end - 1), "held until its end");
+      assert.equal(roborockCodeHold(end), null, "and over then");
+      at = end + 60_000;
+    }
+    assert.deepEqual(lengths, [2, 4, 8, 16, 24, 24]);
+
+    // A 3011 (no more code emails today) holds a day.
+    resetRoborockLimits();
+    fake.state.mode = "too_many_codes_today";
+    const daily = await failed(() => paced(() => requestRoborockCode(FAKE_EMAIL)));
+    assert.equal(daily.problem, "too_many_codes_today", "its own problem, not login_changed");
+    assert.equal(daily.code, 3011);
+    assert.equal(daily.hold?.problem, "too_many_codes_today");
+    assert.equal(daily.hold?.ms, DAY);
+    assert.deepEqual(roborockCodeHold(), daily.hold);
+    assert.equal(holdRoborockCodes("too_many_codes", daily.hold!.until + 1).ms, DAY, "a 9002 after it doubles from a day: still a day");
+
+    // A 9002 when the emailed code is used holds too.
+    resetRoborockLimits();
+    fake.state.mode = "ok";
+    const emailed = await paced(() => requestRoborockCode(FAKE_EMAIL));
+    fake.state.mode = "login_too_many_codes";
+    const loginRefused = await failed(() => paced(() => signInWithRoborockCode(emailed, FAKE_EMAIL, FAKE_CODE, HOUSEHOLD)));
+    assert.equal(loginRefused.problem, "too_many_codes");
+    assert.equal(loginRefused.code, 9002);
+    assert.equal(loginRefused.hold?.ms, 2 * HOUR);
+    assert.deepEqual(roborockCodeHold(), loginRefused.hold);
+
+    // A code sent successfully clears it, and starts the doubling over.
+    resetRoborockLimits();
+    const ended = holdRoborockCodes("too_many_codes", holdRoborockCodes("too_many_codes", Date.now() - 7 * HOUR).until + 60_000);
+    assert.equal(ended.ms, 4 * HOUR, "two holds, both over by now");
+    assert.equal(roborockCodeHold(), null);
+    fake.state.mode = "ok";
+    const sentBefore = fake.state.codesSent;
+    await paced(() => requestRoborockCode(FAKE_EMAIL));
+    assert.equal(fake.state.codesSent, sentBefore + 1);
+    assert.equal(holdRoborockCodes("too_many_codes").ms, 2 * HOUR, "2 hours again (8 without the code sent)");
+
+    // A code sent while a hold begins (another refusal comes back first) leaves that hold, and the doubling, in place.
+    resetRoborockLimits();
+    holdRoborockCodes("too_many_codes", holdRoborockCodes("too_many_codes", Date.now() - 7 * HOUR).until + 60_000);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const answer = await realFetch(input, init);
+      if (String(input instanceof URL ? input.href : input).includes("/api/v4/email/code/send")) holdRoborockCodes("too_many_codes");
+      return answer;
+    }) as typeof fetch;
+    try {
+      await paced(() => requestRoborockCode(FAKE_EMAIL));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    assert.equal(roborockCodeHold()?.ms, 8 * HOUR, "the hold begun meanwhile stays (after 2 and 4 hours: 8)");
+    assert.equal((await failed(() => requestRoborockCode(FAKE_EMAIL))).code, null, "and holds the next try");
+
+    // Roborock's own slow-downs when a code is asked for or used, its HTTP 429 and a robot check, hold off like a 9002.
+    for (const [mode, step, problem] of [
+      ["too_many_requests", "send", "too_many_requests"],
+      ["code_robot_check", "send", "robot_check"],
+      ["login_too_many_requests", "login", "too_many_requests"],
+      ["login_robot_check", "login", "robot_check"],
+    ] as const) {
+      resetRoborockLimits();
+      fake.state.mode = "ok";
+      const emailedForLogin = step === "login" ? await paced(() => requestRoborockCode(FAKE_EMAIL)) : null;
+      fake.state.mode = mode;
+      const slowed = await failed(() => paced<unknown>(() => (emailedForLogin ? signInWithRoborockCode(emailedForLogin, FAKE_EMAIL, FAKE_CODE, HOUSEHOLD) : requestRoborockCode(FAKE_EMAIL))));
+      assert.equal(slowed.problem, problem, mode);
+      assert.equal(slowed.code, problem === "too_many_requests" ? 429 : 200, `${mode}: Roborock's own answer`);
+      assert.equal(slowed.hold?.problem, problem, mode);
+      assert.equal(slowed.hold?.ms, 2 * HOUR, mode);
+      assert.equal(slowed.held, false, `${mode}: Roborock was asked`);
+      assert.deepEqual(roborockCodeHold(), slowed.hold, mode);
+      fake.state.mode = "ok";
+      const sentSoFar = fake.state.requests.length;
+      assert.equal((await failed(() => requestRoborockCode(FAKE_EMAIL))).code, null, `${mode}: held`);
+      assert.equal(fake.state.requests.length, sentSoFar, `${mode}: nothing sent while held`);
+    }
+    assert.equal(fake.state.signIns, 0);
+
+    // They share the 9002's ladder: each after a hold ends doubles it. One already on its way leaves the hold
+    // as it is; a 3011 makes it a day.
+    resetRoborockLimits();
+    const t0 = Date.UTC(2026, 11, 24, 15);
+    const ladder = [holdRoborockCodes("too_many_codes", t0)];
+    ladder.push(holdRoborockCodes("too_many_requests", ladder[0].until + 60_000));
+    ladder.push(holdRoborockCodes("robot_check", ladder[1].until + 60_000));
+    assert.deepEqual(ladder.map(hold => [hold.problem, hold.ms / HOUR]), [["too_many_codes", 2], ["too_many_requests", 4], ["robot_check", 8]]);
+    const latest = ladder[2];
+    assert.deepEqual(holdRoborockCodes("too_many_requests", latest.until - HOUR), latest, "already on its way: the hold stands");
+    const day = holdRoborockCodes("too_many_codes_today", latest.until - HOUR);
+    assert.deepEqual([day.problem, day.until], ["too_many_codes_today", latest.until - HOUR + DAY]);
+
+    // Never at getUrlByEmail, and never HomeHub's own pace.
+    resetRoborockLimits();
+    fake.state.mode = "url_too_many_requests";
+    const urlSlowed = await failed(() => paced(() => requestRoborockCode(FAKE_EMAIL)));
+    assert.deepEqual([urlSlowed.problem, urlSlowed.code, urlSlowed.hold], ["rate_limited", 429, null]);
+    assert.equal(roborockCodeHold(), null, "a 429 at getUrlByEmail doesn't hold codes");
+    fake.state.mode = "ok";
+    resetRoborockLimits();
+    await paced(() => requestRoborockCode(FAKE_EMAIL));
+    const paceRefused = await failed(() => requestRoborockCode(FAKE_EMAIL));
+    assert.deepEqual([paceRefused.problem, paceRefused.code, paceRefused.hold], ["rate_limited", null, null], "HomeHub's own pace");
+    assert.equal(roborockCodeHold(), null, "HomeHub's own pace never holds codes");
+
+    // The routes, over HTTP: the refusal says until when, GET says so too, and while
+    // held Connect sends nothing and spends none of the household's tries.
+    resetRoborockLimits();
+    setRoborockRouteReadsForTests({ ready: async () => true, connection: async () => null });
+    const logged: Array<Record<string, unknown>> = [];
+    let admin = true;
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+      res.locals.homeHubScope = { householdId: HOUSEHOLD, role: "family", isAdmin: admin, clerkId: "user_admin", linkedFamilyMemberId: 1, propertyIds: [] };
+      const log = (fields: Record<string, unknown>) => { logged.push(fields); };
+      (req as unknown as { log: Record<string, unknown> }).log = { info: log, warn: log, error: log };
+      next();
+    });
+    app.use(roborockRouter);
+    const server = app.listen(0);
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    type Answer = { problem?: string; error?: string; id?: string; codeHold?: { problem: string; until: string } | null };
+    const post = async (route: string, body: unknown) => {
+      const response = await fetch(`${base}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() as Answer };
+    };
+    const codeHoldNow = async () => ((await (await fetch(`${base}/roborock/connection`)).json()) as Answer).codeHold;
+    try {
+      assert.equal(await codeHoldNow(), null, "nothing held, nothing said");
+      fake.state.mode = "too_many_codes";
+      const refusal = await post("/roborock/connection/code", { email: FAKE_EMAIL });
+      assert.equal(refusal.status, 429);
+      assert.equal(refusal.body.problem, "too_many_codes");
+      assert.equal(refusal.body.error, "Roborock is refusing new codes right now. Try once more in about 2 hours.");
+      assert.equal(refusal.body.codeHold?.problem, "too_many_codes");
+      const until = Date.parse(refusal.body.codeHold!.until);
+      assert.equal(new Date(until).toISOString(), refusal.body.codeHold!.until, "the hold's end, as ISO");
+      const precise = roborockCodeHold()!.until;
+      assert.ok(until % 60_000 === 0 && until >= precise && until < precise + 60_000, "rounded up to the minute");
+      assert.ok(until - Date.now() > 2 * HOUR - 10_000 && until - Date.now() <= 2 * HOUR + 60_000, "about 2 hours from now");
+      assert.deepEqual(await codeHoldNow(), refusal.body.codeHold, "GET /roborock/connection says until when");
+      admin = false;
+      assert.equal(await codeHoldNow(), null, "other parents aren't told: only admins connect");
+      admin = true;
+      assert.deepEqual(logged.at(-1), { outcome: "too_many_codes", roborockCode: 9002, holdMinutes: 120, ms: logged.at(-1)!.ms });
+      // Pressed again, more often than the household's 5 tries per 15 minutes: the same answer every time.
+      fake.state.mode = "ok";
+      const sent = fake.state.requests.length;
+      for (let i = 0; i < 6; i++) {
+        const again = await post("/roborock/connection/code", { email: FAKE_EMAIL });
+        assert.equal(again.status, 429);
+        assert.equal(again.body.problem, "too_many_codes", "held, never rate_limited");
+        assert.deepEqual(again.body.codeHold, refusal.body.codeHold);
+      }
+      assert.equal(fake.state.requests.length, sent, "nothing reaches Roborock while codes are held");
+      assert.deepEqual(logged.at(-1), { outcome: "held", holdMinutes: 120 });
+      // A code already emailed isn't sent either; that sign-in starts over once the hold ends.
+      resetRoborockLimits();
+      const started = await post("/roborock/connection/code", { email: FAKE_EMAIL });
+      assert.equal(started.status, 200);
+      holdRoborockCodes("too_many_codes_today");
+      const signIns = fake.state.signIns;
+      const heldFinish = await post("/roborock/connection", { id: started.body.id, code: FAKE_CODE });
+      assert.equal(heldFinish.status, 429);
+      assert.equal(heldFinish.body.problem, "too_many_codes_today");
+      assert.equal(heldFinish.body.error, "Roborock won't send any more codes today. Try once more in about 24 hours.");
+      assert.equal(fake.state.signIns, signIns, "the code wasn't used");
+      assert.deepEqual(logged.at(-1), { outcome: "held", holdMinutes: 1440 });
+      resetRoborockLimits();
+      assert.equal(await codeHoldNow(), null, "GET says when nothing is held");
+      assert.equal((await post("/roborock/connection", { id: started.body.id, code: FAKE_CODE })).status, 410, "that sign-in is gone");
+      // Roborock's own 429 has its own words, not HomeHub's "Too many tries".
+      fake.state.mode = "too_many_requests";
+      const slowed = await post("/roborock/connection/code", { email: FAKE_EMAIL });
+      assert.equal(slowed.status, 429);
+      assert.equal(slowed.body.problem, "too_many_requests");
+      assert.equal(slowed.body.error, "Roborock asked HomeHub to slow down. Try once more in about 2 hours.");
+      assert.equal(slowed.body.codeHold?.problem, "too_many_requests");
+      assert.deepEqual(logged.at(-1), { outcome: "too_many_requests", roborockCode: 429, holdMinutes: 120, ms: logged.at(-1)!.ms });
+      // A robot check keeps its own words; the hold says when to try once more.
+      resetRoborockLimits();
+      fake.state.mode = "code_robot_check";
+      const checked = await post("/roborock/connection/code", { email: FAKE_EMAIL });
+      assert.equal(checked.status, 422);
+      assert.equal(checked.body.error, "Roborock wants a robot check that HomeHub can't do. Try again later; HomeHub won't try to get around it.");
+      assert.equal(checked.body.codeHold?.problem, "robot_check");
+      assert.deepEqual(await codeHoldNow(), checked.body.codeHold);
+      fake.state.mode = "ok";
+      assert.ok(!JSON.stringify(logged).includes(FAKE_EMAIL) && !JSON.stringify(logged).includes(FAKE_CODE), "the log never has the email or the code");
+    } finally {
+      server.close();
+      setRoborockRouteReadsForTests(null);
+    }
+  } finally {
+    resetRoborockLimits();
+    await fake.close();
+  }
 }
 
 // ── routes: who may do what (the guard is each route's first line) ──────────
