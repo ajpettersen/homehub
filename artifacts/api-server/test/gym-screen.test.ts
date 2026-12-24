@@ -23,6 +23,7 @@ import { workoutClock, workoutScreenOrder } from "../src/lib/gymWorkouts";
 import { controlPlaybackIn, pickPlaceSourceWhy, placeNow, type PlaceControlTrace, type PlaybackPlace } from "../src/lib/musicControl";
 import { forgetPlaybackHolds } from "../src/lib/playbackHold";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
+import { gymWeatherView } from "../src/lib/gymWeather";
 import { forgetSonosCache } from "../src/lib/kioskSonos";
 import type { SonosTokenStore } from "../src/lib/sonosClient";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
@@ -432,3 +433,19 @@ if (failures) {
   process.exit(1);
 }
 console.log("gym screen tests passed");
+
+// The resting screen's weather (lib/gymWeather.ts): only the five things shown, never the place, hours or days ahead.
+{
+  const full = {
+    temperatureF: 31.6, feelsLikeF: 25, windMph: 9, humidityPct: 70, code: 71, isDay: true, highF: 34.4, lowF: 19.5,
+    rainChancePct: 40, sunrise: "2026-12-24T07:48", sunset: "2026-12-24T16:35",
+    forecast: [{ date: "2026-12-24", highF: 34, lowF: 19, code: 71, rainChancePct: 40 }],
+    hourly: [{ time: "2026-12-24T13:00", tempF: 30, code: 71, rainChancePct: 40 }], utcOffsetSeconds: -21600,
+  } as unknown as Parameters<typeof gymWeatherView>[0];
+  assert.deepEqual(gymWeatherView(full), { temperatureF: 32, code: 71, isDay: true, highF: 34, lowF: 20 });
+  assert.equal(gymWeatherView(null), null);
+  assert.equal(gymWeatherView({ ...full!, temperatureF: Number.NaN }), null, "no reading, no weather");
+  assert.deepEqual(gymWeatherView({ ...full!, highF: undefined as unknown as number, lowF: Number.NaN }),
+    { temperatureF: 32, code: 71, isDay: true, highF: null, lowF: null }, "a missing high or low is left out");
+}
+console.log("gym weather view tests passed");

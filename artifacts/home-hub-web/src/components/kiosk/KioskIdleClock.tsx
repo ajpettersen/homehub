@@ -106,7 +106,7 @@ function restingClockText(now: Date): { time: string; date: string } {
   };
 }
 
-/** The resting clock's time and date, big: the kitchen's resting clock and the gym screen's (KioskGymRest.tsx). */
+/** The resting clock's time and date, big (the kitchen's; the gym screen rests on the date and weather, KioskGymRest.tsx). */
 export function RestingClockFace({ now }: { now: Date }) {
   const { time, date } = restingClockText(now);
   return (

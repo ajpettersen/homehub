@@ -31,6 +31,9 @@ import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { avatarHeaders, listAvatars, loadAvatar, memberIdParam } from "../lib/memberAvatars";
 import { forgetDuckIn } from "../lib/voiceDuck";
+import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { getKioskWeather } from "../lib/kioskFeeds";
+import { gymWeatherView } from "../lib/gymWeather";
 
 // The gym screen's lock and music (a paired screen whose role is "workout").
 //
@@ -173,6 +176,24 @@ router.get("/kiosk/gym/photo", requireWorkoutScreen, async (req, res) => {
   } catch (err) {
     req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to load the gym screen's background photo");
     res.status(500).end();
+  }
+});
+
+/**
+ * The weather now for the resting screen (lib/gymWeather.ts): the server's cached forecast for the household's
+ * weather place, only temperature, picture, day or night and today's high and low. Open while locked, like the
+ * photo; `{ weather: null }` with no place set or no reading.
+ */
+router.get("/kiosk/gym/weather", requireWorkoutScreen, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const { location } = await getKioskFeedConfig(scope.householdId);
+    const weather = location ? gymWeatherView(await getKioskWeather(location.latitude, location.longitude)) : null;
+    res.set("Cache-Control", "no-store");
+    res.json({ weather });
+  } catch (err) {
+    req.log.warn({ reason: err instanceof Error ? err.name : "unknown" }, "Couldn't load the gym screen's weather");
+    res.json({ weather: null });
   }
 });
 

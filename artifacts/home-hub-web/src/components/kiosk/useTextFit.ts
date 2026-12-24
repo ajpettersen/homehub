@@ -94,6 +94,8 @@ export function useMeasuredOverflow(boxes: React.RefObject<Record<number, HTMLEl
 }
 
 let wordCanvas: CanvasRenderingContext2D | null = null;
+/** Displays that sit inside a line rather than making one. */
+const INLINE = new Set(["inline", "inline-block", "inline-flex"]);
 /** Whether any text in `box` has a word wider than its element's line (hyphenated words may break after a hyphen). */
 function wordTooWide(box: HTMLElement): boolean {
   wordCanvas ??= document.createElement("canvas").getContext("2d");
@@ -105,7 +107,11 @@ function wordTooWide(box: HTMLElement): boolean {
     if (!element || seen.has(element) || !node.textContent?.trim()) continue;
     seen.add(element);
     const style = getComputedStyle(element);
-    const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    // Words in a span (or an inline block, at most the line's width) have the room of the line they sit on.
+    let line: Element = element;
+    while (line.parentElement && line !== box && INLINE.has(getComputedStyle(line).display)) line = line.parentElement;
+    const lineStyle = line === element ? style : getComputedStyle(line);
+    const room = line.clientWidth - parseFloat(lineStyle.paddingLeft) - parseFloat(lineStyle.paddingRight);
     if (room <= 0) continue;
     wordCanvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const text = style.textTransform === "uppercase" ? (element.textContent ?? "").toUpperCase() : element.textContent ?? "";

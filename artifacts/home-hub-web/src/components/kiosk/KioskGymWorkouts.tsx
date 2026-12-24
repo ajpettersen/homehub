@@ -50,16 +50,19 @@ import { MEASURER, useBoxSize, useFontsReady, useMeasuredLists, useMeasuredOverf
 /** "Sure?" waits this long for the second tap. */
 const CONFIRM_MS = 4_000;
 /** What else in an exercise's row steps down with its type (GYM_ROW_TYPE): the space around it, and its number. */
-const ROW_SPACE = ["gap-3 py-2", "gap-3 py-2", "gap-3 py-1.5", "gap-3 py-1.5", "gap-2.5 py-1", "gap-2 py-1", "gap-2 py-1", "gap-1.5 py-0.5", "gap-1.5 py-0.5"] as const;
+// Kept tight (AJ, 2026-12-24: "condense the margins"), so the room goes to bigger type instead.
+const ROW_SPACE = ["gap-2.5 py-1.5", "gap-2.5 py-1.5", "gap-2 py-1", "gap-2 py-1", "gap-2 py-1", "gap-1.5 py-0.5", "gap-1.5 py-0.5", "gap-1.5 py-0.5", "gap-1.5 py-0.5"] as const;
 const ROW_NUMBER = [
-  "h-8 w-8 text-base", "h-8 w-8 text-base", "h-7 w-7 text-[15px]", "h-7 w-7 text-[15px]", "h-6 w-6 text-sm", "h-6 w-6 text-[13px]",
-  "h-6 w-6 text-[12px]", "h-5 w-5 text-[11px]", "h-5 w-5 text-[11px]",
+  "h-7 w-7 text-sm", "h-7 w-7 text-sm", "h-6 w-6 text-[13px]", "h-6 w-6 text-[13px]", "h-5 w-5 text-[12px]", "h-5 w-5 text-[11px]",
+  "h-5 w-5 text-[11px]", "h-5 w-5 text-[11px]", "h-5 w-5 text-[11px]",
 ] as const;
 /**
  * A card's quiet words (notes; when, how long and whose). They go down to 11 px, so they're stronger than the muted
  * colour, which drops to about 4.1:1 at the foot of a light card over a dark background.
  */
 const QUIET = "text-foreground/75";
+/** A note this long or shorter shares a line with sets × reps ("2 × 8 · 8 each side"); a longer one gets its own. */
+const SHORT_NOTE_CHARS = 24;
 /** A card's own pager (the last resort), under its columns: a row of 48 px buttons and a little air. */
 const CARD_PAGER_ROW_PX = 56;
 /** The pager beside a group of cards (more cards than fit across): its column and the gap before it. */
@@ -309,6 +312,16 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
       return <li key="none" className={`text-muted-foreground ${type.detail} ${ROW_SPACE[step]}`} aria-hidden={still || undefined}>No exercises listed for this one.</li>;
     }
     const parts = exerciseParts(exercise);
+    // A short note ("8 each side", "Plyo") joins sets × reps; a longer one is a line or two of its own, under them.
+    const shortNote = !!exercise.notes && exercise.notes.length <= SHORT_NOTE_CHARS;
+    const note = exercise.notes && !squeezeRoom && shortNote ? <span className={`inline-block max-w-full break-words ${QUIET}`}>{exercise.notes}</span> : null;
+    const detail = parts.length > 0 || note ? (
+      <>
+        {parts.length > 0 && <span className="font-medium tabular-nums text-foreground/90">{exerciseLine(parts)}</span>}
+        {parts.length > 0 && note && <span className={QUIET}>{"\u00a0· "}</span>}
+        {note}
+      </>
+    ) : null;
     // Taller than a whole column even at the smallest type (very long notes): a page to itself, its notes smaller still.
     const squeeze = squeezeRoom > 0;
     return (
@@ -316,11 +329,15 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
         <span className={`mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-primary/12 font-semibold tabular-nums text-primary ${ROW_NUMBER[step]}`}>{index + 1}</span>
         <div className={`min-w-0 flex-1 ${squeeze ? "flex h-full flex-col" : ""}`}>
           {/* The whole name, wrapping between words: never "…". */}
-          <p data-fit-text className={`break-words font-semibold ${type.name}`}>{exercise.name}</p>
-          {parts.length > 0 && <p className={`break-words font-medium tabular-nums text-foreground/90 ${type.detail}`}>{exerciseLine(parts)}</p>}
-          {exercise.notes && (squeeze
-            ? <FitBlock className={`min-h-0 flex-1 ${QUIET}`} max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>
-            : <p className={`break-words ${QUIET} ${type.detail}`}>{exercise.notes}</p>)}
+          {/* The name, then sets × reps and a short note ("2 × 8 · 8 each side"): on the name's line when they fit,
+              else on the next line whole (inline blocks), a short note that doesn't fit the rest of that line starting
+              another, the dot staying behind. Never broken inside a word or a number. */}
+          <p className={`break-words ${type.name}`}>
+            <span data-fit-text className="font-semibold">{exercise.name}</span>
+            {detail && <>{"\u2002"}<span className={`inline-block max-w-full break-words ${type.detail}`}>{detail}</span></>}
+          </p>
+          {exercise.notes && !squeeze && !shortNote && <p className={`break-words ${QUIET} ${type.detail}`}>{exercise.notes}</p>}
+          {exercise.notes && squeeze && <FitBlock className={`min-h-0 flex-1 ${QUIET}`} max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>}
         </div>
       </li>
     );
@@ -354,7 +371,7 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
               // px-4 / px-2 and GLASS's 1 px border are cardsGeometry's pad (17 / 9).
               className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden ${n === 1 ? "rounded-[1.75rem] px-4" : "rounded-3xl px-2"} ${GLASS} ${(card.type === "kid" ? card.workout.finished : card.workout.done) ? "ring-2 ring-inset ring-emerald-500/50" : ""}`}
               data-testid={card.type === "kid" ? "gym-kid-workout" : "gym-workout"}>
-              <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={onToggle} onKidSet={onKidSet} minHeight={laidOut?.header ?? undefined} />
+              <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={onToggle} onKidSet={onKidSet} width={placed ? inside : null} minHeight={laidOut?.header ?? undefined} />
               <div className="min-h-0 flex-1 pt-1">
                 <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${drawn},minmax(0,1fr))`, columnGap: g.columnGap }}
                   data-testid="gym-exercises" data-step={step} data-columns={drawn} data-pages={pages.length}>
@@ -408,7 +425,7 @@ const CardMeasurers = memo(function CardMeasurers({ cards, ladder, shapes, headW
       {shapes.map((shape, shapeIndex) => (
         <div key={shape} className={MEASURER} aria-hidden="true" style={{ right: "auto", width: headWidth ?? x }}>
           <div ref={element => { heads.current[shapeIndex * 10000 + index * 100 + at] = element; }}>
-            <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={stillToggle} onKidSet={stillKidSet} still />
+            <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={stillToggle} onKidSet={stillKidSet} width={headWidth ?? x} still />
           </div>
         </div>
       ))}
@@ -427,16 +444,19 @@ const stillKidSet: OnKidSet = async () => ({ ok: false, problem: "", reload: fal
  * A lone card's has Done in words beside the title ("wide"); beside others, Done is a round button, with the title
  * beside the photo ("round") or under the photo and Done ("stacked"), whichever is shorter at the card's width.
  */
-function CardHeader({ card, shape, step, compact, onToggle, onKidSet, minHeight, still = false }: {
+function CardHeader({ card, shape, step, compact, onToggle, onKidSet, width = null, minHeight, still = false }: {
   card: GymCard; shape: HeaderShape; step: number; compact: boolean; onToggle: OnToggle; onKidSet: OnKidSet;
+  /** Its width inside the card, px, when known (a kid's puts what it's worth after the sets when there's room). */
+  width?: number | null;
   /** The tallest header among the cards, so their lists start level. */
   minHeight?: number;
   /** A measuring copy. */
   still?: boolean;
 }) {
   const type = GYM_ROW_TYPE[step];
-  // A kid's: their letter and first name, their workout and its worth, their sets (the same in every shape).
-  if (card.type === "kid") return <KidCardHeader workout={card.workout} type={type} minHeight={minHeight} onSet={onKidSet} still={still} />;
+  // A kid's: their letter and first name, their workout and its worth, their sets.
+  // "round" (and a lone card's "wide"): its stars beside the name; "stacked": after the workout's name.
+  if (card.type === "kid") return <KidCardHeader workout={card.workout} type={type} shape={shape === "stacked" ? "after" : "beside"} width={width} minHeight={minHeight} onSet={onKidSet} still={still} />;
   const { workout } = card;
   const meta = metaText(workout);
   const words = (
@@ -449,14 +469,14 @@ function CardHeader({ card, shape, step, compact, onToggle, onKidSet, minHeight,
   if (shape === "stacked") {
     // gap-1: a photo (36 px) and Done (48 px) still sit side by side in the narrowest card (90 px).
     return (
-      <header className="relative flex shrink-0 flex-col gap-1 border-b border-border/60 py-2" style={minHeight ? { minHeight } : undefined}>
+      <header className="relative flex shrink-0 flex-col gap-1 border-b border-border/60 py-1.5" style={minHeight ? { minHeight } : undefined}>
         <div className="flex flex-wrap items-center justify-between gap-1"><Who people={workout.participants} small />{done}</div>
         <div className="min-w-0">{words}</div>
       </header>
     );
   }
   return (
-    <header className={`relative flex shrink-0 items-center border-b border-border/60 ${shape === "wide" ? "gap-3" : "gap-2"} ${compact ? "py-2" : "py-3"}`} style={minHeight ? { minHeight } : undefined}>
+    <header className={`relative flex shrink-0 items-center border-b border-border/60 ${shape === "wide" ? "gap-3" : "gap-2"} ${compact ? "py-1.5" : "py-2"}`} style={minHeight ? { minHeight } : undefined}>
       <Who people={workout.participants} small={shape !== "wide"} />
       <div className="min-w-0 flex-1">{words}</div>
       {done}

@@ -60,6 +60,7 @@ const OTHER_GATES: Record<string, string> = {
   "POST /kiosk/gym/lock": "requireWorkoutScreen",
   "POST /kiosk/gym/still-here": "requireWorkoutScreen",
   "GET /kiosk/gym/photo": "requireWorkoutScreen",
+  "GET /kiosk/gym/weather": "requireWorkoutScreen",
   "GET /kiosk/gym/avatars": "requireWorkoutScreen",
   "GET /kiosk/gym/avatars/:memberId": "requireWorkoutScreen",
   "GET /kiosk/gym/music": "requireWorkoutScreen",
@@ -85,6 +86,7 @@ const OPEN_GYM_ROUTES: Record<string, string | null> = {
   "POST /kiosk/gym/unlock": null,
   "POST /kiosk/gym/lock": null,
   "GET /kiosk/gym/photo": null,
+  "GET /kiosk/gym/weather": null,
   // The music reads the screen's own room (withGymSettings), never the lock.
   "GET /kiosk/gym/music": "withGymSettings",
   "GET /kiosk/gym/music/search": null,

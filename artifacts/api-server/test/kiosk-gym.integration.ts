@@ -202,7 +202,7 @@ try {
   await admin.query(migration); // safe to run twice
 
   // --- Each screen only its own routes ----------------------------------------------
-  for (const url of ["/kiosk/gym/lock", "/kiosk/gym/music", "/kiosk/gym/music/search?q=x", "/kiosk/workout/today"]) {
+  for (const url of ["/kiosk/gym/lock", "/kiosk/gym/music", "/kiosk/gym/music/search?q=x", "/kiosk/workout/today", "/kiosk/gym/weather"]) {
     ok(await call("GET", url, undefined, home), 403, `home screen GET ${url}`);
   }
   for (const url of ["/kiosk/gym/unlock", "/kiosk/gym/lock", "/kiosk/gym/still-here", "/kiosk/gym/music/pause"]) {
@@ -249,6 +249,10 @@ try {
     ok(await call("GET", "/kiosk/gym/music/search?q=hello", undefined, gym), 200, "search while locked");
     ok(await call("POST", "/kiosk/gym/music/pause", {}, gym), 200, "a music command while locked");
     ok(await call("GET", "/kiosk/gym/photo", undefined, gym), 404, "the background photo isn't behind the lock (none saved here)");
+    // The resting screen's weather: open while locked; no place set here (and no KIOSK_LATITUDE), so none.
+    delete process.env.KIOSK_LATITUDE;
+    delete process.env.KIOSK_LONGITUDE;
+    assert.deepEqual(ok(await call("GET", "/kiosk/gym/weather", undefined, gym), 200, "weather while locked"), { weather: null });
   }
 
   // --- Wrong PINs: 5 lock it; the exit PIN is its own ---------------------------------
