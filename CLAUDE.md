@@ -2440,6 +2440,26 @@ screen) or `workout` (a tablet in the gym). Things to know:
   parents' cards page. `planCards` skips a width where a card's longest word
   won't fit. Before 0151 every routine is a kitchen one and gym saves answer
   503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
+- **Weights on the shared card** (AJ, 2026-12-24; `lib/workoutWeights.ts`,
+  `routes/workoutWeights.ts`, `components/kiosk/KioskGymWeights.tsx`,
+  `components/workouts/WorkoutWeights.tsx`, migration 0156): a weight is a
+  person's for an exercise's words (`exerciseKey`), never the shared
+  workout's, and never changes the planned `weight_lbs`. Each row shows a
+  pill per person: filled in their colour for today's, outlined with a clock
+  for last time's ("+ lb" before any); the whole row opens the number pad (a
+  tab per person, −5 / ½ / +5, 0–999.5 in halves; Save rests 0.7 s when it
+  moves to the next person). No weight where the plan says none (time only,
+  "bodyweight" in the notes, planned 0; `takesWeight`), never guessed from
+  the name. One row per person, words and day; the latest 30 kept. Sharing is
+  judged by who took part when a weight was logged
+  (`workout_weight_sharers`), never by who is on the workout now: the gym
+  card shows weights only for the screen's people, and a shared card's last
+  time only from weights logged together. In the app only parents taking part
+  see and fix a workout's weights, and each adds only their own. The gym
+  route is behind the gym's PIN. Harper's key reads both parents' weights
+  (owner, 2026-12-24), never writes one. Never the kitchen screen or Homie.
+  Before 0156 none show and saving answers 503. Never log a weight or an
+  exercise. Test: `test:workout-weights`.
 - **Kids' gym workouts by the assistant** (owner, 2026-12-24; migration 0154,
   `lib/gymKidWorkoutsApi.ts`, `routes/gymKidWorkouts.ts`):
   `/api/gym-kid-workouts` lists, adds, replaces and deletes Kids → Routines
