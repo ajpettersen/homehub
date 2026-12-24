@@ -4,7 +4,7 @@
 // preview in the app makes of its reads (src/lib/gymPreview.ts).
 import assert from "node:assert/strict";
 import { pagesByHeight } from "../src/components/kiosk/kioskTextFit.ts";
-import { PAD_SETTLE_MS, WEIGHT_PAD, padSaveReady, weightInitials, weightOf, weightText } from "../src/lib/gymScreen.ts";
+import { PAD_SETTLE_MS, WEIGHT_PAD, padSaveReady, shownBest, weightRemovalLabel, weightInitials, weightOf, weightText } from "../src/lib/gymScreen.ts";
 import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
   GYM_KINDS, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS, cardsAcross, cardsGeometry, columnLadder, columnWidthIn,
@@ -454,5 +454,17 @@ assert.equal(padSaveReady(1000, 1000 + 300), false, "a quick second tap is ignor
 assert.equal(padSaveReady(1000, 1000 + 699), false);
 assert.equal(padSaveReady(1000, 1000 + 700), true, "then Save works");
 assert.equal(padSaveReady(1000, 1000, 0), true, "a pad opened from the row isn't held");
+
+// Personal bests: the pill follows a score deleted behind Undo, and comes back on Undo.
+{
+  const scores = [{ id: "1", value: 42 }, { id: "2", value: 30 }, { id: "3", value: 38 }];
+  assert.equal(shownBest("highest", scores, new Set()), 42);
+  assert.equal(shownBest("highest", scores, new Set(["1"])), 38, "the next best shows at once");
+  assert.equal(shownBest("fastest", scores, new Set(["2"])), 38);
+  assert.equal(shownBest("longest", scores, new Set(["1", "2", "3"])), null, "nothing left: the row goes");
+}
+// One Undo for the workout's removed weights.
+assert.equal(weightRemovalLabel([{ name: "Emily", lbs: 22.5 }]), "Removed Emily's 22.5 lb");
+assert.equal(weightRemovalLabel([{ name: "Emily", lbs: 25 }, { name: "AJ", lbs: 40 }]), "Removed 2 weights");
 
 console.log("kiosk gym tests passed");

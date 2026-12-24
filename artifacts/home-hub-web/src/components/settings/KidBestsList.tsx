@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, Trash2, Trophy } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { useUndo } from "@/components/meals/useUndo";
+import { shownBest } from "@/lib/gymScreen";
 
 type Kind = "highest" | "fastest" | "longest";
 interface Score { id: string; value: number; day: string; best: boolean }
@@ -72,6 +73,9 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
             <ul className="divide-y divide-border">
               {kid.exercises.map(entry => {
                 const id = `${kid.memberId}|${entry.key}|${entry.kind}`;
+                // The best from the scores still showing: a delete waiting behind Undo moves the pill at once.
+                const best = shownBest(entry.kind, entry.scores, hidden);
+                if (best === null) return null;
                 const expanded = open === id;
                 return (
                   <li key={id} className="px-3">
@@ -79,7 +83,7 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
                       className="flex min-h-12 w-full items-center gap-2 py-1.5 text-left md:min-h-11">
                       <span className="min-w-0 flex-1 break-words text-sm">{entry.exercise}</span>
                       <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-sm font-semibold tabular-nums text-secondary-foreground">
-                        {BEST_WORD[entry.kind]} {show(entry.kind, entry.best)}
+                        {BEST_WORD[entry.kind]} {show(entry.kind, best)}
                       </span>
                       <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
                     </button>
@@ -88,7 +92,7 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
                         {entry.scores.filter(score => !hidden.has(score.id)).map(score => (
                           <li key={score.id} className="flex items-center gap-2 text-sm">
                             <span className="w-16 shrink-0 text-muted-foreground">{dayLabel(score.day)}</span>
-                            <span className={`flex-1 tabular-nums ${score.best ? "font-semibold" : ""}`}>{show(entry.kind, score.value)}{score.best ? " · best" : ""}</span>
+                            <span className={`flex-1 tabular-nums ${score.value === best ? "font-semibold" : ""}`}>{show(entry.kind, score.value)}{score.value === best ? " · best" : ""}</span>
                             <button type="button" onClick={() => remove(entry.kind, score)} aria-label={`Delete ${show(entry.kind, score.value)} from ${dayLabel(score.day)}`}
                               className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-40 md:h-9 md:w-9">
                               <Trash2 className="h-4 w-4" />

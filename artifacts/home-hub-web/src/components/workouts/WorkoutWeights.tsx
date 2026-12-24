@@ -3,12 +3,11 @@
 // planned weight stays as it is. The server answers only parents taking part in the workout (another adult's
 // weights show only on workouts you share), so on any other workout this shows nothing.
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, X } from "lucide-react";
+import { Pencil, Undo2, X } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
-import { WEIGHT_MAX_LBS, weightText } from "@/lib/gymScreen";
-import { useUndo } from "@/components/meals/useUndo";
+import { WEIGHT_MAX_LBS, weightRemovalLabel, weightText } from "@/lib/gymScreen";
 
 export interface LoggedWeight { exerciseId: string; memberId: string; lbs: number }
 type Person = { id: string; name: string; color?: string | null };
@@ -21,14 +20,15 @@ const EMPTY = "xl:w-36";
 
 const key = (workoutId: string) => ["workout-weights", workoutId];
 
-export interface WorkoutWeightsData { weights: LoggedWeight[]; me: string | null }
+/** `takes`: exercise ids a new weight may be added to (the gym screen's rule, from the server). */
+export interface WorkoutWeightsData { weights: LoggedWeight[]; me: string | null; takes: ReadonlySet<string> }
 
 async function readWeights(workoutId: string): Promise<WorkoutWeightsData | null> {
   const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, { credentials: "include", cache: "no-store" });
   if (response.status === 403 || response.status === 404) return null;
   if (!response.ok) throw new Error("weights");
-  const body = await response.json() as { weights?: LoggedWeight[]; me?: string | null };
-  return { weights: body.weights ?? [], me: body.me ?? null };
+  const body = await response.json() as { weights?: LoggedWeight[]; me?: string | null; takes?: string[] };
+  return { weights: body.weights ?? [], me: body.me ?? null, takes: new Set(body.takes ?? []) };
 }
 
 /** The workout's logged weights, or null where this account can't see them. */
@@ -42,33 +42,110 @@ export function typedWeight(text: string): number | null {
   return text.trim() !== "" && Number.isFinite(value) && value >= 0 && value <= WEIGHT_MAX_LBS && Number.isInteger(value * 2) ? value : null;
 }
 
+const UNDO_MS = 6000;
+type Removal = { workoutId: string; exerciseId: string; memberId: string; name: string; lbs: number };
+const removalKey = (workoutId: string, exerciseId: string, memberId: string) => `${workoutId}|${exerciseId}|${memberId}`;
+
+/**
+ * One Undo for every weight removed in the open workout view: removals made within 6 s of each other wait together
+ * behind one line ("Removed 2 weights · Undo"), hidden meanwhile; Undo brings all of them back, and otherwise each is
+ * sent exactly once (the list is emptied before sending), also when the view closes.
+ */
+export function useWeightRemovals() {
+  const queryClient = useQueryClient();
+  const [waiting, setWaiting] = useState<Removal[]>([]);
+  const waitingRef = useRef<Removal[]>([]);
+  const timer = useRef<number | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [sending, setSending] = useState<ReadonlySet<string>>(new Set());
+
+  const put = (items: Removal[]) => { waitingRef.current = items; setWaiting(items); };
+  const send = useCallback((items: Removal[]) => {
+    if (!items.length) return;
+    const keys = items.map(item => removalKey(item.workoutId, item.exerciseId, item.memberId));
+    // Still hidden while on their way, so a removed weight doesn't flash back before the list is read again.
+    setSending(current => new Set([...current, ...keys]));
+    void Promise.all(items.map(async item => {
+      const response = await fetch(`/api/workout-sessions/${encodeURIComponent(item.workoutId)}/weights`, {
+        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId: item.exerciseId, memberId: item.memberId, lbs: null }),
+      }).catch(() => null);
+      return response?.ok === true;
+    })).then(async results => {
+      if (results.some(ok => !ok)) setProblem("Couldn't remove every weight. Try again.");
+      await Promise.all([...new Set(items.map(item => item.workoutId))].map(id => queryClient.invalidateQueries({ queryKey: key(id) }))).catch(() => undefined);
+      setSending(current => { const next = new Set(current); for (const k of keys) next.delete(k); return next; });
+    });
+  }, [queryClient]);
+  const flush = useCallback(() => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = null;
+    const items = waitingRef.current;
+    waitingRef.current = [];
+    setWaiting([]);
+    send(items);
+  }, [send]);
+
+  const remove = useCallback((item: Removal) => {
+    setProblem(null);
+    const k = removalKey(item.workoutId, item.exerciseId, item.memberId);
+    if (waitingRef.current.some(other => removalKey(other.workoutId, other.exerciseId, other.memberId) === k)) return;
+    put([...waitingRef.current, item]);
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(flush, UNDO_MS);
+  }, [flush]);
+  const undo = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = null;
+    put([]);
+  };
+  // Closing the view sends whatever is waiting.
+  useEffect(() => () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    const items = waitingRef.current;
+    waitingRef.current = [];
+    send(items);
+  }, [send]);
+
+  const hidden = (workoutId: string, exerciseId: string, memberId: string) => {
+    const k = removalKey(workoutId, exerciseId, memberId);
+    return sending.has(k) || waiting.some(item => removalKey(item.workoutId, item.exerciseId, item.memberId) === k);
+  };
+  const bar: ReactNode = (
+    <>
+      {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
+      {waiting.length > 0 && (
+        <div role="status" data-testid="undo-bar"
+          className="fixed inset-x-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl animate-in fade-in slide-in-from-bottom-2 bottom-[calc(var(--phone-tab-bar)+0.5rem)] md:bottom-6">
+          <span className="min-w-0 flex-1 break-words text-sm font-medium">{weightRemovalLabel(waiting)}</span>
+          <button type="button" onClick={undo} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground">
+            <Undo2 className="h-4 w-4" /> Undo
+          </button>
+        </div>
+      )}
+    </>
+  );
+  return { remove, hidden, bar };
+}
+export type WeightRemovals = ReturnType<typeof useWeightRemovals>;
+
 /** Each participant's logged weight on one exercise, with a pencil to fix it. */
-export function ExerciseWeights({ workoutId, exerciseId, people, data }: { workoutId: string; exerciseId: string; people: Person[]; data: WorkoutWeightsData }) {
-  const { weights, me } = data;
+export function ExerciseWeights({ workoutId, exerciseId, people, data, removals }: { workoutId: string; exerciseId: string; people: Person[]; data: WorkoutWeightsData; removals: WeightRemovals }) {
+  const { weights } = data;
+  // Adding is only for yourself, and only on an exercise that takes a weight; a logged one stays fixable.
+  const me = data.takes.has(exerciseId) ? data.me : null;
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // A removed weight waits a few seconds behind Undo (useUndo), hidden here meanwhile.
-  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
-  const undo = useUndo(message => setProblem(message));
-  const logged = people.map(person => ({ person, lbs: removing.has(person.id) ? null : weights.find(entry => entry.exerciseId === exerciseId && entry.memberId === person.id)?.lbs ?? null }));
+  const logged = people.map(person => ({ person, lbs: removals.hidden(workoutId, exerciseId, person.id) ? null : weights.find(entry => entry.exerciseId === exerciseId && entry.memberId === person.id)?.lbs ?? null }));
   const remove = (person: Person, lbs: number) => {
     setEditing(null);
     setProblem(null);
-    const back = () => setRemoving(current => { const next = new Set(current); next.delete(person.id); return next; });
-    setRemoving(current => new Set(current).add(person.id));
-    undo.offer(`Removed ${firstName(person)}'s ${weightText(lbs)} lb`, async () => {
-      const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, {
-        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId, memberId: person.id, lbs: null }),
-      });
-      if (!response.ok) throw new Error("Couldn't remove that weight. Try again.");
-      await queryClient.invalidateQueries({ queryKey: key(workoutId) });
-      back();
-    }, back);
+    removals.remove({ workoutId, exerciseId, memberId: person.id, name: firstName(person), lbs });
   };
   if (!logged.some(entry => entry.lbs !== null) && editing === null) {
+    if (me === null) return null;
     return (
       <div className="-mb-2 xl:my-0">
         <div className={BOXES}>
@@ -81,7 +158,6 @@ export function ExerciseWeights({ workoutId, exerciseId, people, data }: { worko
           ))}
         </div>
         {problem && <p role="alert" className="mt-1 text-sm font-medium text-destructive">{problem}</p>}
-        {undo.bar}
       </div>
     );
   }
@@ -131,7 +207,6 @@ export function ExerciseWeights({ workoutId, exerciseId, people, data }: { worko
         ))}
       </div>
       {problem && <p role="alert" className="mt-1 text-sm font-medium text-destructive">{problem}</p>}
-      {undo.bar}
     </div>
   );
 }

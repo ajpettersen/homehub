@@ -626,3 +626,23 @@ export const PAD_SETTLE_MS = 700;
 export function padSaveReady(openedAt: number, now: number, settleMs = PAD_SETTLE_MS): boolean {
   return now - openedAt >= settleMs;
 }
+
+/**
+ * A kid's best on one exercise from the scores still showing (Kids → Routines → Personal bests): a deleted score waits
+ * behind Undo, and the "Highest 42" pill follows at once. The app's list carries every score of the exercise, so this
+ * is the same best the server works out. Null when none is left (the row then goes).
+ */
+export function shownBest(kind: "highest" | "fastest" | "longest", scores: ReadonlyArray<{ id: string; value: number }>, hidden: ReadonlySet<string>): number | null {
+  let best: number | null = null;
+  for (const score of scores) {
+    if (hidden.has(score.id)) continue;
+    if (best === null || (kind === "fastest" ? score.value < best : score.value > best)) best = score.value;
+  }
+  return best;
+}
+
+/** The Undo line for logged weights removed together in the app: "Removed Emily's 25 lb", else "Removed 2 weights". */
+export function weightRemovalLabel(items: ReadonlyArray<{ name: string; lbs: number }>): string {
+  if (items.length === 1) return `Removed ${items[0].name}'s ${weightText(items[0].lbs)} lb`;
+  return `Removed ${items.length} weights`;
+}

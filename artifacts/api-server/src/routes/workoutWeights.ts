@@ -7,7 +7,7 @@ import { Router, type Request, type Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { db, familyMembersTable, workoutExercisesTable, workoutParticipantsTable, workoutsTable } from "@workspace/db";
 import { requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
-import { mayChangeWeight, saveWeight, validWeight, weightHistory, weightsOnWorkout } from "../lib/workoutWeights";
+import { mayChangeWeight, saveWeight, takesWeight, validWeight, weightHistory, weightsOnWorkout } from "../lib/workoutWeights";
 
 const router = Router();
 
@@ -74,12 +74,13 @@ router.get("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
     if (!workoutId) { res.status(400).json({ error: "Invalid workout id" }); return; }
     const found = await workoutWithPeople(self.householdId, workoutId);
     if (!found || (!found.people.includes(self.memberId) && !req.homehubAgent)) { res.status(404).json({ error: "Workout not found" }); return; }
-    const exercises = await db.select({ id: workoutExercisesTable.id, name: workoutExercisesTable.name }).from(workoutExercisesTable)
-      .where(eq(workoutExercisesTable.workoutId, workoutId));
+    const exercises = await db.select().from(workoutExercisesTable).where(eq(workoutExercisesTable.workoutId, workoutId));
     // Yours, and others' logged while you took part; the key sees all.
     const weights = await weightsOnWorkout(db, self.householdId, workoutId, exercises, req.homehubAgent ? undefined : self.memberId);
     // `me`: who is asking, so the app offers adding a weight only for yourself.
-    res.json({ weights, me: req.homehubAgent ? null : String(self.memberId) });
+    // `takes`: the exercises a new weight may be added to, by the gym screen's rule (takesWeight): not time-only,
+    // bodyweight or planned 0. A weight already logged on another can still be fixed or removed.
+    res.json({ weights, me: req.homehubAgent ? null : String(self.memberId), takes: exercises.filter(takesWeight).map(exercise => String(exercise.id)) });
   } catch (err) {
     fail(req, res, "Failed to read a workout's weights", err);
   }
@@ -98,12 +99,14 @@ router.put("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
     if (!workoutId || !exerciseId || !memberId || (lbs !== null && !validWeight(lbs))) { res.status(400).json({ error: "That weight won't fit (0 to 999.5 lb, in halves)." }); return; }
     const found = await workoutWithPeople(self.householdId, workoutId);
     if (!found || !found.people.includes(self.memberId)) { res.status(404).json({ error: "Workout not found" }); return; }
-    const [exercise] = await db.select({ name: workoutExercisesTable.name }).from(workoutExercisesTable)
+    const [exercise] = await db.select().from(workoutExercisesTable)
       .where(and(eq(workoutExercisesTable.id, exerciseId), eq(workoutExercisesTable.workoutId, workoutId))).limit(1);
     if (!exercise) { res.status(404).json({ error: "Exercise not found" }); return; }
     // Your own, or another's only when it was logged while you took part (joining later gives nothing).
     const allowed = await mayChangeWeight(db, self.householdId, workoutId, exercise.name, memberId, self.memberId, found.workout.scheduledDate ?? found.workout.workoutDate);
     if (!allowed) { res.status(404).json({ error: "Weight not found" }); return; }
+    // Adding follows the gym screen's rule; fixing or removing one already logged always works.
+    if (!allowed.logged && !takesWeight(exercise)) { res.status(404).json({ error: "That exercise doesn't take a weight." }); return; }
     // The logged row's own day (a moved workout's weight stays where it was logged), else the workout's.
     const day = allowed.day;
     const saved = await saveWeight(db, { householdId: self.householdId, memberId, name: exercise.name, lbs, day, workoutId, exerciseId });

@@ -264,6 +264,17 @@ try {
   assert.equal((await admin.query(`SELECT day::text AS day FROM workout_weights WHERE member_id = 1 AND exercise_key = 'reverse lunge'`)).rows[0].day, d2, "a new one goes on the workout's day");
   assert.equal(ok(await call("GET", "/workout-sessions/104/weights"), 200, "AJ's view").me, "1", "who is asking");
 
+  // The app adds a weight by the gym screen's rule (takesWeight); one already logged stays fixable and removable.
+  assert.deepEqual([...ok(await call("GET", "/workout-sessions/100/weights"), 200, "AJ's view").takes].sort(), ["1004"], "not the plank (time only) or the bodyweight push-up");
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1001", memberId: "1", lbs: 20 }), 404, "no weight added to a time-only plank");
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1002", memberId: "1", lbs: 20 }), 404, "nor to a bodyweight push-up");
+  await admin.query(`INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id) VALUES
+      (9030, 1, 1, 'plank', 'Plank', 20, '${today}', 100, 1001);
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9030, 1)`);
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1001", memberId: "1", lbs: 15 }), 200, "a weight logged there before is fixable");
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1001", memberId: "1", lbs: null }), 200, "and removable");
+  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM workout_weights WHERE exercise_key = 'plank'`)).rows[0].n, 0, "gone");
+
   // Someone leaving a shared workout: that workout answers 404, but the weights shared then stay in their list.
   await admin.query(`DELETE FROM workout_participants WHERE workout_id = 100 AND member_id = 2`);
   ok(await call("GET", "/workout-sessions/100/weights", undefined, "emily"), 404, "Emily left the workout");

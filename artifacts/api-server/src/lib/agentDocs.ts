@@ -211,7 +211,7 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         },
         {
           method: "GET", path: "/api/workout-sessions/:id/weights", summary: "The weights logged on one workout, per exercise and person.",
-          response: { weights: [{ exerciseId: "901", memberId: "1", lbs: 50 }, { exerciseId: "901", memberId: "2", lbs: 25 }] },
+          response: { weights: [{ exerciseId: "901", memberId: "1", lbs: 50 }, { exerciseId: "901", memberId: "2", lbs: 25 }], me: null, takes: ["901"] },
         },
       ],
     },

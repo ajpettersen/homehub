@@ -183,15 +183,15 @@ export async function weightsOnWorkout(ex: Executor, householdId: number, workou
  * solo weight), else `workoutDay`. Their own always (an add when none is logged); another's only one logged while
  * the viewer took part. Null: not allowed.
  */
-export async function mayChangeWeight(ex: Executor, householdId: number, workoutId: number, name: string, memberId: number, viewer: number, workoutDay: string): Promise<{ day: string } | null> {
-  if (!(await ready(ex))) return memberId === viewer ? { day: workoutDay } : null;
+export async function mayChangeWeight(ex: Executor, householdId: number, workoutId: number, name: string, memberId: number, viewer: number, workoutDay: string): Promise<{ day: string; logged: boolean } | null> {
+  if (!(await ready(ex))) return memberId === viewer ? { day: workoutDay, logged: false } : null;
   const answer = await ex.execute(sql`SELECT w.day::text AS day FROM workout_weights w
     WHERE w.household_id = ${householdId} AND w.workout_id = ${workoutId} AND w.member_id = ${memberId} AND w.exercise_key = ${exerciseKey(name)}
       AND (${memberId === viewer} OR EXISTS (SELECT 1 FROM workout_weight_sharers sh WHERE sh.weight_id = w.id AND sh.member_id = ${viewer}))
     ORDER BY w.day DESC, w.id DESC LIMIT 1`);
   const row = answer.rows[0] as { day: string } | undefined;
-  if (row) return { day: row.day };
-  return memberId === viewer ? { day: workoutDay } : null;
+  if (row) return { day: row.day, logged: true };
+  return memberId === viewer ? { day: workoutDay, logged: false } : null;
 }
 
 // ── Limits at the gym screen (in memory, like the screen's other caps) ───────
