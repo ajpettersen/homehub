@@ -1,4 +1,4 @@
-import { FitText } from "./KioskFitText";
+import { FitPillText, FitText, usePillWidths } from "./KioskFitText";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bus, CalendarClock, X } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
@@ -198,13 +198,17 @@ export function useDeparturePillShowing(departures: KioskDeparture[], today: str
   return !!active && dismissed;
 }
 
-export function DeparturePill({ departures, today, now, glass, inline = false }: {
+export function DeparturePill({ departures, today, now, glass, inline = false, compact = false }: {
   departures: KioskDeparture[]; today: string; now: Date; glass: string;
   /** Home: just the pill, among the clock's other pills (no row of its own). */
   inline?: boolean;
+  /** Home in a short window: the bar can't grow, and the pill may share a row with another. */
+  compact?: boolean;
 }) {
   const active = activeDeparture(departures, now);
   const dismissed = useDismissed(today, active?.key ?? null);
+  const countdown = !active ? "" : active.state === "now" ? "now!" : `${active.minutesLeft} min`;
+  const widths = usePillWidths(active?.departure.name ?? "", countdown);
   if (!active || !dismissed) return null;
   const urgent = active.state !== "later";
   if (inline) {
@@ -212,12 +216,17 @@ export function DeparturePill({ departures, today, now, glass, inline = false }:
       <button
         type="button"
         onClick={() => setDismissed(today, active.key, false)}
+        style={compact ? widths : undefined}
         className={`flex min-h-12 max-w-[min(16rem,100%)] min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${urgent ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`}`}
         aria-label={`${departureText(active)}: show the countdown`}
       >
         <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-        <FitText min={0.8}>{active.departure.name}</FitText>
-        <span className="shrink-0 tabular-nums">{active.state === "now" ? "now!" : `${active.minutesLeft} min`}</span>
+        {/* A long name gets smaller, then wraps, and the pill grows with it (a little smaller again rather than
+            breaking a word: "Westminster" in Nunito at 1024 px wide). Not in a short window's bar, which can't
+            grow: there it's fitted to the pill like the clock's other pills (a long name made the pill taller
+            than the bar, cutting "8 min" off, and a squeezed one broke "School" in two). */}
+        {compact ? <FitPillText text={active.departure.name} tall /> : <FitText min={0.8} wordMin={0.65}>{active.departure.name}</FitText>}
+        <span className="shrink-0 tabular-nums">{countdown}</span>
       </button>
     );
   }

@@ -24,6 +24,11 @@ architecture context.
   before running commands (values contain characters like `&` that break a
   naive `node --env-file` in some invocations — test whichever way you load
   it).
+- The api-server's typecheck reads `lib/*`'s built declarations: run
+  `pnpm run typecheck:libs` (`tsc --build`) at the root first, or a table
+  new in `lib/db` shows up as "no exported member". Tests that load the app's
+  modules but never query (`test:kiosk-screens`) still need some
+  `DATABASE_URL` set; an unreachable one works.
 
 ## Deployment (Railway)
 
@@ -208,8 +213,10 @@ swallowed for
   Chores, Home's Today; Home's Coming up sizes each row from a canvas measure
   of its title, `linesFor`). One line in a fixed spot (a name, a pill, a
   heading) uses `FitText` (`KioskFitText.tsx`: smaller down to `min`, then it
-  wraps; `oneLine` only where the row can't grow, which then ends in "…" as the
-  last resort); words in a fixed box use `FitBlock` (wraps and shrinks a
+  wraps, going below `min` down to `wordMin` when that's what keeps its
+  longest word whole, as the bus pill's name does at 0.65; `oneLine` only
+  where the row can't grow, which then ends in "…" as the last resort); words
+  in a fixed box use `FitBlock` (wraps and shrinks a
   pixel at a time, in a fixed box or up to a `max-h`: a reward tile, a
   routine step, a day of meals, the song in the music bar). Text wraps
   between words (`break-words`, not `[overflow-wrap:anywhere]`), so a word
@@ -320,9 +327,17 @@ swallowed for
     clock, the date and nearest countdown, the weather now and up to five
     forecast parts (`HEADER_PARTS`, `dayParts` in `KioskWeather.tsx`: today's,
     then tomorrow's, then the day after's by weekday), as many whole ones as
-    the width holds (the rest wrap onto a hidden line). In portrait the date
-    goes under the clock, and the forecast card
-    comes back only when rain, snow or a big swing is coming;
+    the width holds (the rest wrap onto a hidden line). When the bar is too
+    narrow for all of it (rain coming on a small or portrait screen), the
+    weather gives way so the clock's column keeps the room its words need:
+    Radar first, then the weather's words, then the weather now
+    (`homeHeaderFit.ts`, `test:kiosk-home-header-fit`). In a short window the
+    pills ride in the bar, one row: each starts from what its words need on
+    four lines (`usePillWidths`; `FitPillText`, 18 down to 11 px, never
+    narrower than its longest word), and when two long ones can't share it,
+    the second goes to a hidden line and the first takes the row. In portrait
+    the date goes under the clock, and the forecast card comes back only when
+    rain, snow or a big swing is coming;
   - left: up to `HOME_PILLS_MAX` small pills (thermostat, bus, leaving,
     routine: "Morning · Holden & Daphne" names who's still going), then the
     **Today** card: dinner as one line, then fixed rows: chores with Done
@@ -347,8 +362,9 @@ swallowed for
     (from noon without a school morning), Tomorrow 3–10 PM (school and bus
     time from `summary.tomorrow`, first event, high/low, garbage night from
     the ticker's pickup settings), nothing at night; `summary.occasions` is
-    its last line. It never cuts a line: rows wrap to two lines, the type
-    steps down (18 to 14 px), then the least useful line drops by `rank`
+    its last line. It never cuts a line: rows wrap to two lines (the slim
+    tile's too), the type steps down (18 to 14 px), then the least useful
+    line drops by `rank`
     (Tomorrow's high/low first, since the header shows tomorrow). The row
     drops to its compact height before Today loses its second chore, and
     only disappears when even that won't fit.
@@ -358,16 +374,34 @@ swallowed for
     pick"); one camera's name wraps, then shrinks, "…" last.
   Other tabs keep the slim `TopBar`. Nothing time-bound gets a permanent
   line any more: see pop-ups.
-- **Clock font** (Settings → Wall screen → How it looks → Clock font, owner
-  2026-12-16; `kiosk_clock_fonts`, migration 0128, `lib/kioskClockFont.ts`,
-  `lib/kioskClockFonts.ts` on the web): every clock and countdown (Home,
-  `TopBar`, night clock, bus takeover, school morning, timers) wears
-  `.kiosk-clock`. Four bundled OFL faces with equal-width figures in
-  `src/assets/kiosk-fonts/` (Block = Archivo Black, the default; Tall block =
-  Bebas Neue; Clear = Atkinson Hyperlegible; Rounded = Nunito), each with a
-  `width` factor width-sized clocks scale by. Imported with Vite `?url` for
-  hashed, long-cached names; never a CDN. The summary carries only the id
-  (`clockFont`); saving answers 503 before 0128. Test: `test:kiosk-clock-font`.
+- **Font** (Settings → Wall screen → How it looks → Font; owner 2026-12-16,
+  the whole screen since 2026-12-23; `kiosk_clock_fonts`, migration 0128,
+  `lib/kioskClockFont.ts`, `lib/kioskClockFonts.ts` on the web): the chosen
+  family is all of the wall screen's lettering, the gym screen's too. Each of
+  the four is two faces: a clock face with equal-width figures for every
+  clock and countdown (Home, `TopBar`, night clock, bus takeover, school
+  morning, timers), worn through `.kiosk-clock`, and a text face in the same
+  style for everything else. Block (the default) = Archivo Black + Archivo;
+  Tall block = Bebas Neue + Oswald (Bebas has no lowercase); Clear = Atkinson
+  Hyperlegible Bold + Atkinson Hyperlegible Next; Rounded = Nunito Bold +
+  Nunito. The OFL files are bundled in `src/assets/kiosk-fonts/` with their
+  licences and imported with Vite `?url` (hashed, long-cached), never a CDN;
+  the text faces are variable, so every weight in `kioskSizes.ts` is a real
+  one (`font-synthesis: none`). `applyClockFont` puts `--kiosk-font`,
+  `--kiosk-clock-font` and `--kiosk-clock-width` (the clock face's `width`
+  factor, which width-sized clocks scale by) on `<html>`, loads only the
+  chosen family (42–55 KB) and remembers the id in localStorage, so a reload
+  starts in it. Kiosk roots wear `--kiosk-font` (`data-kiosk-root`, the
+  camera, radar and routine-view roots); anything full-screen drawn outside
+  them gets `data-kiosk-lettering`, as the night clock, pairing and
+  `KioskEntry`'s wrapper around the gym screen do. Text measured before it's
+  drawn uses `textWidth` / `linesFor` (`useTextFit.ts`, in the chosen face)
+  and measures again when `useFontsReady()` changes (another family, or a
+  font file arriving). The summary, `/api/kiosk/screen` and
+  `/api/kiosk/gym/lock` carry only the id (`clockFont`); saving answers 503
+  before 0128. Test: `test:kiosk-clock-font`. (The signed-in app's own
+  Inter, Outfit and Fraunces still come from Google Fonts' stylesheets,
+  which every page asks for, the wall screen's included.)
 - **Resting clock** (owner 2026-12-16; `components/kiosk/KioskIdleClock.tsx`,
   `lib/kioskIdleClock.ts`, `kiosk_idle_clock_settings`, migration 0129):
   outside the School morning window and the night clock, the screen rests on
@@ -701,7 +735,11 @@ swallowed for
   (`CALENDAR_TYPE` in `components/kiosk/kioskCalendarFit.ts`, 20px down to
   15px, the weekend's two columns from 24px) and steps down evenly until
   every day fits; each day checks itself with an invisible copy of its rows.
-  Only a day that still can't fit at 15px shows "+N more". The portrait list
+  Only a day that still can't fit at 15px shows "+N more". Titles take a
+  third line whenever the whole day fits that way, and always at 15px, where
+  a whole title and a longer "+N more" beat one cut at two lines
+  (`fitDayLines`; two only if three would show no event at all). The
+  portrait list
   and the day sheet give long titles a second and third line (fewer rows on
   the page, `titleLines`; the portrait list then steps a title down to 22px,
   `agendaFit`). "…" is the last resort,
@@ -836,7 +874,9 @@ swallowed for
   (`lib/kioskMealsWeek.ts`, `KioskMealsTab.tsx`): a day shows only the meals
   it has, planned ones first, and on school days (`isSchoolDay`) the school
   breakfast where none is planned; lunch and dinner are planned meals only.
-  An empty day or week is one calm line, past days are dimmed. Voice has no
+  An empty day or week is one calm line, past days are dimmed. In portrait
+  the whole week's type steps down together (20 to 14 px) until every day's
+  meals fit; only a meal still too long at 14 px ends in "…". Voice has no
   school-menu answer. Tests read a stored real breakfast week
   (`test/fixtures/nutrislice-*.json`, `test:school-menus`), never Nutrislice.
 
@@ -2340,10 +2380,12 @@ screen) or `workout` (a tablet in the gym). Things to know:
   `kiosk_gym_settings`) is the sport court's "little Homie", a Lenovo Tab M8
   (8", about 962×601 CSS pixels; check 853×533 too). It looks like the kitchen
   wall screen with fewer features: the wall screen's background (a photo
-  comes from `GET /api/kiosk/gym/photo`) behind frosted cards, the clock in
-  the clock font, a `KioskTabBar` with Workouts and Music (and Lock while
-  unlocked), and light and dark by the clock (dark 7 PM–7 AM, since it has no
-  weather). Workouts are today's (the workout timezone) for the parents
+  comes from `GET /api/kiosk/gym/photo`) behind frosted cards, its lettering
+  and clocks in the household's **Font** (see Wall screen; `KioskEntry` wraps
+  it in `data-kiosk-lettering`, and its clocks are `TopBar`'s `.kiosk-clock`
+  and the width-scaled `RestingClockFace`), a `KioskTabBar` with Workouts
+  and Music (and Lock while unlocked), and light and dark by the clock (dark
+  7 PM–7 AM, since it has no weather). Workouts are today's (the workout timezone) for the parents
   picked for the screen, ordered by scheduled time, else as added: each a
   glass card with whose, title and every exercise (sets × reps, weight, time,
   notes), in columns when it's alone, paged per card, never cut off. Done

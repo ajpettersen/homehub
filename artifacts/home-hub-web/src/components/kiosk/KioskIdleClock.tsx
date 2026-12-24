@@ -111,7 +111,7 @@ export function RestingClockFace({ now }: { now: Date }) {
   const { time, date } = restingClockText(now);
   return (
     <>
-      {/* .kiosk-clock wears the household's clock font (Settings → Wall screen → Clock font); a wide face shrinks to fit. 28vw keeps "12:45" inside a portrait screen (about 76% of its width). */}
+      {/* .kiosk-clock wears the clock face of the household's font (Settings → Wall screen → Font); a wide face shrinks to fit. 28vw keeps "12:45" inside a portrait screen (about 76% of its width). */}
       <span className="kiosk-clock block leading-none" style={{ fontSize: "min(clamp(6rem, 30vmin, 24rem), calc(28vw / var(--kiosk-clock-width, 1)))" }}>{time}</span>
       <span className="block font-medium leading-tight text-foreground/85" style={{ fontSize: "clamp(1.5rem, 5.2vmin, 4rem)" }}>{date}</span>
     </>

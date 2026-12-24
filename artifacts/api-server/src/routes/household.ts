@@ -1453,7 +1453,7 @@ router.put("/household/kiosk-frame", async (req, res) => {
   }
 });
 
-/** GET /api/household/kiosk-clock-font — the wall screen's clock font id. Admins only. */
+/** GET /api/household/kiosk-clock-font — the wall screen's font id (Settings → Wall screen → Font). Admins only. */
 router.get("/household/kiosk-clock-font", async (req, res) => {
   try {
     const scope = frameAdmin(res);
@@ -1471,7 +1471,7 @@ router.put("/household/kiosk-clock-font", async (req, res) => {
     const scope = frameAdmin(res);
     if (!scope) return;
     const font = parseClockFont(req.body?.font);
-    if (!font) { res.status(400).json({ error: "Pick one of the clock fonts." }); return; }
+    if (!font) { res.status(400).json({ error: "Pick one of the fonts." }); return; }
     await saveClockFont(scope.householdId, font);
     res.json({ ok: true, font });
   } catch (err) {

@@ -637,7 +637,7 @@ export default function Kiosk() {
   // The household's colour theme (Settings → Look & feel), same as the app.
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
-  // The clocks' font (Settings → Wall screen → Clock font); the default until the summary says.
+  // The wall screen's font (Settings → Wall screen → Font); until the summary says, the one this screen wore last.
   const clockFontId = state.kind === "ready" ? state.summary.clockFont : undefined;
   useEffect(() => { applyClockFont(clockFontId); }, [clockFontId]);
   // Settings → Wall screen → Dim at night, handed to the wall app (lib/wallAppNight.ts); the night clock says when.

@@ -1,9 +1,10 @@
 import { FitText } from "./KioskFitText";
+import { textWidth, useFontsReady } from "./useTextFit";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, Briefcase, Bus, CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { personVars } from "@/lib/personColors";
-import { CALENDAR_TYPE, SMALLEST_TYPE, WEEK_START_STEP, fitDayRows, shortTime } from "./kioskCalendarFit";
+import { CALENDAR_TYPE, SMALLEST_TYPE, WEEK_START_STEP, fitDayLines, shortTime } from "./kioskCalendarFit";
 
 /**
  * The wall screen's Calendar tab, readable from across the room. Wide
@@ -310,15 +311,6 @@ function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, Size | nu
   return [ref, size];
 }
 
-let textCanvas: CanvasRenderingContext2D | null | undefined;
-/** A title's width at `px` in the page's own font (0 where there's no canvas). */
-function textWidth(text: string, px: number): number {
-  if (textCanvas === undefined) textCanvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-  if (!textCanvas) return 0;
-  textCanvas.font = `400 ${px}px ${getComputedStyle(document.body).fontFamily}`;
-  return textCanvas.measureText(text).width;
-}
-
 /**
  * Lines a title needs (1 to 3; past three is the "…" last resort) in `width`
  * px, with spare room for where words break. The paged lists (portrait, the
@@ -337,17 +329,6 @@ function linesAt(text: string, px: number, width: number): 1 | 2 | 3 | 4 {
   return across <= width * 0.9 ? 1 : across <= width * 1.75 ? 2 : across <= width * 2.55 ? 3 : 4;
 }
 
-/** Bumps once the web fonts have loaded, so measured titles are measured again in the real font. */
-function useFontsReady(): boolean {
-  const [ready, setReady] = useState(() => typeof document === "undefined" || !document.fonts || document.fonts.status === "loaded");
-  useEffect(() => {
-    if (ready || !document.fonts) return;
-    let live = true;
-    void document.fonts.ready.then(() => { if (live) setReady(true); });
-    return () => { live = false; };
-  }, [ready]);
-  return ready;
-}
 
 // ---------------------------------------------------------------------------
 // Pieces
@@ -588,11 +569,8 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
     // Three lines when every title is whole that way and the day still has room.
     const whole = !three.clamped && three.total <= size.height;
     const need = !whole && level < SMALLEST_TYPE ? Math.max(own, level + 1) : own;
-    // At the smallest step: three lines if they fit (fewer "…"), else two and "+N more".
-    const lines: 2 | 3 = whole || three.total <= size.height ? 3 : 2;
-    const used = lines === 3 ? three : two;
-    const rowsFit = fitDayRows({ barHeights: used.barHeights, eventHeights: used.eventHeights, room: size.height, moreHeight, start: firstUpcoming });
-    const next: DayFit = { key, need, lines, ...rowsFit };
+    // Three lines when they fit; at the smallest step three anyway, with "+N more" ("…" is the last resort).
+    const next: DayFit = { key, need, ...fitDayLines({ two, three, room: size.height, moreHeight, start: firstUpcoming, smallest: level >= SMALLEST_TYPE }) };
     setFit(old => old && old.key === next.key && old.need === next.need && old.lines === next.lines && old.bars === next.bars && old.from === next.from && old.to === next.to ? old : next);
   });
   // Until measured: everything (the column clips it), for one frame at most.
@@ -731,7 +709,7 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
       });
     }
     return result;
-    // fontsReady: measured again in the real font once it has loaded.
+    // fontsReady: measured again in the wall screen's font once it has loaded, and whenever it changes.
   }, [weeks, colors, now, today, size, shape.compact, loading, onOpen, box?.width, fontsReady]);
   return (
     <div ref={boxRef} className="flex min-h-0 flex-1 flex-col rounded-2xl bg-white/85 px-3 pb-2 dark:bg-neutral-900/80">
@@ -801,7 +779,7 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
       });
     }
     return result;
-    // fontsReady: measured again in the real font once it has loaded.
+    // fontsReady: measured again in the wall screen's font once it has loaded, and whenever it changes.
   }, [week, index, colors, now, day, rowHeight, twoLineHeight, threeLineHeight, sheet?.width, tight, fontsReady]);
 
   const heading = day === today ? "Today"

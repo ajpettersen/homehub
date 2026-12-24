@@ -198,9 +198,24 @@ html[data-density="compact"] { --phone-tab-bar: calc(3.5rem + 1px + env(safe-are
   to { transform: scale(1.12) translate3d(-1.5%, -1%, 0); }
 }
 
-/* The wall screen's clocks and countdowns (Settings → Wall screen → Clock font,
-   lib/kioskClockFonts.ts). Outside any layer, so it wins over font-serif and
-   tracking utilities. The faces are single weights: no faked bold. */
+/* The wall screen's lettering (Settings → Wall screen → Font,
+   lib/kioskClockFonts.ts): every kiosk root wears --kiosk-font, the chosen
+   family's text face, and so do the app's own font classes inside them (outside
+   any layer, so this wins over font-sans and font-serif). The roots: the wall
+   screen's, its pairing, notice and night screens, the gym screen (through
+   KioskEntry), and the overlays drawn straight on <body>. Each text face really
+   has every weight used here, and nothing is faked bold or slanted.
+   `.kiosk-clock`, below, still puts the clock face on clocks and countdowns. */
+:where([data-kiosk-lettering], [data-kiosk-root], [data-kiosk-camera-root], [data-kiosk-radar-root], [data-kiosk-routine-view]),
+:where([data-kiosk-lettering], [data-kiosk-root], [data-kiosk-camera-root], [data-kiosk-radar-root], [data-kiosk-routine-view]) :is(.font-sans, .font-serif, .font-display) {
+  font-family: var(--kiosk-font, var(--font-sans));
+  font-synthesis: none;
+}
+
+/* The wall screen's clocks and countdowns (the clock face of the font picked in
+   Settings → Wall screen → Font, lib/kioskClockFonts.ts). Outside any layer, so
+   it wins over font-serif and tracking utilities, and after the lettering rule
+   above, so it wins there too. The faces are single weights: no faked bold. */
 .kiosk-clock {
   font-family: var(--kiosk-clock-font, var(--font-serif));
   font-variant-numeric: tabular-nums;

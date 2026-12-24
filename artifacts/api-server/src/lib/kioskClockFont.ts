@@ -1,5 +1,7 @@
 /**
- * The wall screen's clock font (Settings → Wall screen → Clock font). The
+ * The wall screen's font (Settings → Wall screen → Font; it was "Clock font"
+ * until 2026-12-23, when it grew from the clocks to all the wall screen's
+ * lettering). The
  * owner found the old serif clock's 3s hard to read (2026-12-16), so the
  * clocks and countdowns use one of a few bundled, open-licensed faces with
  * unmistakable digits. The faces live in the web app

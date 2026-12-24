@@ -14,6 +14,7 @@ export function NightClock({ now, onWake }: { now: Date; onWake: () => void }) {
   return (
     <button
       type="button"
+      data-kiosk-lettering
       onClick={onWake}
       className="flex min-h-screen w-full cursor-none select-none flex-col items-center justify-center bg-black text-neutral-500"
       aria-label="Wake the screen"
