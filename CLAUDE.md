@@ -3910,6 +3910,24 @@ Workouts is out of the nav until the signed-in person takes part in one
 (`GET /api/workout-status`, `lib/workoutStatus.ts`); /workouts then shows a
 start card. Settings → Notifications links to it.
 
+**Parents only** (security review, 2026-12-23): every route in
+`routes/workouts.ts` except `GET /workout-status` starts with
+`workoutParentsOnly`. An approved family account linked to a parent record
+(admin or not) and Harper's key get the whole household's workouts, both
+parents' and Together ones; a cleaner, a kid's login or an adult not linked
+to a parent gets 403 before anything is read or written. Only parents take
+part in a workout (`validateAdultIds`), and a parent who takes part can't be
+made a child or pet until they're off their workouts
+(`PUT /family-members/:id`, 409), so there's no "taking part" case for
+anyone else. `/workout-status` stays open and says "no" to them (a 403 there
+would show Workouts in their nav). A new workouts route must start with
+`workoutParentsOnly`: `test:workout-access` (real app, throwaway schema)
+fails otherwise. Every route there catches its own errors and logs them only
+through `failure(err)`, the error's name and code: a failed query's error
+holds the values it sent (titles, notes, goals, limitations), and an uncaught
+one reaches Express's default handler, which prints all of it. Preferences
+take whole numbers only (the generated schema doesn't check `integer`).
+
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
 each workout shows whose it is by family colour, "Together" with both
 colours, and a circle to check it off (`/workout-sessions/:id/complete`) or
@@ -3950,8 +3968,8 @@ asked (2026-12-15) for one **opt-in** reminder, below.
   savepoint, so before 0114 moving still works and Health shows 0 moved.
   "Skipped" is the existing `skipped` status.
 - All of it is signed-in app only: nothing under `/api/kiosk`, no voice tool,
-  and the agent key is refused on `/workout-health`, `/workout-reminder` and
-  `/workout-reminders/*` (`AGENT_DENY_LIST`). Test: `test:workout-reminder`
+  and the agent key acts as the owner there, as everywhere since 2026-12-15.
+  Test: `test:workout-reminder`
   (planner, dev database), the service worker's in
   `test/sw-notification-navigation.test.mjs`. "Paste a plan"
 (`POST /api/ai/workout-import`, `WorkoutImportPanel.tsx`) turns text or a
