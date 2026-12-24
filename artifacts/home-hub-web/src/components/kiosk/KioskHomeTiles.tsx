@@ -227,7 +227,7 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
     </button>
   );
   const nowLine = (
-    <button type="button" onClick={onOpenMusic} className="@container flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
+    <button type="button" onClick={onOpenMusic} className="@container flex min-w-0 flex-1 items-center gap-3 self-stretch text-left active:opacity-70">
       {/* The art gives its room to the words in a narrow tile, or to a long title. */}
       {narrow ? null : playing?.imageUrl
         ? <img src={playing.imageUrl} alt="" className={`h-12 w-12 shrink-0 rounded-lg object-cover ${artHidden}`} />

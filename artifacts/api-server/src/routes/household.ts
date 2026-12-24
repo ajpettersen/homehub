@@ -27,7 +27,6 @@ import { SpotifyError, problemMessage, spotifyConfig, spotifySession } from "../
 import { sonosConfig } from "../lib/sonosClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { clearNotes, deleteNote, listNotes, notesEnabled, notesNeedMigration, setNotesEnabled } from "../lib/kioskNotes";
 import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
 import { DEFAULT_SPEECH_STYLE, SAMPLE_LINE, SPEECH_STYLES, SPEECH_VOICES, TABLET_VOICE, isSpeechChoice, isSpeechStyle, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
@@ -38,7 +37,6 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { SchoolMorningNeedsMigration, getSchoolMorningSettings, parseSchoolMorningSettings, saveSchoolMorningSettings } from "../lib/schoolMorningSettings";
-import { ColoringNeedsMigration, getColoringSettings, saveColoringEnabled } from "../lib/coloringPages";
 import { FRAME_IDLE_CHOICES, FrameNeedsMigration, getFramePhoto, getFrameSettings, parseIdleMinutes, parseSchedule, removeFramePhoto, saveFramePhoto, saveFrameTiming } from "../lib/kioskFrameSettings";
 import { stripPhotoMetadata } from "../lib/photoMetadata";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
@@ -623,76 +621,6 @@ router.put("/household/playlists/order", async (req, res) => {
   }
 });
 
-// ── The wall screen's family message board (lib/kioskNotes.ts), household admins only ──
-// Never log a note's text.
-
-const NOTES_MIGRATION = "The message board needs a database update (migration 0091) first.";
-
-async function notesBoardForApp(householdId: number) {
-  return { enabled: await notesEnabled(householdId), notes: await listNotes(householdId) };
-}
-
-/** GET /api/household/kiosk-notes — the board's notes and whether it's on. */
-router.get("/household/kiosk-notes", async (req, res) => {
-  try {
-    const scope = requireWallScreenAdmin(res);
-    if (!scope) return;
-    res.json(await notesBoardForApp(scope.householdId));
-  } catch (err) {
-    if (notesNeedMigration(err)) { res.json({ enabled: true, notes: [], needsMigration: true }); return; }
-    req.log.error({ errName: (err as Error)?.name }, "Failed to load the message board");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-notes {enabled} — switch the board on or off. */
-router.put("/household/kiosk-notes", async (req, res) => {
-  try {
-    const scope = requireWallScreenAdmin(res);
-    if (!scope) return;
-    if (typeof req.body?.enabled !== "boolean") {
-      res.status(400).json({ error: "Send { enabled: true or false }." });
-      return;
-    }
-    await setNotesEnabled(scope.householdId, req.body.enabled);
-    res.json(await notesBoardForApp(scope.householdId));
-  } catch (err) {
-    if (notesNeedMigration(err)) { res.status(503).json({ error: NOTES_MIGRATION }); return; }
-    req.log.error({ errName: (err as Error)?.name }, "Failed to switch the message board");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** DELETE /api/household/kiosk-notes/:id — delete one note. */
-router.delete("/household/kiosk-notes/:id", async (req, res) => {
-  try {
-    const scope = requireWallScreenAdmin(res);
-    if (!scope) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ error: "Invalid note" }); return; }
-    if (!(await deleteNote(scope.householdId, id))) { res.status(404).json({ error: "That note is already gone." }); return; }
-    res.json(await notesBoardForApp(scope.householdId));
-  } catch (err) {
-    if (notesNeedMigration(err)) { res.status(503).json({ error: NOTES_MIGRATION }); return; }
-    req.log.error({ errName: (err as Error)?.name }, "Failed to delete a note");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** DELETE /api/household/kiosk-notes — clear the whole board. */
-router.delete("/household/kiosk-notes", async (req, res) => {
-  try {
-    const scope = requireWallScreenAdmin(res);
-    if (!scope) return;
-    await clearNotes(scope.householdId);
-    res.json(await notesBoardForApp(scope.householdId));
-  } catch (err) {
-    if (notesNeedMigration(err)) { res.status(503).json({ error: NOTES_MIGRATION }); return; }
-    req.log.error({ errName: (err as Error)?.name }, "Failed to clear the message board");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
 /**
  * What Settings → Voice shows: `speechVoice` is the choice (an OpenAI voice or
  * "tablet", the wall screen app's own voice), `voices` the OpenAI ones,
@@ -881,7 +809,7 @@ router.post("/household/kiosk-calendars", async (req, res) => {
     const url = normalizeCalendarUrl(req.body?.url);
     const kind = req.body?.kind === undefined ? "mixed" : req.body.kind;
     if (!CALENDAR_KINDS.includes(kind)) {
-      res.status(400).json({ error: "Choose Family, Work or Mixed for the calendar." });
+      res.status(400).json({ error: "Choose Family, Work, Mixed or Game schedule for the calendar." });
       return;
     }
     if (!label) {
@@ -1097,14 +1025,14 @@ router.delete("/household/kiosk-calendars/:index", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-calendars/:index/kind {kind} — Family, Work or Mixed (the AI sorts each event). */
+/** PUT /api/household/kiosk-calendars/:index/kind {kind} — Family, Work, Mixed (the AI sorts each event) or Game schedule (only the game-time chant reads it). */
 router.put("/household/kiosk-calendars/:index/kind", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const kind = req.body?.kind;
     if (!CALENDAR_KINDS.includes(kind)) {
-      res.status(400).json({ error: "Choose Family, Work or Mixed for the calendar." });
+      res.status(400).json({ error: "Choose Family, Work, Mixed or Game schedule for the calendar." });
       return;
     }
     const index = Number(req.params.index);
@@ -1393,46 +1321,6 @@ router.put("/household/theme", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save the household theme");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** GET /api/household/kiosk-coloring — whether the wall screen makes coloring pages, and how many a day. Admin only. */
-router.get("/household/kiosk-coloring", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    res.json(await getColoringSettings(scope.householdId));
-  } catch (err) {
-    req.log.error({ err }, "Failed to load wall screen coloring settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-coloring {enabled} — admin only. Pages a day is fixed (lib/wallScreenFixed.ts). */
-router.put("/household/kiosk-coloring", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
-    if (typeof enabled !== "boolean") {
-      res.status(400).json({ error: "Pick on or off." });
-      return;
-    }
-    await saveColoringEnabled(scope.householdId, enabled);
-    res.json({ ok: true, ...(await getColoringSettings(scope.householdId)) });
-  } catch (err) {
-    if (err instanceof ColoringNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0104)." });
-      return;
-    }
-    req.log.error({ err }, "Failed to save wall screen coloring settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

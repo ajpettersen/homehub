@@ -5,6 +5,7 @@ import { VOICE_WAKES_OFF_MS, keepWakePause, onFalseWake, pauseLeftMs, voicesOffD
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 import { noteWakeSpeaker } from "@/lib/kioskWakeSpeaker";
+import { gameHypePlaying, stopGameHype } from "./kioskGameHypePlayer";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -314,10 +315,16 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
           (window as unknown as { __homehubWakeLoad?: number }).__homehubWakeLoad = message.load;
           noteWakeLoad(message.load, typeof message.gapMs === "number" ? message.gapMs : null);
         } else if (message.type === "stop") {
-          // "Stop" means something only while a timer rings; otherwise it's ignored (and never counts as a wake).
-          if (!ringingRef.current || pausedForPage() || Date.now() < quietUntil) return;
-          quietUntil = Date.now() + WAKE_COOLDOWN_MS;
-          stopRef.current?.();
+          // "Stop" means something only while a timer rings or the game hype plays (kioskGameHypePlayer.ts);
+          // otherwise it's ignored (and never counts as a wake).
+          if (pausedForPage() || Date.now() < quietUntil) return;
+          if (ringingRef.current) {
+            quietUntil = Date.now() + WAKE_COOLDOWN_MS;
+            stopRef.current?.();
+          } else if (gameHypePlaying()) {
+            quietUntil = Date.now() + WAKE_COOLDOWN_MS;
+            stopGameHype();
+          }
         } else if (message.type === "wake") {
           if (pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
           const byVoice = message.via === "voice";

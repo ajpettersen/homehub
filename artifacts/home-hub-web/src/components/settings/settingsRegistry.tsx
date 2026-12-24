@@ -4,7 +4,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 import {
   AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle, Sparkles,
-  Moon, Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
+  Moon, Speaker, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -22,11 +22,9 @@ import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSec
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { VoiceLearnedSection } from "@/components/settings/VoiceLearnedSection";
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
-import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
 import { WallScreenTickerSection } from "@/components/settings/WallScreenTickerSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenClockFontSection } from "@/components/settings/WallScreenClockFontSection";
-import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { MergeDuplicatesSection } from "@/components/settings/MergeDuplicatesSection";
 import { AiMemorySection } from "@/components/settings/AiMemorySection";
@@ -158,17 +156,11 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["pin", "lock", "leave", "exit", "code", "stars"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },
   { id: "ticker", group: "wall-screen", subgroup: "What it shows", title: "Verse of the day", description: "A Bible verse each morning, and the morning screen's sports news",
-    keywords: ["ticker", "verse", "bible", "scripture", "berean", "bsb", "hours", "news", "sports", "scores", "espn", "vikings", "wild", "twins", "headlines"], icon: Newspaper, show: familyAdmin,
+    keywords: ["ticker", "verse", "bible", "scripture", "berean", "bsb", "hours", "news", "sports", "scores", "espn", "vikings", "wild", "twins", "headlines", "chant", "game time", "cheer", "teams"], icon: Newspaper, show: familyAdmin,
     render: () => <AccordionSection icon={<Newspaper className="w-4 h-4" />} title="Verse of the day"><WallScreenTickerSection /></AccordionSection> },
   { id: "school-morning", group: "wall-screen", subgroup: "What it shows", title: "School morning", description: "Routines, menus, weather and the bus countdown on school mornings",
     keywords: ["school", "morning", "bus", "hatch", "wake", "routine", "breakfast", "recess", "countdown"], icon: Backpack, show: familyAdmin,
     render: () => <AccordionSection icon={<Backpack className="w-4 h-4" />} title="School morning"><WallScreenSchoolMorningSection /></AccordionSection> },
-  { id: "notes", group: "wall-screen", subgroup: "What it shows", title: "Message board", description: "Notes left at the wall screen",
-    keywords: ["notes", "messages", "board"], icon: StickyNote, show: familyAdmin,
-    render: () => <AccordionSection icon={<StickyNote className="w-4 h-4" />} title="Message board"><WallScreenNotesSection /></AccordionSection> },
-  { id: "coloring", group: "wall-screen", subgroup: "What it shows", title: "Coloring pages", description: "Kids make a coloring page at the wall screen and print it",
-    keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
-    render: () => <AccordionSection icon={<Palette className="w-4 h-4" />} title="Coloring pages"><WallScreenColoringSection /></AccordionSection> },
   { id: "background", group: "wall-screen", subgroup: "How it looks", title: "Background", description: "The photo or colour behind everything",
     keywords: ["photo", "picture", "wallpaper", "seasonal"], icon: Image, show: familyAdmin,
     render: () => <AccordionSection icon={<Image className="w-4 h-4" />} title="Background"><WallScreenPhotoSection /></AccordionSection> },
@@ -208,7 +200,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   // ── Calendars & weather
   { id: "calendars", group: "calendar", title: "Calendars", description: "The family's calendars on the wall screen and in the app",
-    keywords: ["ical", "google calendar", "outlook", "events", "sorting", "work"], icon: CalendarDays, show: familyAdmin,
+    keywords: ["ical", "google calendar", "outlook", "events", "sorting", "work", "game schedule", "calendar labs", "team schedule", "games"], icon: CalendarDays, show: familyAdmin,
     problems: ["calendars"], legacy: ["calendar-weather"],
     items: [{ label: "Family events only", keywords: ["hide work", "work events", "meetings"], find: "Wall screen shows family events only" }],
     render: () => <AccordionSection icon={<CalendarDays className="w-4 h-4" />} title="Calendars"><WallScreenFeedsSection part="calendars" /></AccordionSection> },

@@ -50,9 +50,15 @@
 // morning departure (__kioskFakeLeave "school" or "bus"). Leaving it with Home is remembered for the day
 // (localStorage homehub.kiosk.schoolMorning.away; .popped remembers it popped up); clear both to see it pop up again.
 // Home's time tile and Meals tab (this round): summary.tomorrow (bus 7:55, garbage & recycling night), one occasion
-// (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), the Notes board (window.__kioskFakeNotes = "off"
-// switches it off, "empty" has no notes), and school.menuWeek (a school breakfast menu, Monday to
-// Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast fills in).
+// (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), and school.menuWeek (a school breakfast menu,
+// Monday to Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast fills in).
+// window.__kioskFakeGame (summary.game: the game pop-up, its hype button and the chant; lib/kioskGameChant.ts and
+// lib/kioskGameHype.ts): "soon" (the Wolves, tip-off 4 minutes from the first load: the pop-up, claps and chant once the
+// screen's sound works; a tap unlocks it), "hype" (the Wolves in 12 minutes: the pop-up and its "Hype us up!" button, no chant
+// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "hockey" (the Wild, puck drop in 4 minutes),
+// "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet)
+// or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
+// (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
 // (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
 // window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
@@ -655,15 +661,24 @@
     const occasions = occasionMode === "off" ? [] : occasionMode === "today"
       ? [{ id: "birthday:emma", kind: "birthday", text: mode === "long" ? "Happy birthday, Emma! Daphne turns 6 today too!" : "Happy birthday, Emma!", daysAway: 0, names: ["Emma"] }]
       : [{ id: "birthday:emma", kind: "birthday", text: "Emma turns 8 tomorrow!", daysAway: 1, names: ["Emma"] }];
-    const notesMode = window.__kioskFakeNotes;
-    const notes = { enabled: notesMode !== "off", people: [{ id: "1", name: "Emily", color: "#e11d48", initials: "E" }, { id: "2", name: "Noah", color: "#9333ea", initials: "N" }],
-      notes: notesMode === "empty" ? [] : [
-        { id: "n1", text: mode === "long" ? "Grandma is picking everyone up from school today, so please wait by the front doors after the bell" : "Grandma picks you up today!", authorName: "Emily", authorColor: "#e11d48", authorInitials: "E", createdAt: new Date(Date.now() - 40 * 60_000).toISOString() },
-        { id: "n2", text: "Out of milk", authorName: "Noah", authorColor: "#9333ea", authorInitials: "N", createdAt: new Date(Date.now() - 3 * 3600_000).toISOString() },
-      ] };
+    // The household's people (parents, then the kids, oldest first), for dot letters and photos by name.
+    const peopleList = [{ id: "p1", name: "Emily", color: "#e11d48", initials: "E" }, { id: "p2", name: "AJ", color: "#0f766e", initials: "A" }, ...kids];
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
+    const gameMode = window.__kioskFakeGame;
+    if (!gameMode || gameMode === "off") window.__fakeGame = null;
+    else if (!window.__fakeGame || window.__fakeGame.mode !== gameMode) {
+      // On the minute, so the pop-up's "at 7:00" reads like a real start; the same start on every refresh.
+      const lead = { later: 20, hype: 12, long: 12, vikings: 10 }[gameMode] ?? 4;
+      window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString() };
+    }
+    const game = window.__fakeGame && {
+      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" ? "Vikings" : "Wolves",
+      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" ? "football" : "basketball",
+      startsAt: window.__fakeGame.startsAt,
+      ...(gameMode === "vikings" ? { skol: true } : {}),
+    };
     const money = window.__kioskFakeMoney !== "off";
-    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, people: peopleList, tomorrow: tomorrowInfo, game: game || null, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

@@ -3,7 +3,7 @@ import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
 import { MAX_REPEATS_EXPANDED, tooFrequent, tooManyExdates } from "./icalRepeats";
-import { eventSortKey } from "./calendarSorting";
+import { eventSortKey, isGameSchedule } from "./calendarSorting";
 import { attendeeName, contentKey, seriesKey, type EventDetails } from "./calendarPeople";
 
 export interface KioskCalendarEvent {
@@ -400,11 +400,38 @@ export function appMonthsWindow(now = new Date()): { from: Date; to: Date } {
   return { from: new Date(firstOfMonth - 8 * DAY_MS), to: new Date(afterThird + 8 * DAY_MS) };
 }
 
+/**
+ * The household's calendars as the wall screen, the app, Homie and Settings read them. A game
+ * schedule (Settings → "Game schedule") is never among them: it isn't even fetched here, so its
+ * games can't reach the calendar, the family/work sort, the who-is-it-for pass or the AI.
+ * Only getGameScheduleCalendar reads it.
+ */
 export async function getKioskCalendar(
-  sources: Array<{ label: string; url: string }>,
+  sources: Array<{ label: string; url: string; kind?: unknown }>,
   days = 14,
   waitMs = CALENDAR_WAIT_MS,
   window: "screen" | "months" = "screen",
+): Promise<{ events: KioskCalendarEvent[]; errors: string[]; pending: string[] }> {
+  return readCalendars(sources.filter(source => !isGameSchedule(source)), days, waitMs, window);
+}
+
+/**
+ * The household's game schedules only (Settings → "Game schedule", e.g. a Calendar Labs team
+ * calendar), for the game-time chant (lib/gameChant.ts) and nothing else. The same fetcher, link
+ * checks, size and event caps, cache and last-good copy as every other calendar; never sent anywhere.
+ */
+export async function getGameScheduleCalendar(
+  sources: Array<{ label: string; url: string; kind?: unknown }>,
+  waitMs = CALENDAR_WAIT_MS,
+): Promise<{ events: KioskCalendarEvent[]; errors: string[]; pending: string[] }> {
+  return readCalendars(sources.filter(isGameSchedule), 14, waitMs, "screen");
+}
+
+async function readCalendars(
+  sources: Array<{ label: string; url: string }>,
+  days: number,
+  waitMs: number,
+  window: "screen" | "months",
 ): Promise<{ events: KioskCalendarEvent[]; errors: string[]; pending: string[] }> {
   // Back to this week's Monday (up to 6 days, plus a day for time zones), so
   // the wall screen's week view shows the days already gone. Everything that

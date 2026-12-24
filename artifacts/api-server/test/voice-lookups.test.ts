@@ -44,7 +44,6 @@ import {
   formatGroceryList,
   formatHatchAlarms,
   formatMaintenance,
-  formatNotes,
   formatPoints,
   formatProjects,
   formatRecipe,
@@ -350,10 +349,10 @@ check("the question leaves without family names, emails, domains, long numbers o
 });
 
 check("no lookup after a household read in the same request", async () => {
-  const { client } = fakeClient([[{ name: "household_info", args: { topic: "notes", name: null } }], [lookup("the note's words")]]);
+  const { client } = fakeClient([[{ name: "household_info", args: { topic: "grocery_list", name: null } }], [lookup("the list's words")]]);
   let called = 0;
-  const result = await runVoiceAi(client, "look up what the note says", context, [], runner().run, {
-    readHousehold: async () => "Notes: meet at the park",
+  const result = await runVoiceAi(client, "look up what's on the grocery list", context, [], runner().run, {
+    readHousehold: async () => "Grocery list: meet at the park",
     lookUpOnline: async () => { called++; return { kind: "answer", answer: "x" }; },
   });
   assert.equal(called, 0);
@@ -422,7 +421,7 @@ check("while searching, the screen gets the filler and an id; the answer is coll
 // Household reads
 
 check("the read topics are exactly the approved ones, and the tool offers only those", () => {
-  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "projects", "recipe", "routines", "tablet_battery", "thermostats", "vacuum"]);
+  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "points", "projects", "recipe", "routines", "tablet_battery", "thermostats", "vacuum"]);
   const tool = VOICE_AI_TOOLS.find(item => item.name === "household_info")!;
   const topic = (tool.parameters.properties as Record<string, { enum?: string[] }>).topic!;
   assert.deepEqual(topic.enum, [...VOICE_READ_TOPICS]);
@@ -451,10 +450,10 @@ check("unknown topics read nothing; at most three reads; a guess said beside a r
   await runVoiceAi(client, "what's the babysitter's number", context, [], runner().run, { readHousehold: async topic => { reads.push(topic); return "x"; } });
   assert.deepEqual(reads, []);
 
-  const many = Array.from({ length: 5 }, () => ({ name: "household_info", args: { topic: "notes", name: null } }));
+  const many = Array.from({ length: 5 }, () => ({ name: "household_info", args: { topic: "grocery_list", name: null } }));
   const { client: c2 } = fakeClient([many, [say("Here.")]]);
   let count = 0;
-  await runVoiceAi(c2, "notes", context, [], runner().run, { readHousehold: async () => { count++; return "x"; } });
+  await runVoiceAi(c2, "groceries", context, [], runner().run, { readHousehold: async () => { count++; return "x"; } });
   assert.equal(count, VOICE_AI_MAX_READS);
 
   const { client: c3, seen } = fakeClient([[{ name: "household_info", args: { topic: "points", name: null } }, say("Emmy has 5 points.")], [say("Emmy has 40 points.")]]);
@@ -480,8 +479,6 @@ check("formatters: each topic reads right", () => {
   assert.match(formatRecipe(null, "tonight", "Leftovers"), /no cookbook recipe/);
   assert.match(formatRecipe(null, "lasagna", null), /No cookbook recipe matches "lasagna"/);
   assert.match(formatCabinStays([{ property: "Cabin", checkIn: "2026-12-18", checkOut: "2026-12-21", cleaned: false }], TODAY), /Cabin: guests arrive Fri Dec 18, leave Mon Dec 21; turnover cleaning due Mon Dec 21/);
-  assert.match(formatNotes({ enabled: true, notes: [{ text: "Buy a gift", authorName: "Emmy" }] }), /Buy a gift \(from Emmy\)/);
-  assert.match(formatNotes({ enabled: false, notes: [] }), /switched off/);
   assert.match(formatHatchAlarms([{ name: "Emmy's Hatch", alarms: [{ kind: "wake", name: "School", enabled: true, wakeTime: "06:45", days: "Weekdays" }] }]), /Emmy's Hatch: wake School 06:45 Weekdays/);
   assert.match(formatHatchAlarms(null), /isn't connected/);
   assert.match(formatPoints({ kids: [{ name: "Emmy", balance: 40, available: 30, goal: { title: "Movie night", cost: 100 } }], rewards: [{ title: "Movie night", cost: 100 }] }), /Emmy: 40 stars \(30 free to spend\); saving for Movie night \(100 stars, 70 to go\)/);
@@ -506,7 +503,6 @@ check("extra fields on loaded rows never reach the model's input", async () => {
     cookbook: formatCookbook(["Tacos"]),
     recipe: formatRecipe(leaky({ name: "Tacos", servings: null, prepMinutes: null, cookMinutes: null, ingredients: [leaky({ name: "beef" })], steps: ["Cook."] }), "Tacos", null),
     cabin_stays: formatCabinStays([leaky({ property: "Cabin", checkIn: TODAY, checkOut: "2026-12-15", cleaned: false })], TODAY),
-    notes: formatNotes({ enabled: true, notes: [leaky({ text: "Hi", authorName: "Emmy" })] }),
     hatch_alarms: formatHatchAlarms([leaky({ name: "Hatch", alarms: [leaky({ kind: "wake" as const, name: "", enabled: true, wakeTime: "06:00", days: "Weekdays" })] })]),
     points: formatPoints(leaky({ kids: [leaky({ name: "Emmy", balance: 1, available: 1, goal: null })], rewards: [] })),
     routines: formatRoutines([leaky({ name: "Morning", kidName: "Sam", startsAt: "07:00", endsAt: "08:00", finished: true, steps: [] })]),

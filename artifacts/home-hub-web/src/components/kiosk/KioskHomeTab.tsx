@@ -17,7 +17,9 @@ import { forecastNotable } from "@/components/kiosk/forecastPlan";
 import { schoolMorning } from "@/components/kiosk/schoolMorning";
 import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/KioskSchoolMorning";
 import { choresWaitUntil, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
-import { HomePillButton, usePopupsShowing } from "@/components/kiosk/KioskPopups";
+import { HomePillButton, reopenPopup, usePopupsShowing } from "@/components/kiosk/KioskPopups";
+import { useGameHype } from "@/components/kiosk/kioskGameHypePlayer";
+import { gamePill } from "@/lib/kioskGameHype";
 import { leavePill, routinePill, thermostatPill } from "@/lib/kioskPopups";
 import type { RoutineDay } from "@/lib/routineWindow";
 import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
@@ -35,7 +37,6 @@ import { HOME_GAP, HOME_SHORT_BELOW, HOME_ROW, HOME_DAY_HEADING, HOME_CARD_CHROM
 import { HomeHeader } from "./KioskHomeHeader";
 import { localClock, type TodayItem, TodayRow, HomeToday, choresLeftToday } from "./KioskHomeToday";
 import { type HomePending, type HomeTileItem, homeTileItems, HomeTileGrid } from "./KioskHomeTileRow";
-import { NotesSheet, NotesTile } from "@/components/kiosk/KioskNotes";
 import { TimeTileView, timeTileLines } from "@/components/kiosk/KioskTimeTile";
 import { timeTile } from "@/lib/kioskTimeTile";
 
@@ -73,7 +74,7 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 export const HOME_FEEDS_WAIT_MS = 10_000;
 
-export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0, everyoneHome = false, routineDay }: {
+export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0, everyoneHome = false, routineDay }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** When morning routines open today (lib/routineWindow.ts): the routine pill follows it. */
   routineDay?: RoutineDay;
@@ -85,7 +86,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   onOpenKid?: (name: string | null) => void;
   /** A tab or a Kids section ("kids/routines"), for the pills and the "now" strip's lines. */
   onOpenTarget: (target: string) => void;
-  timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
+  timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void;
   /** Home's feeds live in Kiosk, so coming back to Home doesn't start them over. */
   music: QuickMusic; thermostats: KioskThermostatsData; cameras: RingViewCamera[]; pending: HomePending;
   /** Both feeds really answered (not just waited out): only then is what Home shows worth remembering. */
@@ -107,7 +108,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const waitingChores = waitingForBus ? choresLeftToday(fullSummary.chores, fullSummary.today).length : 0;
   const [memory] = useState(readHomeLayout);
   const remembered = useMemo(() => new Set(memory.tiles), [memory]);
-  const [sheet, setSheet] = useState<"thermostats" | "notes" | null>(null);
+  const [sheet, setSheet] = useState<"thermostats" | null>(null);
   useEffect(() => {
     if (!thermostatsWanted) return;
     setSheet("thermostats");
@@ -191,14 +192,19 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const routinePillItem = routinePill((summary as { routines?: unknown }).routines, now, today, routineDay);
   const leavePillItem = leavePill(summary.calendar.events, now);
   const thermostatPillItem = thermostatPill(thermostats);
+  // The game pop-up, closed before the start: its pill brings it (and the hype button) back.
+  const gameHype = useGameHype();
+  const gamePillItem = gameHype.game && now.getTime() < gameHype.game.at ? gamePill(gameHype.game) : null;
   // At most two, most urgent first (a cold cabin, the bus, leaving, a routine): the clock stays the main thing,
   // and a short hero beside the clock has room for two rows at most, one of them shared with the Radar button.
   const departureShowing = useDeparturePillShowing(summary.departures ?? [], today, now);
-  const [leaveUp, routineUp, thermostatUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey], now);
+  const [leaveUp, routineUp, thermostatUp, gameUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey, gamePillItem?.popupKey], now);
   const pillList = [
     thermostatPillItem && !thermostatUp && <HomePillButton key="thermostat" pill={thermostatPillItem} now={now} glass={GLASS} onTap={() => setSheet("thermostats")} />,
     departureShowing && <DeparturePill key="departure" inline departures={summary.departures ?? []} today={today} now={now} glass={GLASS} />,
     leavePillItem && !leaveUp && <HomePillButton key="leave" pill={leavePillItem} now={now} glass={GLASS} onTap={() => onOpenTarget("calendar")} />,
+    // Ahead of a routine's: it's there at most fifteen minutes, and it's the only way back to the hype button.
+    gamePillItem && !gameUp && <HomePillButton key="game" pill={gamePillItem} now={now} glass={GLASS} onTap={() => reopenPopup(gamePillItem.popupKey!)} />,
     routinePillItem && !routineUp && <HomePillButton key="routine" pill={routinePillItem} now={now} glass={GLASS} onTap={() => onOpenTarget("kids/routines")} />,
   ].filter(Boolean).slice(0, HOME_PILLS_MAX);
   const pills = pillList.length > 0 ? <>{pillList}</> : undefined;
@@ -236,7 +242,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   // Landscape is always two columns of equal height, even with nothing coming up (AJ, 2026-12-15: a lone
   // "Coming up" tile under a full-width Today card looked lopsided); each then says so in one calm line.
   const wide = shape.wide;
-  const comingUpMin = chrome + (rows.length === 0 ? 52 : rowHeight);
+  // At least its first row as it's drawn: a title that wraps is two or three lines tall. Sized for one line, a small
+  // portrait screen with a pop-up up kept the tiles and left "Coming up" only its title and "+6 more".
+  const comingUpMin = chrome + (rows.length === 0 ? 52 : Math.max(rowHeight, rows[0].height));
 
   // The "now" strip comes first, above everything (empty since what to wear left the wall screen, 2026-12-15).
   // A weather alert ("breaking news", components/kiosk/KioskWeatherAlert.tsx) goes first in the same top band,
@@ -295,15 +303,10 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     key: "time",
     node: size => <TimeTileView size={size} glass={GLASS} tone={TONES.primary} tile={timeTileData} compact={rowTight} />,
   } : null;
-  // The family message board (Settings → Wall screen → Notes): the newest note, a tap opens the board.
-  const notesTileItem: HomeTileItem | null = summary.notes?.enabled ? {
-    key: "notes",
-    node: size => <NotesTile size={size} glass={GLASS} tone={TONES.amber} board={summary.notes!} now={now} onOpen={() => setSheet("notes")} compact={rowTight} />,
-  } : null;
   const tileItems = homeTileItems({
     summary, compact: rowTight, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onThermostats: () => setSheet("thermostats"),
-    staticTiles: [timeTileItem, notesTileItem],
+    staticTiles: [timeTileItem],
     onSchoolMorning: schoolMorningTile,
   });
   // Landscape: the tiles that have something to say along the bottom, in four slots (five on a wide
@@ -432,9 +435,6 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     if (pending.music || pending.thermostats || pending.cameras || !answered) return;
     saveHomeLayout({ tiles: tileKeys.split(",").filter(Boolean), alert: false });
   }, [tileKeys, pending.music, pending.thermostats, pending.cameras, answered]);
-  const notesSheet = sheet === "notes" && summary.notes?.enabled ? (
-    <NotesSheet board={summary.notes} now={now} compact={compact} onClose={() => setSheet(null)} onPosted={onRefresh} />
-  ) : null;
   // Every thermostat, straight on the page in Home's own space (its cards are the glass), with Back.
   const thermostatsView = sheet === "thermostats" && measured && (
     <div className="shrink-0" style={{ height }}>
@@ -487,7 +487,6 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
           </>
         )}
       </div>
-      {notesSheet}
       {/* Until Home's first paint (it waits for the window to stop resizing), the start-up splash stays up
           over everything, so the screen goes straight from splash to the finished Home, never a blank page with a tab bar. */}
       {!settled && <div className="fixed inset-0 z-[60]"><BrandedSplash wall label="Getting the house ready…" /></div>}

@@ -179,6 +179,7 @@ export function WallScreenTickerSection() {
         </label>
         <p className="text-xs text-muted-foreground">
           A button with ESPN's top five headlines for your teams' leagues. It appears once every kid's morning routine is done.
+          Five minutes before one of these teams plays, the wall screen also does a short chant, if the game is on one of your calendars and nothing else is planned then.
         </p>
       </div>
 

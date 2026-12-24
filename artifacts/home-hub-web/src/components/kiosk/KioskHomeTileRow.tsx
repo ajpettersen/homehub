@@ -28,9 +28,8 @@ export function morningTileLine(window: MorningWindow, now: Date): string {
 /**
  * Home's tiles (components/kiosk/KioskHomeTiles.tsx), only the ones that have
  * something to say: music while something is playing, the cameras, the main
- * floor's temperature, the time-aware tile and the message board's Notes
- * (`staticTiles`). Dinner and chores are the Today
- * card; a grocery ask lives in Kids → Grocery.
+ * floor's temperature and the time-aware tile (`staticTiles`). Dinner and
+ * chores are the Today card; a grocery ask lives in Kids → Grocery.
  */
 export function homeTileItems({ compact, onOpen, music, readings, cameras, pending, remembered, onThermostats, staticTiles = [], calendarNote, onSchoolMorning }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
@@ -41,10 +40,7 @@ export function homeTileItems({ compact, onOpen, music, readings, cameras, pendi
   /** The tiles Home showed last time (localStorage): a pending one keeps its slot with a placeholder. */
   remembered: ReadonlySet<string>;
   onThermostats: () => void;
-  /**
-   * Between music and the cameras: the time-aware tile (Today / Tonight / Tomorrow, still, no tap) and the
-   * message board's Notes tile (back 2026-12-15), in that order.
-   */
+  /** Between music and the cameras: the time-aware tile (Today / Tonight / Tomorrow, still, no tap). */
   staticTiles?: Array<HomeTileItem | null>;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;

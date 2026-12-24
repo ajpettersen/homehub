@@ -10,10 +10,9 @@ import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kios
 import { getKioskWeather } from "../lib/kioskFeeds";
 import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
-import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { calendarsToShow, getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
-import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
 import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
 import { readHouseholdTopic } from "../lib/voiceHouseholdData";
@@ -45,6 +44,8 @@ import { noteVoiceNames, transcriptionPrompt, voiceNamesOf } from "../lib/voiceV
 import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, restAfter, runVoiceAi, systemPrompt, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceAiResult, type VoiceTurn } from "../lib/voiceAi";
 import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, claudeStreamFrom, claudeThinkingFrom, type VoiceBrain } from "../lib/voiceBrain";
 import { FIXED_VOICE } from "../lib/wallScreenFixed";
+import { getTickerSettings } from "../lib/kioskTickerSettings";
+import type { SportsTeam } from "../lib/voiceGames";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, REMINDER_TITLE_MAX, nextRotationDate, parseReminderInput, reminderIsOn } from "../lib/reminders";
@@ -420,7 +421,8 @@ interface DayEvent {
  * Settings (or the older Railway variables), or null when no calendar is set up.
  */
 async function loadCalendar(scope: KioskScope, today: string, timeZone: string, days: number): Promise<DayEvent[] | null> {
-  const { calendars } = await getKioskFeedConfig(scope.householdId);
+  // Never a game schedule (Settings → "Game schedule"): Homie and the AI don't see those games.
+  const calendars = calendarsToShow((await getKioskFeedConfig(scope.householdId)).calendars);
   if (calendars.length === 0) return null;
   // The same events the screen shows: with "family events only" on, no work ones.
   const { events } = await getWallScreenCalendar(scope.householdId, calendars, days + 1);
@@ -1218,6 +1220,25 @@ async function familyNamesFor(scope: KioskScope): Promise<{ names: string[]; pet
   }
 }
 
+/**
+ * The household's Sports news teams (Settings → Wall screen), so "did the Wild
+ * win?" is looked up as the team the family follows (lib/voiceGames.ts). Kept
+ * a minute per household, like the names; undefined (the default Minnesota
+ * teams) if they can't be read.
+ */
+const sportsTeamsForPatterns = new Map<number, { at: number; teams: SportsTeam[] }>();
+async function sportsTeamsFor(scope: KioskScope): Promise<SportsTeam[] | undefined> {
+  const kept = sportsTeamsForPatterns.get(scope.householdId);
+  if (kept && Date.now() - kept.at < FAMILY_FOR_PATTERNS_MS) return kept.teams;
+  try {
+    const { settings } = await getTickerSettings(scope.householdId);
+    sportsTeamsForPatterns.set(scope.householdId, { at: Date.now(), teams: settings.teams });
+    return settings.teams;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The screen's timers, as it sent them. Anything malformed is dropped. */
 function parseScreenTimers(value: unknown): ScreenTimer[] {
   if (!Array.isArray(value)) return [];
@@ -1633,13 +1654,6 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       // Follow-ups keep a placeholder, never its words (the vacuum's name and rooms).
       return { action: { type: action.type }, reply: answer ? vacuumStatusReply(answer, action.vacuum) : VACUUM_UNAVAILABLE_REPLY, ok: answer?.status === "ok", noName: VACUUM_STATUS_MEMORY };
     }
-    case "coloring.make": {
-      // The screen draws it in Kids → Coloring (POST /api/kiosk/coloring), which checks the words,
-      // moderation and the limits. Here only whether it's on, and never the words said back.
-      const enabled = await getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
-      if (!enabled) return { action: { type: action.type, done: false }, reply: "Coloring pages aren't turned on. A parent can turn them on in the HomeHub app.", ok: false };
-      return { action: { ...action, done: true }, reply: "Okay, let's make a coloring page. Watch the screen.", ok: true };
-    }
     case "camera.show":
       // The screen opens it (components/kiosk/KioskCameraView.tsx) through /api/kiosk/ring/view, which checks the camera again.
       return { action, reply: cameraReply(action), ok: action.cameras.length > 0 };
@@ -1681,6 +1695,9 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const result = await runVoiceMusic({ type: "music.playlist", name: artist, prefer: "artist", speaker: null }, scope, heard, lastPlace);
       return { action: { ...action, done: result.done, artist, speaker }, reply: result.reply, ok: result.done };
     }
+    case "sports.lookup":
+      // Looked up by the AI step (lookupFirst); here only when that couldn't run (its daily cap, or its data didn't load).
+      return { action: { type: "refused" }, reply: AI_UNAVAILABLE_REPLY, ok: false };
     case "read":
       return { action, reply: await readOut(action, scope, today, timeZone, nowTime, heard), ok: true };
     case "answer":
@@ -1947,6 +1964,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    // Which teams "the Wild" and "the game" mean (read alongside the cameras and names below).
+    const sportsTeams = sportsTeamsFor(scope);
     // Only the cameras a parent allowed on this screen (HomeHub's own table, never a call to Ring).
     const cameras: VoiceCamera[] = await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
       key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
@@ -1966,6 +1985,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       vacuums,
       // Speakers and rooms the Music tab last read, and where it last played: a vacuum named like one is only "the vacuum".
       placeNames: vacuums.length ? [...voiceNamesOf(scope.householdId, ["rooms", "speakers"]), ...(lastPlace ? [lastPlace] : [])] : [],
+      sportsTeams: await sportsTeams,
     };
     // Whether this exchange is about the robot vacuum: a follow-up right after it may start it (see below).
     const aboutVacuum = (text: string) => vacuums.length > 0 && mightBeAboutVacuum(text, vacuums.map(vacuum => vacuum.name),
@@ -2071,6 +2091,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         let earlyReady: (value: { part: string; kind: string }) => void = () => undefined;
         const startedEarly = new Promise<{ part: string; kind: string }>(resolve => { earlyReady = resolve; });
         let aiResult: VoiceAiResult | null = null;
+        // A sports team's game (lib/voiceGames.ts): looked up at once, the model not asked.
+        const gameLookup = matched.type === "sports.lookup" ? matched.question : null;
         const aiRun = runVoiceAi(voiceAiClient, said, context, recentTurns(scope.householdId), async action => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
@@ -2092,9 +2114,11 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           // Answer-only online lookups: the switch, the caps, and the question without family names.
           lookUpOnline: async raw => {
             // Words from outside text (calendar invites, reminders, chores) only leave if someone said them.
+            // A game question's own words count as said: besides what was said, they're only the team's
+            // full name, which a calendar title ("Minnesota Wild at Dallas") may have too. Family names still go.
             const question = cleanWebQuestion(raw, {
               family: context.family,
-              said: [said, ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
+              said: [said, gameLookup ?? "", ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
               privateTexts: [
                 // Learned wordings (lib/voiceLearned.ts) only leave in a question if said now.
                 ...(context.learned ?? []).flatMap(pair => [pair.said, pair.meant]),
@@ -2120,6 +2144,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             fillerEarly = true;
             lookupStarted();
           },
+          ...(gameLookup !== null ? { lookupFirst: gameLookup } : {}),
           onDraft: (draft, passes) => {
             // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
             // (After an early first sentence, this is only the rest.)
@@ -2145,6 +2170,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             // Lookups as fixed codes (never words): why it was asked for, what came of it, and when the filler went out.
             ...(result.webWhy ? { webWhy: result.webWhy } : {}), ...(result.webResult ? { webResult: result.webResult } : {}),
             ...(fillerMs !== null ? { fillerMs, fillerEarly } : {}),
+            ...(gameLookup !== null ? { lookupFirst: true } : {}),
             followUp, asks: result.asks, brainMode, ...(askedWhoNow ? { askedWho: true } : {}), ...(learnedUse ? { usedLearned: true } : {}),
             // Started early: when the first sentence was ready (from the request's start), and its length in characters.
             ...(result.timings.firstPart !== null ? { firstPartMs: contextMs + result.timings.firstPart, firstPartChars: result.firstPart?.length ?? 0 } : {}),

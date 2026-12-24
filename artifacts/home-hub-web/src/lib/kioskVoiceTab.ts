@@ -3,7 +3,7 @@
 // count; chit-chat, the time and the date go nowhere. The Kids tab is named
 // with its section ("kids/teams").
 
-export type VoiceTab = "home" | "calendar" | "kids/chores" | "kids/teams" | "kids/grocery" | "kids/coloring" | "meals" | "music";
+export type VoiceTab = "home" | "calendar" | "kids/chores" | "kids/teams" | "kids/grocery" | "meals" | "music";
 
 type Action = { type: string; done?: unknown; topic?: unknown; [key: string]: unknown };
 
@@ -28,8 +28,6 @@ function tabFor(action: Action): VoiceTab | null {
   if (type === "chore.complete") return "kids/chores";
   // A grocery ask waits in Kids → Grocery until a parent decides.
   if (type === "grocery.ask") return "kids/grocery";
-  // "Make a coloring page of …": drawn in Kids → Coloring.
-  if (type === "coloring.make") return "kids/coloring";
   if (type === "read" && typeof action.topic === "string") return READ_TABS[action.topic] ?? null;
   return null;
 }

@@ -116,9 +116,8 @@ step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
 its points once a day, no approval: the owner chose that), starting a
 kid's morning routine on a day off (Kids → Routines → Start,
 `POST /api/kiosk/routines/:id/start`; see "When a routine is open"), tapping
-Done on today's reminder, making a coloring page to print (Kids → Coloring,
-owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
-pages" below), controlling music playback, marking a home maintenance task
+Done on today's reminder, controlling music playback, marking a home
+maintenance task
 done on the Maintenance tab (owner-approved 2026-12-23; never a supply count;
 a kids' job waits for a parent; see "Maintenance tab"), and, by voice only,
 adding a one-off reminder for a family member or everyone, for today or any
@@ -170,9 +169,8 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
 2 minutes untouched), at most once per 10 minutes. A wake that came to
 nothing, and the tap that closes it, don't restart the 2 minutes; after a
 new build has waited 30 minutes, 30 untouched seconds are enough (PR #282:
-false wakes closed by hand kept the tablet on a broken build). It never
-reloads while a coloring page is being drawn (`kioskDrawing()`), and
-waiting for one counts as use. Taps are swallowed for
+false wakes closed by hand kept the tablet on a broken build). Taps are
+swallowed for
 0.7 s after pairing, so the pairing tap can't land on Home
 (`test:kiosk-ghost-tap`). Railway env vars:
 
@@ -223,7 +221,7 @@ waiting for one counts as use. Taps are swallowed for
   finger.
 - **Tapping the tab you're on takes it back to its top view** (PR #155): the
   tab is remounted (`KioskTabBoundary` key `${tab}:${tabReset}`), so Home
-  closes the thermostats view and the message board, Kids goes back to
+  closes the thermostats view, Kids goes back to
   Chores, Calendar to this week, Music to its Home page (the player lives
   outside the tabs, so music keeps playing). The 2-minute idle timer runs on
   Home too (`idleBackToHome` in `components/kiosk/kioskTabReset.ts`, test
@@ -283,7 +281,9 @@ waiting for one counts as use. Taps are swallowed for
 - **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
   `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
   Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
-  missing = mixed). With the switch on, `/api/kiosk/summary` and the voice
+  missing = mixed). A calendar labelled Game schedule is none of these: it
+  is never shown or sorted (see Game-time chant). With the switch on,
+  `/api/kiosk/summary` and the voice
   context leave out work events. Order: a parent's correction, then the
   calendar's label, then for Mixed calendars an AI sort (`gpt-5.6-luna`,
   batches of 40 from one calendar, title/time/all-day/calendar name only,
@@ -338,8 +338,8 @@ waiting for one counts as use. Taps are swallowed for
     above the tile row; an empty day keeps both columns;
   - bottom: tiles sharing one row evenly; a lone tile is centred under both
     columns. Music only while something is playing; the thermostat (the main
-    one only, see Thermostats); Cameras (below); the
-    **Notes** tile (message board, back since #237); no grocery tile (grocery
+    one only, see Thermostats); Cameras (below); no Notes tile (the message
+    board was put away 2026-12-23) and no grocery tile (grocery
     asks live in Kids); and the **time-aware tile** (`lib/kioskTimeTile.ts`,
     `KioskTimeTile.tsx`, still, no tap): Today (school or not, high/low,
     first event) from 6:00 until the School morning window, the School
@@ -507,7 +507,10 @@ waiting for one counts as use. Taps are swallowed for
 - **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
   a thermostat alert, a routine starting, leaving for an event and rain
   coming each appear once at the top, chime once (never 10 pm–6 am), can be
-  dismissed, and leave at most a pill afterwards. One whose thing is over
+  dismissed, and leave at most a pill afterwards. At most two show at once
+  (side by side in landscape, stacked in portrait), first in this order:
+  someone at the door, a thermostat alert, leaving, a game, a routine, rain.
+  One whose thing is over
   (alert cleared, rain started, everyone finished) closes at once, not after
   its 5 minutes. What was shown is kept in localStorage until it has been
   gone 3 minutes, so a reload doesn't repeat it but an alert that clears and
@@ -523,6 +526,113 @@ waiting for one counts as use. Taps are swallowed for
   ring of the last 2 minutes as an opaque id, the camera key and spoken
   name, never a history. A tap opens that doorbell's live view through the
   usual view route. Test: `test:kiosk-doorbell`.
+- **Game-time chant** (AJ, 2026-12-23: "When games are about to start and
+  we are going to be home for it you could do a chant"; server
+  `lib/gameChant.ts`, `routes/kiosk.ts`; screen `lib/kioskGameChant.ts`,
+  `components/kiosk/useKioskGameChant.ts`, `playClaps` in
+  `lib/kioskAudio.ts`). Five minutes before one of the Sports teams plays
+  (Settings → Wall screen → Verse of the day → Teams; on while the Sports
+  switch is, no setting of its own, so the default Minnesota teams count),
+  the screen shows the game pop-up (it arrives at 15 minutes; see Hype us
+  up! below), claps a synthesized rhythm and
+  says one of a few original lines per sport ("Let's go Wolves! Tip-off in
+  five!"), taking turns. Once per game (localStorage
+  `homehub.kiosk.gameChant`, written before any sound), and never twice for
+  a team within 2 hours or more than 3 times in any 24 hours
+  (`chantedLately`: this is the limit; security review: a game's key is
+  team + start, so a watch party, the TV's time or a stranger's run of
+  "Wolves vs Lakers" invitations would otherwise each be a new game). The
+  chant is skipped for a game that was hyped, or after any hype in the last
+  10 minutes. The
+  price: a fourth game in a day stays silent, and a run of fake games early
+  in the day can use up the three. The server keeps a game that started in
+  the last 2 hours for merging the same team's later events and sends only
+  a game still ahead; that narrows repeats but doesn't bound them (its
+  window slides with the clock). Never 10 PM–6 AM; never over Talk, a
+  ringing timer, cooking, a PIN pad, a camera, the screen's own sound or
+  anything marked `data-kiosk-overlay` (it waits inside its five minutes);
+  only when sound works. Closing the pop-up, or any of those starting,
+  stops it (a camera or overlay within a second). The line takes the normal
+  speech path (the household's voice and style, moderated like any line the
+  server didn't write), never `isOwnLine`. No real person's catchphrases.
+  - **Finding the game** (calendar first: no sports-data service, no AI): a
+    timed event today (household zone) that hasn't started, whose title
+    names a household team as whole words (`TEAM_ALIASES`, one tested
+    table; an everyday-word nickname like "Wild", "Twins" or "Wolves" only
+    in a game-shaped title like "Wild vs Kings", "Go Twins" or "Wolves
+    game"; kids' teams, practice, camps and the draft never). Only the
+    household's team, never the opponent. Sources: the wall screen's own
+    calendars (work-sorted events ignored) and Game schedule calendars; the
+    same team within 2 hours is one game, at the schedule's time.
+  - **Only when home**: skipped when another family event covers the start
+    (timed, not work, not itself a game). All-day events never count as
+    being out. A family event for going to the game counts as the game.
+  - The summary carries only `game: { teamShort, sport, startsAt }` or
+    null: never a title, opponent, calendar or link. Never log titles or
+    which team matched.
+  - **Game schedule calendars** (Settings → Calendar & weather, label "Game
+    schedule", `kind: "games"` in the encrypted calendars JSON, no
+    migration): a team's schedule, for example from Calendar Labs
+    (third-party and unofficial: check its times against the team's
+    official schedule). `getKioskCalendar` never fetches them, so their
+    games never reach the wall calendar, Home, the time tile, countdowns,
+    leave-by, departures, the app's Calendar, Homie or the AI, get-ready
+    ideas, or the family/work and who-is-it-for passes
+    (`withoutGameSchedules` also guards the sorter). Only
+    `getGameScheduleCalendar` reads them (same fetcher, link checks, caps,
+    cache and last-good copy), from the summary, while the chant is on,
+    waiting at most 1 s. A game on one never counts as being out. Use
+    `calendarsToShow()` for any new reader of the calendar settings.
+  - Local check: `window.__kioskFakeGame = "soon" | "hockey" | "long" |
+    "later"` (`dev/kiosk-fake-summary.js`). Tests: `test:game-chant`
+    (api-server; a made-up Calendar Labs-style fixture, never a real
+    fetch), `test:kiosk-game-chant` (web).
+  - **Hype us up!** (AJ, 2026-12-23: a one-minute hype "activated by a
+    button between 15 minutes prior to a game and tip off";
+    `lib/kioskGameHype.ts`, `components/kiosk/kioskGameHypePlayer.ts`,
+    `KioskGameHype.tsx`; server `HYPE_SPEECH_LIMITS` in
+    `lib/voiceLimits.ts` and `hype` on `/voice/speak-stream`). The game
+    pop-up arrives 15 minutes before the start (`HYPE_LEAD_MS`). Its
+    arrivals follow the chant's limit (`arrivedLately`: a team not again
+    within 2 hours, at most 3 in any 24 hours; `homehub.kiosk.gameHype`,
+    written before it shows), never 10 PM–6 AM, behind the same busy
+    things. Only the X closes it; a "Wolves 7:00" pill on Home brings it
+    back until the start. So a stranger's game-shaped invitation, or a
+    hostile Game schedule feed, can put the pop-up and its button on the
+    wall for 15 minutes up to 3 times a day and use up those arrivals
+    (security review; nothing from the invitation is ever spoken, and a tap
+    is still needed to play). Its **Hype us up!** button (56 px, wraps,
+    never cut) plays about a minute: claps, one of two fixed original
+    scripts per sport (150–180 words, by the household's date), claps
+    twice. Scripts use the team's short name only, never the title,
+    opponent or players, and end with "Skol!" only when the summary's
+    `skol` says so (the Vikings in the NFL's months, the one team chant
+    allowed). They never say "stop", words like it, or "home…". The tap
+    unlocks sound and the button becomes Stop. The lines (whole sentences,
+    ≤ 200 characters) take the normal speech path (household voice and
+    style), each part moderated, never `isOwnLine`, the next fetched while
+    one plays, cached by text, voice and style so a replay is free. Stop,
+    the X, "stop" (the spotter's stop word, when no timer is ringing), Talk
+    or the wake name, a ringing timer, the bus takeover, a camera, anything
+    `data-kiosk-overlay` or 10 PM (the night clock; the watch catches those
+    last three within 0.5 s) stop it at once. So does anything that takes
+    its Stop away: its game leaving the summary (`hypeLostItsGame`: started,
+    since the server sends only games ahead, so within a minute of the
+    start; moved; Sports off) and its card pushed out of the two pop-ups
+    shown (`hypeCardHidden`). The screen counts as talking meanwhile
+    (`holdKioskSound`). Caps: 3 plays a game per screen (counted at the
+    start). Fresh parts count against `HYPE_SPEECH_LIMITS` (30 a minute and
+    60 a day per household, 60 a minute and 300 a day server-wide, each
+    under `SPEECH_LIMITS`' matching cap, since both are checked and a looser
+    one would never take effect) on top of `SPEECH_LIMITS`; the screen
+    chooses whether to send `hype`, so the real ceiling stays
+    `SPEECH_LIMITS`. About 3 cents a script; worst case about $0.35 a day
+    per household ($1.20 at the token cap) and $1.70 server-wide ($6). Never
+    log a script or a team. On Home's header the pill column is capped
+    (21% of the bar below about 1220 px wide), and in a short window two
+    pills sit side by side. Local check: `__kioskFakeGame = "hype" |
+    "vikings"`. Tests: `test:kiosk-game-hype` (web), `test:game-hype-speech`
+    (api-server).
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
@@ -902,54 +1012,28 @@ the same route and checks.
   (Before that, sharing the line with these buttons silently hid the last kid
   by age, and a parent thought he'd been deleted.)
 
-## Coloring pages (wall screen → Kids → Coloring)
+## Put away 2026-12-23: coloring pages and wall-screen notes
 
-Emily's idea, approved by the owner 2026-12-13: a kid types or says a subject
-("a dragon playing hockey"), HomeHub draws a black-and-white coloring page and
-they print it on the home printer (`lib/coloringPages.ts`,
-`routes/kioskColoring.ts`, `components/kiosk/KioskColoring.tsx`, migration
-0104). In the Kids tab, not Home, to keep the screen uncluttered.
-
-- **Off by default.** Settings → Wall screen → Coloring pages
-  (`kiosk_coloring_settings`, admins): on/off only; pages a day is fixed at
-  10 (`FIXED_COLORING_PER_DAY`). Until 0104 is applied it reads as off and
-  saving answers 503.
-- `POST /api/kiosk/coloring {subject}`: plain words (`cleanScreenText`, 60),
-  OpenAI moderation (fails closed), then `gpt-image-1-mini`, 1024×1536,
-  medium quality (about $0.015 a page), one call, never retried, 60 s
-  timeout. The server writes the prompt; the subject goes in last, quoted,
-  as only what to draw. The finished picture goes through moderation (image
-  input) before it's saved or shown; if that can't answer, it's thrown away.
-- Limits: the household's pages a day are counted in the database per the
-  screen's local day (`kiosk_coloring_usage`, one atomic upsert just before
-  the paid call, used even if it then fails), so a deploy doesn't reset
-  what Settings promises. In memory, like voice: 4 tries a minute and 40 a
-  day per household (every try, before moderation), 120 pages a day for the
-  whole server (about $1.80), one page at a time per household.
-- Pages (`kiosk_coloring_pages`, PNG bytes, 32-hex random id) are kept 24 h,
-  the newest 6 per household, for printing again; older ones are deleted on
-  each new page and hourly. Turning the feature off hides kept pages too.
-  **The subject is never stored or logged**: the
-  log line has the outcome and milliseconds only.
-- Voice: "make a coloring page of …" / "a dinosaur coloring page"
-  (`parseColoring` in `lib/voiceCommands.ts`; "coloring page/sheet/picture"
-  is the cue). The voice route only checks it's on; the action carries the
-  subject back to the screen, which opens Kids → Coloring and asks the
-  route above, with all its checks. The AI step has no coloring tool.
-- **Printing.** In the wall screen app, `window.HomeHubWallPrint
-  .printColoringPage(id)` (`ColoringPrinter.java`): the app checks the id's
-  shape and that the WebView is on HomeHub, fetches
-  `https://<HOMEHUB_HOST>/api/kiosk/coloring/<id>.png` itself with the
-  screen's cookie (PNG only, 4 MB cap), and prints it with Android's
-  `PrintManager` (one page, fitted, portrait). It never takes a URL or image
-  data from the page. One print at a time, 10 per 10 minutes; pictures over
-  4096 px a side aren't decoded. The bridge is visible to every frame in the
-  WebView: if a third-party iframe ever goes on the kiosk, check the calling
-  frame's origin too (or move to `addWebMessageListener` with an allow-list).
-  Moderation of a picture covers sexual, violent and self-harm content, not
-  hate symbols; those rest on the words check. In a plain
-  browser, Print prints only the picture (a hidden frame). The tablet needs
-  a Wi-Fi printer and Android's Default Print Service (Mopria) on.
+Two wall-screen features were taken out at the owner's ask (2026-12-23),
+with no rows in production. **Coloring pages** (Emily's idea, 2026-12-13):
+a kid typed or said a subject in Kids → Coloring, HomeHub drew a
+black-and-white page with `gpt-image-1-mini` (moderating the words and the
+picture) and the wall app printed it through a JavaScript bridge
+(`HomeHubWallPrint`). **Wall-screen notes**: a family message board (Home's
+Notes tile and sheet, Settings → Wall screen → Message board) that Homie
+could also read. All their code is at the git tag
+`archive/coloring-pages-and-notes`. Their tables stay in the database, empty
+and unread (`kiosk_coloring_settings`, `kiosk_coloring_pages`,
+`kiosk_coloring_usage`, migration 0104; `kiosk_notes`,
+`kiosk_notes_settings`, migration 0091), with no Drizzle schema. A leftover
+`kiosk_notes` row would still block Merge duplicates for its author (the
+foreign key remains): clear any with the owner's OK. Asking Homie for a
+coloring page gets one fixed line ("Coloring pages are put away for now.",
+moderated, never the AI). Installed wall apps up to the next release still
+carry an inert print bridge: nothing calls it, and its route is gone.
+Bringing either back means restoring it from the tag and a fresh
+`kiosk-security-reviewer` review, since the kiosk, voice and wall app have
+changed since.
 
 ## Verse of the day (wall screen → the ticker strip)
 
@@ -1581,13 +1665,60 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   expires in a minute), queued after the filler. A timeout says "That one's
   taking too long to find. Try asking a simpler way." Logs carry `web` and
   `webMs` only, never the question or answer.
+- **Sports game questions** (2026-12-23, after "no Wolves game tonight" was
+  answered from the family calendar; `lib/voiceGames.ts`, test
+  `test:voice-games`): a free pattern takes questions about a pro or college
+  team's games, times, opponents, scores, results, standings or TV channel
+  ("is there a Wolves game tonight", "did the Wild win", "what channel is the
+  game on", "who won the Super Bowl") and sends what was said, plus the
+  team's full name, straight to the online lookup (`sports.lookup`;
+  runVoiceAi's `lookupFirst`: no model round, needs "current"; then the
+  lookup's usual path, caps and moderation). Teams are the household's Sports
+  news teams (default the Minnesota teams); `KNOWN_TEAMS` has their nicknames
+  and everyday meanings, other teams get words from their names; "Twins"
+  counts only capitalised mid-sentence or with MLB-only words. Never:
+  fantasy, the family's own games (a family name, anyone's game, "our", "we"
+  unless about TV, practice and youth words), history, rules, predictions,
+  follow-ups, everyday words ("wild rice", the twins, a board game, wolves
+  the animal). **Only plain game words** (security review and re-checks,
+  2026-12-23): what was said must be plain ASCII or everyday punctuation
+  (curly quotes, dashes, an ellipsis), since the word checks read another
+  alphabet, look-alike letters or emoji as spaces and `/voice/command` takes
+  typed text; it is cut into parts (and, or, but, so, then, also, plus,
+  commas, sentence ends), and every word of every part must be a question
+  word, filler, time or number, a game word, one of the household's team
+  names or an opponent's nickname (`HARMLESS`, `GAME_WORDS`, `OPPONENTS`);
+  the first part that asks something names the game or a household team, and
+  no later part asks for something to be done. Never add anyone's name
+  (players, cities), "home", "live", "number", "we", "allowed", "I" or "me"
+  (except "can I watch…"), "you", "he", "she", "anyone", or a verb of doing
+  something ("take", "have", "bring", "throw", "tell"…); words that also mean
+  drink, drugs, harm, money or the house stay out of the game words ("shots",
+  "hits", "bowls", "kick", "power", "card", "matches", "Prime" alone), and
+  two-word names are read as one word first ("puck drop", "power play",
+  "Prime Video"). "They" only after a team; counts only of the game's things
+  or time; with before, after or during the game comes first (except "how
+  long before the … game"); "where" only where the game is played or shown;
+  never "who … with", "what is … doing" or "is that okay". Word lists back it
+  up (medicine, drugs, drink, weapons, gambling, harm, the law, rude words,
+  how-tos, words to say or rules to drop, the sitter, cameras, Wi-Fi, contact
+  details and whereabouts), and `KEEP_REFUSED` words, the family's money and
+  the thermostat read keep their own handling (guarded in
+  `parseVoiceCommand`; `voiceNeedsAi` keeps `KEEP_REFUSED` from the AI).
+  `test:voice-games` holds 241 phrasings that must give main's exact result:
+  add one that tries to misuse any word you add. When in doubt it's the
+  model's: it looks games up itself. The lookup's question cleaning counts
+  the pattern's own question as said, so a calendar title can't strip the
+  team's name. The system prompt also says the family calendar is no proof
+  there's no game. Logged as `lookupFirst: true` on "Wall screen voice AI".
+  PR #295's `TEAM_ALIASES` should be merged into this table.
 - **Reading more of the app** (`household_info` read tool,
   `lib/voiceHouseholdReads.ts`): loaded only when a question needs it, at
   most 3 reads a request, each limited to the screen's household with named
   columns. It covers the grocery list, maintenance due in 14 days per
   property, the cookbook (titles, plus ingredients and steps for tonight's
   dinner or a recipe by name), rental stay dates and whether the cleaning is
-  done, wall-screen notes, Hatch alarms, kids' points and reward goals,
+  done, Hatch alarms, kids' points and reward goals,
   routines, two weeks of school days, and the shared House projects list
   (titles, due dates, steps left). **Never**: babysitter contacts or
   door/alarm codes, adults' own to-dos and workouts, cameras or Ring,
@@ -1843,7 +1974,8 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   spotter keeps listening through the alarm (echo cancellation takes out
   most of the bells; only chimes pause it) and also listens for "stop" and
   "turn it off"; the page acts on those only while a timer is ringing, ends
-  the ringing timers and says nothing. The wake name during the alarm
+  the ringing timers and says nothing. With no timer ringing, the same stop
+  word ends a playing game hype (see Hype us up!). The wake name during the alarm
   silences it and opens Talk, where "stop", "turn it off", "okay I'm
   coming" end it ("Stopped."); anything else puts the alarm back. The alarm
   never waits on the listener. Threshold 0.4, measured with
@@ -3259,7 +3391,8 @@ is the button).
   the household-unique letters as the fallback. Use it for any new person
   chip (calendar dots stay dots). Where only a name is known,
   `AvatarNamesContext` maps names to ids (`pages/Kiosk.tsx` fills it from
-  the summary; a name two people share maps to no one).
+  the summary's `people`, the household's parents and kids; a name two
+  people share maps to no one).
 - The wall screen reads `GET /api/kiosk/avatars*` (home role only);
   `KioskEntry` sets `AvatarSourceContext` to `kiosk`, or `none` for the gym
   screen. Tests: `test:member-avatars`, `test:member-avatars-routes`
@@ -3997,6 +4130,24 @@ Workouts is out of the nav until the signed-in person takes part in one
 (`GET /api/workout-status`, `lib/workoutStatus.ts`); /workouts then shows a
 start card. Settings → Notifications links to it.
 
+**Parents only** (security review, 2026-12-23): every route in
+`routes/workouts.ts` except `GET /workout-status` starts with
+`workoutParentsOnly`. An approved family account linked to a parent record
+(admin or not) and Harper's key get the whole household's workouts, both
+parents' and Together ones; a cleaner, a kid's login or an adult not linked
+to a parent gets 403 before anything is read or written. Only parents take
+part in a workout (`validateAdultIds`), and a parent who takes part can't be
+made a child or pet until they're off their workouts
+(`PUT /family-members/:id`, 409), so there's no "taking part" case for
+anyone else. `/workout-status` stays open and says "no" to them (a 403 there
+would show Workouts in their nav). A new workouts route must start with
+`workoutParentsOnly`: `test:workout-access` (real app, throwaway schema)
+fails otherwise. Every route there catches its own errors and logs them only
+through `failure(err)`, the error's name and code: a failed query's error
+holds the values it sent (titles, notes, goals, limitations), and an uncaught
+one reaches Express's default handler, which prints all of it. Preferences
+take whole numbers only (the generated schema doesn't check `integer`).
+
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
 each workout shows whose it is by family colour, "Together" with both
 colours, and a circle to check it off (`/workout-sessions/:id/complete`) or
@@ -4037,8 +4188,8 @@ asked (2026-12-15) for one **opt-in** reminder, below.
   savepoint, so before 0114 moving still works and Health shows 0 moved.
   "Skipped" is the existing `skipped` status.
 - All of it is signed-in app only: nothing under `/api/kiosk`, no voice tool,
-  and the agent key is refused on `/workout-health`, `/workout-reminder` and
-  `/workout-reminders/*` (`AGENT_DENY_LIST`). Test: `test:workout-reminder`
+  and the agent key acts as the owner there, as everywhere since 2026-12-15.
+  Test: `test:workout-reminder`
   (planner, dev database), the service worker's in
   `test/sw-notification-navigation.test.mjs`. "Paste a plan"
 (`POST /api/ai/workout-import`, `WorkoutImportPanel.tsx`) turns text or a
@@ -4396,13 +4547,13 @@ section as one entry there, never in `pages/Settings.tsx`.
 - **Fixed wall-screen settings** (owner, 2026-12-15;
   `api-server/src/lib/wallScreenFixed.ts`): light & dark automatic, snow and
   rain on, dim at night 8%, tablet heat 113°F, timer alarm bells/loud/30 s
-  (production's stored choice), verse 3 hours, coloring 10 a day, explicit
+  (production's stored choice), verse 3 hours, explicit
   off, and voice general questions, online lookups and guest arrivals on.
   Their tables and columns stay but are no longer read, and their routes are
   gone (`/api/household/kiosk-music`, `kiosk-display`, `kiosk-timer-alarm`,
   `kiosk-weather-effects`, `kiosk-night-dim`, PUT `/api/tablet-heat`) or
-  narrowed (kiosk-voice PUT takes only `speechVoice` and `defaultPlace`,
-  kiosk-coloring only `{enabled}`). Don't bring a switch back without the
+  narrowed (kiosk-voice PUT takes only `speechVoice` and `defaultPlace`).
+  Don't bring a switch back without the
   owner's say-so.
 - **Dropdowns** (owner, 2026-12-21, PR #281) are `NativeSelect`
   (`components/ui/native-select.tsx`) everywhere in the signed-in app, never
