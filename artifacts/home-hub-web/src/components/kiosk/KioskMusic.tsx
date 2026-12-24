@@ -140,8 +140,10 @@ const TOP_CARD_MIN_H = 24 + 48 + 76 + 2 * GAP_PX + 40 + 170;
 const NARROW_BAR_MAX_W = 1000;
 /** The bar shows a volume slider when it's at least this wide. */
 const BAR_VOLUME_MIN_W = 820;
-/** Shuffle and repeat join the bar from this wide: narrower, they'd squeeze the volume and cut the place's name ("Sport C…"). A screen with one fixed place (the gym) has room from BAR_VOLUME_MIN_W. */
+/** Shuffle and repeat join the bar from this wide: narrower, they'd squeeze the volume and cut the place's name ("Sport C…"). */
 const BAR_MODES_MIN_W = 1000;
+/** A screen with one fixed place (the gym) has room for them from here, a small tablet upright (601 px, no volume slider) included. */
+const BAR_MODES_FIXED_MIN_W = 560;
 /** How long a "Playing on…" or a problem stays up. */
 const OK_MS = 4_000;
 const PROBLEM_MS = 12_000;
@@ -1759,7 +1761,7 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   const sideNav = tabWidth >= SIDE_NAV_MIN_W || tabWidth === 0;
   const hideBar = searchFocused && section === "search" && !picker && tabHeight > 0 && tabHeight < BAR_HIDES_FOCUSED_MAX_H;
   const barVolume = volumeNow !== null && tabWidth >= BAR_VOLUME_MIN_W;
-  const barModes = barVolume && tabWidth >= (fixed ? BAR_VOLUME_MIN_W : BAR_MODES_MIN_W);
+  const barModes = fixed ? tabWidth >= BAR_MODES_FIXED_MIN_W : barVolume && tabWidth >= BAR_MODES_MIN_W;
   // The height left over the bar; too little for the column's three 48 px rows, they sit side by side as icons.
   const areaHeight = tabHeight - (hideBar ? 0 : BAR_PX + GAP_PX + 4 + (notice ? NOTICE_PX : 0));
   const tinyNav = sideNav && tabHeight > 0 && areaHeight < SIDE_NAV_MIN_H;
