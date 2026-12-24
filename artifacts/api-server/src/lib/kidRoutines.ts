@@ -36,17 +36,8 @@ type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type Executor = Db | Tx;
 
-/** The icons a step may use (names the web maps to pictures). Keep in step with components/kiosk/routineIcons.ts. */
-export const ROUTINE_ICONS = [
-  "sun", "moon", "bed", "toothbrush", "shower", "bath", "shirt", "shoes", "hair",
-  "breakfast", "snack", "dinner", "water", "medicine", "backpack", "homework", "book",
-  "music", "practice", "tidy", "laundry", "dishes", "pet", "plant", "outside", "screen-off", "hug", "star",
-  // Added for chores and rewards (lib/kidPictures.ts); routines may use them too.
-  "trash", "movie", "game", "treat", "gift",
-  // Added for kids' workouts on the gym screen (migration 0151).
-  "dumbbell", "run", "jump", "bike", "stretch", "timer", "heart", "ball", "trophy",
-] as const;
-export type RoutineIcon = typeof ROUTINE_ICONS[number];
+import { ROUTINE_ICONS, type RoutineIcon } from "./routineIconList";
+export { ROUTINE_ICONS, type RoutineIcon };
 
 export const ROUTINE_NAME_MAX = 40;
 export const STEP_TEXT_MAX = 60;
@@ -161,7 +152,7 @@ export function streakOf(days: number, finished: ReadonlySet<string>, today: str
   return streak;
 }
 
-async function childOf(ex: Executor, householdId: number, memberId: number) {
+export async function childOf(ex: Executor, householdId: number, memberId: number) {
   const [child] = await ex.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
     eq(familyMembersTable.id, memberId),
     eq(familyMembersTable.householdId, householdId),
@@ -193,6 +184,8 @@ async function stepsFor(ex: Executor, routineIds: number[]) {
 const SHOWS_ON = sql<RoutinePlace>`coalesce(to_jsonb(${kidRoutinesTable}) ->> 'shows_on', 'kitchen')`;
 // 3 is ROUTINE_SETS_DEFAULT, written out so it isn't a bound parameter.
 const SETS = sql<number>`coalesce((to_jsonb(${kidRoutinesTable}) ->> 'sets')::int, 3)`;
+/** A one-day gym workout's date (migration 0154), else null: read from the row's JSON, so every database can. */
+const ON_DATE = sql<string | null>`to_jsonb(${kidRoutinesTable}) ->> 'on_date'`;
 const ON_KITCHEN = sql`${SHOWS_ON} = 'kitchen'`;
 const ON_GYM = sql`${SHOWS_ON} = 'gym'`;
 
@@ -207,6 +200,7 @@ const ROUTINE = {
   points: kidRoutinesTable.points,
   showsOn: SHOWS_ON,
   sets: SETS,
+  onDate: ON_DATE,
 };
 /** The same without 0151's: what an insert or update hands back. */
 const ROUTINE_BASE = {
@@ -218,7 +212,31 @@ const ROUTINE_BASE = {
   endsAt: kidRoutinesTable.endsAt,
   points: kidRoutinesTable.points,
 };
-interface RoutineRow { id: number; memberId: number; name: string; days: number; startsAt: string; endsAt: string; points: number; showsOn: RoutinePlace; sets: number }
+interface RoutineRow {
+  id: number; memberId: number; name: string; days: number; startsAt: string; endsAt: string; points: number; showsOn: RoutinePlace; sets: number;
+  /** A one-day workout's date (migration 0154); missing or null = every week on its days. */
+  onDate?: string | null;
+}
+
+/** Whether it's on `day`: one of its weekdays, and its one date if it has one. */
+export function routineOn(routine: { days: number; onDate?: string | null }, day: string): boolean {
+  return runsOn(routine.days, day) && (!routine.onDate || routine.onDate === day);
+}
+
+/**
+ * A one-day workout that's over: before yesterday by the server's (UTC) clock, which is a day of
+ * slack for every household's own today. It no longer counts toward ROUTINES_MAX or shows in the
+ * app's list.
+ */
+export function isPastDate(onDate: string | null | undefined, now = new Date()): boolean {
+  return !!onDate && onDate < addMaintenanceDays(now.toISOString().slice(0, 10), -1);
+}
+
+/** Routines that count toward ROUTINES_MAX: all but one-day workouts that are over. */
+export async function countRoutines(ex: Executor, householdId: number, now = new Date()): Promise<number> {
+  const since = addMaintenanceDays(now.toISOString().slice(0, 10), -1);
+  return ex.$count(kidRoutinesTable, and(eq(kidRoutinesTable.householdId, householdId), sql`(${ON_DATE} IS NULL OR ${ON_DATE} >= ${since})`));
+}
 
 /**
  * kid_routines without migration 0151's columns, for adding a kitchen routine on a database that
@@ -259,16 +277,17 @@ function routineJson(routine: RoutineRow, steps: StepRow[]) {
     points: routine.points,
     showsOn: routine.showsOn,
     sets: routine.sets,
+    date: routine.onDate ?? null,
     steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen })),
   };
 }
 export type RoutineJson = ReturnType<typeof routineJson>;
 
-/** Every routine in the household, the kitchen's and the gym's, for the app's editor. */
+/** Every routine in the household, the kitchen's and the gym's, for the app's editor (not one-day workouts that are over). */
 export async function listRoutines(ex: Executor, householdId: number) {
-  const routines = await ex.select(ROUTINE).from(kidRoutinesTable)
+  const routines = (await ex.select(ROUTINE).from(kidRoutinesTable)
     .where(eq(kidRoutinesTable.householdId, householdId))
-    .orderBy(asc(kidRoutinesTable.startsAt), asc(kidRoutinesTable.id));
+    .orderBy(asc(kidRoutinesTable.startsAt), asc(kidRoutinesTable.id))).filter(routine => !isPastDate(routine.onDate));
   const steps = await stepsFor(ex, routines.map(routine => routine.id));
   return routines.map(routine => routineJson(routine, steps.get(routine.id) ?? []));
 }
@@ -308,7 +327,7 @@ function placeOf(fields: Pick<RoutineFields, "showsOn" | "sets">, withPlace: boo
 }
 
 /** Holds the household's routines while one is added, so two saves can't both squeeze past the cap. */
-async function lockHouseholdRoutines(tx: Tx, householdId: number) {
+export async function lockHouseholdRoutines(tx: Tx, householdId: number) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('homehub-kid-routines'), ${householdId})`);
 }
 
@@ -339,7 +358,7 @@ export async function saveRoutine(
     };
     if (args.id === undefined) {
       await lockHouseholdRoutines(tx, args.householdId);
-      const count = await tx.$count(kidRoutinesTable, eq(kidRoutinesTable.householdId, args.householdId));
+      const count = await countRoutines(tx, args.householdId);
       if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
       const made: RoutineJson[] = [];
       for (const memberId of kids) made.push(await insertRoutine(tx, args.householdId, { ...fields, memberId }, args.input.steps, args.by, withPlace));
@@ -409,7 +428,7 @@ export async function copyRoutine(
       .map(memberId => ({ memberId: String(memberId), why: memberId === routine.memberId ? "own" as const : "has" as const }));
     const kids = wanted.filter(memberId => !has.has(memberId));
     if (!kids.length) return { kind: "ok", made: [], skipped };
-    const count = await tx.$count(kidRoutinesTable, eq(kidRoutinesTable.householdId, args.householdId));
+    const count = await countRoutines(tx, args.householdId);
     if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
     const steps = ((await stepsFor(tx, [routine.id])).get(routine.id) ?? []).map(step => ({
       text: step.text, icon: step.icon as RoutineIcon, onlyWhen: step.onlyWhen === "snow_or_cold" ? "snow_or_cold" as const : null,
@@ -418,10 +437,16 @@ export async function copyRoutine(
     const withPlace = routine.showsOn !== "kitchen" || await canWritePlace(tx);
     const made: RoutineJson[] = [];
     for (const memberId of kids) {
-      made.push(await insertRoutine(tx, args.householdId, {
+      const copy = await insertRoutine(tx, args.householdId, {
         memberId, name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
         points: routine.points, showsOn: routine.showsOn, sets: routine.sets,
-      }, steps, args.by, withPlace));
+      }, steps, args.by, withPlace);
+      // A one-day workout's copies are for that day too (a dated row shows 0154 is there). Never its assistant id.
+      if (routine.onDate) {
+        await tx.execute(sql`UPDATE kid_routines SET on_date = ${routine.onDate} WHERE id = ${Number(copy.id)}`);
+        copy.date = routine.onDate;
+      }
+      made.push(copy);
     }
     return { kind: "ok", made, skipped };
   });
@@ -485,7 +510,7 @@ export async function kioskRoutines(ex: Executor, householdId: number, today: st
     .innerJoin(familyMembersTable, eq(familyMembersTable.id, kidRoutinesTable.memberId))
     .where(and(eq(kidRoutinesTable.householdId, householdId), ON_KITCHEN))
     .orderBy(asc(kidRoutinesTable.startsAt), asc(familyMembersTable.name), asc(kidRoutinesTable.id));
-  const todays = rows.filter(row => runsOn(row.routine.days, today));
+  const todays = rows.filter(row => routineOn(row.routine, today));
   if (!todays.length) return [];
   const ids = todays.map(row => row.routine.id);
   const [steps, marks, finishedRows, starts] = await Promise.all([
@@ -553,6 +578,15 @@ export interface RoutineMoment extends RoutineDay { minute: number }
 async function finishRoutineDay(tx: Tx, householdId: number, routine: Pick<RoutineRow, "id" | "memberId" | "name" | "points" | "showsOn">, day: string): Promise<number> {
   await tx.insert(kidRoutineDaysTable).values({ routineId: routine.id, day }).onConflictDoNothing();
   if (!(routine.points > 0) || !(await childOf(tx, householdId, routine.memberId))) return 0;
+  // The assistant's workouts (migration 0154): once a day per kid and assistant id, even if the routine row was
+  // dropped and made again since (lib/gymKidWorkoutsApi.ts). A routine without one reads null on every database.
+  const tagged = await tx.execute(sql`SELECT to_jsonb(r) ->> 'external_id' AS external_id FROM kid_routines r WHERE r.id = ${routine.id}`);
+  const externalId = (tagged.rows[0] as { external_id: string | null } | undefined)?.external_id ?? null;
+  if (externalId !== null) {
+    const first = await tx.execute(sql`INSERT INTO kid_routine_external_days (household_id, external_id, member_id, day)
+      VALUES (${householdId}, ${externalId}, ${routine.memberId}, ${day}) ON CONFLICT DO NOTHING RETURNING day`);
+    if (!first.rows.length) return 0;
+  }
   const inserted = await tx.insert(pointTransactionsTable).values({
     householdId,
     memberId: routine.memberId,
@@ -737,7 +771,7 @@ export async function gymKidWorkouts(ex: Executor, householdId: number, today: s
     .where(and(eq(kidRoutinesTable.householdId, householdId), eq(familyMembersTable.role, "child"), ON_GYM))
     // Kids oldest first, as everywhere (KIDS_BY_AGE in lib/chorePoints.ts), then each kid's workouts as made.
     .orderBy(sql`${familyMembersTable.birthDate} ASC NULLS LAST`, asc(familyMembersTable.name), asc(familyMembersTable.id), asc(kidRoutinesTable.id));
-  const todays = rows.filter(row => runsOn(row.routine.days, today));
+  const todays = rows.filter(row => routineOn(row.routine, today));
   if (!todays.length) return [];
   const ids = todays.map(row => row.routine.id);
   const [steps, setRows, finishedRows] = await Promise.all([
@@ -791,7 +825,7 @@ export async function markGymSet(
       eq(kidRoutinesTable.id, args.routineId),
       eq(kidRoutinesTable.householdId, args.householdId),
     )).for("update").limit(1);
-    if (!routine || routine.showsOn !== "gym" || !runsOn(routine.days, args.day)) return { kind: "missing" };
+    if (!routine || routine.showsOn !== "gym" || !routineOn(routine, args.day)) return { kind: "missing" };
     const about = { sets: routine.sets, memberId: routine.memberId, name: routine.name };
     const [already] = await tx.select({ day: kidRoutineDaysTable.day }).from(kidRoutineDaysTable)
       .where(and(eq(kidRoutineDaysTable.routineId, routine.id), eq(kidRoutineDaysTable.day, args.day))).limit(1);

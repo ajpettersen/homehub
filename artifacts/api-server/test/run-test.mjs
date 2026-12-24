@@ -21,6 +21,7 @@ const allowedTests = new Set([
   "chore-recurrence.test.ts",
   "chore-grab-expiry.integration.ts",
   "kid-routines.integration.ts",
+  "gym-kid-workouts-api.integration.ts",
   "routine-window.test.ts",
   "reward-goals.integration.ts",
   "weather-wear.test.ts",
