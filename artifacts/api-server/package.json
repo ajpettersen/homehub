@@ -66,6 +66,7 @@
     "sim:voice-first-sound": "node ./test/run-test.mjs voice-first-sound.sim.ts",
     "sim:speech-gate": "node ./test/run-test.mjs speech-gate.sim.ts",
     "test:voice-lookups": "node ./test/run-test.mjs voice-lookups.test.ts",
+    "test:voice-games": "node ./test/run-test.mjs voice-games.test.ts",
     "test:voice-speech": "node ./test/run-test.mjs voice-speech.test.ts",
     "test:voice-own-lines": "node ./test/run-test.mjs voice-own-lines.test.ts",
     "test:voice-speech-check": "node ./test/run-test.mjs voice-speech-check.test.ts",

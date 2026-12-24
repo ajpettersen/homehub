@@ -84,6 +84,7 @@ const allowedTests = new Set([
     "voice-early-speech.test.ts",
     "voice-first-sound.sim.ts",
     "voice-lookups.test.ts",
+    "voice-games.test.ts",
     "voice-speech.test.ts",
     "voice-own-lines.test.ts",
     "voice-speech-check.test.ts",

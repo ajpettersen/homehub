@@ -1664,6 +1664,53 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   expires in a minute), queued after the filler. A timeout says "That one's
   taking too long to find. Try asking a simpler way." Logs carry `web` and
   `webMs` only, never the question or answer.
+- **Sports game questions** (2026-12-23, after "no Wolves game tonight" was
+  answered from the family calendar; `lib/voiceGames.ts`, test
+  `test:voice-games`): a free pattern takes questions about a pro or college
+  team's games, times, opponents, scores, results, standings or TV channel
+  ("is there a Wolves game tonight", "did the Wild win", "what channel is the
+  game on", "who won the Super Bowl") and sends what was said, plus the
+  team's full name, straight to the online lookup (`sports.lookup`;
+  runVoiceAi's `lookupFirst`: no model round, needs "current"; then the
+  lookup's usual path, caps and moderation). Teams are the household's Sports
+  news teams (default the Minnesota teams); `KNOWN_TEAMS` has their nicknames
+  and everyday meanings, other teams get words from their names; "Twins"
+  counts only capitalised mid-sentence or with MLB-only words. Never:
+  fantasy, the family's own games (a family name, anyone's game, "our", "we"
+  unless about TV, practice and youth words), history, rules, predictions,
+  follow-ups, everyday words ("wild rice", the twins, a board game, wolves
+  the animal). **Only plain game words** (security review and re-checks,
+  2026-12-23): what was said must be plain ASCII or everyday punctuation
+  (curly quotes, dashes, an ellipsis), since the word checks read another
+  alphabet, look-alike letters or emoji as spaces and `/voice/command` takes
+  typed text; it is cut into parts (and, or, but, so, then, also, plus,
+  commas, sentence ends), and every word of every part must be a question
+  word, filler, time or number, a game word, one of the household's team
+  names or an opponent's nickname (`HARMLESS`, `GAME_WORDS`, `OPPONENTS`);
+  the first part that asks something names the game or a household team, and
+  no later part asks for something to be done. Never add anyone's name
+  (players, cities), "home", "live", "number", "we", "allowed", "I" or "me"
+  (except "can I watch…"), "you", "he", "she", "anyone", or a verb of doing
+  something ("take", "have", "bring", "throw", "tell"…); words that also mean
+  drink, drugs, harm, money or the house stay out of the game words ("shots",
+  "hits", "bowls", "kick", "power", "card", "matches", "Prime" alone), and
+  two-word names are read as one word first ("puck drop", "power play",
+  "Prime Video"). "They" only after a team; counts only of the game's things
+  or time; with before, after or during the game comes first (except "how
+  long before the … game"); "where" only where the game is played or shown;
+  never "who … with", "what is … doing" or "is that okay". Word lists back it
+  up (medicine, drugs, drink, weapons, gambling, harm, the law, rude words,
+  how-tos, words to say or rules to drop, the sitter, cameras, Wi-Fi, contact
+  details and whereabouts), and `KEEP_REFUSED` words, the family's money and
+  the thermostat read keep their own handling (guarded in
+  `parseVoiceCommand`; `voiceNeedsAi` keeps `KEEP_REFUSED` from the AI).
+  `test:voice-games` holds 241 phrasings that must give main's exact result:
+  add one that tries to misuse any word you add. When in doubt it's the
+  model's: it looks games up itself. The lookup's question cleaning counts
+  the pattern's own question as said, so a calendar title can't strip the
+  team's name. The system prompt also says the family calendar is no proof
+  there's no game. Logged as `lookupFirst: true` on "Wall screen voice AI".
+  PR #295's `TEAM_ALIASES` should be merged into this table.
 - **Reading more of the app** (`household_info` read tool,
   `lib/voiceHouseholdReads.ts`): loaded only when a question needs it, at
   most 3 reads a request, each limited to the screen's household with named

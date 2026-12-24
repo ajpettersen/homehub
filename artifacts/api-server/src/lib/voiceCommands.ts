@@ -14,6 +14,7 @@ import { placeNotFoundReply } from "./musicPlaces";
 import { pickSoundAlike } from "./soundAlike";
 import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
 import { parseVacuumPhrase, type VacuumVoiceAction, type VoiceVacuum } from "./voiceVacuum";
+import { gameQuestion, type SportsTeam } from "./voiceGames";
 
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
@@ -61,6 +62,10 @@ export type VoiceAction =
   // wake name, read out (lib/voiceSpeakerGuess.ts whoIsTalking). Nothing is
   // saved or changed. Pattern only; the AI has no such tool.
   | { type: "speaker.who" }
+  // "Is there a Wolves game tonight?", "did the Wild win?": a pro or college team's games, scores,
+  // standings or TV channel (lib/voiceGames.ts). The AI step looks `question` up online without
+  // asking the model first (runVoiceAi's lookupFirst), since the family calendar rarely lists those games.
+  | { type: "sports.lookup"; question: string }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
   | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow"; place?: ThermostatPlace }
@@ -122,6 +127,8 @@ export interface VoiceContext {
   vacuums?: VoiceVacuum[];
   /** Spotify speakers and other music places (Sonos rooms are `roomNames`): a vacuum named like one is only "the vacuum". */
   placeNames?: string[];
+  /** The household's Sports news teams (Settings → Wall screen), for game questions; the default Minnesota teams when not given. */
+  sportsTeams?: SportsTeam[];
 }
 
 export interface ContextTimer { label: string; number?: number; ringing: boolean }
@@ -1635,6 +1642,18 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
     return reminder;
   }
 
+  // A pro or college team's games, scores, standings or TV channel: an online lookup, since the family
+  // calendar rarely lists them (lib/voiceGames.ts). Before "one thing at a time" ("who won the Wolves
+  // game and what was the score" is one question) and before groceries take "can we get the game on TV".
+  // Locks, codes, passwords, sign-in, settings, pairing and the family's money keep their refusals
+  // ("what's the garage code for the Wolves game"), as for a word's meaning above, and the
+  // thermostats their own read below ("is the heat on for the Vikings game").
+  const keepsItsOwn = KEEP_REFUSED.test(text) || (MONEY_WORDS.test(text) && aboutUs(text, family)) || parseThermostatPhrase(text) !== null;
+  const game = keepsItsOwn ? null : gameQuestion(questionBody(text), typeof raw === "string" ? raw : "", {
+    asks: asksQuestion(text), teams: context.sportsTeams, familyNames: context.familyNames, followUp: context.followUp,
+  });
+  if (game) return { type: "sports.lookup", question: game };
+
   // Asking for more than one thing at once ("set a timer and delete the chores")
   // is refused rather than half done.
   if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
@@ -1736,6 +1755,9 @@ export function keptRefused(raw: string): boolean {
  * music, reminders, chores and refusals are always kept as matched.
  */
 export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
+  // Always the AI step's online lookup (with its caps, filler and moderation), never a fixed answer.
+  // Locks, doors, codes, passwords, settings and pairing never reach the AI, whatever game they mention.
+  if (action.type === "sports.lookup") return !KEEP_REFUSED.test(normalizeTranscript(raw));
   // A reminder with no time: ask "What time?" for free, unless it's tied to an event ("30 minutes before practice").
   if (action.type === "not_understood" && action.reply === REMINDER_TIME_REPLY) return /\b(before|after|when|during|until|ahead of)\b/.test(normalizeTranscript(raw));
   if (action.type === "not_understood") return true;
