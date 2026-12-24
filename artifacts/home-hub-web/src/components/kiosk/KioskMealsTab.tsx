@@ -2,14 +2,22 @@
 // (lib/kioskMealsWeek.ts): planned ones, and on school days the school breakfast menu where no
 // breakfast is planned. An empty day is one calm line; days already gone stay, dimmed.
 
+import { useLayoutEffect, useRef, useState } from "react";
 import { FitBlock, FitText } from "./KioskFitText";
 import { ChefHat, School, UtensilsCrossed } from "lucide-react";
 import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import { mealsWeek, type MealDay, type MealRow } from "@/lib/kioskMealsWeek";
 import type { KioskMeal, KioskSummary } from "./kioskTypes";
-import { Card, Empty, GLASS, useHeight } from "./kioskLayout";
+import { Card, Empty, GLASS } from "./kioskLayout";
+import { nextStep } from "./kioskTextFit";
+import { useBoxSize, useFontsReady, useSharedStep } from "./useTextFit";
 
 const CLAMP = ["line-clamp-1", "line-clamp-1", "line-clamp-2", "line-clamp-3", "line-clamp-4", "line-clamp-5", "line-clamp-6"];
+/**
+ * The portrait week's type: 20 px, a pixel smaller each step down to 14 px (step 6), line height 1.3, until every
+ * day's meals fit its row; the whole week wears the smallest step any day needed. Labels are 16 px.
+ */
+const ROW_TYPE = { max: 20, smallest: 6, line: 1.3, label: 16, air: 8 } as const;
 const TYPE_LABEL = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner" } as const;
 
 /** A planned meal with recipe steps opens guided cooking; the rest are plain text. */
@@ -44,22 +52,68 @@ function dayName(date: string): string {
 
 const dayTone = (day: MealDay<KioskMeal>) => day.isToday ? "bg-primary/12 ring-1 ring-primary/35" : day.past ? "opacity-55" : "odd:bg-muted/40";
 
+/**
+ * One day's meals across its row (the portrait week, at least three columns so the days line up): they wrap,
+ * and the week's type steps down a pixel at a time until every day's meals fit their rows, never "…" first
+ * (owner, 2026-12-17). Only a meal still too long at 14 px ends in "…", on as many lines as the row holds.
+ * Measured on the meals' own box, not a scroll height: a recipe's button reaches 12 px past its words for a
+ * bigger tap, which isn't room the words need.
+ */
+function DayMeals({ day, level, onNeed, onCook }: {
+  day: MealDay<KioskMeal>; level: number; onNeed: (date: string, need: number) => void; onCook: (meal: KioskMeal) => void;
+}) {
+  const [box, size] = useBoxSize<HTMLDivElement>();
+  const meals = useRef<HTMLSpanElement>(null);
+  const fonts = useFontsReady();
+  const rows = day.rows.slice(0, 4);
+  const room = size.height - ROW_TYPE.air;
+  const px = ROW_TYPE.max - level;
+  const content = `${rows.map(row => row.key + (row.source === "school" ? row.text : row.meal.meal)).join("|")}|${size.width}x${size.height}|${fonts}`;
+  // What this day asked for (kept while its words and row stay the same), and, at the smallest step, whether it
+  // still doesn't fit (then each meal is clamped to the lines the row holds).
+  const [asked, setAsked] = useState({ content, need: 0, over: false });
+  const need = asked.content === content ? asked.need : 0;
+  const over = asked.content === content && asked.over && level >= ROW_TYPE.smallest;
+  useLayoutEffect(() => {
+    const element = meals.current;
+    if (!element || room <= 0 || over) return;
+    const fits = element.offsetHeight <= room + 0.5;
+    const next = nextStep(need, level, fits, ROW_TYPE.smallest);
+    const stillOver = !fits && level >= ROW_TYPE.smallest;
+    if (next !== need || stillOver || asked.content !== content) setAsked({ content, need: next, over: stillOver });
+  });
+  useLayoutEffect(() => onNeed(day.date, need), [day.date, need, onNeed]);
+  const clamp = over ? Math.max(1, Math.floor((room - ROW_TYPE.label) / (px * ROW_TYPE.line))) : 0;
+  return (
+    <div ref={box} className="flex min-h-0 min-w-0 flex-col justify-center self-stretch overflow-hidden">
+      <span ref={meals} className="grid min-w-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(3, rows.length)}, minmax(0, 1fr))`, fontSize: px, lineHeight: ROW_TYPE.line }}>
+        {rows.map(row => (
+          <span key={row.key} className="block min-w-0 break-words">
+            <RowLabel row={row} />
+            <MealText row={row} onCook={onCook} className={clamp ? CLAMP[Math.min(clamp, CLAMP.length - 1)] : "block"} />
+          </span>
+        ))}
+      </span>
+    </div>
+  );
+}
+
 export function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: boolean; now?: Date; onCook: (meal: KioskMeal) => void }) {
   const days = mealsWeek({
     weekStart: summary.weekStart, today: summary.today, meals: summary.meals,
     isSchoolDay: date => isSchoolDay(date, summary.calendar.events, summary.school),
     menuWeek: summary.school?.menuWeek,
   });
-  // Measured on a wrapper that every branch shares, so a week that starts empty still measures once meals arrive.
-  const [ref, height] = useHeight<HTMLDivElement>();
+  // The portrait week's shared type step (DayMeals), over the days that have meals.
+  const [level, reportNeed] = useSharedStep(0, days.filter(day => day.rows.length > 0).map(day => day.date));
   // A week with nothing at all: one calm card, not seven columns of "Nothing planned".
   if (days.every(day => day.rows.length === 0)) {
-    return <div ref={ref} className="h-full min-h-0"><Card title="Meals" Icon={UtensilsCrossed}><Empty>No meals planned this week.</Empty></Card></div>;
+    return <div className="h-full min-h-0"><Card title="Meals" Icon={UtensilsCrossed}><Empty>No meals planned this week.</Empty></Card></div>;
   }
   // A wide screen has room across, not down: one column per day.
   if (wide) {
     return (
-      <div ref={ref} className="h-full min-h-0">
+      <div className="h-full min-h-0">
       <section className={`grid h-full grid-cols-7 gap-2 rounded-[1.75rem] p-3 ${GLASS}`}>
         {days.map(day => (
           <div key={day.date} className={`flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden rounded-2xl p-3 ${dayTone(day)}`}>
@@ -90,13 +144,9 @@ export function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wid
       </div>
     );
   }
-  // Tall: a row per day, its meals side by side (at least three columns, so the days line up), on as many lines as the row has room for
-  // (panel padding 24 px, 6 px between rows; per meal its 16 px label, then 28 px lines with a little air).
-  const rowHeight = (height - 24 - 6 * 6) / 7;
-  const rowLines = height > 0 ? Math.max(1, Math.min(3, Math.floor((rowHeight - 16 - 16) / 28))) : 1;
-  const rowText = rowLines >= 2 ? "text-xl leading-7" : "text-lg leading-snug";
+  // Tall: a row per day, its meals side by side (DayMeals).
   return (
-    <div ref={ref} className="h-full min-h-0">
+    <div className="h-full min-h-0">
     <section className={`flex h-full flex-col rounded-[1.75rem] px-5 py-3 ${GLASS}`}>
       <ul className="grid min-h-0 flex-1 grid-rows-7 gap-1.5">
         {days.map(day => (
@@ -107,16 +157,7 @@ export function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wid
             </span>
             {day.rows.length === 0
               ? <span className="text-lg text-muted-foreground">Nothing planned</span>
-              : (
-                <span className="grid min-w-0 gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(3, Math.min(day.rows.length, 4))}, minmax(0, 1fr))` }}>
-                  {day.rows.slice(0, 4).map(row => (
-                    <span key={row.key} className="block min-w-0">
-                      <RowLabel row={row} />
-                      <MealText row={row} onCook={onCook} className={`${CLAMP[rowLines]} ${rowText}`} />
-                    </span>
-                  ))}
-                </span>
-              )}
+              : <DayMeals day={day} level={level} onNeed={reportNeed} onCook={onCook} />}
           </li>
         ))}
       </ul>

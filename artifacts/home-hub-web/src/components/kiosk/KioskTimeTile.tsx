@@ -11,7 +11,10 @@ const ICONS: Record<TimeTileLine["icon"], typeof Backpack> = {
   school: Backpack, noschool: Sofa, weather: CloudSun, event: CalendarDays, dinner: UtensilsCrossed, bus: Bus, trash: Trash2, occasion: Cake,
 };
 
-/** How many lines the tile has room for: the row tile's content area holds four (two when compact), slim one. */
+/**
+ * How many lines the tile has room for: the row tile's content area holds four (two when compact), slim one
+ * (which may still wrap to two text lines: a slim tile is 68–80 px, its label and two lines at 16 px take 56).
+ */
 export function timeTileLines(size: TileSize, compact: boolean): number {
   if (size === "slim") return 1;
   return compact ? 2 : 4;
@@ -82,8 +85,9 @@ export function TimeTileView({ size, glass, tone, tile, compact }: { size: TileS
           return (
             <span key={line.key} className={`flex min-w-0 shrink-0 items-start gap-2 ${line.icon === "occasion" ? "text-primary" : ""}`}>
               {size === "row" && <Icon aria-hidden className="mt-[0.2em] h-[1em] w-[1em] shrink-0 text-muted-foreground" />}
-              {/* Two lines at most; "…" only if even the last try can't fit the words. */}
-              <span data-line data-key={line.key} className={`min-w-0 break-words ${slim ? "truncate" : "line-clamp-2"}`}>{line.text}</span>
+              {/* Two lines at most, slim too (a wider font left "Dinner · Sheet-pan chicken fajitas with pepp…" on one
+                  line); "…" only if even the last try can't fit the words. */}
+              <span data-line data-key={line.key} className="min-w-0 break-words line-clamp-2">{line.text}</span>
             </span>
           );
         })}

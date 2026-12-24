@@ -251,7 +251,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
   );
 
   const weatherCard = (
-    <section className={`flex min-w-0 items-center gap-4 overflow-hidden rounded-[1.75rem] px-5 ${narrow && weather ? "shrink-0" : "flex-1"} ${glass}`} style={{ height: size.hero }} aria-label="Weather">
+    <section className={`flex min-w-0 items-center gap-4 overflow-hidden rounded-[1.75rem] px-5 ${narrow && weather ? "shrink-0" : "flex-1"} ${glass}`} style={{ minHeight: size.hero }} aria-label="Weather">
       {weather ? (
         <>
           <WeatherPicture code={weather.code} isDay={weather.isDay} className={compact ? "h-12 w-12" : "h-16 w-16"} />
@@ -309,7 +309,9 @@ function MorningCountdown({ morning, glass, compact, narrow, height }: { morning
   const gone = msLeft <= 0;
   const people = departure.people ?? [];
   return (
-    <section className={`flex items-center overflow-hidden rounded-[1.75rem] ${narrow ? "gap-3 px-4" : "gap-5 px-6"} ${glass} ${soon ? "ring-4 ring-amber-400/70" : ""}`} style={{ height }}
+    // At least the hero row's height, and taller when the names wrap to a second line (four kids, a long name, a
+    // narrow portrait screen): a fixed height cut the departure's name off at the top and a name at the bottom.
+    <section className={`flex h-full items-center overflow-hidden rounded-[1.75rem] py-1.5 ${narrow ? "gap-3 px-4" : "gap-5 px-6"} ${glass} ${soon ? "ring-4 ring-amber-400/70" : ""}`} style={{ minHeight: height }}
       aria-label={`${departure.name} at ${clockText(departure.time)}`} role="timer">
       {!narrow && <span className={`flex shrink-0 items-center justify-center rounded-3xl ${soon || gone ? "bg-amber-500/20 text-amber-700 dark:text-amber-300" : "bg-primary/12 text-primary"} ${compact ? "h-14 w-14" : "h-20 w-20"}`}>
         <Bus className={compact ? "h-8 w-8" : "h-11 w-11"} />
