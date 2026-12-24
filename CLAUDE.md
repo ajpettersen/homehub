@@ -2427,6 +2427,23 @@ screen) or `workout` (a tablet in the gym). Things to know:
   parents' cards page. `planCards` skips a width where a card's longest word
   won't fit. Before 0151 every routine is a kitchen one and gym saves answer
   503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
+- **The gym screen's voice** (AJ, 2026-12-24; migration 0152,
+  `lib/gymVoice.ts`, `routes/kioskGymSpeech.ts`, `lib/kioskSpeechRoutes.ts`;
+  web `lib/gymCheers.ts`, `components/kiosk/useGymCheers.ts`): it says one
+  thing, a kid's congratulations when they finish a gym workout
+  (`onKidFinished`; first name and stars, once a day per kid and workout),
+  in its own voice and style (Settings → Wall screen → Screens → Homie's
+  voice; null in `kiosk_gym_settings.speech_voice` / `speech_style` = same
+  as the kitchen). `/api/kiosk/gym/voice/*` need `requireWorkoutScreen` only
+  (no PIN) and say only cheer shapes naming the household's children
+  (`isGymCheer`; else 422 before any paid call). Caps: `SPEECH_LIMITS` plus
+  its own 12 a minute and 60 a day (`GYM_SPEECH_LIMITS`), and
+  `GYM_STREAM_ASK_LIMITS` on every stream request. While it shows, the
+  screen's speech goes only to the gym's routes (`setSpeechRoutes`). Cheers
+  wait 2.5 s, keep 15 s apart (one in the gap waits), 30 a day per screen,
+  never in quiet hours or with sound locked. Before 0152 it speaks in the
+  kitchen's voice. Never log a line, a name or a voice. Tests:
+  `test:gym-voice`, `test:kiosk-gym-voice` (api and web).
 - **Unlock PIN** (Settings → Wall screen → Screens, workout screens only): 4
   digits, scrypt in `kiosk_gym_settings.pin_hash`, with its own misses (5
   lock it 15 minutes, counted before the check) and rate limits, never the

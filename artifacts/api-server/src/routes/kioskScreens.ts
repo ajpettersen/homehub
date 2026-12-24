@@ -13,6 +13,9 @@ import {
 } from "../lib/kioskScreens";
 import { SCREEN_ID_PATTERN, type KioskRole } from "../lib/kioskAccess";
 import { GYM_MAX_ROOMS, GymSettingsNeedMigration, forgetGymScreen, gymPinProblem, listGymSettings, lockGymScreen, readGymSettings, saveGymMusicPlace, saveGymPin } from "../lib/gymScreen";
+import { GymVoiceNeedsMigration, SAME_AS_KITCHEN, listGymVoices, saveGymVoice, type GymVoiceChoice } from "../lib/gymVoice";
+import { getVoiceSettings } from "../lib/kioskVoiceSettings";
+import { SPEECH_STYLES, SPEECH_VOICES, TABLET_VOICE, isSpeechChoice, isSpeechStyle } from "../lib/voiceSpeech";
 import { sonosConfig } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState } from "../lib/kioskSonos";
@@ -20,8 +23,8 @@ import { getSonosState } from "../lib/kioskSonos";
 // Settings → Wall screen → Screens: a household admin names each paired
 // screen, picks its role (home or workout) and, for a workout screen, whose
 // workouts it shows, its unlock PIN and the Sonos rooms its music plays in
-// (lib/gymScreen.ts, migration 0148); or removes it, which un-pairs it.
-// Signed-in app only.
+// (lib/gymScreen.ts, migration 0148) and its voice and style (lib/gymVoice.ts,
+// 0152); or removes it, which un-pairs it. Signed-in app only.
 // Never log a PIN or an error object here: a database error's message holds
 // the values it tried to save (the PIN's hash).
 
@@ -44,11 +47,18 @@ function gymNeedsMigration(res: Response) {
   res.status(503).json({ code: "needs_migration", error: "The gym screen's lock and music aren't switched on yet (migration 0148)." });
 }
 
+function gymVoiceNeedsMigration(res: Response) {
+  res.status(503).json({ code: "needs_migration", error: "The gym screen's voice isn't switched on yet (migration 0152)." });
+}
+
 /**
  * The screens, each workout screen with `gym`: whether it has an unlock PIN
- * (never the PIN or its hash) and its music rooms (Sonos player id and the
- * saved name). `gymReady` is false until 0148 is applied (Settings then hides
- * those controls).
+ * (never the PIN or its hash), its music rooms (Sonos player id and the saved
+ * name) and, once 0152 is applied, its `voice` and `style` (null: "Same as
+ * the kitchen"). `gymReady` is false until 0148 is applied (Settings then
+ * hides those controls). With a workout screen, `gymVoice` says what can be
+ * picked (the kitchen's lists, Settings → Voice), what the kitchen has now
+ * (what "Same as the kitchen" is) and `ready` (0152).
  */
 async function screensReply(householdId: number) {
   const screens = await listKioskScreens(householdId);
@@ -58,15 +68,33 @@ async function screensReply(householdId: number) {
   } catch (err) {
     if (!(err instanceof GymSettingsNeedMigration)) throw err;
   }
+  const voices = gym && screens.some(screen => screen.role === "workout") ? await gymVoiceOptions(householdId) : null;
   return {
     gymReady: gym !== null,
+    ...(voices ? { gymVoice: voices.options } : {}),
     screens: screens.map(screen => {
       if (screen.role !== "workout") return screen;
       const settings = gym?.get(screen.id);
       const place = settings?.place ?? null;
       const musicRooms = place ? place.roomIds.map((id, index) => ({ id, name: place.roomNames[index] })) : [];
-      return { ...screen, gym: { pinSet: !!settings?.pinSet, musicRooms } };
+      const voice = voices?.options.ready ? voices.picks.get(screen.id) ?? SAME_AS_KITCHEN : null;
+      return { ...screen, gym: { pinSet: !!settings?.pinSet, musicRooms, ...(voice ? { voice: voice.voice, style: voice.style } : {}) } };
     }),
+  };
+}
+
+/** What a gym screen's voice can be: the kitchen's lists and its choice now. */
+async function gymVoiceOptions(householdId: number) {
+  const [kitchen, { ready, voices: picks }] = await Promise.all([getVoiceSettings(householdId), listGymVoices(householdId)]);
+  return {
+    options: {
+      ready,
+      voices: SPEECH_VOICES,
+      tabletVoice: TABLET_VOICE,
+      styles: SPEECH_STYLES,
+      kitchen: { voice: kitchen.speechChoice, style: kitchen.speechStyle },
+    },
+    picks,
   };
 }
 
@@ -197,6 +225,51 @@ router.put("/household/kiosk-screens/:id/gym-pin", (req, res) => {
 
 /** DELETE: no PIN, so the workout screen works unlocked. */
 router.delete("/household/kiosk-screens/:id/gym-pin", (req, res) => setGymPin(req, res, null));
+
+/**
+ * PUT {voice?, style?}: a workout screen's own voice (one of the kitchen's voices, or "tablet", the
+ * wall screen app's own) and Homie's style ("calm" or "hype"). null in either is "Same as the kitchen";
+ * a key left out stays as it is. The screen hears it within a minute.
+ */
+router.put("/household/kiosk-screens/:id/gym-voice", async (req, res) => {
+  const scope = adminScope(res);
+  if (!scope) return;
+  const screenId = req.params.id;
+  const body: Record<string, unknown> = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+  const change: Partial<GymVoiceChoice> = {};
+  if (Object.hasOwn(body, "voice")) {
+    if (body.voice !== null && !isSpeechChoice(body.voice)) {
+      res.status(400).json({ error: "Pick a voice from the list." });
+      return;
+    }
+    change.voice = body.voice;
+  }
+  if (Object.hasOwn(body, "style")) {
+    if (body.style !== null && !isSpeechStyle(body.style)) {
+      res.status(400).json({ error: "Pick a style from the list." });
+      return;
+    }
+    change.style = body.style;
+  }
+  if (!Object.keys(change).length) {
+    res.status(400).json({ error: "Nothing to change." });
+    return;
+  }
+  try {
+    if (!SCREEN_ID_PATTERN.test(screenId) || !(await saveGymVoice(scope.householdId, screenId, change))) {
+      res.status(404).json({ error: "That isn't a workout screen of this household." });
+      return;
+    }
+    // Which parts changed, never to what.
+    req.log.info({ event: "gym_voice", voice: "voice" in change, style: "style" in change }, "Gym screen voice changed");
+    res.json(await screensReply(scope.householdId));
+  } catch (err) {
+    if (err instanceof GymVoiceNeedsMigration) return gymVoiceNeedsMigration(res);
+    if (err instanceof KioskScreensNeedMigration) return needsMigration(res);
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to save a gym screen's voice");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
 
 /**
  * The Sonos rooms a workout screen's music can play in (player id and Sonos's own name), read from the

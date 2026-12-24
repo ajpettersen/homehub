@@ -3,9 +3,10 @@
 // autoplay setting), so `unlockKioskAudio` runs on every tap.
 
 import { TIMER_ALARM_DEFAULTS, type TimerAlarmSound, type TimerAlarmVolume } from "@/lib/kioskTimerAlarm";
-import { noteSpeechVoice, rememberSpeech, rememberedSpeech } from "@/lib/kioskSpeechMemory";
+import { noteSpeechVoice, rememberSpeech, rememberedSpeech, resetSpeechMemory } from "@/lib/kioskSpeechMemory";
 import { deviceVoiceAvailable, sayOnTablet, stopTablet, tabletVoiceInUse, tabletVoiceReady } from "@/lib/deviceSpeech";
 import { isOwnLine } from "@/lib/kioskOwnLines";
+import { onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
 
 let context: AudioContext | null = null;
 
@@ -448,6 +449,8 @@ export function stopTimerAlarmPreview(): void {
 // (/api/kiosk/voice/speak-check, which knows the lines it wrote and checked
 // itself). A line moderation refuses, or can't check, isn't said at all.
 // Lines are queued, so a reminder and a voice reply never talk over each other.
+// The gym screen asks its own routes instead (lib/kioskSpeechRoutes.ts: its
+// voice, and congratulations only), and nothing is said there unasked.
 
 // Longer than the server's own limits (moderation, then up to 10 s of speech), so it never pays for audio nobody waits for.
 const SERVER_SPEECH_TIMEOUT_MS = 15_000;
@@ -545,14 +548,25 @@ const CLEARED_MAX = 200;
 const clearedLines = new Map<string, number>();
 const clearing = new Map<string, Promise<boolean>>();
 
+// The gym screen and the kitchen's are told yes by different servers' rules (lib/kioskSpeechRoutes.ts),
+// and may speak in different voices: what one cleared or kept is never used by the other.
+onSpeechRoutesChange(() => {
+  clearedLines.clear();
+  clearing.clear();
+  resetSpeechMemory();
+});
+
 /** Whether a voice the server didn't make may say exactly this text (already clipped). */
 function clearedText(text: string): Promise<boolean> {
-  if (isOwnLine(text)) return Promise.resolve(true);
+  if (speechRoutes().ownLinesFree && isOwnLine(text)) return Promise.resolve(true);
   const at = clearedLines.get(text);
   if (at !== undefined && Date.now() - at < CLEARED_KEEP_MS) return Promise.resolve(true);
   const asking = clearing.get(text);
   if (asking) return asking;
+  const routes = speechRoutes();
   const asked = askServerToClear(text).then(ok => {
+    // Asked of the routes before a switch: that answer isn't the new routes' to keep.
+    if (routes !== speechRoutes()) return ok;
     clearing.delete(text);
     if (ok) {
       clearedLines.delete(text);
@@ -589,7 +603,7 @@ function readingPieces(text: string): string[] {
 
 async function askServerToClear(text: string): Promise<boolean> {
   try {
-    const response = await fetch("/api/kiosk/voice/speak-check", {
+    const response = await fetch(speechRoutes().check, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
@@ -671,9 +685,10 @@ function streamPart(text: string, line?: Line): StreamedPart {
     currentFetches.delete(controller);
     part.wake();
   };
+  const routes = speechRoutes();
   void (async () => {
     try {
-      const response = await fetch("/api/kiosk/voice/speak-stream", {
+      const response = await fetch(routes.stream, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(line?.hype ? { text, hype: true } : { text }),
@@ -713,7 +728,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
         part.pieces.push(samples);
         part.wake();
       }
-      if (whole) rememberSpeech(text, voice, part.pieces.slice());
+      if (whole && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
       done(true);
     } catch {
       done(false);

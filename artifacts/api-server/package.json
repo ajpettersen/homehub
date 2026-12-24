@@ -123,6 +123,8 @@
     "test:kiosk-screens": "node ./test/run-test.mjs kiosk-screens.test.ts",
     "test:gym-screen": "node ./test/run-test.mjs gym-screen.test.ts",
     "test:kiosk-gym": "node ./test/run-test.mjs kiosk-gym.integration.ts",
+    "test:gym-voice": "node ./test/run-test.mjs gym-voice.test.ts",
+    "test:kiosk-gym-voice": "node ./test/run-test.mjs kiosk-gym-voice.integration.ts",
     "test:kiosk-gym-kids": "node ./test/run-test.mjs kiosk-gym-kids.integration.ts",
     "test:provider-status": "node ./test/run-test.mjs provider-status.test.ts",
     "test:thermostat-alerts": "node ./test/run-test.mjs thermostat-alerts.test.ts",

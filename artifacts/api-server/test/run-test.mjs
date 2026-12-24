@@ -8,6 +8,8 @@ const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
   "voice-style.test.ts",
   "voice-style.integration.ts",
+  "gym-voice.test.ts",
+  "kiosk-gym-voice.integration.ts",
   "voice-cheer-season.test.ts",
   "music-clean-version.test.ts",
   "sonos-state-limits.test.ts",

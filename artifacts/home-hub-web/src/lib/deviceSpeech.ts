@@ -8,11 +8,14 @@
 //
 // Settings → Voice → "Tablet's own voice" makes it Homie's voice for every
 // line, not only the backup; the screen asks which was chosen
-// (/api/kiosk/voice/speech) while the app has a voice to speak with.
+// (/api/kiosk/voice/speech, or on the gym screen its own choice at
+// /api/kiosk/gym/voice/speech: lib/kioskSpeechRoutes.ts) while the app has a
+// voice to speak with.
 
 import { appChannel, onAppMessage } from "@/lib/wallAppBridge";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
-import { noteSpeechChoice } from "@/lib/kioskSpeechStyle";
+import { noteSpeechChoice, resetSpeechStyle } from "@/lib/kioskSpeechStyle";
+import { onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
 import { isWallScreenApp } from "@/lib/wallScreen";
 import { APP_SPEECH_HELLO, APP_SPEECH_STOP, parseAppSpeech, speakMessage } from "@/lib/wallAppSpeech";
 
@@ -153,8 +156,9 @@ let watching = false;
 export async function readSpeechChoice(): Promise<void> {
   if (document.visibilityState === "hidden") return;
   try {
-    const response = await fetch(`/api/kiosk/voice/speech?timezone=${encodeURIComponent(getResolvedTimeZone())}`, { cache: "no-store" });
-    if (!response.ok) return;
+    const routes = speechRoutes();
+    const response = await fetch(`${routes.choice}?timezone=${encodeURIComponent(getResolvedTimeZone())}`, { cache: "no-store" });
+    if (!response.ok || routes !== speechRoutes()) return;
     const body = await response.json() as { tablet?: unknown; style?: unknown; cheers?: unknown; sound?: unknown };
     chosen = body.tablet === true;
     noteSpeechChoice(body);
@@ -175,6 +179,13 @@ function watchChoice(): void {
   window.setInterval(() => void readSpeechChoice(), CHOICE_EVERY_MS);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void readSpeechChoice(); });
 }
+
+// The gym screen has its own choice (lib/kioskSpeechRoutes.ts): forget the other's and ask at once.
+onSpeechRoutesChange(() => {
+  chosen = false;
+  resetSpeechStyle();
+  if (watching) void readSpeechChoice();
+});
 
 /** Settings chose the tablet's own voice and this app can speak with it: Homie speaks every line on the tablet. */
 export function tabletVoiceInUse(): boolean {

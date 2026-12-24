@@ -11,6 +11,7 @@ import { KioskGymScreen, type GymScreenState } from "@/components/kiosk/KioskGym
 import { ExitContext } from "@/components/kiosk/KioskHoldToExit";
 import type { MusicSource } from "@/components/kiosk/KioskMusic";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
+import { useGymCheers } from "@/components/kiosk/useGymCheers";
 
 // The gym screen's data: a paired screen whose role is "workout" (Settings →
 // Wall screen → Screens; pages/KioskEntry.tsx opens this). Everything comes
@@ -19,6 +20,8 @@ import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
 // whether the workouts are locked and for how long: this page only asks. The
 // kids' workouts (/api/kiosk/gym/kids, lib/gymKids.ts) are open while locked:
 // kids use the screen on their own, and the PIN guards only the parents'.
+// It speaks only the kids' congratulations, in the gym's own voice
+// (components/kiosk/useGymCheers.ts).
 
 const GYM_MUSIC: MusicSource = { base: "/api/kiosk/gym/music", fixed: true };
 const REFRESH_MS = 60_000;
@@ -41,6 +44,8 @@ export default function WorkoutScreen() {
   const [kids, setKids] = useState<GymKidsToday | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const goFullscreen = useKioskFullscreen(!signedIn);
+  // A kid's congratulations, said in this screen's voice (cheer() where their workout finishes).
+  useGymCheers(true);
   const lastStillHere = useRef(0);
   const stillHereTimer = useRef<number | undefined>(undefined);
 

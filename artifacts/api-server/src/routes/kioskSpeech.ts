@@ -54,9 +54,9 @@ async function alreadyChecked(householdId: number, text: string): Promise<boolea
   return isCheerLine(text, await childNames(householdId));
 }
 
-/** The household's children's names, kept 30 s so cheer-shaped lines can't each cost a database read. */
+/** The household's children's names, kept 30 s so cheer-shaped lines can't each cost a database read (the gym's cheers too, routes/kioskGymSpeech.ts). */
 const childNameCache = new Map<number, { at: number; names: string[] }>();
-async function childNames(householdId: number): Promise<string[]> {
+export async function childNames(householdId: number): Promise<string[]> {
   const kept = childNameCache.get(householdId);
   if (kept && Date.now() - kept.at < 30_000) return kept.names;
   const kids = await db.select({ name: familyMembersTable.name }).from(familyMembersTable)
