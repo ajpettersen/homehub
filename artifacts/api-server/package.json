@@ -121,6 +121,8 @@
     "test:weather-wear": "node ./test/run-test.mjs weather-wear.test.ts",
     "test:kiosk-radar": "node ./test/run-test.mjs kiosk-radar.test.ts",
     "test:kiosk-screens": "node ./test/run-test.mjs kiosk-screens.test.ts",
+    "test:gym-screen": "node ./test/run-test.mjs gym-screen.test.ts",
+    "test:kiosk-gym": "node ./test/run-test.mjs kiosk-gym.integration.ts",
     "test:provider-status": "node ./test/run-test.mjs provider-status.test.ts",
     "test:thermostat-alerts": "node ./test/run-test.mjs thermostat-alerts.test.ts",
     "test:kiosk-clock-font": "node ./test/run-test.mjs kiosk-clock-font.test.ts",

@@ -13,6 +13,7 @@ const kioskDir = join(root, "src/components/kiosk");
 const files = [
   ...readdirSync(kioskDir).filter(name => /\.tsx?$/.test(name)).map(name => join(kioskDir, name)),
   join(root, "src/pages/Kiosk.tsx"),
+  join(root, "src/pages/WorkoutScreen.tsx"),
 ];
 
 /** Lines like `  useEffect(` that follow an early `return` in the same top-level function. */

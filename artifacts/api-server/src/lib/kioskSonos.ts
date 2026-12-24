@@ -547,7 +547,7 @@ async function releaseHelper(householdId: number, session: SonosSession, helperI
   }
 }
 
-async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number, beforeChange: BeforeChange): Promise<ReadyRooms> {
+async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number, beforeChange: BeforeChange, options: { wake?: boolean }): Promise<ReadyRooms> {
   // Sonos's groups and Spotify's device list at the same time: neither changes anything.
   const devices = spotifySession(householdId, spotify.config, spotify.store).request("GET", "/me/player/devices")
     .then(parseSpeakers, error => { throw new SonosError("spotify_problem", error instanceof SpotifyError ? error.problem : "Spotify request failed"); });
@@ -584,9 +584,13 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
       if (leader && leader.id !== room.id && !lent.has(leader.id)) candidates.push({ room: leader, how: "group" });
     }
     // Only a room that's idle: never one playing or paused (someone may come back to what's paused there).
-    for (const room of rooms) {
-      if (named.some(item => item.id === room.id) || lent.has(room.id) || groupOf(groups, room.id).playback !== "idle") continue;
-      candidates.push({ room, how: "helper" });
+    // Never for a play with `wake: false` (the gym screen's): it stays in its own rooms and the group they're
+    // already in, so a hand-over that goes wrong can't leave its music in a room nobody asked for.
+    if (options.wake !== false) {
+      for (const room of rooms) {
+        if (named.some(item => item.id === room.id) || lent.has(room.id) || groupOf(groups, room.id).playback !== "idle") continue;
+        candidates.push({ room, how: "helper" });
+      }
     }
     for (const candidate of candidates) {
       const helper = candidate.room;
@@ -636,6 +640,11 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
  * Gets Sonos rooms ready to play the household's Spotify: exactly these rooms
  * play together, led by one Spotify can see, and that room's Spotify Connect
  * id comes back for the play command. Counts as one speaker command.
+ * `wake: false`: a room Spotify can't see answers spotify_not_found at once,
+ * unless the room leading its group can play for it: it's never woken
+ * (wakeForSpotify below: no transfer, no favorite) and no other room is
+ * borrowed (readyOnce's idle helper), so nothing is added to what the
+ * household remembers about failed wakes.
  */
 export async function readyRoomsForSpotify(
   householdId: number,
@@ -644,6 +653,7 @@ export async function readyRoomsForSpotify(
   store: SonosTokenStore,
   spotify: SpotifyLink | null,
   beforeChange: BeforeChange = Promise.resolve(),
+  options: { wake?: boolean } = {},
 ): Promise<ReadyRooms> {
   if (!spotify) throw new SonosError("spotify_problem", "Spotify isn't connected");
   const ids = [...new Set(roomIds)].slice(0, MAX_PLACE_ROOMS);
@@ -653,13 +663,13 @@ export async function readyRoomsForSpotify(
   const session = sonosSession(householdId, config, store);
   const ready = async () => {
     try {
-      const done = await readyOnce(ids, session, spotify, householdId, beforeChange);
+      const done = await readyOnce(ids, session, spotify, householdId, beforeChange, options);
       // Spotify sees the room now: an earlier "can't reach it" no longer holds.
       wakeFailed.delete(householdId);
       return done;
     } catch (error) {
       if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
-      return await readyOnce(ids, session, spotify, householdId, beforeChange);
+      return await readyOnce(ids, session, spotify, householdId, beforeChange, options);
     }
   };
   try {
@@ -667,6 +677,7 @@ export async function readyRoomsForSpotify(
       return await ready();
     } catch (error) {
       if (!(error instanceof SonosError) || error.problem !== "spotify_not_found") throw error;
+      if (options.wake === false) throw error;
       // Nothing is changed to reach the room unless the play itself is allowed.
       await beforeChange;
       return await wakeForSpotify(householdId, ids, session, ready, config, store, error, spotify);

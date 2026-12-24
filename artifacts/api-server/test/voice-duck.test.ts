@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DUCK_EVERY_MS, DUCK_HARD_MAX_MS, duckMusic, forgetDuck, planRestore, duckedVolume, isDucked, planDuck, resetDucks, restoreMusic, type DuckOps, type DuckReading } from "../src/lib/voiceDuck";
+import { DUCK_EVERY_MS, DUCK_HARD_MAX_MS, duckMusic, forgetDuck, forgetDuckIn, planRestore, duckedVolume, isDucked, planDuck, resetDucks, restoreMusic, type DuckOps, type DuckReading } from "../src/lib/voiceDuck";
 
 let failures = 0;
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -114,6 +114,46 @@ await check("a volume set by hand forgets the duck", async () => {
   forgetDuck(1);
   assert.equal(await restoreMusic(1), false);
   assert.deepEqual(calls, ["spotify 21"]);
+});
+
+await check("a volume set by hand in some rooms (the gym screen's) forgets only what was lowered there", async () => {
+  const rooms = [{ id: "k", name: "Kitchen" }, { id: "s", name: "Sport Court" }, { id: "s2", name: "Sport Court 2" }];
+  const gymRooms = ["s2", "s"];
+  const gymNames = ["Sport Court 2", "Sport Court"];
+  // Both playing: voice lowers both; the gym's own volume leaves the kitchen's to come back.
+  resetDucks();
+  const both = ops({ spotify: null, sonos: { rooms, groups: [{ roomIds: ["k"], playing: true, volume: 60 }, { roomIds: ["s", "s2"], playing: true, volume: 40 }] } });
+  await duckMusic(1, both.o, 700_000);
+  assert.deepEqual([...both.calls].sort(), [`sonos k ${duckedVolume(60)}`, `sonos s ${duckedVolume(40)}`]);
+  forgetDuckIn(1, gymRooms, gymNames);
+  assert.ok(isDucked(1), "the kitchen's music is still lowered");
+  assert.equal(await restoreMusic(1), true);
+  assert.deepEqual(both.calls.slice(2), ["sonos k 60"], "the kitchen comes back; the gym keeps what was set there");
+  // Only the kitchen playing: nothing of the gym's was lowered, so the duck stays whole.
+  resetDucks();
+  const kitchen = ops({ spotify: null, sonos: { rooms, groups: [{ roomIds: ["k"], playing: true, volume: 60 }, { roomIds: ["s", "s2"], playing: false, volume: 40 }] } });
+  await duckMusic(1, kitchen.o, 800_000);
+  forgetDuckIn(1, gymRooms, gymNames);
+  assert.ok(isDucked(1));
+  await restoreMusic(1);
+  assert.deepEqual(kitchen.calls, [`sonos k ${duckedVolume(60)}`, "sonos k 60"]);
+  // A gym room grouped with the kitchen by hand: that group's volume was set at the gym, so it's theirs now.
+  resetDucks();
+  const grouped = ops({ spotify: null, sonos: { rooms, groups: [{ roomIds: ["k", "s"], playing: true, volume: 60 }] } });
+  await duckMusic(1, grouped.o, 900_000);
+  forgetDuckIn(1, gymRooms, gymNames);
+  assert.equal(isDucked(1), false);
+  assert.equal(await restoreMusic(1), false);
+  // Spotify on the gym's speaker ("Sport Court + 1"): forgotten; Spotify on a speaker elsewhere: not.
+  resetDucks();
+  await duckMusic(1, ops({ spotify: { isPlaying: true, speakerName: "Sport Court + 1", volume: 50, supportsVolume: true }, sonos: null }).o, 1_000_000);
+  forgetDuckIn(1, gymRooms, gymNames);
+  assert.equal(isDucked(1), false);
+  resetDucks();
+  await duckMusic(1, ops(spotifyOnly).o, 1_100_000);
+  forgetDuckIn(1, gymRooms, gymNames);
+  assert.ok(isDucked(1), "the Echo's music still comes back");
+  resetDucks();
 });
 
 await check("a restore that fails is tried once more", async () => {

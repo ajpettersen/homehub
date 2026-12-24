@@ -1,65 +1,114 @@
 import { useEffect, useState } from "react";
-import { Dumbbell, Home, Loader2, Trash2 } from "lucide-react";
+import { Link } from "wouter";
+import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2, Users } from "lucide-react";
 import { useGetFamilyMembers, getGetFamilyMembersQueryKey } from "@workspace/api-client-react";
 import { personStyle } from "@/lib/personColors";
 import { duplicateNameIds, screenLabel, seenLabel } from "@/lib/screenLabels";
+import { gymRoomsLabel, musicRoomsFailure } from "@/lib/gymScreen";
 
 type Role = "home" | "workout";
-interface Screen { id: string; name: string; role: Role; memberIds: number[]; createdAt: string; lastSeenAt: string | null }
+/** A Sonos room: its player id and Sonos's name for it. */
+interface MusicRoom { id: string; name: string }
+interface Screen {
+  id: string; name: string; role: Role; memberIds: number[]; createdAt: string; lastSeenAt: string | null;
+  /** A workout screen's lock and music rooms (missing before migration 0148). */
+  gym?: { pinSet: boolean; musicRooms: MusicRoom[] };
+}
+interface ScreensReply { gymReady?: boolean; screens?: Screen[]; error?: string }
+type RoomList = { problem: string | null; rooms: MusicRoom[] } | { error: string };
+
+/** Where the preview of the gym screen opens (pages/GymPreview.tsx). */
+export function gymPreviewHref(screenId?: string): string {
+  return screenId ? `/gym-preview?screen=${encodeURIComponent(screenId)}` : "/gym-preview";
+}
 
 /**
  * Settings → Wall screen → Screens. Every paired screen, its name and role:
- * Home (the kitchen wall screen) or Workout (a gym screen with only today's
- * workouts for the people picked here). Removing one un-pairs it.
+ * Home (the kitchen wall screen) or Workout (a gym screen: today's workouts
+ * for the people picked here, and music in the Sonos rooms ticked here). A
+ * workout screen can have an unlock PIN, which guards only the workouts.
+ * Removing a screen un-pairs it.
  */
 export function WallScreenScreensSection() {
   const [screens, setScreens] = useState<Screen[] | null>(null);
+  const [gymReady, setGymReady] = useState(true);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [roomList, setRoomList] = useState<RoomList | null>(null);
   const { data: members } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const parents = (members ?? []).filter(member => member.role === "parent");
   // Older pairings could repeat a name ("Screen 9" twice): those say when each was last seen.
   const duplicates = duplicateNameIds(screens ?? []);
+  const workoutScreens = (screens ?? []).filter(screen => screen.role === "workout");
+  const needRooms = gymReady && workoutScreens.length > 0;
+
+  const take = (body: ScreensReply) => {
+    setScreens(body.screens ?? []);
+    setGymReady(body.gymReady !== false);
+  };
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/household/kiosk-screens", { cache: "no-store" })
       .then(async response => {
-        const body = await response.json().catch(() => null) as { screens?: Screen[]; error?: string } | null;
+        const body = await response.json().catch(() => null) as ScreensReply | null;
         if (!response.ok || !body?.screens) throw new Error(body?.error ?? "Couldn't load the screens.");
-        return body.screens;
+        return body;
       })
-      .then(list => { if (!cancelled) setScreens(list); })
+      .then(body => { if (!cancelled) take(body); })
       .catch(err => { if (!cancelled) setMessage({ error: true, text: (err as Error).message }); });
     return () => { cancelled = true; };
   }, []);
 
-  const send = async (screen: Screen, init: RequestInit, done: string) => {
+  const loadRooms = async () => {
+    setRoomList(null);
+    try {
+      const response = await fetch("/api/household/kiosk-screens/music-rooms", { cache: "no-store" });
+      const body = await response.json().catch(() => null) as { problem?: string | null; rooms?: MusicRoom[]; error?: string } | null;
+      if (!response.ok || !body?.rooms) {
+        setRoomList({ error: musicRoomsFailure(response.status, body?.error) });
+        return;
+      }
+      setRoomList({ problem: body.problem ?? null, rooms: body.rooms });
+    } catch {
+      setRoomList({ error: musicRoomsFailure(null) });
+    }
+  };
+  // The Sonos rooms to tick, once there's a workout screen to tick them for (Sonos is asked).
+  useEffect(() => { if (needRooms) void loadRooms(); }, [needRooms]);
+
+  const send = async (screen: Screen, path: string, init: RequestInit, done: string): Promise<boolean> => {
     setBusyId(screen.id);
     setMessage(null);
     try {
-      const response = await fetch(`/api/household/kiosk-screens/${encodeURIComponent(screen.id)}`, init);
-      const body = await response.json().catch(() => null) as { screens?: Screen[]; error?: string } | null;
+      const response = await fetch(`/api/household/kiosk-screens/${encodeURIComponent(screen.id)}${path}`, init);
+      const body = await response.json().catch(() => null) as ScreensReply | null;
       if (!response.ok || !body?.screens) throw new Error(body?.error ?? "Couldn't save that. Please try again.");
-      setScreens(body.screens);
+      take(body);
       setMessage({ error: false, text: done });
+      return true;
     } catch (err) {
       setMessage({ error: true, text: (err as Error).message });
+      return false;
     } finally {
       setBusyId(null);
     }
   };
-  const patch = (screen: Screen, changes: Partial<Pick<Screen, "name" | "role" | "memberIds">>, done: string) =>
-    send(screen, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) }, done);
+  const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const patch = (screen: Screen, changes: Partial<Pick<Screen, "name" | "role" | "memberIds">>, done: string) => send(screen, "", json("PATCH", changes), done);
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Every tablet paired with HomeHub. <strong>Home</strong> is the kitchen wall screen. <strong>Workout</strong> shows only
-        today's workouts and a timer, for a tablet in the gym: pair it like the wall screen, then switch it to Workout here and
-        pick whose workouts it shows. It changes within a minute. Removing a screen un-pairs it.
+        Every tablet paired with HomeHub. <strong>Home</strong> is the kitchen wall screen. <strong>Workout</strong> is for a tablet
+        in the gym: today's workouts for the people you pick, and music in the rooms you tick. Pair it like the wall screen, then
+        switch it to Workout here; it changes within a minute. Removing a screen un-pairs it.
       </p>
+      <Link href={gymPreviewHref(workoutScreens[0]?.id)}
+        className="inline-flex h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted md:h-10">
+        <Eye className="h-4 w-4" /> Preview gym screen
+      </Link>
       {screens === null && !message && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
       )}
@@ -95,7 +144,7 @@ export function WallScreenScreensSection() {
                         aria-checked={screen.role === role}
                         disabled={busy}
                         onClick={() => { if (screen.role !== role) void patch(screen, { role }, role === "workout" ? "Switched to Workout." : "Switched to Home."); }}
-                        className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold ${screen.role === role ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                        className={`flex h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold md:h-8 ${screen.role === role ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                       >
                         <Icon className="h-3.5 w-3.5" /> {label}
                       </button>
@@ -106,9 +155,9 @@ export function WallScreenScreensSection() {
                     aria-label={`Remove ${label}`}
                     disabled={busy}
                     onClick={() => {
-                      if (window.confirm(`Remove ${label}? It will need pairing again.`)) void send(screen, { method: "DELETE" }, "Screen removed.");
+                      if (window.confirm(`Remove ${label}? It will need pairing again.`)) void send(screen, "", { method: "DELETE" }, "Screen removed.");
                     }}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive"
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive md:h-10 md:w-10"
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                   </button>
@@ -119,8 +168,8 @@ export function WallScreenScreensSection() {
                 <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Another screen has this name too. Rename one to tell them apart.</p>
               )}
               {screen.role === "workout" && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground">Whose workouts it shows</p>
+                <div className="space-y-2 border-t border-border pt-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Users className="h-3.5 w-3.5" /> Whose workouts it shows</p>
                   <div className="flex flex-wrap gap-2">
                     {parents.map(parent => {
                       const parentId = Number(parent.id);
@@ -135,7 +184,7 @@ export function WallScreenScreensSection() {
                             memberIds: on ? screen.memberIds.filter(id => id !== parentId) : [...screen.memberIds, parentId],
                           }, "Saved.")}
                           style={on ? personStyle(parent.color) : undefined}
-                          className={`h-9 rounded-full border px-4 text-sm font-semibold ${on ? "border-transparent" : "border-border hover:bg-muted"}`}
+                          className={`min-h-11 max-w-full break-words rounded-full border px-4 py-1.5 text-sm font-semibold md:min-h-9 ${on ? "border-transparent" : "border-border hover:bg-muted"}`}
                         >
                           {parent.name}
                         </button>
@@ -145,11 +194,138 @@ export function WallScreenScreensSection() {
                   {screen.memberIds.length === 0 && <p className="text-xs text-amber-700 dark:text-amber-300">Pick at least one person, or the screen has nothing to show.</p>}
                 </div>
               )}
+              {screen.role === "workout" && (gymReady && screen.gym ? (
+                <>
+                  <GymPin screen={screen} busy={busy} onSave={(pin, done) => send(screen, "/gym-pin", pin === null ? { method: "DELETE" } : json("PUT", { pin }), done)} />
+                  <GymMusicRooms screen={screen} busy={busy} list={roomList} onRefresh={() => void loadRooms()}
+                    onSave={(rooms: MusicRoom[]) => void send(screen, "/music-rooms", json("PUT", { roomIds: rooms.map(room => room.id) }),
+                      rooms.length ? `Music plays in ${gymRoomsLabel(rooms.map(room => room.name))}.` : "No music rooms now.")} />
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">The unlock PIN and music rooms need a database update first (migration 0148).</p>
+              ))}
             </li>
           );
         })}
       </ul>
       {message && <p role={message.error ? "alert" : "status"} className={`text-sm ${message.error ? "text-destructive" : "text-muted-foreground"}`}>{message.text}</p>}
+    </div>
+  );
+}
+
+/** The unlock PIN: set, change or remove. It guards only the workouts; with none, they're open. */
+function GymPin({ screen, busy, onSave }: { screen: Screen; busy: boolean; onSave: (pin: string | null, done: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(false);
+  const [pin, setPin] = useState("");
+  const pinSet = !!screen.gym?.pinSet;
+  const save = async () => {
+    if (!/^\d{4}$/.test(pin)) return;
+    if (await onSave(pin, pinSet ? "PIN changed." : "PIN set. The workouts lock after 10 minutes untouched.")) { setEditing(false); setPin(""); }
+  };
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Lock className="h-3.5 w-3.5" /> Unlock PIN</p>
+      <p className="text-xs text-muted-foreground">
+        Guards only the workouts: with a PIN they lock again after 10 minutes untouched. Without one they're always open. Music
+        works for anyone at the screen either way.
+      </p>
+      {editing ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={pin}
+            onChange={event => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+            onKeyDown={event => { if (event.key === "Enter") void save(); }}
+            inputMode="numeric"
+            autoComplete="off"
+            aria-label={`New PIN for ${screen.name}`}
+            placeholder="4 digits"
+            className="h-11 w-28 rounded-xl border border-input bg-background px-3 text-center text-sm tracking-[0.3em] placeholder:tracking-normal md:h-10"
+            autoFocus
+          />
+          <button type="button" disabled={busy || pin.length !== 4} onClick={() => void save()}
+            className="h-11 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50 md:h-10">Save</button>
+          <button type="button" disabled={busy} onClick={() => { setEditing(false); setPin(""); }}
+            className="h-11 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted md:h-10">Cancel</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">{pinSet ? "A PIN is set." : "No PIN: the workouts are open."}</span>
+          <button type="button" disabled={busy} onClick={() => setEditing(true)}
+            className="h-11 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted md:h-9">{pinSet ? "Change" : "Set a PIN"}</button>
+          {pinSet && (
+            <button type="button" disabled={busy}
+              onClick={() => { if (window.confirm("Remove the PIN? The workouts will always be open.")) void onSave(null, "PIN removed. The workouts are open."); }}
+              className="h-11 rounded-xl border border-border px-3 text-sm font-semibold text-destructive hover:bg-muted md:h-9">Remove</button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ROOMS_PROBLEM: Record<string, string> = {
+  not_set_up: "Connect Sonos first: Settings → Music → Sonos speakers.",
+  reconnect: "Sonos needs reconnecting: Settings → Music → Sonos speakers.",
+  none_found: "Sonos didn't list any rooms just now. Check the speakers are on, then refresh.",
+};
+
+/**
+ * The Sonos rooms this screen's music plays in, together (a play groups them; the controls reach that
+ * group). The screen can't pick others. A ticked room Sonos doesn't list just now stays, so it can be
+ * unticked.
+ */
+function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
+  screen: Screen; busy: boolean; list: RoomList | null; onSave: (rooms: MusicRoom[]) => void; onRefresh: () => void;
+}) {
+  const saved = screen.gym?.musicRooms ?? [];
+  const listed = list && "rooms" in list ? list.rooms : [];
+  const options = [...listed, ...saved.filter(room => !listed.some(item => item.id === room.id))];
+  const ticked = new Set(saved.map(room => room.id));
+  const toggle = (room: MusicRoom) => {
+    const next = ticked.has(room.id) ? saved.filter(item => item.id !== room.id) : [...saved, room];
+    // In the list's order, as the server keeps them.
+    onSave(options.filter(item => next.some(chosen => chosen.id === item.id)));
+  };
+  // Why no rooms are listed: beside the refresh button when there's nothing to tick, else under the rooms.
+  const note = list && "error" in list
+    ? <p role="alert" className="text-xs text-destructive">{list.error}</p>
+    : list && "rooms" in list && list.problem
+      ? <p className="text-xs text-amber-700 dark:text-amber-300">{ROOMS_PROBLEM[list.problem] ?? "No rooms found."}</p>
+      : null;
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Music className="h-3.5 w-3.5" /> Music rooms</p>
+      <p className="text-xs text-muted-foreground">
+        The Sonos rooms this screen's music plays in, together. Anyone at the screen can pick songs, but only for these rooms.
+      </p>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`Music rooms for ${screen.name}`}>
+        {options.map(room => {
+          const on = ticked.has(room.id);
+          const away = list !== null && !listed.some(item => item.id === room.id);
+          return (
+            <label key={room.id}
+              className={`flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold md:min-h-10 ${on ? "border-primary bg-primary/10" : "border-border hover:bg-muted"} ${busy ? "opacity-60" : ""}`}>
+              <input type="checkbox" checked={on} disabled={busy || list === null} onChange={() => toggle(room)} className="h-4 w-4 shrink-0 accent-primary" />
+              <span className="min-w-0 break-words">
+                {room.name}
+                {away && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(not answering)</span>}
+              </span>
+            </label>
+          );
+        })}
+        {list === null && options.length === 0 && (
+          <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Finding rooms…</span>
+        )}
+        {options.length === 0 && note}
+        <button type="button" onClick={onRefresh} disabled={list === null} aria-label="Look for rooms again"
+          className="flex h-11 w-11 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted md:h-10 md:w-10">
+          {list === null ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+        </button>
+      </div>
+      {saved.length === 0 && list !== null && options.length > 0 && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">Tick at least one room, or the screen's music has nowhere to play.</p>
+      )}
+      {options.length > 0 && note}
     </div>
   );
 }

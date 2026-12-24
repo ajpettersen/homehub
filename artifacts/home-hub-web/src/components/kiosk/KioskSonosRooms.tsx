@@ -55,7 +55,9 @@ export function useSonosRooms(enabled = true) {
   const [state, setState] = useState<SonosState | null>(null);
   const [offline, setOffline] = useState(false);
 
+  // Switched off (the gym screen's Music tab, whose room is fixed; Home's tile while hidden): never asks Sonos.
   const load = useCallback(async () => {
+    if (!enabled) return;
     try {
       const response = await fetch("/api/kiosk/sonos", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
@@ -66,7 +68,7 @@ export function useSonosRooms(enabled = true) {
     } catch {
       setOffline(true);
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -77,6 +79,7 @@ export function useSonosRooms(enabled = true) {
 
   /** Sends one command; resolves to null when it worked, else what to tell the family. */
   const send = useCallback(async (action: string, body: object = {}): Promise<string | null> => {
+    if (!enabled) return "Sonos isn't available here.";
     try {
       const response = await fetch(`/api/kiosk/sonos/${action}`, {
         method: "POST",
@@ -91,7 +94,7 @@ export function useSonosRooms(enabled = true) {
       // Sonos takes a moment to regroup.
       window.setTimeout(() => void load(), 600);
     }
-  }, [load]);
+  }, [enabled, load]);
 
   const available = !!state && !(state.problem && BLOCKING.has(state.problem)) && state.rooms.length > 0;
   return { state, offline, available, setState, send, reload: load };

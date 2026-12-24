@@ -219,7 +219,7 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
     <button
       type="button"
       onClick={() => void music.toggle()}
-      disabled={!!music.busy || (!playing && !music.placeName)}
+      disabled={!!music.inactive || !!music.busy || (!playing && !music.placeName)}
       aria-label={playing?.isPlaying ? "Pause" : "Play"}
       className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground active:scale-95 disabled:opacity-40"
     >
@@ -266,7 +266,7 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
               key={`${playlist.person}:${playlist.id}`}
               type="button"
               onClick={() => void play(playlist)}
-              disabled={!!music.busy}
+              disabled={!!music.inactive || !!music.busy}
               aria-label={`Play ${playlist.name}`}
               title={playlist.name}
               className="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-secondary px-3 text-base font-medium text-secondary-foreground active:scale-95 disabled:opacity-50"
