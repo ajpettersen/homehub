@@ -39,7 +39,7 @@ const DAY = 24 * 60 * MINUTE;
 // Made fresh (not from the cache), a gym line counts against SPEECH_LIMITS,
 // which the kitchen's speech shares, and against these on top, so gym
 // screens can use at most 60 of a household's 200 a day and never leave the
-// kitchen without its voice (as the game hype's HYPE_SPEECH_LIMITS). Each
+// kitchen without its voice (like the game hype's own caps). Each
 // sits under SPEECH_LIMITS' matching rule (40 a minute, 200 a day per
 // household), or it would never take effect. A gym screen says at most 30
 // cheers a day (home-hub-web lib/gymCheers.ts), each one or two parts; the
