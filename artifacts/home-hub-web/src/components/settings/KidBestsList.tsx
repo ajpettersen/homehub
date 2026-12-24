@@ -55,7 +55,7 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
   if (failed && kids === null) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="kid-bests-failed">
-        Personal bests didn't load. <button type="button" onClick={() => void load()} className="font-semibold text-primary hover:underline">Try again</button>
+        Personal bests didn't load. <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center px-1 font-semibold text-primary hover:underline md:min-h-9">Try again</button>
       </p>
     );
   }
@@ -104,7 +104,7 @@ export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colo
           </div>
         ))}
       </div>
-      {failed && <p className="text-sm text-muted-foreground">Couldn't refresh personal bests. <button type="button" onClick={() => void load()} className="font-semibold text-primary hover:underline">Try again</button></p>}
+      {failed && <p className="text-sm text-muted-foreground">Couldn't refresh personal bests. <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center px-1 font-semibold text-primary hover:underline md:min-h-9">Try again</button></p>}
       {problem && <p role="alert" className="text-sm font-semibold text-destructive">{problem}</p>}
       {undo.bar}
     </div>

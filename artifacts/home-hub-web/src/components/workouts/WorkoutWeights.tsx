@@ -5,13 +5,17 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Pencil, X } from "lucide-react";
-import { personStyle } from "@/lib/personColors";
+import { Pencil, X } from "lucide-react";
+import { PersonAvatar } from "@/components/PersonAvatar";
 import { WEIGHT_MAX_LBS, weightText } from "@/lib/gymScreen";
 import { useUndo } from "@/components/meals/useUndo";
 
 export interface LoggedWeight { exerciseId: string; memberId: string; lbs: number }
 type Person = { id: string; name: string; color?: string | null };
+
+const firstName = (person: Person) => person.name.trim().split(/\s+/)[0];
+// Two even columns on a phone, fixed-width boxes at the row's end on a computer: each person keeps one column all the way down.
+const BOXES = "grid grid-cols-2 gap-2 xl:flex xl:justify-end";
 
 const key = (workoutId: string) => ["workout-weights", workoutId];
 
@@ -50,7 +54,7 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
     setProblem(null);
     const back = () => setRemoving(current => { const next = new Set(current); next.delete(person.id); return next; });
     setRemoving(current => new Set(current).add(person.id));
-    undo.offer(`Removed ${person.name.split(/\s+/)[0]}'s ${weightText(lbs)} lb`, async () => {
+    undo.offer(`Removed ${firstName(person)}'s ${weightText(lbs)} lb`, async () => {
       const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, {
         method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId, memberId: person.id, lbs: null }),
       });
@@ -61,15 +65,17 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
   };
   if (!logged.some(entry => entry.lbs !== null) && editing === null) {
     return (
-      <div className="mt-1.5 flex flex-wrap gap-1.5">
+      <div className="-mb-2 xl:my-0">
+        <div className={BOXES}>
+          {people.map(person => (
+            <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(""); setProblem(null); }}
+              className="min-h-11 min-w-0 break-words rounded-xl px-2.5 text-left text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground xl:w-36">
+              + {firstName(person)}'s weight
+            </button>
+          ))}
+        </div>
+        {problem && <p role="alert" className="mt-1 text-sm font-medium text-destructive">{problem}</p>}
         {undo.bar}
-        {people.map(person => (
-          <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(""); setProblem(null); }}
-            className="rounded-full border border-dashed border-border px-2 py-0.5 text-xs font-semibold text-muted-foreground hover:text-foreground">
-            + {person.name.split(/\s+/)[0]}'s weight
-          </button>
-        ))}
-        {problem && <p role="alert" className="w-full text-xs font-medium text-destructive">{problem}</p>}
       </div>
     );
   }
@@ -91,29 +97,32 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
     }
   };
   return (
-    <div className="mt-1.5 space-y-1">
-      <div className="flex flex-wrap gap-1.5">
+    <div className="mt-2 xl:mt-0">
+      <div className={BOXES}>
         {logged.map(({ person, lbs }) => editing === person.id ? (
-          <form key={person.id} className="flex items-center gap-1" onSubmit={event => { event.preventDefault(); const value = typedWeight(text); if (value === null) setProblem("0 to 999.5 lb, in halves (22.5)."); else void save(person.id, value); }}>
-            <span className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold" style={personStyle(person.color)}>{person.name.slice(0, 1).toUpperCase()}</span>
-            <input autoFocus inputMode="decimal" value={text} onChange={event => setText(event.target.value)} aria-label={`${person.name}'s weight in pounds`}
-              className="h-7 w-20 rounded-md border border-border bg-background px-2 text-sm tabular-nums" />
-            <span className="text-xs text-muted-foreground">lb</span>
-            <button type="submit" disabled={busy} aria-label="Save weight" className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:opacity-50"><Check className="h-4 w-4" /></button>
-            {lbs !== null && <button type="button" disabled={busy} onClick={() => remove(person, lbs)} className="h-7 rounded-md px-2 text-xs font-semibold text-muted-foreground hover:text-foreground">Remove</button>}
-            <button type="button" onClick={() => { setEditing(null); setProblem(null); }} aria-label="Cancel" className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground"><X className="h-4 w-4" /></button>
+          <form key={person.id} className="col-span-2 flex flex-wrap items-center gap-1.5" onSubmit={event => { event.preventDefault(); const value = typedWeight(text); if (value === null) setProblem("Type 0 to 999.5 lb. Halves are fine, like 22.5."); else void save(person.id, value); }}>
+            <PersonAvatar memberId={person.id} name={person.name} color={person.color} className="h-6 w-6 shrink-0 text-xs font-bold" decorative />
+            <input autoFocus inputMode="decimal" value={text} onChange={event => setText(event.target.value)} aria-label={`Weight ${person.name} used, in pounds`}
+              className="h-11 w-16 min-w-16 flex-1 rounded-xl border border-input bg-background px-3 text-base tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:w-20 md:flex-none md:text-sm" />
+            <span className="text-sm text-muted-foreground">lb</span>
+            <button type="submit" disabled={busy} className="h-11 rounded-xl bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50 md:h-9">Save</button>
+            <button type="button" onClick={() => { setEditing(null); setProblem(null); }} aria-label="Cancel" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted md:h-9 md:w-9"><X className="h-4 w-4" /></button>
+            {lbs !== null && <button type="button" disabled={busy} onClick={() => remove(person, lbs)} className="h-11 rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground md:h-9">Remove {firstName(person)}'s weight</button>}
           </form>
         ) : (
           <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(lbs !== null ? weightText(lbs) : ""); setProblem(null); }}
-            aria-label={lbs !== null ? `${person.name}: ${weightText(lbs)} pounds. Change` : `Add ${person.name}'s weight`}
-            className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums hover:bg-muted/70">
-            <span className="flex h-4 w-4 items-center justify-center rounded-full text-[9px]" style={personStyle(person.color)}>{person.name.slice(0, 1).toUpperCase()}</span>
-            {lbs !== null ? `${weightText(lbs)} lb` : "+ lb"}
-            <Pencil className="h-3 w-3 text-muted-foreground" />
+            aria-label={lbs !== null ? `${person.name} used ${weightText(lbs)} pounds. Change` : `Add ${person.name}'s weight`}
+            className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-border px-2.5 py-1 text-left hover:bg-muted xl:w-36">
+            <PersonAvatar memberId={person.id} name={person.name} color={person.color} className="h-6 w-6 shrink-0 text-xs font-bold" decorative />
+            <span className="min-w-0 flex-1">
+              <span className="block break-words text-xs leading-4 text-muted-foreground">{firstName(person)} used</span>
+              <span className={`block text-sm font-semibold leading-5 tabular-nums ${lbs !== null ? "text-foreground" : "text-muted-foreground"}`}>{lbs !== null ? `${weightText(lbs)} lb` : "+ Add"}</span>
+            </span>
+            {lbs !== null && <Pencil className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground xl:block" aria-hidden="true" />}
           </button>
         ))}
       </div>
-      {problem && <p role="alert" className="text-xs font-medium text-destructive">{problem}</p>}
+      {problem && <p role="alert" className="mt-1 text-sm font-medium text-destructive">{problem}</p>}
       {undo.bar}
     </div>
   );

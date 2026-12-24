@@ -498,23 +498,26 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                 {selectedSessionDetailQuery.data.exercises.length > 0 ? (
                   <div className="space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Exercises</h4>
+                    {!!selectedWeights.data?.length && <p className="text-sm text-muted-foreground">Tap a weight to fix it. The plan stays the same.</p>}
                     {selectedSessionDetailQuery.data.exercises.map((exercise, index) => (
                       <div key={exercise.id} className="rounded-lg border border-border bg-background p-3">
                         <div className="flex items-start gap-3">
                           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
                             {index + 1}
                           </span>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 xl:flex xl:items-center xl:gap-4">
+                            <div className="min-w-0 flex-1">
                             <p className="font-bold text-foreground">{exercise.name}</p>
                             <p className="mt-0.5 text-xs text-muted-foreground">
                               {[
                                 exercise.sets && `${exercise.sets} sets`,
                                 exercise.reps && `${exercise.reps} reps`,
-                                exercise.weightLbs !== null && exercise.weightLbs !== undefined && `${exercise.weightLbs} lb`,
+                                exercise.weightLbs !== null && exercise.weightLbs !== undefined && `${exercise.weightLbs} lb${selectedSession.scheduledDate ? " planned" : ""}`,
                                 exercise.durationSeconds && `${Math.round(exercise.durationSeconds / 60)} min`,
                               ].filter(Boolean).join(" · ") || "Details not specified"}
                             </p>
                             {exercise.notes && <p className="mt-1 text-xs italic text-muted-foreground">{exercise.notes}</p>}
+                            </div>
                             {/* What each person lifted (the gym screen's pad), fixable here; only for people taking part. */}
                             {selectedWeights.data && (
                               <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} weights={selectedWeights.data} />
