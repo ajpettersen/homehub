@@ -33,6 +33,9 @@ assert.equal(parseRoutineInput({ ...good, startsAt: "6:45" }).ok, false);
   assert.ok(snowy.ok && snowy.value.steps[0].onlyWhen === "snow_or_cold" && snowy.value.steps[1].onlyWhen === null);
   assert.equal(parseRoutineInput({ ...good, steps: [{ text: "x", icon: "star", onlyWhen: "rainy" }] }).ok, false, "unknown option");
   assert.ok(parseRoutineInput({ ...good, steps: [{ text: "x", icon: "star", onlyWhen: null }] }).ok);
+  // The gym screen has no cold-day exercises: a gym workout drops the option, even one moved from the kitchen.
+  const gymSnowy = parseRoutineInput({ ...good, showsOn: "gym", steps: [{ text: "Run in place", icon: "jump", onlyWhen: "snow_or_cold" }] });
+  assert.ok(gymSnowy.ok && gymSnowy.value.steps[0].onlyWhen === null, "a gym exercise never carries snowy-or-cold");
 }
 
 // Where it shows (migration 0151): the kitchen unless a parent picks the gym. A gym workout has

@@ -1,5 +1,5 @@
 import { Link } from "wouter";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, Copy, Dumbbell, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,9 +11,10 @@ import { PersonAvatar } from "@/components/PersonAvatar";
 // on the kitchen's wall screen one step at a time while the window is open.
 // A routine set to show on the gym screen is a kid's workout there instead
 // (migration 0151, AJ 2026-12-24): its steps are the exercises, done in sets,
-// on its days all day; it never shows in the kitchen. A new one may be made
-// for several kids at once (one routine each), and "Copy to…" makes the same
-// one for more kids later.
+// on its days all day; it never shows in the kitchen. A new one, in either
+// place, may be made for several kids at once (one routine each), and "Copy
+// to…" makes the same one for more kids later. Editing opens the form in place
+// of its row, so on a phone it opens where the parent tapped.
 
 /** Where a routine shows: the kitchen's wall screen, or the gym screen as a kid's workout. */
 type Place = "kitchen" | "gym";
@@ -72,7 +73,7 @@ const STARTERS: Starter[] = [
 type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null };
 type Draft = {
   memberId: string;
-  /** Who a new gym workout is for: one routine each. A kitchen routine, or a change, is for `memberId` alone. */
+  /** Who a new routine is for: one routine each. A change is for `memberId` alone. */
   memberIds: string[];
   name: string; days: number; startsAt: string; endsAt: string; points: string;
   showsOn: Place; sets: number;
@@ -111,6 +112,16 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   // "Copy to…": which routine, and the kids picked.
   const [copyFor, setCopyFor] = useState<string | null>(null);
   const [copyKids, setCopyKids] = useState<string[]>([]);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  // Opening a form (a new one below the list, or an edit in its row) brings it into view and moves focus to it.
+  const opened = draft ? editingId ?? "new" : null;
+  useEffect(() => {
+    if (!opened) return;
+    const form = formRef.current;
+    if (!form) return;
+    form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    form.focus({ preventScroll: true });
+  }, [opened]);
 
   const load = useCallback(async () => {
     try {
@@ -176,24 +187,22 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setDraft({
       ...draft, showsOn,
       points: draft.pointsSet ? draft.points : DEFAULT_POINTS[showsOn],
-      // A new gym workout picks kids with chips, a kitchen routine with the one select: carry the pick across.
-      ...(showsOn === "gym"
-        ? { memberIds: draft.memberId ? [draft.memberId] : [] }
-        : { memberId: draft.memberIds[0] ?? draft.memberId }),
+      // The gym screen has no snowy-or-cold-day exercises.
+      steps: showsOn === "gym" ? draft.steps.map(step => ({ ...step, onlyWhen: null })) : draft.steps,
       ...(showsOn === "kitchen" && allDay ? KITCHEN_WINDOW : {}),
     });
   };
   const save = async () => {
     if (!draft) return;
     const gym = draft.showsOn === "gym";
-    const forMany = gym && !editingId;
+    const forMany = !editingId;
     const body = {
       memberId: forMany ? draft.memberIds[0] : draft.memberId,
       ...(forMany ? { memberIds: draft.memberIds } : {}),
       name: draft.name, days: draft.days,
       ...(gym ? ALL_DAY : { startsAt: draft.startsAt, endsAt: draft.endsAt }),
       points: Number(draft.points || 0), showsOn: draft.showsOn, sets: draft.sets,
-      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: step.onlyWhen ?? null })),
+      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null })),
     };
     const reply = editingId
       ? await send(`/api/routines/${encodeURIComponent(editingId)}`, "PUT", body)
@@ -232,17 +241,191 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   };
 
   const gymDraft = draft?.showsOn === "gym";
-  const forMany = gymDraft && !editingId;
+  const forMany = !editingId;
   const valid = !!draft && (forMany ? draft.memberIds.length > 0 : !!draft.memberId) && !!draft.name.trim() && draft.days > 0
     && (gymDraft || draft.startsAt < draft.endsAt) && draft.steps.length > 0 && draft.steps.every(step => step.text.trim());
   const kitchenRoutines = (routines ?? []).filter(routine => placeOf(routine) === "kitchen");
   const gymRoutines = (routines ?? []).filter(routine => placeOf(routine) === "gym");
+
+  /** The add or change form: below the list for a new one, in place of its row for a change. */
+  const form = (draft: Draft) => (
+    <form ref={formRef} tabIndex={-1} aria-label={editingId ? `Change ${draft.name || "routine"}` : "New routine"} className="space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-4 outline-none scroll-mt-20" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <div className="space-y-1">
+        <p className="text-sm font-semibold" id="routine-shows-on">Shows on</p>
+        <div className="grid grid-cols-[4fr_3fr] gap-1.5 sm:max-w-md sm:grid-cols-2" role="radiogroup" aria-labelledby="routine-shows-on">
+          {([["kitchen", "Kitchen wall screen"], ["gym", "Gym screen"]] as const).map(([place, label]) => (
+            <button key={place} type="button" role="radio" aria-checked={draft.showsOn === place} onClick={() => moveTo(place)}
+              className={`min-h-11 rounded-lg border px-2 text-sm md:min-h-10 font-semibold ${draft.showsOn === place ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {forMany ? (
+          <div className="space-y-1 text-sm font-semibold sm:col-span-2">
+            <p id="routine-for">For</p>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="routine-for">
+              {kids.map(kid => {
+                const id = String(kid.id);
+                const on = draft.memberIds.includes(id);
+                return (
+                  <button key={id} type="button" aria-pressed={on}
+                    onClick={() => setDraft({ ...draft, memberIds: on ? draft.memberIds.filter(kidId => kidId !== id) : [...draft.memberIds, id] })}
+                    className={`flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 md:min-h-10 text-sm font-semibold ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}>
+                    {on && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                    {kid.name}
+                  </button>
+                );
+              })}
+            </div>
+            {(kids.length > 1 || draft.memberIds.length === 0) && <p className="text-xs font-normal text-muted-foreground">
+              {draft.memberIds.length === 0 ? "Pick who it's for." : draft.memberIds.length > 1 ? "Each kid gets their own copy, changed on its own."
+                : `Pick more kids to give each the same ${gymDraft ? "workout" : "routine"}.`}
+            </p>}
+          </div>
+        ) : (
+          <label className="space-y-1 text-sm font-semibold">
+            <span className="block">Kid</span>
+            <NativeSelect value={draft.memberId} onChange={event => setDraft({ ...draft, memberId: event.target.value })} className="w-full md:h-10">
+              {kids.map(kid => <option key={kid.id} value={String(kid.id)}>{kid.name}</option>)}
+            </NativeSelect>
+          </label>
+        )}
+        <label className="space-y-1 text-sm font-semibold">
+          <span className="block">Name</span>
+          <Input value={draft.name} maxLength={40} placeholder={gymDraft ? "Workout" : "Morning"} onChange={event => setDraft({ ...draft, name: event.target.value })} />
+        </label>
+      </div>
+      {gymDraft ? (
+        <div className="flex flex-wrap gap-x-8 gap-y-3">
+          <div className="space-y-1 text-sm font-semibold">
+            <p id="routine-sets">Sets</p>
+            <div className="flex gap-1.5" role="radiogroup" aria-labelledby="routine-sets">
+              {SETS.map(count => (
+                <button key={count} type="button" role="radio" aria-checked={draft.sets === count} aria-label={`${count} set${count === 1 ? "" : "s"}`}
+                  onClick={() => setDraft({ ...draft, sets: count })}
+                  className={`h-11 w-11 rounded-lg text-sm md:h-10 md:w-10 font-bold ${draft.sets === count ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
+                  {count}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="space-y-1 text-sm font-semibold">
+            <span className="block">Stars for finishing all sets</span>
+            <Input type="number" inputMode="numeric" className="w-28" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
+          </label>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <label className="space-y-1 text-sm font-semibold">
+            <span className="block">From</span>
+            <Input type="time" value={draft.startsAt} required onChange={event => setDraft({ ...draft, startsAt: event.target.value })} />
+          </label>
+          <label className="space-y-1 text-sm font-semibold">
+            <span className="block">Until</span>
+            <Input type="time" value={draft.endsAt} required onChange={event => setDraft({ ...draft, endsAt: event.target.value })} />
+          </label>
+          <label className="col-span-2 space-y-1 text-sm font-semibold sm:col-span-1">
+            <span className="block">Stars for finishing</span>
+            <Input type="number" inputMode="numeric" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
+          </label>
+        </div>
+      )}
+      {!gymDraft && draft.startsAt >= draft.endsAt && <p className="text-xs font-semibold text-destructive">It has to end after it starts, on the same day.</p>}
+
+      <div className="space-y-2">
+        <p className="text-sm font-semibold" id="routine-days">Days</p>
+        <div className="flex gap-1.5" role="group" aria-labelledby="routine-days">
+          {DAY_LETTERS.map((letter, index) => {
+            const on = (draft.days & (1 << index)) !== 0;
+            return (
+              <button key={index} type="button" aria-pressed={on} aria-label={DAY_NAMES[index]}
+                onClick={() => setDraft({ ...draft, days: draft.days ^ (1 << index) })}
+                className={`h-9 w-9 rounded-full text-sm font-bold ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
+                {letter}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {PRESETS.map(preset => (
+            <button key={preset.label} type="button" onClick={() => setDraft({ ...draft, days: preset.days })}
+              className={`min-h-9 rounded-full border px-3 py-1 text-xs md:min-h-0 font-semibold ${draft.days === preset.days ? "border-primary text-primary" : "border-border text-muted-foreground"}`}>
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <p className="flex items-center gap-2 text-sm font-semibold"><ListOrdered className="h-4 w-4" /> {gymDraft ? "Exercises, in order" : "Steps, in order"}</p>
+        <ol className="space-y-2">
+          {draft.steps.map((step, index) => {
+            const Icon = routineIcon(step.icon);
+            return (
+              <li key={index} className="space-y-2 rounded-lg border border-border bg-background p-2">
+                {/* Where it's narrow the words get the first line to themselves; moving and removing go beside the cold-day tick. */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <button type="button" onClick={() => setIconFor(iconFor === index ? null : index)} aria-label={`Picture: ${ROUTINE_ICON_SET[step.icon]?.label ?? step.icon}. Change`} aria-expanded={iconFor === index}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40">
+                    <Icon className="h-5 w-5" />
+                  </button>
+                  <Input value={step.text} maxLength={60} className="w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] lg:flex-1" placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
+                  <div className="order-last flex shrink-0 items-center lg:order-none lg:gap-2">
+                    <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
+                    <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
+                    <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label={gymDraft ? "Remove exercise" : "Remove step"} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
+                  </div>
+                  {!gymDraft && <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 pl-1 text-sm leading-tight text-muted-foreground lg:min-h-9 lg:basis-full">
+                    <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={step.onlyWhen === "snow_or_cold"}
+                      onChange={event => setStep(index, { onlyWhen: event.target.checked ? "snow_or_cold" : null })} />
+                    <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Only on snowy or cold days
+                    <span className="hidden text-xs lg:inline">(snow, snow on the ground, or a low under 32°F)</span>
+                  </label>}
+                </div>
+                {iconFor === index && (
+                  <div className="grid grid-cols-7 gap-1 sm:grid-cols-10" role="group" aria-label="Pictures">
+                    {ROUTINE_ICON_KEYS.map(key => {
+                      const { Icon: Pick, label } = ROUTINE_ICON_SET[key];
+                      return (
+                        <button key={key} type="button" title={label} aria-label={label} aria-pressed={step.icon === key}
+                          onClick={() => { setStep(index, { icon: key }); setIconFor(null); }}
+                          className={`flex h-10 items-center justify-center rounded-lg ${step.icon === key ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
+                          <Pick className="h-5 w-5" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        {draft.steps.length < STEPS_MAX && (
+          <Button type="button" variant="outline" size="sm" className="h-11 md:h-9" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { text: "", icon: "star" }] })}>
+            <Plus className="mr-1 h-4 w-4" /> {gymDraft ? "Add an exercise" : "Add a step"}
+          </Button>
+        )}
+      </div>
+
+      <div className="flex gap-2">
+        <Button type="submit" className="h-11 md:h-10" disabled={busy || !valid}>
+          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          {editingId ? "Save" : draft.memberIds.length > 1 ? `Add for ${draft.memberIds.length} kids` : gymDraft ? "Add workout" : "Add routine"}
+        </Button>
+        <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); }}>Cancel</Button>
+      </div>
+    </form>
+  );
 
   const row = (routine: Routine) => {
     const kid = kidById.get(routine.memberId);
     const gym = placeOf(routine) === "gym";
     const others = kids.filter(other => String(other.id) !== routine.memberId);
     const things = gym ? "exercise" : "step";
+    if (draft && editingId === routine.id) return <li key={routine.id} className="p-2 sm:p-3">{form(draft)}</li>;
     return (
       <li key={routine.id} className="px-3 py-3 sm:px-4">
         {/* Until there's room for one line, the buttons share the pictures' line under the name rather than squeezing it. */}
@@ -316,14 +499,10 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        While a routine's time is on, the wall screen shows it on Home and under Kids → Routines. Each kid taps through it one step at a time.
-        Finishing it keeps their streak going, and can earn stars. Times follow the wall screen's clock.
-      </p>
-      <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
-        <Dumbbell className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>A routine set to show on the gym screen is a kid's workout there instead, done in sets. It never shows in the kitchen, and finishing every set gives its stars right away.</span>
-      </p>
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <p>Kitchen routines show on the wall screen during their time.</p>
+        <p className="flex items-start gap-1.5"><Dumbbell className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> Gym workouts show on the gym screen all day.</p>
+      </div>
 
       {routines === null && !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
       {kids.length === 0 && <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Routines are for kids. <Link href="/people?view=family#family-members" className="font-semibold text-primary hover:underline">Add a kid under Your family</Link> first.</p>}
@@ -345,176 +524,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
         </div>
       )}
 
-      {draft && (
-        <form className="space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-4" onSubmit={event => { event.preventDefault(); void save(); }}>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold" id="routine-shows-on">Shows on</p>
-            <div className="grid grid-cols-[4fr_3fr] gap-1.5 sm:max-w-md sm:grid-cols-2" role="radiogroup" aria-labelledby="routine-shows-on">
-              {([["kitchen", "Kitchen wall screen"], ["gym", "Gym screen"]] as const).map(([place, label]) => (
-                <button key={place} type="button" role="radio" aria-checked={draft.showsOn === place} onClick={() => moveTo(place)}
-                  className={`min-h-11 rounded-lg border px-2 text-sm md:min-h-10 font-semibold ${draft.showsOn === place ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            {gymDraft && <p className="text-xs text-muted-foreground">A workout for the gym screen: on its days all day, done in sets. It never shows in the kitchen.</p>}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {forMany ? (
-              <div className="space-y-1 text-sm font-semibold sm:col-span-2">
-                <p id="routine-for">For</p>
-                <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="routine-for">
-                  {kids.map(kid => {
-                    const id = String(kid.id);
-                    const on = draft.memberIds.includes(id);
-                    return (
-                      <button key={id} type="button" aria-pressed={on}
-                        onClick={() => setDraft({ ...draft, memberIds: on ? draft.memberIds.filter(kidId => kidId !== id) : [...draft.memberIds, id] })}
-                        className={`flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 md:min-h-10 text-sm font-semibold ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}>
-                        {on && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                        {kid.name}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="text-xs font-normal text-muted-foreground">
-                  {draft.memberIds.length === 0 ? "Pick who it's for." : draft.memberIds.length > 1 ? "Each kid gets their own copy, changed on its own." : "Pick more kids to give each the same workout."}
-                </p>
-              </div>
-            ) : (
-              <label className="space-y-1 text-sm font-semibold">
-                <span className="block">Kid</span>
-                <NativeSelect value={draft.memberId} onChange={event => setDraft({ ...draft, memberId: event.target.value })} className="w-full md:h-10">
-                  {kids.map(kid => <option key={kid.id} value={String(kid.id)}>{kid.name}</option>)}
-                </NativeSelect>
-              </label>
-            )}
-            <label className="space-y-1 text-sm font-semibold">
-              <span className="block">Name</span>
-              <Input value={draft.name} maxLength={40} placeholder={gymDraft ? "Workout" : "Morning"} onChange={event => setDraft({ ...draft, name: event.target.value })} />
-            </label>
-          </div>
-          {gymDraft ? (
-            <div className="flex flex-wrap gap-x-8 gap-y-3">
-              <div className="space-y-1 text-sm font-semibold">
-                <p id="routine-sets">Sets</p>
-                <div className="flex gap-1.5" role="radiogroup" aria-labelledby="routine-sets">
-                  {SETS.map(count => (
-                    <button key={count} type="button" role="radio" aria-checked={draft.sets === count} aria-label={`${count} set${count === 1 ? "" : "s"}`}
-                      onClick={() => setDraft({ ...draft, sets: count })}
-                      className={`h-11 w-11 rounded-lg text-sm md:h-10 md:w-10 font-bold ${draft.sets === count ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
-                      {count}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <label className="space-y-1 text-sm font-semibold">
-                <span className="block">Stars for every set done</span>
-                <Input type="number" inputMode="numeric" className="w-28" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
-              </label>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <label className="space-y-1 text-sm font-semibold">
-                <span className="block">From</span>
-                <Input type="time" value={draft.startsAt} required onChange={event => setDraft({ ...draft, startsAt: event.target.value })} />
-              </label>
-              <label className="space-y-1 text-sm font-semibold">
-                <span className="block">Until</span>
-                <Input type="time" value={draft.endsAt} required onChange={event => setDraft({ ...draft, endsAt: event.target.value })} />
-              </label>
-              <label className="col-span-2 space-y-1 text-sm font-semibold sm:col-span-1">
-                <span className="block">Stars for finishing</span>
-                <Input type="number" inputMode="numeric" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
-              </label>
-            </div>
-          )}
-          {!gymDraft && draft.startsAt >= draft.endsAt && <p className="text-xs font-semibold text-destructive">It has to end after it starts, on the same day.</p>}
-
-          <div className="space-y-2">
-            <div className="flex gap-1.5">
-              {DAY_LETTERS.map((letter, index) => {
-                const on = (draft.days & (1 << index)) !== 0;
-                return (
-                  <button key={index} type="button" aria-pressed={on} aria-label={DAY_NAMES[index]}
-                    onClick={() => setDraft({ ...draft, days: draft.days ^ (1 << index) })}
-                    className={`h-9 w-9 rounded-full text-sm font-bold ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
-                    {letter}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {PRESETS.map(preset => (
-                <button key={preset.label} type="button" onClick={() => setDraft({ ...draft, days: preset.days })}
-                  className={`min-h-9 rounded-full border px-3 py-1 text-xs md:min-h-0 font-semibold ${draft.days === preset.days ? "border-primary text-primary" : "border-border text-muted-foreground"}`}>
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <p className="flex items-center gap-2 text-sm font-semibold"><ListOrdered className="h-4 w-4" /> {gymDraft ? "Exercises, in order" : "Steps, in order"}</p>
-            <ol className="space-y-2">
-              {draft.steps.map((step, index) => {
-                const Icon = routineIcon(step.icon);
-                return (
-                  <li key={index} className="space-y-2 rounded-lg border border-border bg-background p-2">
-                    {/* Where it's narrow the words get the first line to themselves; moving and removing go beside the cold-day tick. */}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <button type="button" onClick={() => setIconFor(iconFor === index ? null : index)} aria-label={`Picture: ${ROUTINE_ICON_SET[step.icon]?.label ?? step.icon}. Change`} aria-expanded={iconFor === index}
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40">
-                        <Icon className="h-5 w-5" />
-                      </button>
-                      <Input value={step.text} maxLength={60} className="w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] lg:flex-1" placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
-                      <div className="order-last flex shrink-0 items-center lg:order-none lg:gap-2">
-                        <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
-                        <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
-                        <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label={gymDraft ? "Remove exercise" : "Remove step"} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
-                      </div>
-                      <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 pl-1 text-sm leading-tight text-muted-foreground lg:min-h-9 lg:basis-full">
-                        <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={step.onlyWhen === "snow_or_cold"}
-                          onChange={event => setStep(index, { onlyWhen: event.target.checked ? "snow_or_cold" : null })} />
-                        <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        Only on snowy or cold days
-                        <span className="hidden text-xs lg:inline">(snow, snow on the ground, or a low under 32°F)</span>
-                      </label>
-                    </div>
-                    {iconFor === index && (
-                      <div className="grid grid-cols-7 gap-1 sm:grid-cols-10" role="group" aria-label="Pictures">
-                        {ROUTINE_ICON_KEYS.map(key => {
-                          const { Icon: Pick, label } = ROUTINE_ICON_SET[key];
-                          return (
-                            <button key={key} type="button" title={label} aria-label={label} aria-pressed={step.icon === key}
-                              onClick={() => { setStep(index, { icon: key }); setIconFor(null); }}
-                              className={`flex h-10 items-center justify-center rounded-lg ${step.icon === key ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
-                              <Pick className="h-5 w-5" />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-            {draft.steps.length < STEPS_MAX && (
-              <Button type="button" variant="outline" size="sm" className="h-11 md:h-9" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { text: "", icon: "star" }] })}>
-                <Plus className="mr-1 h-4 w-4" /> {gymDraft ? "Add an exercise" : "Add a step"}
-              </Button>
-            )}
-          </div>
-
-          <div className="flex gap-2">
-            <Button type="submit" className="h-11 md:h-10" disabled={busy || !valid}>
-              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {editingId ? "Save" : gymDraft ? (draft.memberIds.length > 1 ? `Add for ${draft.memberIds.length} kids` : "Add workout") : "Add routine"}
-            </Button>
-            <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); }}>Cancel</Button>
-          </div>
-        </form>
-      )}
+      {draft && !editingId && form(draft)}
 
       {notice && <p role="status" className="text-sm font-semibold text-foreground">{notice}</p>}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
