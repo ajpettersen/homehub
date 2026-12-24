@@ -81,7 +81,10 @@ export function workoutParentsOnly(_req: Request, res: Response, next: NextFunct
 /**
  * What a failure log line may say: the error's name and code, never the
  * error itself. A failed query's message and params (drizzle's
- * DrizzleQueryError) hold the workout's title, notes and exercises.
+ * DrizzleQueryError) hold the workout's title, notes and exercises, or the
+ * household's goals and limitations. Every route here catches its own errors
+ * and logs them only through this: an uncaught one reaches Express's default
+ * handler, which prints the whole error.
  */
 function failure(err: unknown): { errName?: string; code?: string } {
   const error = err as { name?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
@@ -373,7 +376,7 @@ router.get("/workout-status", async (req, res) => {
     res.set("Cache-Control", "no-store");
     res.json({ mine: Boolean(row) });
   } catch (err) {
-    req.log.error({ errName: (err as Error)?.name }, "Failed to read workout status");
+    req.log.error(failure(err), "Failed to read workout status");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -801,7 +804,7 @@ router.post("/workout-reminders/:id/answer", workoutParentsOnly, async (req, res
   } catch (err) {
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "The same workout is already planned on that day" });
     if ((err as Error).message === "NOT_SCHEDULED") return res.status(409).json({ error: "This workout is already marked" });
-    req.log.error({ errName: (err as Error)?.name }, "Failed to answer a workout reminder");
+    req.log.error(failure(err), "Failed to answer a workout reminder");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -1121,12 +1124,17 @@ function formatLibrary(item: typeof exerciseLibraryTable.$inferSelect) {
   };
 }
 
-router.get("/exercise-library", workoutParentsOnly, async (_req, res) => {
-  const scope = getApprovedHouseholdScope(res);
-  const rows = await db.select().from(exerciseLibraryTable)
-    .where(eq(exerciseLibraryTable.householdId, scope.householdId))
-    .orderBy(asc(exerciseLibraryTable.name));
-  res.json(rows.map(formatLibrary));
+router.get("/exercise-library", workoutParentsOnly, async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const rows = await db.select().from(exerciseLibraryTable)
+      .where(eq(exerciseLibraryTable.householdId, scope.householdId))
+      .orderBy(asc(exerciseLibraryTable.name));
+    res.json(rows.map(formatLibrary));
+  } catch (err) {
+    req.log.error(failure(err), "Failed to list the exercise library");
+    res.status(500).json({ error: "Internal server error" });
+  }
 });
 
 router.get("/exercise-library/:id/history", workoutParentsOnly, async (req, res) => {
@@ -1367,32 +1375,54 @@ function householdDates(timezone: string) {
   return { currentLocalDate, currentWeekStart: date.toISOString().slice(0, 10) };
 }
 
-router.get("/workout-preferences", workoutParentsOnly, async (_req, res) => {
-  const scope = getApprovedHouseholdScope(res);
-  const [preferences] = await db.select().from(workoutPreferencesTable)
-    .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
-  const value = preferences ?? { ...defaultPreferences(), updatedAt: new Date(0) };
-  res.json({ ...value, updatedAt: value.updatedAt.toISOString(), ...householdDates(value.timezone) });
+router.get("/workout-preferences", workoutParentsOnly, async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const [preferences] = await db.select().from(workoutPreferencesTable)
+      .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
+    const value = preferences ?? { ...defaultPreferences(), updatedAt: new Date(0) };
+    res.json({ ...value, updatedAt: value.updatedAt.toISOString(), ...householdDates(value.timezone) });
+  } catch (err) {
+    req.log.error(failure(err), "Failed to read workout preferences");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// The spec says whole numbers, but the generated schema takes any number, and
+// Postgres refuses 30.5 for these integer columns only once the query (with
+// the household's goals, limitations and notes) has been sent.
+const WorkoutPreferencesBody = UpdateWorkoutPreferencesBody.superRefine((value, ctx) => {
+  if (!Number.isInteger(value.sessionDurationMinutes)) {
+    ctx.addIssue({ code: "custom", path: ["sessionDurationMinutes"], message: "Must be a whole number" });
+  }
+  value.daysOfWeek.forEach((day, index) => {
+    if (!Number.isInteger(day)) ctx.addIssue({ code: "custom", path: ["daysOfWeek", index], message: "Must be a whole number" });
+  });
 });
 
 router.put("/workout-preferences", workoutParentsOnly, async (req, res) => {
-  const parsed = UpdateWorkoutPreferencesBody.safeParse(req.body);
+  const parsed = WorkoutPreferencesBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout preferences", parsed.error.flatten());
   try {
     Intl.DateTimeFormat(undefined, { timeZone: parsed.data.timezone });
   } catch {
     return badRequest(res, "timezone must be a valid IANA timezone");
   }
-  const scope = getApprovedHouseholdScope(res);
-  const [saved] = await db.insert(workoutPreferencesTable).values({
-    householdId: scope.householdId,
-    ...parsed.data,
-    updatedAt: new Date(),
-  }).onConflictDoUpdate({
-    target: workoutPreferencesTable.householdId,
-    set: { ...parsed.data, updatedAt: new Date() },
-  }).returning();
-  res.json({ ...saved, updatedAt: saved.updatedAt.toISOString(), ...householdDates(saved.timezone) });
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const [saved] = await db.insert(workoutPreferencesTable).values({
+      householdId: scope.householdId,
+      ...parsed.data,
+      updatedAt: new Date(),
+    }).onConflictDoUpdate({
+      target: workoutPreferencesTable.householdId,
+      set: { ...parsed.data, updatedAt: new Date() },
+    }).returning();
+    res.json({ ...saved, updatedAt: saved.updatedAt.toISOString(), ...householdDates(saved.timezone) });
+  } catch (err) {
+    req.log.error(failure(err), "Failed to save workout preferences");
+    res.status(500).json({ error: "Internal server error" });
+  }
 });
 
 router.post("/ai/workout-week-plan", workoutParentsOnly, async (req, res) => {
@@ -1588,7 +1618,7 @@ router.post("/ai/workout-import", workoutParentsOnly, async (req, res) => {
       .filter(item => allowedDates.has(item.workoutDate) && item.participantIds.length > 0 && item.participantIds.every(value => allowedIds.has(value)));
     res.json({ weekStart, timezone, items });
   } catch (err) {
-    req.log.error({ errName: (err as Error)?.name }, "Failed to import workout plan");
+    req.log.error(failure(err), "Failed to import workout plan");
     res.status(502).json({ error: "The plan couldn't be read right now. Please try again." });
   }
 });

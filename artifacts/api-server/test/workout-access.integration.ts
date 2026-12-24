@@ -10,7 +10,10 @@
 // GET /workout-status stays open: "no" for everyone but a parent who takes
 // part. A route added to workouts.ts fails this test until it starts with
 // workoutParentsOnly and is called below by both parents and every other
-// kind of account.
+// kind of account. Also: a failure logs only the error's name and code (the
+// app's log output is captured, never printed), preferences take whole
+// numbers only, and a parent who takes part in a workout can't be made a
+// child or pet (routes/family.ts).
 //
 // Real Postgres: a throwaway schema copied from the database DATABASE_URL
 // points at (tables, indexes and foreign keys, no rows), with migration 0112
@@ -42,6 +45,9 @@ await admin.connect();
 let server: import("node:http").Server | null = null;
 let closePool: (() => Promise<void>) | null = null;
 let failed = false;
+// Everything the app logs (production's JSON lines), kept here, never printed
+// unless WORKOUT_ACCESS_TEST_LOG is set and the test fails.
+const appLogs: string[] = [];
 
 // Every seeded title, note, exercise, preference and coach line says "secret":
 // no answer to anyone but a parent may contain the word.
@@ -84,6 +90,7 @@ try {
     INSERT INTO households (id, name) VALUES (1, 'Workout access test'), (2, 'Neighbors test');
     INSERT INTO family_members (id, household_id, name, role, avatar_initials) VALUES
       (1, 1, 'AJ', 'parent', 'AJ'), (2, 1, 'Emily', 'parent', 'E'), (3, 1, 'Kid', 'child', 'K'),
+      (4, 1, 'Grandpa', 'parent', 'G'), (5, 1, 'Aunt', 'parent', 'A'),
       (10, 2, 'Neighbor', 'parent', 'N');
     INSERT INTO properties (id, household_id, name) VALUES (1, 1, 'Main House'), (2, 2, 'Next door');
   `);
@@ -157,9 +164,15 @@ try {
   process.env.DATABASE_URL = `${baseUrl}${separator}options=${encodeURIComponent(`-c search_path=${schema}`)}`;
   // Production mode: no dev-preview sign-in, and plain JSON logs (silenced).
   process.env.NODE_ENV = "production";
-  process.env.LOG_LEVEL = process.env.WORKOUT_ACCESS_TEST_LOG ?? "silent";
+  process.env.LOG_LEVEL = "info"; // production's level, so what it would log is checked
   process.env.HOMEHUB_AGENT_API_KEY = KEY;
   process.env.HOMEHUB_AGENT_ACCOUNT_EMAIL = OWNER_EMAIL;
+  // Catch the logger's output before the app writes anything (children, like
+  // each request's req.log, share the root logger's stream).
+  const { logger } = await import("../src/lib/logger");
+  const streamKey = Object.getOwnPropertySymbols(logger).find(symbol => symbol.description === "pino.stream");
+  assert.ok(streamKey, "found the logger's stream");
+  (logger as any)[streamKey].write = (line: string) => { appLogs.push(String(line)); return true; };
   const { default: app } = await import("../src/app");
   const { pool } = await import("@workspace/db");
   const { default: workoutsRouter, workoutParentsOnly, WORKOUTS_PARENTS_ONLY } = await import("../src/routes/workouts");
@@ -413,10 +426,85 @@ try {
     for (const who of PARENTS) assert.ok(used.get(route)?.has(who), `${who} used ${route}`);
   }
 
+  // --- Failures log the error's name and code, never what was sent --------------
+  // What the app logged while fn ran: its JSON lines plus anything printed
+  // with console.error, where Express's default handler prints a whole error.
+  const logsDuring = async (fn: () => Promise<void>) => {
+    const from = appLogs.length;
+    const printed: string[] = [];
+    const consoleError = console.error;
+    console.error = (...args: unknown[]) => {
+      printed.push(args.map(arg => (arg instanceof Error ? String(arg.stack) : String(arg))).join(" "));
+    };
+    try { await fn(); } finally { console.error = consoleError; }
+    return [...appLogs.slice(from), ...printed].join("\n");
+  };
+  const PRIVATE = "pvt-a81c";
+  const privatePreferences = {
+    ...preferencesBody(`${PRIVATE} goals`),
+    equipment: `${PRIVATE} equipment`, limitations: `${PRIVATE} knee`, notes: `${PRIVATE} notes`,
+  };
+  const goalsBefore = (await as("owner", "GET /workout-preferences", "/workout-preferences", undefined, 200)).goals;
+  // Whole numbers only: Postgres refuses 30.5 for an integer column, but only
+  // once the query, with every value in it, has gone out.
+  let logs = await logsDuring(async () => {
+    await as("owner", "PUT /workout-preferences", "/workout-preferences", { ...privatePreferences, sessionDurationMinutes: 30.5 }, 400);
+    await as("emily", "PUT /workout-preferences", "/workout-preferences", { ...privatePreferences, daysOfWeek: [1, 1.5] }, 400);
+  });
+  assert.doesNotMatch(logs, new RegExp(PRIVATE), "a decimal logs nothing private");
+  assert.equal((await as("owner", "GET /workout-preferences", "/workout-preferences", undefined, 200)).goals, goalsBefore, "a decimal saves nothing");
+  // A save Postgres refuses (a NUL character in the notes): a 500, and a log
+  // line with the error's name and code, not the query or its values.
+  logs = await logsDuring(async () => {
+    const refused = await call("owner", "PUT", "/workout-preferences", { ...privatePreferences, notes: `${PRIVATE} notes \u0000` });
+    assert.equal(refused.status, 500, `a refused save answered ${refused.status} ${refused.text}`);
+    assert.deepEqual(refused.body, { error: "Internal server error" });
+  });
+  assert.match(logs, /"code":"\w+".*"msg":"Failed to save workout preferences"/, "the failed save was logged");
+  assert.doesNotMatch(logs, new RegExp(PRIVATE), "the failed save logged nothing it tried to save");
+  assert.doesNotMatch(logs, /Failed query|params:/, "not the failed query");
+  // The two reads catch their own errors too (their tables away for a moment).
+  await admin.query(`ALTER TABLE "${schema}".exercise_library RENAME TO exercise_library_away;
+    ALTER TABLE "${schema}".workout_preferences RENAME TO workout_preferences_away`);
+  try {
+    logs = await logsDuring(async () => {
+      for (const url of ["/exercise-library", "/workout-preferences"]) {
+        const refused = await call("owner", "GET", url);
+        assert.equal(refused.status, 500, `${url} without its table answered ${refused.status}`);
+        assert.deepEqual(refused.body, { error: "Internal server error" }, `${url} caught its own error`);
+      }
+    });
+  } finally {
+    await admin.query(`ALTER TABLE "${schema}".exercise_library_away RENAME TO exercise_library;
+      ALTER TABLE "${schema}".workout_preferences_away RENAME TO workout_preferences`);
+  }
+  assert.match(logs, /"msg":"Failed to list the exercise library"/);
+  assert.match(logs, /"msg":"Failed to read workout preferences"/);
+  assert.doesNotMatch(logs, /Failed query|params:/, "not the failed queries");
+
+  // --- A parent in a workout stays a parent ---------------------------------------
+  // Only parents take part, so one who does (Grandpa, no login) can't be made a
+  // child or pet until they're off their workouts; one who doesn't (Aunt) can.
+  const grandpaWalk = await as("owner", "POST /workouts", "/workouts", { participantIds: ["4"], title: "Grandpa walk", workoutDate: "2026-12-18" }, 201);
+  for (const role of ["child", "pet"]) {
+    const refused = await call("owner", "PUT", "/family-members/4", { role });
+    assert.equal(refused.status, 409, `a workout's parent made a ${role}: ${refused.status} ${refused.text}`);
+    assert.deepEqual(refused.body, { error: "Remove them from their workouts first" });
+  }
+  const roleOf = async (memberId: number) =>
+    (await admin.query(`SELECT role FROM "${schema}".family_members WHERE id = $1`, [memberId])).rows[0].role;
+  assert.equal(await roleOf(4), "parent", "still a parent");
+  assert.equal((await call("owner", "PUT", "/family-members/5", { role: "child" })).status, 200, "a parent in no workout");
+  assert.equal(await roleOf(5), "child");
+  await as("owner", "DELETE /workouts/:id", `/workouts/${grandpaWalk.id}`, undefined, 204);
+  assert.equal((await call("owner", "PUT", "/family-members/4", { role: "child" })).status, 200, "off the workouts, it's allowed");
+  assert.equal(await roleOf(4), "child");
+
   console.log(`workout access tests passed (${routes.size} workouts routes, ${NOT_PARENTS.length} kinds of non-parent accounts)`);
 } catch (err) {
   failed = true;
   console.error(err);
+  if (process.env.WORKOUT_ACCESS_TEST_LOG) console.error(appLogs.join(""));
 } finally {
   server?.close();
   await closePool?.().catch(() => undefined);
