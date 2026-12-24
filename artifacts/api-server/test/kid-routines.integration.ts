@@ -8,7 +8,7 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
-  ROUTINE_ICONS, allowStepMark, copyRoutine, deleteRoutine, gymKidWorkouts, kioskRoutines, listRoutines, markGymSet, markRoutineStep,
+  ROUTINE_ICONS, allowGymSetTap, allowStepMark, GYM_SET_TAPS_PER_HOUR, copyRoutine, deleteRoutine, gymKidWorkouts, kioskRoutines, listRoutines, markGymSet, markRoutineStep,
   parseRoutineInput, routineSetStart, runsOn, saveRoutine, startRoutine, streakOf, STEP_MARKS_PER_HOUR,
   type RoutineMoment,
 } from "../src/lib/kidRoutines";
@@ -79,6 +79,10 @@ assert.equal(runsOn(1, "2026-12-13"), true, "Sunday = 1");
 for (let i = 0; i < STEP_MARKS_PER_HOUR; i++) assert.ok(allowStepMark(99, 1_000_000 + i));
 assert.equal(allowStepMark(99, 1_000_000 + STEP_MARKS_PER_HOUR), false);
 assert.ok(allowStepMark(98, 1_000_000), "per household");
+// The gym's set taps have their own allowance: using it up leaves the kitchen's alone.
+for (let i = 0; i < GYM_SET_TAPS_PER_HOUR; i++) assert.ok(allowGymSetTap(97, 1_000_000 + i));
+assert.equal(allowGymSetTap(97, 1_000_000 + GYM_SET_TAPS_PER_HOUR), false, "the gym's 300 used up");
+assert.ok(allowStepMark(97, 1_000_000 + GYM_SET_TAPS_PER_HOUR), "the kitchen's step marks still allowed");
 assert.ok(allowStepMark(99, 1_000_000 + 60 * 60 * 1000 + 1), "an hour later");
 
 // ── the database ──────────────────────────────────────────────────────────
