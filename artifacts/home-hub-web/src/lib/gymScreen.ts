@@ -150,7 +150,7 @@ export interface CardsGeometry {
   minColumn: number;
 }
 export function cardsGeometry(cards: number): CardsGeometry {
-  return cards > 1 ? { pad: 9, cardGap: 8, columnGap: 12, minColumn: 96 } : { pad: 17, cardGap: 0, columnGap: 24, minColumn: 200 };
+  return cards > 1 ? { pad: 9, cardGap: 8, columnGap: 12, minColumn: 90 } : { pad: 17, cardGap: 0, columnGap: 24, minColumn: 200 };
 }
 /** A lone workout's columns this wide read easily: a short list still spreads across the screen in as many as fit. */
 const COLUMN_EASY_PX = 340;
@@ -199,7 +199,7 @@ export function columnWidthIn(cardWidth: number, cards: number, columns: number)
 
 /**
  * The column widths `cards` cards are measured at in `width` px, narrowest first. A lone card is the whole width, so
- * exactly its one to four columns (none under 200 px). Several: from 96 px (a kid's few exercises), a little wider
+ * exactly its one to four columns (none under 200 px). Several: from 90 px (a kid's few exercises), a little wider
  * each time, to the widest one card can be while every other keeps one narrow column.
  */
 export function columnLadder(width: number, cards: number): number[] {

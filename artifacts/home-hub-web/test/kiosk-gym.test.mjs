@@ -130,7 +130,7 @@ assert.equal(gymActivePlace("workouts", [], null), "workouts", "locked: the one 
 const area = width => width - 32;
 // pad: the card's 1 px glass border and its padding (16 px alone, 8 beside others).
 assert.deepEqual(cardsGeometry(1), { pad: 17, cardGap: 0, columnGap: 24, minColumn: 200 }, "a lone workout keeps the roomy look");
-assert.deepEqual(cardsGeometry(2), { pad: 9, cardGap: 8, columnGap: 12, minColumn: 96 }, "several sit closer, a kid's few exercises in a narrow column");
+assert.deepEqual(cardsGeometry(2), { pad: 9, cardGap: 8, columnGap: 12, minColumn: 90 }, "several sit closer, a kid's few exercises in a narrow column");
 assert.deepEqual(cardsGeometry(5), cardsGeometry(2));
 assert.equal(columnWidthIn(area(962), 1, 3), 282, "a lone card's three columns at 962");
 assert.equal(columnWidthIn(300, 2, 2), 135, "a 300 px card beside others: two columns of 135");
@@ -141,15 +141,15 @@ assert.deepEqual(columnLadder(area(601), 1), [255, 535], "portrait");
 assert.deepEqual(columnLadder(area(1280), 1), [285, 388, 595, 1214]);
 assert.deepEqual(columnLadder(0, 1), []);
 assert.deepEqual(columnLadder(area(962), 0), []);
-// Several: from 96 px a little wider each time, to the widest one can be while every other keeps a narrow column.
-for (const [width, cards, widest] of [[area(962), 2, 930 - 122 - 18], [area(853), 5, 821 - 4 * 122 - 18], [area(962), 6, 930 - 5 * 122 - 18], [area(1280), 3, 1248 - 2 * 122 - 18]]) {
+// Several: from 90 px a little wider each time, to the widest one can be while every other keeps a narrow column.
+for (const [width, cards, widest] of [[area(962), 2, 930 - 116 - 18], [area(853), 5, 821 - 4 * 116 - 18], [area(962), 6, 930 - 5 * 116 - 18], [area(1280), 3, 1248 - 2 * 116 - 18]]) {
   const ladder = columnLadder(width, cards);
-  assert.equal(ladder[0], 96, `${cards} cards in ${width}: from 96`);
+  assert.equal(ladder[0], 90, `${cards} cards in ${width}: from 90`);
   assert.equal(ladder.at(-1), widest, `${cards} cards in ${width}: up to ${widest}`);
   // 8% steps while a column is narrow (a few pixels decide whether a long workout is whole), then 20%.
   for (let i = 1; i < ladder.length; i++) assert.ok(ladder[i] > ladder[i - 1] && ladder[i] <= Math.round(ladder[i - 1] * (ladder[i - 1] < 320 ? 1.08 : 1.2)) + 1, `${ladder}`);
 }
-assert.deepEqual(columnLadder(area(601), 5), [96], "more than really fit: one narrow width");
+assert.deepEqual(columnLadder(area(601), 5), [90], "more than really fit: one narrow width");
 // Five cards side by side at 853 and at the Tab M8's 962 (two parents and three kids); more page as a group.
 assert.equal(cardsAcross(area(853)), 5);
 assert.equal(cardsAcross(area(962)), 5);
