@@ -2405,6 +2405,28 @@ screen) or `workout` (a tablet in the gym). Things to know:
   per screen). There's no timer or set tracking (Harper sets the cadence),
   and workout notes stay in the app. Leaving it is holding the clock, only on
   a browser signed in to HomeHub. Nothing is logged about workout contents.
+- **Kids' workouts on the gym screen** (AJ, 2026-12-24; migration 0151,
+  `kid_routines.shows_on` / `sets`, `kid_routine_sets`;
+  `routes/kioskGymKids.ts`, `gymKidWorkouts` / `markGymSet` in
+  `lib/kidRoutines.ts`; web `lib/gymKids.ts`, `KioskGymKidParts.tsx`,
+  `KioskGymCongrats.tsx`): a kid's gym workout is a routine that "Shows on:
+  Gym screen" (Kids → Routines; 1–5 sets, default 3; 1 star by default; one
+  copy per kid picked, or "Copy to…"; never a cold-day step). **The kitchen
+  never sees them**: every kitchen routine read filters `shows_on =
+  'kitchen'`. Each kid with one today is a column on Workout after the
+  parents', oldest first, with one button per set (in order, checked on the
+  server; the last done one again undoes it). The last set pays the stars at
+  once, once a day, no approval (AJ's choice), with a short "Great job!";
+  `onKidFinished` in `lib/gymKids.ts` is the one place a finish is
+  announced. `/api/kiosk/gym/kids*` need `requireWorkoutScreen` only, so the
+  kids' columns work while the parents' are locked (then one small locked
+  card opens the keypad). Set taps have their own allowance
+  (`allowGymSetTap`, 300 an hour per household). `workout.kid_done` shows to
+  every family account, like `chore.done`. Two parents on 9 exercises and
+  three kids fit whole at 962×601 at 11 px; at 853×533 or in portrait the
+  parents' cards page. `planCards` skips a width where a card's longest word
+  won't fit. Before 0151 every routine is a kitchen one and gym saves answer
+  503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
 - **Unlock PIN** (Settings → Wall screen → Screens, workout screens only): 4
   digits, scrypt in `kiosk_gym_settings.pin_hash`, with its own misses (5
   lock it 15 minutes, counted before the check) and rate limits, never the
