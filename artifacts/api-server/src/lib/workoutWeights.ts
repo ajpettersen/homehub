@@ -42,7 +42,7 @@ export function takesWeight(exercise: { weightLbs: number | null; reps: number |
 }
 
 async function ready(ex: Executor): Promise<boolean> {
-  const answer = await ex.execute(sql`SELECT to_regclass('workout_weights') IS NOT NULL AS ready`);
+  const answer = await ex.execute(sql`SELECT to_regclass('workout_weights') IS NOT NULL AND to_regclass('workout_weight_sharers') IS NOT NULL AS ready`);
   return (answer.rows[0] as { ready?: boolean } | undefined)?.ready === true;
 }
 
@@ -50,7 +50,9 @@ export interface PersonWeight { memberId: string; today: number | null; last: nu
 
 /**
  * Today's and the last earlier weight for each person on each exercise's words: by `${memberId}|${key}`. Null
- * before 0156 (the screen then shows no chips).
+ * before 0156 (the screen then shows no chips). `memberIds` are one card's people (only those picked for the
+ * screen): with more than one, only weights logged while all of them took part count (a parent's solo history
+ * never shows on a shared card); one person sees their own.
  */
 export async function weightsFor(ex: Executor, householdId: number, memberIds: number[], names: string[], today: string): Promise<Map<string, { today: number | null; last: number | null }> | null> {
   const out = new Map<string, { today: number | null; last: number | null }>();
@@ -60,8 +62,11 @@ export async function weightsFor(ex: Executor, householdId: number, memberIds: n
   const rows = await ex.execute(sql`
     SELECT DISTINCT ON (member_id, exercise_key, is_today) member_id AS "memberId", exercise_key AS key, half_lbs AS half, is_today AS "isToday"
     FROM (
-      SELECT *, day = ${today}::date AS is_today FROM workout_weights
+      SELECT *, day = ${today}::date AS is_today FROM workout_weights ww
       WHERE household_id = ${householdId}
+        AND ${memberIds.length > 1 ? sql`NOT EXISTS (
+          SELECT 1 FROM unnest(ARRAY[${sql.join(memberIds.map(id => sql`${id}::int`), sql`, `)}]) AS other(id)
+          WHERE NOT EXISTS (SELECT 1 FROM workout_weight_sharers sh WHERE sh.weight_id = ww.id AND sh.member_id = other.id))` : sql`TRUE`}
         AND member_id IN (${sql.join(memberIds.map(id => sql`${id}`), sql`, `)})
         AND exercise_key IN (${sql.join(keys.map(key => sql`${key}`), sql`, `)})
         AND day <= ${today}::date
@@ -99,8 +104,15 @@ export async function saveWeight(ex: Db, args: {
     await tx.execute(sql`DELETE FROM workout_weights WHERE household_id = ${args.householdId} AND member_id = ${args.memberId}
       AND exercise_key = ${key} AND day = ${args.day}::date`);
     if (args.lbs === null) return { kind: "ok", lbs: null } as const;
-    await tx.execute(sql`INSERT INTO workout_weights (household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id)
-      VALUES (${args.householdId}, ${args.memberId}, ${key}, ${args.name.slice(0, 120)}, ${Math.round(args.lbs * 2)}, ${args.day}::date, ${args.workoutId}, ${args.exerciseId})`);
+    const made = await tx.execute(sql`INSERT INTO workout_weights (household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id)
+      VALUES (${args.householdId}, ${args.memberId}, ${key}, ${args.name.slice(0, 120)}, ${Math.round(args.lbs * 2)}, ${args.day}::date, ${args.workoutId}, ${args.exerciseId})
+      RETURNING id`);
+    // Who is taking part now, the person themselves always: sharing is judged by this, never by later changes.
+    const weightId = (made.rows[0] as { id: number }).id;
+    await tx.execute(sql`INSERT INTO workout_weight_sharers (weight_id, member_id)
+      SELECT ${weightId}::int, member_id FROM workout_participants WHERE workout_id = ${args.workoutId}
+      UNION SELECT ${weightId}::int, ${args.memberId}::int
+      ON CONFLICT DO NOTHING`);
     await tx.execute(sql`DELETE FROM workout_weights WHERE id IN (
       SELECT id FROM workout_weights WHERE household_id = ${args.householdId} AND member_id = ${args.memberId} AND exercise_key = ${key}
       ORDER BY day DESC, id DESC OFFSET ${WEIGHTS_KEPT})`);
@@ -120,8 +132,9 @@ export interface WeightHistory {
 export async function weightHistory(ex: Executor, householdId: number, memberIds: number[], options: { sharedWith?: number; recent?: number } = {}): Promise<WeightHistory[]> {
   if (!memberIds.length || !(await ready(ex))) return [];
   const recent = Math.max(1, Math.min(WEIGHTS_KEPT, options.recent ?? 10));
+  // Another adult's: only weights logged while that member took part (judged then, not by the workout now).
   const shared = options.sharedWith === undefined ? sql`TRUE`
-    : sql`w.workout_id IN (SELECT workout_id FROM workout_participants WHERE member_id = ${options.sharedWith})`;
+    : sql`EXISTS (SELECT 1 FROM workout_weight_sharers sh WHERE sh.weight_id = w.id AND sh.member_id = ${options.sharedWith})`;
   const rows = await ex.execute(sql`
     SELECT w.member_id AS "memberId", w.exercise_key AS key, w.exercise, w.half_lbs AS half, w.day::text AS day, w.workout_id AS "workoutId"
     FROM workout_weights w
@@ -140,14 +153,39 @@ export async function weightHistory(ex: Executor, householdId: number, memberIds
   return memberIds.filter(id => people.has(id)).map(id => ({ memberId: String(id), exercises: [...people.get(id)!.values()].slice(0, 100) }));
 }
 
-/** A workout's logged weights by exercise row and person (on its own day's rows), for the app's workout view. */
-export async function weightsOnWorkout(ex: Executor, householdId: number, workoutId: number): Promise<Array<{ exerciseId: string; memberId: string; lbs: number }>> {
+/**
+ * A workout's logged weights by exercise row and person. A row whose exercise link is gone (Harper's replace remakes
+ * the exercises) is matched to the workout's exercise with the same words. `viewer`: only the viewer's own and
+ * those logged while the viewer took part; undefined (Harper's key) sees all.
+ */
+export async function weightsOnWorkout(ex: Executor, householdId: number, workoutId: number, exercises: Array<{ id: number; name: string }>, viewer?: number): Promise<Array<{ exerciseId: string; memberId: string; lbs: number }>> {
   if (!(await ready(ex))) return [];
+  const visible = viewer === undefined ? sql`TRUE`
+    : sql`(w.member_id = ${viewer} OR EXISTS (SELECT 1 FROM workout_weight_sharers sh WHERE sh.weight_id = w.id AND sh.member_id = ${viewer}))`;
   const rows = await ex.execute(sql`
-    SELECT workout_exercise_id AS "exerciseId", member_id AS "memberId", half_lbs AS half FROM workout_weights
-    WHERE household_id = ${householdId} AND workout_id = ${workoutId} AND workout_exercise_id IS NOT NULL
-    ORDER BY id`);
-  return (rows.rows as Array<{ exerciseId: number; memberId: number; half: number }>).map(row => ({ exerciseId: String(row.exerciseId), memberId: String(row.memberId), lbs: Number(row.half) / 2 }));
+    SELECT w.workout_exercise_id AS "exerciseId", w.exercise_key AS key, w.member_id AS "memberId", w.half_lbs AS half FROM workout_weights w
+    WHERE w.household_id = ${householdId} AND w.workout_id = ${workoutId} AND ${visible}
+    ORDER BY w.id`);
+  const current = new Set(exercises.map(exercise => exercise.id));
+  const byKey = new Map<string, number[]>();
+  for (const exercise of exercises) byKey.set(exerciseKey(exercise.name), [...(byKey.get(exerciseKey(exercise.name)) ?? []), exercise.id]);
+  const out: Array<{ exerciseId: string; memberId: string; lbs: number }> = [];
+  for (const row of rows.rows as Array<{ exerciseId: number | null; key: string; memberId: number; half: number }>) {
+    const ids = row.exerciseId !== null && current.has(row.exerciseId) ? [row.exerciseId] : byKey.get(row.key) ?? [];
+    for (const id of ids) out.push({ exerciseId: String(id), memberId: String(row.memberId), lbs: Number(row.half) / 2 });
+  }
+  return out;
+}
+
+/** Whether `viewer` may change `memberId`'s weight logged on this workout for these words: their own, or one logged while the viewer took part. */
+export async function mayChangeWeight(ex: Executor, householdId: number, workoutId: number, name: string, memberId: number, viewer: number): Promise<boolean> {
+  if (memberId === viewer) return true;
+  if (!(await ready(ex))) return false;
+  const answer = await ex.execute(sql`SELECT 1 FROM workout_weights w
+    JOIN workout_weight_sharers sh ON sh.weight_id = w.id AND sh.member_id = ${viewer}
+    WHERE w.household_id = ${householdId} AND w.workout_id = ${workoutId} AND w.member_id = ${memberId} AND w.exercise_key = ${exerciseKey(name)}
+    LIMIT 1`);
+  return answer.rows.length > 0;
 }
 
 // ── Limits at the gym screen (in memory, like the screen's other caps) ───────

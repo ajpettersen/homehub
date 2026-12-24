@@ -1,12 +1,13 @@
 // The parents' logged weights (lib/workoutWeights.ts, migration 0156), in the signed-in app. Weights are each
 // adult's own health data: a parent sees their own, and another adult's only on workouts both take part in.
-// Harper's key (the owner, 2026-12-24) may read both parents' weights; adding, changing or deleting one stays
+// Sharing is judged by who took part when a weight was logged (workout_weight_sharers), never by who is on the
+// workout now. Harper's key (the owner, 2026-12-24) may read both parents' weights; adding, changing or deleting one stays
 // refused to the key (AGENT_DENY_LIST). Never under /api/kiosk, never voice. Never logs a weight or an exercise.
 import { Router, type Request, type Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { db, familyMembersTable, workoutExercisesTable, workoutParticipantsTable, workoutsTable } from "@workspace/db";
 import { requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
-import { saveWeight, validWeight, weightHistory, weightsOnWorkout } from "../lib/workoutWeights";
+import { mayChangeWeight, saveWeight, validWeight, weightHistory, weightsOnWorkout } from "../lib/workoutWeights";
 
 const router = Router();
 
@@ -73,7 +74,10 @@ router.get("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
     if (!workoutId) { res.status(400).json({ error: "Invalid workout id" }); return; }
     const found = await workoutWithPeople(self.householdId, workoutId);
     if (!found || (!found.people.includes(self.memberId) && !req.homehubAgent)) { res.status(404).json({ error: "Workout not found" }); return; }
-    const weights = (await weightsOnWorkout(db, self.householdId, workoutId)).filter(entry => found.people.includes(Number(entry.memberId)));
+    const exercises = await db.select({ id: workoutExercisesTable.id, name: workoutExercisesTable.name }).from(workoutExercisesTable)
+      .where(eq(workoutExercisesTable.workoutId, workoutId));
+    // Yours, and others' logged while you took part; the key sees all.
+    const weights = await weightsOnWorkout(db, self.householdId, workoutId, exercises, req.homehubAgent ? undefined : self.memberId);
     res.json({ weights });
   } catch (err) {
     fail(req, res, "Failed to read a workout's weights", err);
@@ -92,10 +96,12 @@ router.put("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
     const lbs = req.body?.lbs;
     if (!workoutId || !exerciseId || !memberId || (lbs !== null && !validWeight(lbs))) { res.status(400).json({ error: "That weight won't fit (0 to 999.5 lb, in halves)." }); return; }
     const found = await workoutWithPeople(self.householdId, workoutId);
-    if (!found || !found.people.includes(self.memberId) || !found.people.includes(memberId)) { res.status(404).json({ error: "Workout not found" }); return; }
+    if (!found || !found.people.includes(self.memberId)) { res.status(404).json({ error: "Workout not found" }); return; }
     const [exercise] = await db.select({ name: workoutExercisesTable.name }).from(workoutExercisesTable)
       .where(and(eq(workoutExercisesTable.id, exerciseId), eq(workoutExercisesTable.workoutId, workoutId))).limit(1);
     if (!exercise) { res.status(404).json({ error: "Exercise not found" }); return; }
+    // Your own, or another's only when it was logged while you took part (joining later gives nothing).
+    if (!(await mayChangeWeight(db, self.householdId, workoutId, exercise.name, memberId, self.memberId))) { res.status(404).json({ error: "Weight not found" }); return; }
     const day = found.workout.scheduledDate ?? found.workout.workoutDate;
     const saved = await saveWeight(db, { householdId: self.householdId, memberId, name: exercise.name, lbs, day, workoutId, exerciseId });
     if (saved.kind === "needsMigration") { res.status(503).json({ error: "Weights aren't switched on yet." }); return; }

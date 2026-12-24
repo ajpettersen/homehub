@@ -127,9 +127,15 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
       db.select().from(workoutExercisesTable).where(inArray(workoutExercisesTable.workoutId, ids))
         .orderBy(asc(workoutExercisesTable.sortOrder), asc(workoutExercisesTable.id)),
     ]) : [[], [], []];
-    // Each participant's weight per exercise (today's, else their last), never the planned weight changed.
-    const weights = await weightsFor(db, scope.householdId, [...new Set(participants.map(row => row.id))], exercises.map(row => row.name), today)
-      .catch(err => { req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to read gym weights"); return null; });
+    // Each card's people picked for this screen, and their weight per exercise (today's, else their last; on a shared
+    // card only weights logged together). The planned weight never changes.
+    const onScreen = new Set(people.map(person => person.id));
+    const cardPeople = (workoutId: number) => participants.filter(row => row.workoutId === workoutId && onScreen.has(row.id)).map(row => row.id);
+    const weightsByWorkout = new Map(await Promise.all(ids.map(async id => [id, await weightsFor(db, scope.householdId, cardPeople(id),
+      exercises.filter(row => row.workoutId === id).map(row => row.name), today)] as const)).catch(err => {
+      req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to read gym weights");
+      return [] as Array<readonly [number, null]>;
+    }));
     res.json({
       screenName: screen.name,
       date: today,
@@ -155,8 +161,8 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
           weightLbs: row.weightLbs,
           durationSeconds: row.durationSeconds,
           notes: row.notes,
-          ...(weights && takesWeight(row) ? {
-            weights: weightsOnExercise(weights, participants.filter(person => person.workoutId === workout.id).map(person => person.id), row.name),
+          ...(weightsByWorkout.get(workout.id) && takesWeight(row) ? {
+            weights: weightsOnExercise(weightsByWorkout.get(workout.id)!, cardPeople(workout.id), row.name),
           } : {}),
         })),
       })),
