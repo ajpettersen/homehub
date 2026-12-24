@@ -96,6 +96,15 @@ const TONE: Record<PopupTone, string> = {
   primary: "bg-primary/12 text-primary",
 };
 
+/**
+ * Someone at the door gets a solid badge, like a thermostat alert's, and motion at a camera a lighter title
+ * (below), so side by side the ring reads first and the motion as the calmer one (the same glass, size and
+ * colours otherwise; on a photo the title stays the foreground colour that test:themes proves).
+ */
+function badgeFor(item: PopupItem): string {
+  return item.kind === "doorbell" && !item.soft ? "bg-amber-600 text-white" : TONE[item.tone];
+}
+
 function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "thermostat") return item.key === "thermostat:sign-in" || item.title.includes("isn't reporting") ? WifiOff : AlertTriangle;
   if (item.kind === "routine") return ListChecks;
@@ -185,11 +194,12 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
             ) : (
               /* As tall as the card, so a tap anywhere on it counts, not just near the words. */
               <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 self-stretch text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
-                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
+                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${badgeFor(item)}`}><Icon className="h-6 w-6" aria-hidden /></span>
                 {/* Room above and below the words, so a title that wraps (a long camera name, a narrow screen) grows the
-                    card instead of touching its edges; one line still fits the 64 px card. */}
+                    card instead of touching its edges; one line still fits the 64 px card. A motion title is in the
+                    regular weight of a row (KIOSK_TEXT), the others in the semibold of a heading. */}
                 <span className="min-w-0 flex-1 py-1.5">
-                  <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
+                  <FitText className={`text-xl leading-tight ${item.soft ? "font-normal" : "font-semibold"}`} min={0.8}>{item.title}</FitText>
                   {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
                 </span>
               </button>
