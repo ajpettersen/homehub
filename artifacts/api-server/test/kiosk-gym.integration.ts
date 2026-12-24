@@ -9,8 +9,10 @@
 // the controls reach that group; music routes ignore any room in the request;
 // an explicit song, and a play Spotify can't reach, are answered through the
 // gym's route exactly as through the kitchen's; home and gym screens can't
-// use each other's routes; the PIN and music rooms go when the screen is
-// removed or turned back to Home.
+// use each other's routes; a HEAD or GET never keeps the workouts unlocked;
+// a volume set at the gym while Homie talks in the kitchen leaves the
+// kitchen's music to come back; switched to Home and back, the screen keeps
+// its PIN, wrong tries and rooms and locks at once; removing it deletes them.
 //
 // Real Postgres: a throwaway schema copied from the database DATABASE_URL
 // points at (tables, indexes and foreign keys, no rows), dropped at the end.
@@ -130,9 +132,11 @@ try {
   const { pool } = await import("@workspace/db");
   const { saveSpotifyConnection } = await import("../src/lib/spotifyConnection");
   const { saveSonosConnection } = await import("../src/lib/sonosConnection");
-  const { SPOTIFY_WAKE, forgetSonosCache, forgetSonosFavorites } = await import("../src/lib/kioskSonos");
+  const { SPOTIFY_WAKE, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, spotifyWakeFailed } = await import("../src/lib/kioskSonos");
   const { forgetSonosSession } = await import("../src/lib/sonosClient");
   const { forgetMusicCache } = await import("../src/lib/kioskMusic");
+  const { forgetPlaybackHolds } = await import("../src/lib/playbackHold");
+  const { gymPinLocked, unlockGymScreen } = await import("../src/lib/gymScreen");
   SPOTIFY_WAKE.gapMs = 5;
   closePool = () => pool.end();
   await saveSpotifyConnection(1, { spotifyUserId: "me", displayName: null, refreshToken: "s-rt", scopes: "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private", connectedBy: "user_parent" });
@@ -269,6 +273,26 @@ try {
   assert.equal(ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 200, "lock state").locked, false);
   assert.equal(ok(await call("POST", "/kiosk/gym/still-here", {}, gym), 200, "still here").locked, false);
 
+  // --- Reads never keep it open: GET, nor HEAD (Express answers HEAD with the GET route) -----
+  // The unlock's clock is the server's Date.now (this same process), moved on 9 minutes here.
+  {
+    const realNow = Date.now;
+    const start = realNow();
+    Date.now = () => start + 9 * 60_000;
+    try {
+      assert.equal((await call("HEAD", "/kiosk/workout/today?timezone=America/Chicago", undefined, gym)).status, 200, "HEAD of the workouts");
+      assert.equal((await call("HEAD", "/kiosk/gym/avatars", undefined, gym)).status, 200, "HEAD of the photos");
+      ok(await call("GET", "/kiosk/workout/today?timezone=America/Chicago", undefined, gym), 200, "GET of the workouts");
+      const left = ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 200, "lock state 9 minutes on").remainingMs;
+      assert.ok(left > 0 && left <= 60_000, `the reads left the unlock where it was (${left} ms to go)`);
+      // A command is a touch: another 10 minutes from then.
+      assert.equal(ok(await call("POST", "/kiosk/gym/still-here", {}, gym), 200, "a touch 9 minutes on").remainingMs, 10 * 60_000);
+      assert.equal(ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 200, "lock state after the touch").remainingMs, 10 * 60_000);
+    } finally {
+      Date.now = realNow;
+    }
+  }
+
   // --- The music rooms: ticked in Settings from what Sonos lists --------------------------
   {
     const listed = ok(await call("GET", "/household/kiosk-screens/music-rooms"), 200, "music rooms");
@@ -363,6 +387,26 @@ try {
     assert.equal(groupOf(KITCHEN).playback, "PLAYBACK_STATE_PLAYING", "the kitchen keeps playing");
   }
 
+  // --- Homie talking in the kitchen lowers all the music; a volume set at the gym meanwhile keeps only its own ---
+  {
+    fakePlay(sonosState, [SPORT2, SPORT], "Gym song");
+    fakePlay(sonosState, [KITCHEN], "Kitchen song");
+    forgetPlaybackHolds();
+    forgetSonosCache(1);
+    const before = groupOf(KITCHEN).volume;
+    const ducked = ok(await call("POST", "/kiosk/voice/duck", { on: true }, home), 200, "the kitchen's Talk lowers the music");
+    assert.equal(ducked.ducked, true, JSON.stringify(ducked));
+    assert.ok(groupOf(KITCHEN).volume < before && groupOf(SPORT).volume < before, "both lowered");
+    ok(await call("POST", "/kiosk/gym/music/volume", { percent: 25 }, gym), 200, "a volume set at the gym meanwhile");
+    assert.equal(groupOf(SPORT).volume, 25);
+    forgetSonosCache(1);
+    ok(await call("POST", "/kiosk/voice/duck", { on: false }, home), 200, "Talk ends");
+    assert.equal(groupOf(KITCHEN).volume, before, "the kitchen's music comes back up");
+    assert.equal(groupOf(SPORT).volume, 25, "the gym keeps what was set there");
+    assert.equal(ok(await call("POST", "/kiosk/gym/music/pause", {}, gym), 200, "pause the gym again").ok, true);
+    forgetPlaybackHolds();
+  }
+
   // --- Explicit off, by the kitchen's own code: the screen's word is never used ---------
   {
     // The kitchen's route first, aimed at the kitchen's room; then the gym's with the same song.
@@ -379,30 +423,52 @@ try {
 
   // --- Spotify can't reach the rooms (not set up for it in the Sonos app): the kitchen's own answer ---
   {
-    // Neither sport court room in Spotify's list, nothing to wake them with: as AJ's Sonos is today.
+    // Neither sport court room in Spotify's list, as AJ's Sonos was. Spotify knew the Sport Court before
+    // (the play above), and the household has Sonos favorites: what a kitchen play would wake it with.
     spotifyDevices = SPEAKERS.filter(speaker => speaker.id !== "sp-sport");
     const favorites = sonosState.favorites;
     const playlists = sonosState.sonosPlaylists;
+    assert.ok(favorites.length > 0 && playlists.length > 0);
+    const fresh = () => { forgetMusicCache(1); forgetSonosCache(1); forgetSonosFavorites(1); };
+    const sonosSince = (mark: number) => (sonosState.calls as string[]).slice(mark);
+    const unreachable = "The Sport Court and the Sport Court 2 aren't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.";
+    fresh();
+    forgetSpotifyWake(1);
+    spotifyCalls.length = 0;
+    let mark = sonosState.calls.length;
+    // The gym never wakes a room: no Sonos favorite or playlist, no move to the room's old Spotify id, and
+    // nothing remembered for the household (a failed wake would hold off the kitchen's for an hour).
+    const gymTry = ok(await call("POST", "/kiosk/gym/music/play", { playlistId: PLAYLIST }, gym), 200, "gym play Spotify can't reach");
+    assert.deepEqual([gymTry.ok, gymTry.problem, gymTry.error], [false, "spotify_not_found", unreachable]);
+    assert.ok(!sonosSince(mark).some(line => /\/(favorites|playlists)$/.test(line)), sonosSince(mark).join(", "));
+    assert.ok(!spotifyCalls.some(line => line === "PUT /me/player"), "no move to the room's old id");
+    assert.ok(!spotifyCalls.some(line => line.startsWith("PUT /me/player/play")), "nothing played");
+    assert.equal(spotifyWakeFailed(1), null, "nothing remembered for the household's wakes");
+    // The kitchen's play in the same rooms, with nothing to wake them with, answers in the same words.
     sonosState.favorites = [];
     sonosState.sonosPlaylists = [];
-    forgetMusicCache(1);
-    forgetSonosCache(1);
-    forgetSonosFavorites(1);
-    spotifyCalls.length = 0;
-    const gymTry = ok(await call("POST", "/kiosk/gym/music/play", { playlistId: PLAYLIST }, gym), 200, "gym play Spotify can't reach");
-    forgetMusicCache(1);
-    forgetSonosCache(1);
+    fresh();
     const kitchen = ok(await call("POST", "/kiosk/music/play", { playlistId: PLAYLIST, roomIds: [SPORT, SPORT2] }, home), 200, "kitchen play in the same rooms");
-    assert.equal(gymTry.ok, false);
-    assert.equal(gymTry.problem, "spotify_not_found");
     assert.deepEqual({ ok: gymTry.ok, problem: gymTry.problem, error: gymTry.error }, { ok: kitchen.ok, problem: kitchen.problem, error: kitchen.error }, "answered the same way");
-    assert.match(gymTry.error, /isn't set up for Spotify yet/);
-    assert.ok(!spotifyCalls.some(line => line.startsWith("PUT /me/player/play")), "nothing played");
-    spotifyDevices = SPEAKERS;
+    // The kitchen's own wake (a favorite that didn't help) changes what the kitchen says, never the gym's answer.
     sonosState.favorites = favorites;
     sonosState.sonosPlaylists = playlists;
-    forgetMusicCache(1);
-    forgetSonosCache(1);
+    fresh();
+    forgetSpotifyWake(1);
+    mark = sonosState.calls.length;
+    const woken = ok(await call("POST", "/kiosk/music/play", { playlistId: PLAYLIST, roomIds: [SPORT, SPORT2] }, home), 200, "kitchen play that wakes the rooms");
+    assert.equal(woken.problem, "spotify_not_found");
+    assert.ok(sonosSince(mark).some(line => /\/favorites$/.test(line) && line.startsWith("POST")), "the kitchen did wake it with a favorite");
+    assert.equal(spotifyWakeFailed(1)?.outcome, "not_listed");
+    assert.notEqual(woken.error, unreachable);
+    fresh();
+    mark = sonosState.calls.length;
+    const again = ok(await call("POST", "/kiosk/gym/music/play", { playlistId: PLAYLIST }, gym), 200, "gym play after the kitchen's wake");
+    assert.equal(again.error, unreachable, "the gym's answer is about its own play");
+    assert.ok(!sonosSince(mark).some(line => /\/(favorites|playlists)$/.test(line)));
+    spotifyDevices = SPEAKERS;
+    forgetSpotifyWake(1);
+    fresh();
   }
 
   // --- Lock locks the workouts at once; the music stays ------------------------------
@@ -417,13 +483,39 @@ try {
   ok(await call("GET", "/kiosk/workout/today?timezone=America/Chicago", undefined, gym), 200, "no PIN, no lock");
   assert.ok(await gymRow(gymId), "the music rooms stay");
 
-  // --- Back to Home, or removed: its PIN and music rooms go ------------------------------
+  // --- Switched to Home and back: it keeps its PIN, wrong tries and music rooms, and locks at once ---
   ok(await call("PUT", `/household/kiosk-screens/${gymId}/gym-pin`, { pin: "1357" }), 200, "a PIN again");
+  // Unlocked straight through lib/gymScreen.ts: this test has used up the screen's 10 PIN tries a minute.
+  assert.equal(await unlockGymScreen(gymId, 1, "1357"), "ok");
+  ok(await call("GET", "/kiosk/workout/today?timezone=America/Chicago", undefined, gym), 200, "unlocked");
   ok(await call("PATCH", `/household/kiosk-screens/${gymId}`, { role: "home" }), 200, "back to Home");
-  assert.equal(await gymRow(gymId), null, "switching to Home deletes the gym settings");
+  for (const url of ["/kiosk/gym/lock", "/kiosk/gym/music", "/kiosk/workout/today"]) ok(await call("GET", url, undefined, gym), 403, `as a Home screen: ${url}`);
+  {
+    const kept = await gymRow(gymId);
+    assert.ok(kept?.pin_hash, "switching to Home keeps the PIN");
+    assert.deepEqual(kept.music_room_ids, [SPORT, SPORT2], "and the music rooms");
+    const listed = ok(await call("GET", "/household/kiosk-screens"), 200, "list").screens.find((screen: { id: string }) => screen.id === gymId);
+    assert.deepEqual([listed.role, "gym" in listed], ["home", false], "a Home screen shows no gym settings");
+  }
   ok(await call("PATCH", `/household/kiosk-screens/${gymId}`, { role: "workout" }), 200, "workout again");
-  ok(await call("GET", "/kiosk/workout/today?timezone=America/Chicago", undefined, gym), 200, "no old PIN came back");
-  ok(await call("PUT", `/household/kiosk-screens/${gymId}/gym-pin`, { pin: "1357" }), 200, "a PIN once more");
+  {
+    const lock = ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 200, "lock state after the switch");
+    assert.deepEqual([lock.pinSet, lock.locked], [true, true], "its PIN came back with it, and it's locked");
+    ok(await call("GET", "/kiosk/workout/today?timezone=America/Chicago", undefined, gym), 423, "the workouts wait for that PIN");
+    assert.deepEqual(ok(await call("GET", "/kiosk/gym/music", undefined, gym), 200, "music after the switch").place, { name: "Sport Court and Sport Court 2" });
+    const listed = ok(await call("GET", "/household/kiosk-screens"), 200, "list").screens.find((screen: { id: string }) => screen.id === gymId);
+    assert.deepEqual(listed.gym, { pinSet: true, musicRooms: [{ id: SPORT, name: "Sport Court" }, { id: SPORT2, name: "Sport Court 2" }] });
+  }
+  // Wrong tries stay with the PIN through a switch, too (a parent setting the PIN starts them over).
+  for (let i = 0; i < 5; i += 1) await unlockGymScreen(gymId, 1, "0000");
+  assert.equal(gymPinLocked(gymId), true);
+  ok(await call("PATCH", `/household/kiosk-screens/${gymId}`, { role: "home" }), 200, "Home");
+  ok(await call("PATCH", `/household/kiosk-screens/${gymId}`, { role: "workout" }), 200, "and back");
+  assert.equal(gymPinLocked(gymId), true, "still locked out after the switch");
+  ok(await call("PUT", `/household/kiosk-screens/${gymId}/gym-pin`, { pin: "1357" }), 200, "the PIN set again");
+  assert.equal(gymPinLocked(gymId), false, "starts the tries over");
+
+  // --- Removed: its PIN and music rooms go ------------------------------------------------
   ok(await call("DELETE", `/household/kiosk-screens/${gymId}`), 200, "remove the screen");
   assert.equal(await gymRow(gymId), null, "removing the screen deletes the gym settings");
   ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 401, "a removed screen is un-paired");

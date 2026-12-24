@@ -12,7 +12,7 @@ import {
   updateKioskScreen,
 } from "../lib/kioskScreens";
 import { SCREEN_ID_PATTERN, type KioskRole } from "../lib/kioskAccess";
-import { GYM_MAX_ROOMS, GymSettingsNeedMigration, forgetGymScreen, gymPinProblem, listGymSettings, readGymSettings, saveGymMusicPlace, saveGymPin } from "../lib/gymScreen";
+import { GYM_MAX_ROOMS, GymSettingsNeedMigration, forgetGymScreen, gymPinProblem, listGymSettings, lockGymScreen, readGymSettings, saveGymMusicPlace, saveGymPin } from "../lib/gymScreen";
 import { sonosConfig } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState } from "../lib/kioskSonos";
@@ -133,8 +133,9 @@ router.patch("/household/kiosk-screens/:id", async (req, res) => {
       res.status(404).json({ error: "Screen not found." });
       return;
     }
-    // Back to Home: its gym PIN and music room were deleted with the change; forget its unlock too.
-    if (changes.role === "home") forgetGymScreen(screenId);
+    // A new role locks its workouts at once. Its PIN, music rooms and wrong tries are kept: back as a
+    // workout screen, it asks for the same PIN (only a parent setting the PIN starts the tries over).
+    if (changes.role !== undefined) lockGymScreen(screenId);
     res.json(await screensReply(scope.householdId));
   } catch (err) {
     if (err instanceof KioskScreensNeedMigration) return needsMigration(res);

@@ -84,7 +84,7 @@
   const placeName = () => rooms().map(([, name]) => name).join(" and ");
   // What playIn answers when Spotify can't see the rooms (lib/favoriteMatch.ts roomUnreachableReply, the kitchen's words).
   const spokenPlace = () => rooms().map(([, name]) => `the ${name}`).join(" and ");
-  const unreachable = () => { const place = spokenPlace(); return `${place.charAt(0).toUpperCase()}${place.slice(1)} isn't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.`; };
+  const unreachable = () => { const place = spokenPlace(); return `${place.charAt(0).toUpperCase()}${place.slice(1)} ${rooms().length > 1 ? "aren't" : "isn't"} set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.`; };
 
   function music() {
     const musicMode = window.__gymFakeMusic || "playing";

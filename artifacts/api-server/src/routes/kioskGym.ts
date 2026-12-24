@@ -30,7 +30,7 @@ import { getPlaylistPeople } from "../lib/playlistTags";
 import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { avatarHeaders, listAvatars, loadAvatar, memberIdParam } from "../lib/memberAvatars";
-import { forgetDuck } from "../lib/voiceDuck";
+import { forgetDuckIn } from "../lib/voiceDuck";
 
 // The gym screen's lock and music (a paired screen whose role is "workout").
 //
@@ -53,7 +53,9 @@ import { forgetDuck } from "../lib/voiceDuck";
 // (lib/musicControl.ts controlPlaybackIn), and both share the household's
 // music limits. A play Spotify can't reach answers with the kitchen's own
 // words (problem "spotify_not_found"), and the screen offers the kitchen's
-// "Fix <room>" steps. Explicit music stays off through the kitchen's own code
+// "Fix <room>" steps. It never wakes a room (playIn's `wake: false`: no Sonos
+// favorite started, nothing added to the household's memory of failed
+// wakes). Explicit music stays off through the kitchen's own code
 // (getAllowExplicit, findMusic, and runMusicCommand's or playIn's fresh read
 // of what a play means): nothing the screen says about explicitness is used.
 // Nothing changes the Spotify or Sonos account. Log lines are codes, counts
@@ -328,8 +330,9 @@ router.post("/kiosk/gym/music/:action", requireWorkoutScreen, withGymSettings, a
         res.json({ ok: false, problem: "nothing_here", error: "Nothing is playing here. Pick a playlist or search for something." });
         return;
       }
-      // Like the kitchen's Music tab: a volume set here isn't put back by voice's lowering (lib/voiceDuck.ts).
-      if (control.kind === "volume") forgetDuck(scope.householdId);
+      // Like the kitchen's Music tab, a volume set here isn't put back by voice's lowering, but only in these
+      // rooms: music voice lowered elsewhere (the kitchen's, while Homie talks there) still comes back.
+      if (control.kind === "volume") forgetDuckIn(scope.householdId, place.roomIds, place.roomNames);
       res.json({ ok: true, via: source?.via ?? null, ...(source?.playModes ? { playModes: source.playModes } : {}) });
     } catch (err) {
       log(control.kind, trace.via ?? "none", controlProblem(err));
@@ -351,13 +354,14 @@ router.post("/kiosk/gym/music/:action", requireWorkoutScreen, withGymSettings, a
   const allowExplicit = await getAllowExplicit(scope.householdId);
   const what = action.command.kind === "play" ? "playlist" : action.command.item.type;
   // The household's one play path with all of this screen's rooms: it groups them (as a kitchen play in
-  // two rooms does) and answers a problem in the kitchen's own words.
+  // two rooms does) and answers a problem in the kitchen's own words. It never wakes a room Spotify can't
+  // see: that starts one of the household's Sonos favorites, which can't be checked for explicit songs.
   const result = await playIn({
     householdId: scope.householdId,
     spotify: { config: spotify, store: spotifyTokenStore },
     sonos: { config: sonos, store: sonosTokenStore },
     allowExplicit,
-  }, place.roomIds, action.command);
+  }, place.roomIds, action.command, { wake: false });
   if (result.ok) {
     log(what, `rooms:${result.how}`, "ok");
     res.json({ ok: true });

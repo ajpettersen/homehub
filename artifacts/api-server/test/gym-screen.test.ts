@@ -410,6 +410,16 @@ try {
     player = { is_playing: true, item: { type: "track", name: "x", artists: [], album: { images: [] }, duration_ms: 1 }, device: { id: "sp-court2", name: "Sport Court 2", type: "Speaker", is_active: true, volume_percent: 30 }, actions: { disallows: {} } };
     await controlPlaybackIn(1, BOTH_PLACE, { kind: "next" }, { spotify, sonos: null });
     assert.ok(spotifyCalls.includes("POST /me/player/next?device_id=sp-court2"), spotifyCalls.join(", "));
+    // Shuffle and repeat too: should Spotify's session move off the gym just before, they change nothing elsewhere.
+    fresh();
+    await controlPlaybackIn(1, BOTH_PLACE, { kind: "shuffle", on: true }, { spotify, sonos: null });
+    assert.ok(spotifyCalls.includes("PUT /me/player/shuffle?state=true&device_id=sp-court2"), spotifyCalls.join(", "));
+    fresh();
+    await controlPlaybackIn(1, BOTH_PLACE, { kind: "repeat", mode: "one" }, { spotify, sonos: null });
+    assert.ok(spotifyCalls.includes("PUT /me/player/repeat?state=track&device_id=sp-court2"), spotifyCalls.join(", "));
+    fresh();
+    await controlPlaybackIn(1, BOTH_PLACE, { kind: "repeat", mode: "off" }, { spotify, sonos: null });
+    assert.ok(spotifyCalls.includes("PUT /me/player/repeat?state=off&device_id=sp-court2"), spotifyCalls.join(", "));
     player = null;
   });
 } finally {

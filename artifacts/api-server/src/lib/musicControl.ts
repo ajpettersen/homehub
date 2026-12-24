@@ -221,8 +221,8 @@ function spotifyCommand(control: PlaybackControl, onDevice?: string): MusicComma
   switch (control.kind) {
     case "play": return { kind: "play", playlistId: null, deviceId: onDevice ?? null };
     case "volume": return { kind: "volume", percent: control.percent, ...only };
-    case "shuffle": return { kind: "shuffle", on: control.on };
-    case "repeat": return { kind: "repeat", mode: control.mode };
+    case "shuffle": return { kind: "shuffle", on: control.on, ...only };
+    case "repeat": return { kind: "repeat", mode: control.mode, ...only };
     default: return { kind: control.kind, ...only };
   }
 }

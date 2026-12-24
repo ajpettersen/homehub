@@ -13,9 +13,10 @@
 --   gym music request.
 --
 -- One row per screen, removed with the screen: removing a screen in Settings
--- deletes its row (the screen row itself is only marked removed), switching
--- it back to Home deletes it too, and the foreign key takes it with the
--- screen row or the household. Before this is applied the gym screen works
+-- deletes its row (the screen row itself is only marked removed), and the
+-- foreign key takes it with the screen row or the household. A screen
+-- switched to Home keeps its row, unused, so switching it back never leaves
+-- the workouts without their PIN. Before this is applied the gym screen works
 -- as it did (no lock, no music) and saving these settings answers 503.
 -- New table, additive only. Safe to run twice.
 CREATE TABLE IF NOT EXISTS "kiosk_gym_settings" (

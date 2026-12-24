@@ -141,8 +141,9 @@ const unlocks = new Map<string, { until: number; pinHash: string }>();
 const misses = new Map<string, { count: number; lockedUntil: number }>();
 
 /**
- * The screen's PIN changed, or it was removed or switched back to Home (its
- * row is deleted then, lib/kioskScreens.ts): it's locked and its misses go.
+ * The screen's PIN changed, or it was removed (its row is deleted then,
+ * lib/kioskScreens.ts): it's locked and its misses go. A role change only
+ * locks it (lockGymScreen): its PIN and misses are kept.
  */
 export function forgetGymScreen(screenId: string): void {
   unlocks.delete(screenId);
@@ -259,8 +260,8 @@ export async function withGymSettings(req: Request, res: Response, next: NextFun
 /**
  * After requireWorkoutScreen on every gym route that shows or does something
  * with the workouts (or their people's photos): a locked screen gets 423 and
- * nothing else. A command (anything but GET) counts as a touch and keeps the
- * unlock open; polling never does.
+ * nothing else. A command (anything but GET or HEAD) counts as a touch and
+ * keeps the unlock open; polling never does.
  */
 export async function requireGymUnlocked(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -271,7 +272,10 @@ export async function requireGymUnlocked(req: Request, res: Response, next: Next
       return;
     }
     const settings = await readGymSettings(scope.screen.id, scope.householdId);
-    const state = req.method === "GET" ? gymLockState(scope.screen.id, settings) : touchGymUnlock(scope.screen.id, settings);
+    // Express runs a GET route for HEAD too, so HEAD is a read: neither may
+    // keep the unlock open.
+    const reading = req.method === "GET" || req.method === "HEAD";
+    const state = reading ? gymLockState(scope.screen.id, settings) : touchGymUnlock(scope.screen.id, settings);
     if (state.locked) {
       res.setHeader("Cache-Control", "no-store");
       res.status(423).json({ code: "locked", error: "This screen is locked." });
