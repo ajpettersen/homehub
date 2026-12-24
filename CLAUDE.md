@@ -443,7 +443,21 @@ waiting for one counts as use. Taps are swallowed for
   hours, only when sound works. `/voice/speak` skips moderation only for
   `isCheerLine` shapes with the household's children's first names (cached
   30 s). Keep the web and server word lists equal (`test:voice-cheers`,
-  `test:kiosk-cheers`).
+  `test:kiosk-cheers`). **Hype cheers** (Homie's style set to Hype, see
+  Voice) come from fixed, original sets ending "!" ("Skol! Touchdown,
+  Holden! Ten stars!"): a holiday's set in its window (`HOLIDAY_CHEERS`
+  over `holidaysIn`: Christmas from 5 days before, Halloween 4, …), else
+  one set per sport the household's Sports news teams have in season by
+  month (`lib/sportsSeasons.ts`; "Skol!" only with the Vikings while the
+  NFL plays; none with the Sports switch off), taking turns, else a general
+  set (`lib/voiceCheerSeason.ts`; never AI, no ESPN calls). The screen gets
+  only set ids, with `tablet`, `style` and `sound`, from `GET
+  /api/kiosk/voice/speech?timezone=`, never teams. `isCheerLine` takes a
+  hype line exactly as strictly as a calm one (a fixed opener, the
+  children's first names or "everyone", optionally a number of stars):
+  keep it that strict, and `HYPE_CHEER_SETS` equal on both sides
+  (`test:voice-cheers`, `test:kiosk-cheers`, `test:voice-cheer-season`).
+  No real broadcaster's or player's catchphrases, no song lyrics.
 - **Photo backgrounds** use lighter glass (`PHOTO_GLASS` in
   `lib/kioskGlass.ts`); `test:themes` proves foreground, muted and primary
   text at 4.5:1 on it. Don't put destructive-red text on photo cards.
@@ -1667,6 +1681,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   and counting a word that may still grow isn't safe, so it was left as is
   (2026-12-17). The real ordering shows as `gateMs` on the "Wall screen
   speech" log line.
+- **Homie's style** (Settings → Voice → Homie's style, AJ 2026-12-23;
+  `kiosk_voice_settings.speech_style`, migration 0149; `PUT
+  /api/household/kiosk-voice/style`, admins only; before 0149 every
+  household reads as calm and saving answers 503): "Calm" (the default) or
+  "Hype announcer", an **original**, excited, kid-friendly
+  sports-announcer delivery. **Never imitate a real person** or describe a
+  voice as sounding like one: AJ asked for a player's voice and it was
+  declined (no prompt naming or describing a real person, no voice
+  cloning). Hype changes only the last line of the Realtime instructions
+  (`readAloudRules`): the read-exactly rules, the transcript gate and
+  `SPEECH_SPEED` are unchanged, and calm's instructions are the same bytes
+  as before (tested). The style is a fixed `calm` / `hype` everywhere it's
+  read. The server's cache, in-flight sharing, speak-ahead and
+  `X-Speech-Voice` key on voice and style (`speechSoundId`: "marin",
+  "marin+hype"), so the screen's kept lines never cross styles. The
+  tablet's own voice has no styles: there only the cheers' words change
+  (see "Homie cheers"). An excited read may stray from the text more often;
+  those lines go to the backup voice, so watch `reason: drifted` on "Wall
+  screen speech". Tests: `test:voice-style`, `test:voice-style-db`,
+  `test:voice-speech`.
 - **Tablet's own voice** (2026-12-17; Settings → Voice → Homie's voice,
   stored as `speech_voice = 'tablet'`, no migration; `lib/deviceSpeech.ts`,
   `lib/wallAppSpeech.ts`, `TabletVoice.java` / `TabletSpeech.java` in the

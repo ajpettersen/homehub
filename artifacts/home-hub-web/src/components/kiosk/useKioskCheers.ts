@@ -2,16 +2,19 @@ import { useEffect, useRef } from "react";
 import { kioskAudioLocked, kioskMakingSound, speak } from "@/lib/kioskAudio";
 import { overlayUp } from "@/lib/kioskCelebrate";
 import {
-  CHEER_BATCH_MS, CHEER_OPENERS, CHEER_WAIT_MS, cheerAllowed, cheerLine, cheerSaid, onCheer, readCheerLog,
+  CHEER_BATCH_MS, CHEER_WAIT_MS, cheerAllowed, cheerLine, cheerSaid, cheerTurn, onCheer, readCheerLog,
   type CheerEvent,
 } from "@/lib/kioskCheers";
 import { isQuietHour } from "@/lib/kioskPopups";
+import { watchSpeechChoice } from "@/lib/deviceSpeech";
+import { kioskCheerSets, kioskSpeechStyle } from "@/lib/kioskSpeechStyle";
 
 const LOG_KEY = "homehub.kiosk.cheers";
 
 /**
- * Says Homie's cheers (lib/kioskCheers.ts) on the paired wall screen. `talking`
- * is true while Talk is open or listening. Shows nothing.
+ * Says Homie's cheers (lib/kioskCheers.ts) on the paired wall screen, in
+ * Homie's style (calm or hype, lib/kioskSpeechStyle.ts, which this starts
+ * asking for). `talking` is true while Talk is open or listening. Shows nothing.
  */
 export function useKioskCheers(enabled: boolean, today: string, talking: boolean) {
   const state = useRef({ today, talking });
@@ -19,6 +22,8 @@ export function useKioskCheers(enabled: boolean, today: string, talking: boolean
 
   useEffect(() => {
     if (!enabled) return;
+    // Homie's style (and the voice the server speaks in) for this paired screen, every minute.
+    watchSpeechChoice();
     let batch: CheerEvent[] = [];
     let firstAt = 0;
     let timer: number | null = null;
@@ -39,9 +44,10 @@ export function useKioskCheers(enabled: boolean, today: string, talking: boolean
       try { log = readCheerLog(window.localStorage.getItem(LOG_KEY)); } catch { /* none */ }
       const day = state.current.today;
       if (!events.length || !cheerAllowed(log, day, now)) return;
-      // Openers take turns through the day.
+      // Openers (and in hype, the season's sets) take turns through the day.
       const turn = log && log.day === day ? log.count : 0;
-      const line = cheerLine(events, ((turn % CHEER_OPENERS.length) + 0.5) / CHEER_OPENERS.length);
+      const { words, pick } = cheerTurn(kioskSpeechStyle(), kioskCheerSets(), turn);
+      const line = cheerLine(events, pick, words);
       if (!line) return;
       try { window.localStorage.setItem(LOG_KEY, JSON.stringify(cheerSaid(log, day, now))); } catch { /* private mode */ }
       void speak(line, "cheer").catch(() => undefined);
