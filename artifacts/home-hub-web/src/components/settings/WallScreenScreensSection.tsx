@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2 } from "lucide-react";
+import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2, Users } from "lucide-react";
 import { useGetFamilyMembers, getGetFamilyMembersQueryKey } from "@workspace/api-client-react";
 import { personStyle } from "@/lib/personColors";
 import { duplicateNameIds, screenLabel, seenLabel } from "@/lib/screenLabels";
@@ -165,8 +165,8 @@ export function WallScreenScreensSection() {
                 <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Another screen has this name too. Rename one to tell them apart.</p>
               )}
               {screen.role === "workout" && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground">Whose workouts it shows</p>
+                <div className="space-y-2 border-t border-border pt-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Users className="h-3.5 w-3.5" /> Whose workouts it shows</p>
                   <div className="flex flex-wrap gap-2">
                     {parents.map(parent => {
                       const parentId = Number(parent.id);
