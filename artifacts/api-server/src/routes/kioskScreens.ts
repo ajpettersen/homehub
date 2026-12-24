@@ -272,9 +272,8 @@ router.put("/household/kiosk-screens/:id/gym-voice", async (req, res) => {
 });
 
 /**
- * The Sonos rooms a workout screen's music can play in (player id and Sonos's own name), read from the
- * Sonos cloud now, so a room saved is always a real one. Not the relay's rooms (what a device on the
- * Wi-Fi reports) while Sonos is down: then nothing new can be picked, and the saved rooms stay.
+ * The Sonos rooms a workout screen's music can play in (player id and name): Sonos's own list, or what the
+ * wall screen uses while Sonos is busy or down.
  */
 async function sonosRoomsNow(householdId: number): Promise<{ rooms: Array<{ id: string; name: string }>; problem: "not_set_up" | "reconnect" | "busy" | "none_found" | null }> {
   const config = sonosConfig();

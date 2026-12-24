@@ -2482,7 +2482,11 @@ screen) or `workout` (a tablet in the gym). Things to know:
   last rooms it listed, else the relay's (same ids, cleaned names; AJ's iPad
   had none to tick, 2026-12-24), and the gym's Music tab shows no Sonos
   problem then. Sonos refusing again and again makes the polling wait twice
-  as long each time, up to 10 minutes (`rateHoldMs`); commands don't wait.
+  as long each time, up to 10 minutes (`rateHoldMs`). Commands don't wait:
+  Sonos is asked, and if it refuses, the relay pauses, resumes, skips or sets
+  the volume over the home network (`relayStandsIn` in `lib/kioskSonos.ts`,
+  kitchen, gym and voice; never past the command limit), else Spotify when
+  it says it's playing there, else an honest error, never "paused already".
 - **Preview** (Settings → Wall screen → Screens → "Preview gym screen",
   `/gym-preview`, `pages/GymPreview.tsx`, `GymPreviewFrame.tsx`,
   `lib/gymPreview.ts`; admins, even with no gym screen): draws the real gym

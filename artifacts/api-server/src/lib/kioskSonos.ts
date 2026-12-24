@@ -35,7 +35,7 @@ import { heldSonosGroups, holdSonosPlayback } from "./playbackHold";
 import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
-import { relayRooms } from "./sonosRelay";
+import { relayRooms, sendToRelay, type RelayCommand } from "./sonosRelay";
 
 /**
  * How long one look at Sonos serves every screen and voice in a household. The screens poll every 4 s;
@@ -66,7 +66,8 @@ export type SonosCommand =
   | { kind: "pause"; roomId: string }
   | { kind: "next"; roomId: string }
   | { kind: "previous"; roomId: string }
-  | { kind: "volume"; roomId: string; percent: number }
+  /** `withRooms`: the rooms meant, for when only the relay can be asked (it sets each room's own volume). */
+  | { kind: "volume"; roomId: string; percent: number; withRooms?: string[] }
   | { kind: "volumeBy"; roomId: string; delta: number }
   /** Make `roomId` play along with `toRoomId`'s group (or whatever is playing). */
   | { kind: "add"; roomId: string; toRoomId: string | null }
@@ -447,6 +448,41 @@ export function takeCommandSlot(householdId: number): void {
   commandTimes.set(householdId, [...recent, now]);
 }
 
+/** How long a control waits for the relay when Sonos refused it. */
+const RELAY_STAND_IN_MS = 6_000;
+/**
+ * Sonos's cloud refused (429) or didn't answer: the wall screen app's relay pauses, resumes, skips or sets the
+ * volume over the home network instead, as plays already do. True when it did. Never past this file's own
+ * command limit (that's checked before Sonos is asked), and never shuffle, repeat or regrouping.
+ */
+async function relayStandsIn(householdId: number, command: SonosCommand, error: unknown): Promise<boolean> {
+  if (!(error instanceof SonosError)) return false;
+  const refused = error.problem === "rate_limited";
+  if (!refused && error.problem !== "unavailable") return false;
+  const relay = ((): RelayCommand | null => {
+    switch (command.kind) {
+      case "pause": return { kind: "pause", room: command.roomId };
+      case "play": return { kind: "resume", room: command.roomId };
+      // Only when Sonos surely didn't do it: a skip that timed out may have happened, and would skip two songs.
+      case "next": case "previous": return refused ? { kind: command.kind, room: command.roomId } : null;
+      case "volume": {
+        const known = new Set(relayRooms(householdId).map(room => room.uuid));
+        const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
+        const rooms = [...new Set(command.withRooms ?? group?.roomIds ?? [command.roomId])].filter(id => known.has(id));
+        return rooms.length ? { kind: "volume", rooms, percent: Math.round(command.percent) } : null;
+      }
+      default: return null;
+    }
+  })();
+  if (!relay || !(await sendToRelay(householdId, relay, RELAY_STAND_IN_MS)).ok) return false;
+  if (command.kind === "play" || command.kind === "pause") {
+    const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
+    holdSonosPlayback(householdId, group?.roomIds ?? [command.roomId], command.kind === "play");
+    noteRelayPlayback(householdId, command.roomId, command.kind === "play" ? "playing" : "paused");
+  }
+  return true;
+}
+
 /** Sends one command. Throws SonosError with a problem the screen can explain. */
 export async function runSonosCommand(
   householdId: number,
@@ -459,11 +495,15 @@ export async function runSonosCommand(
 
   const session = sonosSession(householdId, config, store);
   try {
-    await runOnce(householdId, command, session, spotify);
+    try {
+      await runOnce(householdId, command, session, spotify);
+    } catch (error) {
+      // Someone regrouped between our look and the command: look again, once.
+      if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
+      await runOnce(householdId, command, session, spotify);
+    }
   } catch (error) {
-    // Someone regrouped between our look and the command: look again, once.
-    if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
-    await runOnce(householdId, command, session, spotify);
+    if (!(await relayStandsIn(householdId, command, error))) throw error;
   } finally {
     // The next look should show the change, not a cached copy.
     stateCache.delete(householdId);
