@@ -443,7 +443,7 @@ export function takeCommandSlot(householdId: number): void {
   const now = Date.now();
   const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
   if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
-    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]), true);
   }
   commandTimes.set(householdId, [...recent, now]);
 }
@@ -478,7 +478,8 @@ async function relayStandsIn(householdId: number, command: SonosCommand, error: 
   if (command.kind === "play" || command.kind === "pause") {
     const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
     holdSonosPlayback(householdId, group?.roomIds ?? [command.roomId], command.kind === "play");
-    noteRelayPlayback(householdId, command.roomId, command.kind === "play" ? "playing" : "paused");
+    // The relay's report is kept by the group's leader.
+    noteRelayPlayback(householdId, group?.coordinatorId ?? command.roomId, command.kind === "play" ? "playing" : "paused");
   }
   return true;
 }

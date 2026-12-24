@@ -128,6 +128,14 @@ function isPassing(error: unknown): boolean {
   return error instanceof SonosError && (error.problem === "rate_limited" || error.problem === "unavailable");
 }
 
+/**
+ * Whether Spotify's own control may be tried after Sonos and the relay both failed: only a control that's safe
+ * to repeat (never a skip: a lost answer may have skipped already), and never past HomeHub's own limit.
+ */
+function spotifyMayTry(control: PlaybackControl, error: unknown): boolean {
+  return control.kind !== "next" && control.kind !== "previous" && isPassing(error) && !(error as SonosError).ownLimit;
+}
+
 async function readStates(householdId: number, deps: ControlDeps) {
   return Promise.all([
     deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store).then(state => (state.error ? null : state), () => null) : null,
@@ -169,9 +177,12 @@ export async function controlPlayback(householdId: number, control: PlaybackCont
     try {
       await runSonosCommand(householdId, sonosCommand(control, source.roomId, playModes), deps.sonos.config, deps.sonos.store);
     } catch (error) {
-      // Neither Sonos nor the relay could: Spotify's own control, when it says it's the one playing.
-      if (!isPassing(error) || !deps.spotify || !spotify?.nowPlaying?.isPlaying) throw error;
-      await runMusicCommand(householdId, spotifyCommand(control), deps.spotify.config, deps.spotify.store).catch(() => { throw error; });
+      // Neither Sonos nor the relay could: Spotify's own control, when its speaker is a room in this group (an
+      // old session elsewhere, or on a restricted speaker, takes a pause and changes nothing).
+      const speaker = spotify?.nowPlaying?.isPlaying ? spotify.nowPlaying.speaker : null;
+      const room = speaker && sonos?.rooms.find(item => placeName(item.name) === placeName(speaker.name));
+      if (!spotifyMayTry(control, error) || !deps.spotify || !speaker || !room || !group?.roomIds.includes(room.id)) throw error;
+      await runMusicCommand(householdId, spotifyCommand(control, speaker.id), deps.spotify.config, deps.spotify.store).catch(() => { throw error; });
       trace.via = "spotify";
       trace.why = "fallback";
       trace.outcome = "ok";
@@ -330,6 +341,23 @@ function playingIn(place: PlaybackPlace, spotify: SpotifyView, sonos: SonosView)
   return !!spotify?.nowPlaying?.isPlaying && !!here;
 }
 
+/**
+ * The place's own room to name in a command, never the group's leader: the grouping may be old while Sonos is
+ * busy, and Sonos and the relay both find the room's current group themselves.
+ */
+function ownRoomIn(place: PlaybackPlace, group: SonosGroupState | undefined): string | undefined {
+  return place.roomIds.find(id => group?.roomIds.includes(id));
+}
+
+/** readStates for one place. While the groups may be old, Spotify counts only on one of the place's own rooms by name. */
+async function readPlaceStates(householdId: number, place: PlaybackPlace, deps: ControlDeps) {
+  const [spotify, sonos] = await readStates(householdId, deps);
+  const speaker = spotify?.nowPlaying?.speaker;
+  if (!sonos?.error || !speaker) return [spotify, sonos] as const;
+  const names = [...place.roomNames, ...sonos.rooms.filter(room => place.roomIds.includes(room.id)).map(room => room.name)];
+  return [names.some(name => placeName(name) === placeName(speaker.name)) ? spotify : null, sonos] as const;
+}
+
 /** What a control in one place did, for its one log line (codes only). */
 export interface PlaceControlTrace {
   via?: "sonos" | "spotify"; why?: PlacePickReason | "fallback"; outcome?: "ok" | "already_paused" | "nothing_here";
@@ -341,13 +369,13 @@ export interface PlaceControlTrace {
  * SonosError like controlPlayback.
  */
 export async function controlPlaybackIn(householdId: number, place: PlaybackPlace, control: PlaybackControl, deps: ControlDeps, trace: PlaceControlTrace = {}): Promise<ControlResult | null> {
-  let [spotify, sonos] = await readStates(householdId, deps);
+  let [spotify, sonos] = await readPlaceStates(householdId, place, deps);
   if (control.kind === "pause" && !playingIn(place, spotify, sonos) && Date.now() - (recheckedAt.get(householdId) ?? 0) >= RECHECK_GAP_MS) {
     // Looks paused already: look again without the short caches, as controlPlayback does (same 2 s gap).
     recheckedAt.set(householdId, Date.now());
     forgetPlayerCache(householdId);
     if (deps.sonos) forgetSonosStateCache(householdId);
-    [spotify, sonos] = await readStates(householdId, deps);
+    [spotify, sonos] = await readPlaceStates(householdId, place, deps);
   }
   if (control.kind === "pause" && !playingIn(place, spotify, sonos)) {
     trace.outcome = "already_paused";
@@ -365,11 +393,11 @@ export async function controlPlaybackIn(householdId: number, place: PlaybackPlac
     const group = sonos?.groups.find(item => item.id === source.groupId);
     const playModes = modesAfter(control, group?.playModes ?? NO_MODES);
     try {
-      await runSonosCommand(householdId, sonosCommand(control, source.roomId, playModes, place.roomIds), deps.sonos.config, deps.sonos.store);
+      await runSonosCommand(householdId, sonosCommand(control, ownRoomIn(place, group) ?? source.roomId, playModes, place.roomIds), deps.sonos.config, deps.sonos.store);
     } catch (error) {
       // As controlPlayback, but only for Spotify playing in this place, on its speaker.
       const here = placeNow(place, spotify, sonos).spotify;
-      if (!isPassing(error) || !deps.spotify || !here || !spotify?.nowPlaying?.isPlaying) throw error;
+      if (!spotifyMayTry(control, error) || !deps.spotify || !here || !spotify?.nowPlaying?.isPlaying) throw error;
       await runMusicCommand(householdId, spotifyCommand(control, here.id), deps.spotify.config, deps.spotify.store).catch(() => { throw error; });
       trace.via = "spotify";
       trace.why = "fallback";
@@ -395,7 +423,7 @@ export async function controlPlaybackIn(householdId: number, place: PlaybackPlac
     trace.via = "sonos";
     trace.why = "fallback";
     const playModes = modesAfter(control, fallback.playModes ?? NO_MODES);
-    await runSonosCommand(householdId, sonosCommand(control, fallback.coordinatorId, playModes), deps.sonos.config, deps.sonos.store);
+    await runSonosCommand(householdId, sonosCommand(control, ownRoomIn(place, fallback) ?? fallback.coordinatorId, playModes, place.roomIds), deps.sonos.config, deps.sonos.store);
     trace.outcome = "ok";
     const went: PlaybackSource = { via: "sonos", roomId: fallback.coordinatorId, groupId: fallback.id };
     return playModes ? { ...went, playModes } : went;

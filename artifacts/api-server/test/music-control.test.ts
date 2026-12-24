@@ -6,7 +6,7 @@ import { controlFailedMessage, controlPlayback, controlPlaybackIn, controlProble
 import { forgetSonosPlace } from "../src/lib/lastSonosPlace";
 import { PLAYBACK_HOLD, forgetPlaybackHolds } from "../src/lib/playbackHold";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
-import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
+import { forgetSonosCache, getSonosState, takeCommandSlot } from "../src/lib/kioskSonos";
 import { SonosError, forgetSonosSession, type SonosTokenStore } from "../src/lib/sonosClient";
 import { SpotifyError, type SpotifyTokenStore } from "../src/lib/spotifyClient";
 import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
@@ -322,6 +322,12 @@ try {
     fakeState.rateLimit = 1000;
   };
   const place = { roomIds: [SPORT], roomNames: ["Sport Court"] };
+  const spotifyOn = (name: string, restricted: boolean) => ({
+    is_playing: true,
+    item: { type: "track", name: "Song", artists: [{ name: "Someone" }], album: { images: [] }, duration_ms: 200_000 },
+    device: { id: `sp-${name}`, name, type: name.includes("phone") ? "Smartphone" : "Speaker", is_active: true, is_restricted: restricted, volume_percent: 30 },
+    actions: { disallows: {} },
+  });
 
   await test("Sonos refusing: the relay pauses, skips and sets the volume, in the kitchen and in the gym's rooms", async () => {
     player = null;
@@ -353,6 +359,77 @@ try {
     for (const run of [() => controlPlayback(1, { kind: "pause" }, { spotify, sonos }), () => controlPlaybackIn(1, place, { kind: "pause" }, { spotify, sonos })]) {
       await assert.rejects(run, (error: unknown) => error instanceof SonosError && error.problem === "rate_limited");
     }
+  });
+
+  await test("rooms separated since Sonos's last answer: the gym's buttons name its own room, never the old leader", async () => {
+    await refusing(false);
+    player = null;
+    fakeState.rateLimit = 0;
+    fakeState.groups.clear();
+    fakePlay(fakeState, [KITCHEN, SPORT], "Song");
+    assert.equal(await sportState(), "playing");
+    fakeState.groups.clear();
+    fakePlay(fakeState, [KITCHEN], "Kitchen song");
+    fakePlay(fakeState, [SPORT], "Gym song");
+    fakeState.rateLimit = 1000;
+    await relayOn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      await controlPlaybackIn(1, place, { kind: "next" }, { spotify, sonos });
+      await controlPlaybackIn(1, place, { kind: "pause" }, { spotify, sonos });
+    });
+    assert.deepEqual(relayDid, [{ kind: "next", room: SPORT }, { kind: "pause", room: SPORT }]);
+    // And with Spotify on the kitchen, still never the kitchen.
+    player = spotifyOn("Kitchen", false);
+    forgetMusicCache(1);
+    forgetPlaybackHolds();
+    spotifyCalls.length = 0;
+    await controlPlaybackIn(1, place, { kind: "pause" }, { spotify, sonos }).catch(() => {});
+    assert.ok(!spotifyCalls.some(call => call.startsWith("PUT")), "Spotify on the kitchen is left alone");
+  });
+
+  await test("a skip Sonos and the relay couldn't confirm is never sent to Spotify too", async () => {
+    for (const run of [
+      (trace: ControlTrace) => controlPlayback(1, { kind: "next" }, { spotify, sonos }, trace),
+      (trace: ControlTrace) => controlPlaybackIn(1, place, { kind: "next" }, { spotify, sonos }, trace as never),
+    ]) {
+      await refusing(false);
+      fakeState.rateLimit = 0;
+      fakePlay(fakeState, [SPORT], "Song");
+      player = spotifyOn("Sport Court", false);
+      assert.equal(await sportState(), "playing");
+      fakeState.rateLimit = 1000;
+      await assert.rejects(() => run({}));
+      assert.ok(!spotifyCalls.includes("POST /me/player/next"));
+    }
+  });
+
+  await test("Sonos refusing, no relay: Pause goes to Spotify only when it's really on that room", async () => {
+    for (const [speaker, restricted, works] of [["Sport Court", false, true], ["Sport Court", true, false], ["Old phone", false, false]] as const) {
+      await refusing(false);
+      fakeState.rateLimit = 0;
+      fakePlay(fakeState, [SPORT], "Song");
+      player = spotifyOn(speaker, restricted);
+      assert.equal(await sportState(), "playing");
+      fakeState.rateLimit = 1000;
+      const trace: ControlTrace = {};
+      const outcome = await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace).then(() => "ok", (error: unknown) => controlProblem(error));
+      // A phone that says it's playing is what the household is hearing on Spotify: it's asked itself, as before.
+      if (speaker === "Old phone") { assert.equal(trace.via, "spotify"); continue; }
+      assert.equal(outcome, works ? "ok" : "sonos:rate_limited", `${speaker} restricted=${restricted}`);
+    }
+  });
+
+  await test("HomeHub's own command limit isn't passed on to Spotify", async () => {
+    await refusing(false);
+    fakeState.rateLimit = 0;
+    fakePlay(fakeState, [SPORT], "Song");
+    player = spotifyOn("Sport Court", false);
+    assert.equal(await sportState(), "playing");
+    try { for (let i = 0; i < 100; i += 1) takeCommandSlot(1); } catch { /* used up */ }
+    spotifyCalls.length = 0;
+    await assert.rejects(() => controlPlayback(1, { kind: "pause" }, { spotify, sonos }), (error: unknown) => error instanceof SonosError && error.ownLimit);
+    assert.ok(!spotifyCalls.some(call => call.startsWith("PUT")));
+    fresh();
   });
 
   await test("Sonos recovered while the polling still waits: Pause reaches Sonos at once", async () => {
