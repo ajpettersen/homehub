@@ -163,3 +163,73 @@ console.log("Service worker notification navigation test passed");
   assert.equal(fetched.length, before, "only the three answers ever call the server");
   console.log("Service worker workout reminder test passed");
 }
+
+// Read in the app (seen on Home, checked off, opened from the Archive): the
+// page asks the worker to close that item's push on this device, by the tag
+// the server gave it (api-server lib/parentAlertRules.ts activityPushTag).
+{
+  const workerListeners = new Map();
+  const notifications = [];
+  const worker = {
+    registration: {
+      scope: "https://example.test/",
+      showNotification(title, options) {
+        // Like Safari, which keeps no tag on the notification: only its data says.
+        const notification = { title, tag: options.tag, data: options.data, closed: false, close() { this.closed = true; } };
+        notifications.push(notification);
+      },
+      async getNotifications() { return notifications.filter(notification => !notification.closed); },
+    },
+    location: { origin: "https://example.test" },
+    clients: { claim() {}, async matchAll() { return []; }, async openWindow() {} },
+    addEventListener(type, listener) { workerListeners.set(type, listener); },
+    skipWaiting() {},
+  };
+  vm.runInNewContext(source, {
+    self: worker, URL, Map, Set, JSON, Number, Array,
+    caches: { async keys() { return []; }, async delete() {} },
+  });
+  const push = async (payload) => {
+    let done;
+    workerListeners.get("push")({ data: { json: () => payload }, waitUntil(promise) { done = promise; } });
+    await done;
+    return notifications.at(-1);
+  };
+  const close = async (data) => {
+    let done = Promise.resolve();
+    workerListeners.get("message")({ data, waitUntil(promise) { done = promise; } });
+    await done;
+  };
+
+  const cold = await push({ title: "Cabin is cold", body: "x", url: "/", tag: "thermo-12" });
+  const grocery = await push({ title: "Grocery ask", body: "x", url: "/meals?view=shopping", tag: "kids-grocery" });
+  const reminder = await push({ title: "Chore reminder", body: "x", url: "/chores" });
+  assert.equal(cold.data.tag, "thermo-12", "the tag is kept in the push's data too");
+  assert.equal(reminder.data.tag, undefined, "a push without a tag keeps none in its data");
+  cold.tag = "";
+  await close({ type: "CLOSE_NOTIFICATIONS", tags: ["thermo-12"] });
+  assert.equal(cold.closed, true, "closes the push with that tag (found by its data when the notification keeps no tag)");
+  assert.equal(grocery.closed, false, "leaves pushes with other tags alone");
+  await close({ type: "CLOSE_NOTIFICATIONS", tags: ["homehub-reminder", "kids-grocery"] });
+  assert.equal(grocery.closed, true, "several tags at once");
+  assert.equal(reminder.closed, true, "a reminder's default tag can be closed too");
+
+  const again = await push({ title: "Cabin is still cold", body: "x", url: "/", tag: "thermo-12" });
+  assert.equal(again.closed, false, "when it comes back, a fresh push shows");
+  for (const odd of [
+    { type: "CLOSE_NOTIFICATIONS", tags: "thermo-12" },
+    { type: "CLOSE_NOTIFICATIONS", tags: [12, null, "THERMO-12", "thermo 12", "x".repeat(41)] },
+    { type: "CLOSE_NOTIFICATIONS" },
+    { type: "SOMETHING_ELSE", tags: ["thermo-12"] },
+  ]) {
+    await close(odd);
+    assert.equal(again.closed, false, `ignores ${JSON.stringify(odd).slice(0, 60)}`);
+  }
+  const forged = await push({ title: "x", body: "x", url: "/", tag: "Bad Tag!" });
+  assert.equal(forged.data.tag, undefined, "a tag that doesn't look like the server's isn't kept in the data");
+
+  delete worker.registration.getNotifications;
+  await close({ type: "CLOSE_NOTIFICATIONS", tags: ["thermo-12"] });
+  assert.equal(again.closed, false, "a browser without getNotifications is left alone, without an error");
+  console.log("Service worker close-by-tag test passed");
+}

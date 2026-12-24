@@ -85,6 +85,7 @@ export * from "./kioskScreens";
 export * from "./kioskGymSettings";
 export * from "./settingsSuggestions";
 export * from "./homeSnoozes";
+export * from "./homeItemReturns";
 export * from "./kioskTicker";
 export * from "./maintenanceSupplies";
 export * from "./maintenanceKidJobs";

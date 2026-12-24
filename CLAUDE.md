@@ -4099,8 +4099,8 @@ never the wall screen, voice, cleaners or kids.
   due shows for **14 days** (`REMIND_SHOW_DAYS`), then stops asking until the
   next time round; finishing a check restarts the count. While it shows:
   a "Needs a look" row on Home (`GET /api/home-check-reminders/due`, parents
-  only; "Not today" key `home-check-due:<propertyId>`) and one phone push
-  per device per due day through the parent alerts (kind `homeChecks`,
+  only; read key `home-check-due:<propertyId>`) and a phone push on the due
+  day, then weekly while it shows, through the parent alerts (kind `homeChecks`,
   `parent.home-check`, 9 AM–8 PM on the parent's clock, held by quiet
   hours, and not sent at all when neither the parent's nor the household's
   zone is known; the words are the home's name and nothing a check found).
@@ -4439,21 +4439,41 @@ wallet money, reward approvals and kids' requests. Things to know:
 - Kept 30 days (pruned when the feed is read). "Mark all read" is per
   account (`household_activity_reads`); your own actions never show as new.
   Test: `test:household-activity`.
-- **Home shows only what you haven't read** (`lib/activityFeed.ts`, owner's
-  ask 2026-12-14), plus anything still waiting on a parent ("Needs a look":
-  a kid's pending grocery or reward ask, the tablet still hot, an active
-  thermostat alert, a broken connection), until it's dealt with. Read is
-  still the one read-up-to time per account, no per-item state: once the
-  card has been on screen 1.5 s with every new item showing (not folded
-  behind "Show more") it posts `/activity/read {upTo}`, but the
-  screen sends back the read time it started the visit with (`keepFrom`),
-  so nothing vanishes while it's looked at; it's archived on the next
-  visit, or at once after "Mark all read". Caught up is one quiet line.
-  Everything (30 days, read or not) is at `/activity`
-  (`GET /api/activity/history`, 25 a page, cursor on millisecond
-  `updated_at` + id). A new kind that can need action goes in
-  `ACTIONABLE_KINDS` and `stillNeedsAction`, read from HomeHub's own
-  tables only. Test: `test:activity-feed`.
+- **Read means archived** (owner, 2026-12-24; `lib/activityFeed.ts`,
+  `lib/comeBackRules.ts`, migration 0153 `home_item_returns`): For you lists
+  only what this account hasn't read, Needs a look included. Read = seen
+  (1.5 s on screen with someone at it: visible, focused, touched in the last
+  minute, `lib/presence.ts`), checked off (a second check tap within 400 ms
+  is ignored) or opened. The screen sends back the read time it started the
+  visit with (`keepFrom`), so nothing vanishes while it's looked at.
+  Something that needed a parent and is over goes straight to the Archive.
+- **The Archive** (`/activity`, `GET /api/activity/history`, 30 days, 25 a
+  page, cursor on millisecond `updated_at` + id): its first page carries
+  `stillHappening`, everything still going on, listed only there ("Still
+  waiting" for asks, kids' jobs, maintenance and home checks; "Still
+  happening" for the rest). Home's "All caught up" line counts it. A new
+  kind that can need action goes in `ACTIONABLE_KINDS` and
+  `stillNeedsAction`, read from HomeHub's own tables only.
+- **What's still happening comes back**, unread, per parent, with a "still"
+  push through the parent alerts (same tag and switch):
+  - A thermostat past its limit every 4 h, held by quiet hours unless it's
+    5°F further past than at the last notice (then at once). After a restart
+    repeats wait for the first thermostat check, 5 minutes at most.
+  - The hot tablet hourly, only while it reports, held by quiet hours.
+  - Waiting things (kids' asks, broken connections, low Ring batteries,
+    overdue maintenance, home checks, kids' home jobs) daily at 9 AM on the
+    parent's clock (or when quiet hours end), never the day they started.
+    One push per kind for connections and batteries; home checks push
+    weekly; overdue maintenance has no push. No saved zone holds them.
+  - The timed ones are rows in `home_item_returns` (`runComeBacks`), written
+    only if `came_back_at` is unchanged, so two servers push once, and
+    deleted only when the alert clears. Before 0153 those stay on Home.
+  - One-time things never come back. "Back to normal" follows a repeat too.
+- **Reading closes the phone's notification**: items still going on carry
+  `pushTag` (space-separated when two); the page posts `CLOSE_NOTIFICATIONS`
+  to `public/sw.js`. iPhone's `close()` is unreliable (WebKit 280766), not
+  yet tried on a real one. Tests: `test:come-backs`, `test:activity-feed`,
+  web `test:home-reading`, `test:notification-navigation`.
 - **One item at a time** (owner's ask 2026-12-14; migration 0113,
   `household_activity_item_reads`): each Home row has a check button (and a
   swipe left on phones) that takes it off Home for that account only, with
@@ -4461,8 +4481,7 @@ wallet money, reward approvals and kids' requests. Things to know:
   second tap) that brings back everything marked in the last 6 s
   (`DELETE /activity/:id/read`). `read_at` is kept, so a grouped
   item that grows again comes back. Rows go with their item (FK cascade),
-  so the 30-day prune covers them. Not offered on "Needs a look" items:
-  those leave when they're dealt with. Until 0113 is applied the button is
+  so the 30-day prune covers them. Until 0113 is applied the button is
   hidden (`canMarkItems: false`) and the POST answers 503.
 
 ## Home and the sidebar (signed-in app)
@@ -4487,12 +4506,12 @@ needs a parent:
   them; keep them on Home). Thermostat and tablet-heat alerts are For you
   rows, not banners. From 1024 px Home's column is left-aligned and stops
   short of the Ask HomeHub button.
-- **Not today** (`routes/homeSnoozes.ts`, `lib/homeSnoozes.ts`, migration
-  0123 `home_item_snoozes`): hides a Needs a look item for one person until
-  their local midnight (≤ 36 h). Keys are `activity:<id>`,
-  `home-check-due:<propertyId>` or a named Home row (`NAMED_HOME_ROWS`,
-  today `maintenance-overdue`); add a new named row there.
-  Needs a look items never get a "done": they leave once dealt with.
+- **Home's own rows** (`routes/homeSnoozes.ts`, `lib/homeSnoozes.ts`,
+  migration 0123 `home_item_snoozes`): overdue maintenance and a home check
+  due aren't Activity items, so reading one is `POST /api/home/snoozes {key,
+  read: true}`, which hides it for that person until the next 9 AM. It takes
+  only `maintenance-overdue` and `home-check-due:<propertyId>`; add a new
+  named row in `NAMED_HOME_ROWS`. ("Not today" went 2026-12-24.)
 - **Start here** (`/start`, `pages/StartHere.tsx`): home, kids' birthdays,
   calendars, wall screen; no server routes of its own; Settings → Advanced →
   Setup.
@@ -4613,7 +4632,7 @@ name only, never what they typed. Log kinds and counts only.
   chimes never alert. Each spell is one Home → Activity row
   (`ring.battery-low`, adults only, never pruned while low, deleted on charge
   or disconnect; the camera is a keyed hash, never Ring's id), shown in For
-  you → Needs a look ("Front Door camera battery 15%", Not today works), and
+  you → Needs a look ("Front Door camera battery 15%"), and
   each phone gets one push per row ("Front Door battery is low (15%). Charge
   it or swap the battery."), held by quiet hours. Names are Ring's or the
   family's spoken name. Rows follow the newest device list any read brought

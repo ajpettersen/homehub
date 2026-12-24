@@ -31,6 +31,8 @@ const allowedTests = new Set([
   "tablet-heat.test.ts",
   "weather-alerts.test.ts",
   "activity-feed.test.ts",
+  "come-back-rules.test.ts",
+  "come-backs.integration.ts",
   "settings-suggestions.test.ts",
   "home-snoozes.test.ts",
   "calendar-suggestions.test.ts",

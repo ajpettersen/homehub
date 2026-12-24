@@ -270,14 +270,16 @@ export async function watchRingBatteries(householdIds: Iterable<number>, deps: R
 }
 
 /** The low cameras of these households, as the push needs them. */
-export async function lowRingBatteries(householdIds: number[]): Promise<Array<{ id: number; householdId: number; name: string; detail: string | null }>> {
+export async function lowRingBatteries(householdIds: number[]): Promise<Array<{ id: number; householdId: number; name: string; detail: string | null; since: number }>> {
   if (householdIds.length === 0) return [];
   const rows = await db.select({
     id: householdActivityTable.id,
     householdId: householdActivityTable.householdId,
     name: householdActivityTable.actorLabel,
     detail: householdActivityTable.detail,
+    updatedAt: householdActivityTable.updatedAt,
   }).from(householdActivityTable)
     .where(and(inArray(householdActivityTable.householdId, householdIds), eq(householdActivityTable.kind, RING_BATTERY_KIND)));
-  return rows.map(row => ({ ...row, name: row.name ?? "" }));
+  // `since`: when the low spell's row was written, for the morning come-back (lib/comeBackRules.ts).
+  return rows.map(({ updatedAt, ...row }) => ({ ...row, name: row.name ?? "", since: updatedAt.getTime() }));
 }

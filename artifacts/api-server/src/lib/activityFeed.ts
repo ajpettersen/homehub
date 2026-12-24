@@ -2,11 +2,15 @@
  * What Home → Activity shows (routes/activity.ts). Pure, so it can be tested
  * without a database.
  *
- * Home lists only what this account hasn't read yet, plus anything that
- * still needs a parent (a waiting request, a hot tablet, a thermostat alert,
- * a broken connection, a low Ring camera battery) until it's dealt with, read
- * or not. Everything else
- * is archived: it's still in the full history (GET /api/activity/history).
+ * Home lists only what this account hasn't read yet (owner, 2026-12-24:
+ * "I just want them to go to an archived section once read"), "Needs a
+ * look" items too: a waiting request, a hot tablet, a thermostat alert, a
+ * broken connection, a low Ring camera battery. Read means seen on Home,
+ * checked off, or opened from the Archive. Everything read is in the
+ * Archive (GET /api/activity/history), marked "Still happening" while it
+ * is. Something still happening comes back as new on its interval
+ * (lib/comeBackRules.ts); something that needed a parent and is over goes
+ * straight to the Archive.
  *
  * "Read" is the account's read-up-to time (household_activity_reads), so
  * Emily reading something never archives it for AJ. While someone is
@@ -16,7 +20,7 @@
  * One item can also be marked read on its own (migration 0113), per account.
  */
 
-/** Kinds that can still need someone after they've been read. */
+/** Kinds that can still need someone after they've been read (and come back while they do). */
 export const ACTIONABLE_KINDS = [
   "request.grocery", "request.reward",
   // A kid's ask to move Invest money to Spend (lib/walletBuckets.ts).
@@ -43,12 +47,16 @@ export interface FeedRow {
 /** What is still waiting in the household right now (read from its own tables, never a provider). */
 export interface OpenThings {
   /** Active thermostat alerts, labelled the way their activity rows are ("Cabin · Living room"). */
-  thermostatAlerts: { kind: string; label: string }[];
+  thermostatAlerts: { id?: number; kind: string; label: string }[];
   /** The wall tablet's heat alert, if it's still raised. */
   tabletAlertStartedAt: Date | null;
   /** Kids' asks still waiting for a parent. */
-  /** memberId null: an ask said at the wall screen without a name. */
-  groceryAsks: { memberId: number | null; createdAt: Date }[];
+  /**
+   * memberId null: an ask said at the wall screen without a name.
+   * fromWallScreen: filed nameless, then moved to a kid by "Who's asking?"
+   * (its activity row still has no actor).
+   */
+  groceryAsks: { memberId: number | null; createdAt: Date; fromWallScreen?: boolean }[];
   rewardAsks: { memberId: number; createdAt: Date }[];
   /** Asks to move Invest money to Spend (empty before migration 0131). */
   moneyAsks?: { memberId: number; createdAt: Date }[];
@@ -66,10 +74,21 @@ export const thermostatLabel = (place: string, name: string) => `${place} · ${n
 const ASK_SLACK_MS = 2 * 60_000;
 
 function askWaiting(row: FeedRow, asks: OpenThings["groceryAsks"]): boolean {
-  if (row.actorMemberId === null) return false;
   const from = row.createdAt.getTime() - ASK_SLACK_MS;
   const to = row.updatedAt.getTime() + ASK_SLACK_MS;
-  return asks.some(ask => ask.memberId === row.actorMemberId && ask.createdAt.getTime() >= from && ask.createdAt.getTime() <= to);
+  // A row with no actor is an ask filed from the wall screen with no name: it matches those asks,
+  // including one a kid's "Who's asking?" answer has since moved to them.
+  const sameAsker = (ask: OpenThings["groceryAsks"][number]) => row.actorMemberId === null
+    ? ask.memberId === null || ask.fromWallScreen === true
+    : ask.memberId === row.actorMemberId && ask.fromWallScreen !== true;
+  return asks.some(ask => sameAsker(ask) && ask.createdAt.getTime() >= from && ask.createdAt.getTime() <= to);
+}
+
+/** The active thermostat alert an activity row is about, if it's still up. */
+export function thermostatAlertFor(row: Pick<FeedRow, "kind" | "target">, open: OpenThings): { id?: number; kind: string; label: string } | null {
+  if (!row.kind.startsWith("thermostat.")) return null;
+  const kind = row.kind.slice("thermostat.".length);
+  return open.thermostatAlerts.find(alert => alert.kind === kind && alert.label === row.target) ?? null;
 }
 
 /** True while the thing this row is about still needs someone. */
@@ -84,10 +103,8 @@ export function stillNeedsAction(row: FeedRow, open: OpenThings): boolean {
       return open.tabletAlertStartedAt !== null && row.updatedAt.getTime() >= open.tabletAlertStartedAt.getTime() - 60_000;
     case "thermostat.low":
     case "thermostat.high":
-    case "thermostat.offline": {
-      const kind = row.kind.slice("thermostat.".length);
-      return open.thermostatAlerts.some(alert => alert.kind === kind && alert.label === row.target);
-    }
+    case "thermostat.offline":
+      return thermostatAlertFor(row, open) !== null;
     case "request.grocery": return askWaiting(row, open.groceryAsks);
     case "request.reward": return askWaiting(row, open.rewardAsks);
     case "money.ask": return askWaiting(row, open.moneyAsks ?? []);
@@ -119,12 +136,35 @@ export function isNew(row: FeedRow, cutoff: Date | null, myMemberId: number | nu
 }
 
 /**
- * On Home: new to this account, or still waiting on someone. Something that
- * still needs action stays even after its own "Done" (the screen doesn't
- * offer one there): it leaves when it's dealt with.
+ * When this account was last told about it: when it happened (or grew), or
+ * when it came back to them (lib/comeBackRules.ts), whichever is later.
+ * "New" and "read" count from this.
  */
-export function onHome(row: FeedRow, cutoff: Date | null, myMemberId: number | null, open: OpenThings, itemReadAt: Date | null = null): boolean {
-  return isNew(row, cutoff, myMemberId, itemReadAt) || stillNeedsAction(row, open);
+export function noticedAt(row: Pick<FeedRow, "updatedAt">, cameBackAt: Date | null): Date {
+  return cameBackAt && cameBackAt > row.updatedAt ? cameBackAt : row.updatedAt;
+}
+
+/** isNew, counted from when it was last put in front of this account. */
+export function isUnread(row: FeedRow, cutoff: Date | null, myMemberId: number | null, itemReadAt: Date | null, cameBackAt: Date | null): boolean {
+  return isNew({ ...row, updatedAt: noticedAt(row, cameBackAt) }, cutoff, myMemberId, itemReadAt);
+}
+
+/**
+ * On Home: not read yet by this account, "Needs a look" items too; once
+ * read it's in the Archive until it comes back. Something that needed a
+ * parent and is over (the alert cleared, the ask answered) goes straight to
+ * the Archive, read or not.
+ */
+export function onHome(
+  row: FeedRow, cutoff: Date | null, myMemberId: number | null, open: OpenThings,
+  itemReadAt: Date | null = null, cameBackAt: Date | null = null,
+): boolean {
+  if (isActionableKind(row.kind)) {
+    if (!stillNeedsAction(row, open)) return false;
+    // Something still waiting is news to its asker too: a parent may file an ask in their own name.
+    return isUnread(row, cutoff, null, itemReadAt, cameBackAt);
+  }
+  return isUnread(row, cutoff, myMemberId, itemReadAt, cameBackAt);
 }
 
 /** "2026-12-14T10:00:00.000Z_42": newest-first paging over (updated_at, id). */

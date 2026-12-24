@@ -4,25 +4,35 @@
  * Parents see everything; other family accounts (kids, teens, unlinked
  * grown-ups) see only items for everyone; cleaners see nothing.
  *
- * Home shows only what this account hasn't read, plus what still needs a
- * parent (lib/activityFeed.ts); the rest is in /activity/history.
+ * Home shows only what this account hasn't read, "Needs a look" items
+ * too; once read, everything is in the Archive (/activity/history), marked
+ * while it's still happening. What's still happening comes back as new on
+ * its interval (lib/activityFeed.ts, lib/comeBackRules.ts). Each item
+ * carries the tag of its push, so the screen can close that push on this
+ * phone once it's read there.
  */
 import { Router, type Response } from "express";
 import { and, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
-  db, familyMembersTable, groceryRequestsTable, householdActivityItemReadsTable, householdActivityReadsTable, householdActivityTable,
-  kioskTabletBatteryTable, rewardRequestsTable, thermostatAlertsTable, userProfilesTable, walletInvestRequestsTable,
+  db, familyMembersTable, groceryRequestsTable, homeItemReturnsTable, householdActivityItemReadsTable, householdActivityReadsTable,
+  householdActivityTable, kioskTabletBatteryTable, rewardRequestsTable, thermostatAlertsTable, userProfilesTable, walletInvestRequestsTable,
 } from "@workspace/db";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import { KEEP_DAYS, LASTING_KINDS, activityText, onActivityError, pruneActivity } from "../lib/householdActivity";
 import {
-  NOTHING_OPEN, decodeCursor, encodeCursor, isActionableKind, isNew, onHome, parseTime, stillNeedsAction,
-  thermostatLabel, visitCutoff, type OpenThings,
+  ACTIONABLE_KINDS, NOTHING_OPEN, decodeCursor, encodeCursor, isActionableKind, isUnread, noticedAt, onHome, parseTime, stillNeedsAction,
+  thermostatAlertFor, thermostatLabel, visitCutoff, type OpenThings,
 } from "../lib/activityFeed";
+import { comeBackZone, comesBackDaily, dailyComeBack, tabletItemKey, thermostatItemKey } from "../lib/comeBackRules";
+import { localDay } from "../lib/parentClock";
+import { activityPushTag, prefsOrDefaults, validTimezone, type ParentAlertPrefs } from "../lib/parentAlertRules";
+import { readParentAlertPrefs } from "../lib/parentAlerts";
+import { householdZones } from "../lib/householdClock";
 import { isMissingTable, nullIfMissingTable } from "../lib/dbErrors";
 import { pendingKidJobs } from "../lib/maintenanceKidJobs";
 import { logger } from "../lib/logger";
+import { groceryAskerSources } from "../lib/voiceAskerMarks";
 
 onActivityError((what, name) => logger.warn({ err: { name } }, what));
 
@@ -107,12 +117,12 @@ async function itemReads(scope: Scope, ids: number[]): Promise<Map<number, Date>
 /** What's still waiting, from HomeHub's own tables (never a provider). Each is empty before its migration. */
 async function openThings(householdId: number): Promise<OpenThings> {
   const [alerts, tablet, groceryAsks, rewardAsks, moneyAsks, kidJobs] = await Promise.all([
-    nullIfMissingTable(db.select({ kind: thermostatAlertsTable.kind, place: thermostatAlertsTable.place, name: thermostatAlertsTable.name })
+    nullIfMissingTable(db.select({ id: thermostatAlertsTable.id, kind: thermostatAlertsTable.kind, place: thermostatAlertsTable.place, name: thermostatAlertsTable.name })
       .from(thermostatAlertsTable)
       .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)))),
     nullIfMissingTable(db.select({ startedAt: kioskTabletBatteryTable.alertStartedAt }).from(kioskTabletBatteryTable)
       .where(eq(kioskTabletBatteryTable.householdId, householdId)).limit(1)),
-    nullIfMissingTable(db.select({ memberId: groceryRequestsTable.memberId, createdAt: groceryRequestsTable.createdAt })
+    nullIfMissingTable(db.select({ id: groceryRequestsTable.id, memberId: groceryRequestsTable.memberId, createdAt: groceryRequestsTable.createdAt })
       .from(groceryRequestsTable)
       .where(and(eq(groceryRequestsTable.householdId, householdId), eq(groceryRequestsTable.status, "pending")))),
     nullIfMissingTable(db.select({ memberId: rewardRequestsTable.memberId, createdAt: rewardRequestsTable.createdAt })
@@ -123,17 +133,62 @@ async function openThings(householdId: number): Promise<OpenThings> {
       .where(and(eq(walletInvestRequestsTable.householdId, householdId), eq(walletInvestRequestsTable.status, "pending")))),
     pendingKidJobs(db, householdId),
   ]);
+  // Asks filed from the wall screen without a name and then moved to a kid by "Who's asking?" (empty before 0135).
+  const moved = await groceryAskerSources(householdId, (groceryAsks ?? []).filter(ask => ask.memberId !== null).map(ask => ask.id));
   return {
-    thermostatAlerts: (alerts ?? []).map(alert => ({ kind: alert.kind, label: thermostatLabel(alert.place, alert.name) })),
+    thermostatAlerts: (alerts ?? []).map(alert => ({ id: alert.id, kind: alert.kind, label: thermostatLabel(alert.place, alert.name) })),
     tabletAlertStartedAt: tablet?.[0]?.startedAt ?? null,
-    groceryAsks: groceryAsks ?? [],
+    groceryAsks: (groceryAsks ?? []).map(ask => ({ memberId: ask.memberId, createdAt: ask.createdAt, ...(moved.get(ask.id) === "answer" ? { fromWallScreen: true } : {}) })),
     rewardAsks: rewardAsks ?? [],
     moneyAsks: moneyAsks ?? [],
     kidJobs,
   };
 }
 
-function shape(row: Row, myMemberId: number | null, unread: boolean, needsAction: boolean) {
+/**
+ * When each still-happening row last came back to this account
+ * (lib/comeBackRules.ts): a thermostat alert or the hot tablet from
+ * home_item_returns (nothing before 0153), a waiting thing from today's or
+ * yesterday's 9 AM on their clock.
+ */
+async function comeBacks(scope: Scope, myMemberId: number | null, rows: Row[], open: OpenThings, browserZone: string | null): Promise<{ backs: Map<number, Date>; pinned: Set<number> }> {
+  const map = new Map<number, Date>();
+  const pinned = new Set<number>();
+  const needing = rows.filter(row => isActionableKind(row.item.kind) && stillNeedsAction(row.item, open));
+  if (needing.length === 0) return { backs: map, pinned };
+  const [returns, prefs, zones] = await Promise.all([
+    nullIfMissingTable(db.select({ key: homeItemReturnsTable.itemKey, at: homeItemReturnsTable.cameBackAt }).from(homeItemReturnsTable).where(and(
+      eq(homeItemReturnsTable.householdId, scope.householdId),
+      eq(homeItemReturnsTable.clerkId, scope.clerkId),
+    ))),
+    myMemberId === null ? Promise.resolve<ParentAlertPrefs>(prefsOrDefaults(null)) : readParentAlertPrefs(scope.householdId, myMemberId).then(found => found.prefs),
+    householdZones([scope.householdId]),
+  ]);
+  const timed = new Map((returns ?? []).map(row => [row.key, row.at]));
+  // Before 0153 nothing comes back on a timer, so a thermostat alert or the hot tablet still going
+  // stays on Home however it was read, as before (else read once, it would stay quiet for good).
+  if (returns === null) {
+    for (const { item } of needing) if (item.kind === "tablet.hot" || thermostatAlertFor(item, open)) pinned.add(item.id);
+  }
+  const zone = comeBackZone(prefs, zones.get(scope.householdId), browserZone);
+  const now = Date.now();
+  for (const { item } of needing) {
+    let back: Date | null = null;
+    const alert = thermostatAlertFor(item, open);
+    if (alert?.id !== undefined) back = timed.get(thermostatItemKey(alert.id)) ?? null;
+    else if (item.kind === "tablet.hot" && open.tabletAlertStartedAt) back = timed.get(tabletItemKey(open.tabletAlertStartedAt.getTime())) ?? null;
+    else if (comesBackDaily(item.kind) && zone) {
+      const daily = dailyComeBack(localDay(item.updatedAt, zone), now, prefs, zone);
+      back = daily ? new Date(daily.at) : null;
+    }
+    if (back) map.set(item.id, back);
+  }
+  return { backs: map, pinned };
+}
+
+const browserZone = (value: unknown) => (typeof value === "string" && validTimezone(value) ? value : null);
+
+function shape(row: Row, myMemberId: number | null, unread: boolean, needsAction: boolean, open: OpenThings = NOTHING_OPEN, cameBackAt: Date | null = null) {
   const { item, actorName, actorColor, subjectName } = row;
   return {
     id: String(item.id),
@@ -145,15 +200,26 @@ function shape(row: Row, myMemberId: number | null, unread: boolean, needsAction
     text: activityText({ kind: item.kind, count: item.count, target: item.target, detail: item.detail, subjectName: firstName(subjectName) }),
     link: item.link,
     at: item.updatedAt.toISOString(),
+    /** When it was last put in front of this account (it came back), for "read up to". */
+    noticedAt: noticedAt(item, cameBackAt).toISOString(),
+    /** It came back after being read: it's still happening. */
+    cameBack: cameBackAt !== null && cameBackAt > item.updatedAt,
     unread,
     needsAction,
+    /**
+     * The tag(s) its push wore, space-separated, so the screen can close that push once it's read
+     * here. Only while it's still happening: an old, finished row shares a tag (the tablet's, kids'
+     * asks) with a push that may be about something current.
+     */
+    pushTag: needsAction ? activityPushTag(item, thermostatAlertFor(item, open)?.id ?? null) : null,
   };
 }
 
 /**
- * Home: unread items plus ones that still need someone. `keepFrom` is the
- * read time the screen started this visit with (the response's `readAt`),
- * so what it showed stays until the next visit.
+ * Home: what this account hasn't read, what still needs someone first.
+ * `keepFrom` is the read time the screen started this visit with (the
+ * response's `readAt`), so what it showed stays until the next visit.
+ * `timezone` is the browser's, for a parent who never saved one.
  */
 router.get("/activity", async (req, res) => {
   try {
@@ -173,13 +239,17 @@ router.get("/activity", async (req, res) => {
       rows.some(row => isActionableKind(row.item.kind)) ? openThings(scope.householdId) : NOTHING_OPEN,
       itemReads(scope, rows.map(row => row.item.id)),
     ]);
+    const { backs, pinned } = await comeBacks(scope, myMemberId, rows, open, browserZone(req.query.timezone));
     const readOf = (id: number) => reads?.get(id) ?? null;
+    const backOf = (id: number) => backs.get(id) ?? null;
     const cutoff = visitCutoff(readAt, parseTime(req.query.keepFrom));
-    const home = rows.filter(row => onHome(row.item, cutoff, myMemberId, open, readOf(row.item.id)));
+    const home = rows.filter(row => pinned.has(row.item.id) || onHome(row.item, cutoff, myMemberId, open, readOf(row.item.id), backOf(row.item.id)))
+      // Newest first by when it was last put in front of this account, so what came back is at the top.
+      .sort((a, b) => noticedAt(b.item, backOf(b.item.id)).getTime() - noticedAt(a.item, backOf(a.item.id)).getTime());
     // What still needs a parent goes before the cut, so a long unread list can't push it off Home.
     const needing = home.filter(row => stillNeedsAction(row.item, open));
     const items = [...needing, ...home.filter(row => !stillNeedsAction(row.item, open))].slice(0, HOME_LIMIT).map(row =>
-      shape(row, myMemberId, isNew(row.item, cutoff, myMemberId, readOf(row.item.id)), stillNeedsAction(row.item, open)));
+      shape(row, myMemberId, true, stillNeedsAction(row.item, open), open, backOf(row.item.id)));
     res.set("Cache-Control", "no-store");
     res.json({
       items,
@@ -187,6 +257,8 @@ router.get("/activity", async (req, res) => {
       // Pass back as keepFrom while this visit lasts.
       readAt: (cutoff ?? new Date(0)).toISOString(),
       hasEarlier: rows.length > home.length,
+      // Read but still going on (in the Archive's "Still happening"): Home's caught-up line says how many.
+      stillHappening: rows.filter(row => isActionableKind(row.item.kind) && stillNeedsAction(row.item, open) && !home.includes(row)).length,
       // One item at a time (migration 0113); false until it's applied.
       canMarkItems: reads !== null,
     });
@@ -196,7 +268,11 @@ router.get("/activity", async (req, res) => {
   }
 });
 
-/** Everything from the last 30 days, read or not, newest first, a page at a time (`before` = the last page's `next`). */
+/**
+ * The Archive: everything from the last 30 days, read or not, newest first,
+ * a page at a time (`before` = the last page's `next`). What's still
+ * happening says so (`needsAction`), so it can still be dealt with from here.
+ */
 router.get("/activity/history", async (req, res) => {
   try {
     const scope = familyOnly(res);
@@ -206,18 +282,34 @@ router.get("/activity/history", async (req, res) => {
       res.status(400).json({ error: "Bad page" });
       return;
     }
-    const [rows, { readAt, myMemberId }] = await Promise.all([
+    const [rows, ongoingRows, { readAt, myMemberId }] = await Promise.all([
       visibleRows(scope, before
         ? sql`(${updatedMs}, ${householdActivityTable.id}) < (${before.at.toISOString()}::timestamptz, ${before.id})`
         : undefined).limit(PAGE_SIZE + 1),
+      // The first page also carries everything still going on, however old (a connection broken two
+      // weeks ago mustn't sit behind "Show older"); visibleRows keeps adults-only things adults-only.
+      before ? Promise.resolve([] as Row[]) : visibleRows(scope, inArray(householdActivityTable.kind, [...ACTIONABLE_KINDS])).limit(SCAN_LIMIT),
       readState(scope),
     ]);
     const page = rows.slice(0, PAGE_SIZE);
     const last = page[page.length - 1];
-    const reads = await itemReads(scope, page.map(row => row.item.id));
+    const open = [...page, ...ongoingRows].some(row => isActionableKind(row.item.kind)) ? await openThings(scope.householdId) : NOTHING_OPEN;
+    const needs = (row: Row) => isActionableKind(row.item.kind) && stillNeedsAction(row.item, open);
+    const ongoing = ongoingRows.filter(needs);
+    // What's still going on is listed once, in its group, never in the pages.
+    const listed = page.filter(row => !needs(row));
+    const [reads, { backs }] = await Promise.all([
+      itemReads(scope, [...ongoing, ...listed].map(row => row.item.id)),
+      comeBacks(scope, myMemberId, ongoing, open, browserZone(req.query.timezone)),
+    ]);
+    const shaped = (row: Row) => {
+      const back = backs.get(row.item.id) ?? null;
+      return shape(row, myMemberId, isUnread(row.item, readAt, myMemberId, reads?.get(row.item.id) ?? null, back), needs(row), open, back);
+    };
     res.set("Cache-Control", "no-store");
     res.json({
-      items: page.map(row => shape(row, myMemberId, isNew(row.item, readAt, myMemberId, reads?.get(row.item.id) ?? null), false)),
+      ...(before ? {} : { stillHappening: ongoing.map(shaped) }),
+      items: listed.map(shaped),
       next: rows.length > PAGE_SIZE && last ? encodeCursor(last.item.updatedAt, last.item.id) : null,
     });
   } catch (err) {

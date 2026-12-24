@@ -6,13 +6,22 @@
  * day, nothing more. Keys come from a fixed shape, so nothing anyone types is
  * stored. Before 0123 is applied GET answers `canSnooze: false` and the
  * writes answer 503, and Home simply doesn't offer it.
+ *
+ * It also holds what a person read of Home's own rows (overdue maintenance,
+ * a home due for its check; owner, 2026-12-24: read things go to the
+ * Archive): `read: true` hides the row until its next daily come-back on
+ * their clock (lib/comeBackRules.ts), when it's back as new if it still is.
  */
 import { Router, type Response } from "express";
 import { and, desc, eq, gt, inArray, lte, ne } from "drizzle-orm";
 import { db, homeItemSnoozesTable } from "@workspace/db";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { isMissingTable } from "../lib/dbErrors";
-import { MAX_SNOOZES, isSnoozeKey, snoozeUntil } from "../lib/homeSnoozes";
+import { MAX_SNOOZES, isReadableHomeRow, isSnoozeKey, snoozeUntil } from "../lib/homeSnoozes";
+import { comeBackZone, nextDailyComeBack } from "../lib/comeBackRules";
+import { prefsOrDefaults, validTimezone } from "../lib/parentAlertRules";
+import { readParentAlertPrefs } from "../lib/parentAlerts";
+import { householdZones } from "../lib/householdClock";
 
 const router = Router();
 type Scope = ReturnType<typeof getApprovedHouseholdScope>;
@@ -55,14 +64,29 @@ router.get("/home/snoozes", async (req, res) => {
   }
 });
 
-/** Hide one item until `until` (the screen's next local midnight, at most 36 hours away). */
+/** When a read of one of Home's own rows ends: its next daily come-back on this person's clock. */
+async function readUntil(scope: Scope, timezone: unknown): Promise<Date | null> {
+  const browser = typeof timezone === "string" && validTimezone(timezone) ? timezone : null;
+  const memberId = scope.linkedFamilyMemberId ?? null;
+  const [prefs, zones] = await Promise.all([
+    memberId === null ? Promise.resolve(prefsOrDefaults(null)) : readParentAlertPrefs(scope.householdId, memberId).then(found => found.prefs),
+    householdZones([scope.householdId]),
+  ]);
+  const zone = comeBackZone(prefs, zones.get(scope.householdId), browser);
+  return zone ? snoozeUntil(new Date(nextDailyComeBack(Date.now(), prefs, zone)).toISOString()) : null;
+}
+
+/**
+ * Hide one item until `until` (the screen's next local midnight, at most 36
+ * hours away), or with `read: true` until its next daily come-back.
+ */
 router.post("/home/snoozes", async (req, res) => {
   try {
     const scope = familyOnly(res);
     if (!scope) return;
-    const body = (req.body ?? {}) as { key?: unknown; until?: unknown };
-    const until = snoozeUntil(body.until);
-    if (!isSnoozeKey(body.key) || !until) {
+    const body = (req.body ?? {}) as { key?: unknown; until?: unknown; read?: unknown; timezone?: unknown };
+    const until = body.read === true ? await readUntil(scope, body.timezone) : snoozeUntil(body.until);
+    if (!isSnoozeKey(body.key) || !until || (body.read === true && !isReadableHomeRow(body.key))) {
       res.status(400).json({ error: "Bad item or time" });
       return;
     }

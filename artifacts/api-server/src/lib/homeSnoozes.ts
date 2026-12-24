@@ -34,3 +34,9 @@ export function snoozeUntil(value: unknown, now = new Date()): Date | null {
   if (ms <= now.getTime() || ms - now.getTime() > MAX_SNOOZE_MS) return null;
   return until;
 }
+
+/** Home's own rows a read can archive (`read: true`): the named rows and a home due for its check, never an activity item (those are read in /activity). */
+export function isReadableHomeRow(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  return (NAMED_HOME_ROWS as readonly string[]).includes(value) || /^home-check-due:[1-9]\d{0,9}$/.test(value);
+}

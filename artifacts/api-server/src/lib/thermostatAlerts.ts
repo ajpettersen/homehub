@@ -22,6 +22,7 @@ import { recordActivity, type ActivityKind } from "./householdActivity";
 import { connectionProblems, featureNeedsParent, syncConnectionActivity } from "./connectionHealth";
 import { cachedThermostatControls, cachedThermostatEntries, refreshThermostatEntries, signInAlertKey, type ThermostatControl, type ThermostatEntry } from "./thermostats";
 import { getExitPinHash } from "./kioskExitPin";
+import { thermostatRepeatsReady } from "./comeBackRules";
 import { honeywellTokenStore } from "./honeywellConnection";
 import { ecobeeTokenStore } from "./ecobeeConnection";
 
@@ -284,6 +285,14 @@ async function connectedHouseholds(): Promise<number[]> {
 }
 
 /** One pass over every connected household. Never throws; failures are reported by name only. */
+/** When this server started, and when its thermostat check last finished (comeBackRules.thermostatRepeatsReady). */
+const BOOT_AT = Date.now();
+let lastCheckAt: number | null = null;
+export function noteThermostatCheck(at: number): void { lastCheckAt = at; }
+export function thermostatRepeatsReadyNow(now = Date.now()): boolean {
+  return thermostatRepeatsReady({ bootAt: BOOT_AT, checkedAt: lastCheckAt, now });
+}
+
 export async function runThermostatChecks(report: (what: string, name: string | undefined) => void, now = Date.now()): Promise<void> {
   if (running) return;
   running = true;
@@ -307,6 +316,7 @@ export async function runThermostatChecks(report: (what: string, name: string | 
     if (!isMissingTable(err)) report("Thermostat alert check couldn't list households", sqlState(err) ?? (err instanceof Error ? err.name : undefined));
   } finally {
     running = false;
+    noteThermostatCheck(Date.now());
   }
 }
 
