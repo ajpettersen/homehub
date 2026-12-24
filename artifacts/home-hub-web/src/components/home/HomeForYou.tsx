@@ -501,7 +501,10 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, onOpen, children }:
         <time dateTime={meta} title={new Date(meta).toLocaleString()} className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:block">{timeAgo(meta)}</time>
       )}
       {cta && <span className="hidden shrink-0 rounded-full border border-primary/30 px-2.5 py-1 text-xs font-semibold text-primary sm:inline">{cta}</span>}
-      {href && <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground/70 ${cta ? "sm:hidden" : ""}`} aria-hidden />}
+      {href
+        ? <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground/70 ${cta ? "sm:hidden" : ""}`} aria-hidden />
+        // Its space from sm up, so the times line up; on phones the words get it.
+        : <span className="hidden w-4 shrink-0 sm:block" aria-hidden />}
     </div>
   );
   return (
