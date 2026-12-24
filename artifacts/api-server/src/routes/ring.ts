@@ -185,9 +185,12 @@ router.delete("/ring/connection", async (req, res) => {
     // Push stops now and its credentials are dropped; nothing more is registered or told for this household.
     stopRingPush(scope.householdId);
     forgetDoorEvents(scope.householdId);
-    forgetDoorCameras(scope.householdId);
     await deleteRingConnection(scope.householdId);
     await deleteRingCameras(scope.householdId);
+    forgetDoorCameras(scope.householdId);
+    // A minute's look that read the list before the delete may have started a listener again: look once more now
+    // (it runs right after any look already under way), so none outlives the disconnect.
+    ringPushCamerasChanged(scope.householdId);
     // No camera is low once Ring is gone: Home's "Needs a look" rows go too.
     await clearRingBatteries(scope.householdId);
     forgetRingSession(scope.householdId);
@@ -311,10 +314,6 @@ router.put("/ring/cameras/:key", async (req, res) => {
     } else if (motionPopups !== undefined) {
       await setMotionPopup(scope.householdId, camera.key, motionPopups);
     }
-    // The wall screen's door pop-ups read the change at once, and Ring's push starts (a first camera allowed)
-    // or stops (the last one switched off) without waiting for its next minute.
-    forgetDoorCameras(scope.householdId);
-    if (change.onWallScreen !== undefined) ringPushCamerasChanged(scope.householdId);
     res.json({ camera: withMotion(camera, (await motionPopupState(scope.householdId)).keys) });
   } catch (err) {
     if (motionPopups !== undefined && isMissingRingCameras(err)) {
@@ -323,6 +322,11 @@ router.put("/ring/cameras/:key", async (req, res) => {
     }
     req.log.error({ reason: reason(err) }, "Failed to change a Ring camera");
     res.status(500).json({ error: "Couldn't save that. Please try again." });
+  } finally {
+    // Whatever was saved (even if a later step failed), the wall screen's door pop-ups read it at once, and
+    // Ring's push starts (a first camera allowed) or stops (the last one switched off) without waiting a minute.
+    forgetDoorCameras(scope.householdId);
+    if (change.onWallScreen !== undefined) ringPushCamerasChanged(scope.householdId);
   }
 });
 

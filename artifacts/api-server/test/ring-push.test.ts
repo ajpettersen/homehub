@@ -85,7 +85,9 @@ async function until(check: () => boolean, ms = 5_000): Promise<void> {
   // Settings: a camera allowed or taken off starts or stops push at once, and the door pop-ups read it at once.
   const settings = read("routes/ring.ts");
   const cameraRoute = settings.slice(settings.indexOf('router.put("/ring/cameras/:key"'), settings.indexOf('router.put("/ring/wall-settings"'));
-  assert.ok(/forgetDoorCameras\(scope\.householdId\);\s*if \(change\.onWallScreen !== undefined\) ringPushCamerasChanged\(scope\.householdId\);/.test(cameraRoute));
+  assert.ok(/\} finally \{[\s\S]*?forgetDoorCameras\(scope\.householdId\);\s*if \(change\.onWallScreen !== undefined\) ringPushCamerasChanged\(scope\.householdId\);/.test(cameraRoute), "even when a later step fails");
+  const disconnect = settings.slice(settings.indexOf('router.delete("/ring/connection"'), settings.indexOf('router.get("/ring/devices"'));
+  assert.ok(disconnect.indexOf("stopRingPush(") < disconnect.indexOf("deleteRingConnection(") && disconnect.indexOf("deleteRingCameras(") < disconnect.indexOf("ringPushCamerasChanged("), "a look after the delete, so no listener outlives a disconnect");
   assert.ok(/if \(change\.onWallScreen === false\) await clearMotionPopups\(scope\.householdId, \[key\]\);/.test(cameraRoute), "motion goes before the camera");
   assert.equal((settings.match(/forgetDoorCameras\(scope\.householdId\)/g) ?? []).length, 3, "camera change, connect, disconnect");
   // A motion switch only lands on a camera still allowed on the wall screen, in the same statement.

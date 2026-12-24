@@ -488,13 +488,17 @@ function scheduleTick(ms: number): void {
   tickTimer.unref?.();
 }
 
-/** Nobody needs push here any more: every listener stops and the lock's connection goes back. */
+/**
+ * Nobody needs push here any more: every listener stops and the lock's
+ * connection goes back. Releases even when this server doesn't think it holds
+ * the lock (an acquire that answered after its time limit may have taken it).
+ */
 function standDown(): void {
-  if (!holding) return;
+  const was = holding;
   holding = false;
   stopAll();
   deps?.lock.release();
-  log.info({ event: "idle" }, "Ring push");
+  if (was) log.info({ event: "idle" }, "Ring push");
 }
 
 /** The lock's connection is gone: another server may take over, so this one stops at once. */
