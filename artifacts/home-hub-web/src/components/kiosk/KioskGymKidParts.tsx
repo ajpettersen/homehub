@@ -41,6 +41,11 @@ const SET_GAP_PX = 6;
 const SET_BUTTON = { width: 42, height: KIOSK_TAP } as const;
 /** The row of `sets` set buttons, px. */
 const setsWidth = (sets: number) => sets * SET_BUTTON.width + Math.max(0, sets - 1) * SET_GAP_PX;
+/** Whether `badge` px fits after the last set, whose row holds only what wrapped onto it (Set 3 alone, say). */
+const fitsAfterSets = (sets: number, width: number, badge: number) => {
+  const across = Math.max(1, Math.floor((width + SET_GAP_PX) / (SET_BUTTON.width + SET_GAP_PX)));
+  return setsWidth(sets % across || Math.min(sets, across)) + SET_GAP_PX + badge <= width;
+};
 
 /**
  * A kid's card header: their letter in their colour and first name, the workout's name (whole, wrapping between
@@ -62,7 +67,7 @@ export function KidCardHeader({ workout, type, shape = "after", width = null, mi
   onSet: OnKidSet;
   still?: boolean;
 }) {
-  const place = workout.points > 0 && width !== null && setsWidth(workout.sets) + SET_GAP_PX + starBadgeFitPx(workout.points) <= width ? "sets" : shape;
+  const place = workout.points > 0 && width !== null && fitsAfterSets(workout.sets, width, starBadgeFitPx(workout.points)) ? "sets" : shape;
   const beside = place === "beside";
   // Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name).
   const stars = workout.points > 0 ? (

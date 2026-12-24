@@ -172,7 +172,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   };
 
   const lockButton = state.pinSet && !state.locked ? (
-    <button type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
+    <button key="lock" type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
       className={tabButtonClass(false, shape.compact)}>
       <Lock className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
       <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Lock</span>
@@ -180,12 +180,11 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   ) : null;
   // The clock bar held the way out; with it gone, a browser signed in to HomeHub gets a button (the tablet never does).
   const exitButton = exit ? (
-    <button type="button" onClick={exit} aria-label="Exit the gym screen" className={tabButtonClass(false, shape.compact)} data-testid="kiosk-exit-button">
+    <button key="exit" type="button" onClick={exit} aria-label="Exit the gym screen" className={tabButtonClass(false, shape.compact)} data-testid="kiosk-exit-button">
       <LogOut className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
       <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Exit</span>
     </button>
   ) : null;
-  const trailing = lockButton || exitButton ? <>{lockButton}{exitButton}</> : undefined;
 
   return (
     <div
@@ -202,10 +201,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
         <KioskGymRest music={quickMusic} weather={state.weather ?? null} compact={shape.compact} onWake={wake} onOpenMusic={openMusic} />
       ) : (
         <>
-          {/* The label fades in over the top for a few seconds after a tap, taking no room and no taps. With the
-              keyboard up the tab bar steps aside, so Music keeps rows of results above the keys (any tap on a button
-              there closes the keyboard, and it comes back). */}
-          <KioskModeBar exitHint={false} />
+          {/* With the keyboard up the tab bar steps aside, so Music keeps rows of results above the keys (any tap on a
+              button there closes the keyboard, and it comes back). */}
           <main className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-3">
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
@@ -224,7 +221,14 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
-          {!keyboardUp && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={trailing} />}
+          {!keyboardUp && (
+            <div className="relative shrink-0">
+              <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={[lockButton, exitButton]} />
+              {/* The label fades in for a few seconds after a tap in the gap above the tabs, taking no room and no taps:
+                  at the top it would sit on the cards' names and Done. */}
+              <KioskModeBar exitHint={false} inGap />
+            </div>
+          )}
           {keypad && state.locked && (
             // The parents' keypad over the kids' cards; the X, or the right PIN, closes it.
             <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/60 p-4 backdrop-blur-md"
