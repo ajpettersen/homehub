@@ -6,7 +6,7 @@ import {
   onKidFinished, setAnswerOf, setLooks, setTap, setsDoneOf, shownKindWithKids, starsLine, withAnswer,
 } from "../src/lib/gymKids.ts";
 import {
-  announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreSavedLine, scoreText, withBest,
+  announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreRowMinPx, scoreSavedLine, scoreText, withBest,
 } from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
@@ -172,8 +172,14 @@ assert.ok(CONGRATS_MS >= 2_000 && CONGRATS_MS <= 5_000, "short");
 assert.equal(scoreText("highest", 42), "42");
 assert.equal(scoreText("fastest", 38), "0:38");
 assert.equal(scoreText("fastest", 725), "12:05");
-assert.equal(scoreChipText({ kind: "highest", best: null }), "Add score");
-assert.equal(scoreChipText({ kind: "fastest", best: 38 }), "Best 0:38");
+assert.equal(scoreChipText({ kind: "highest", best: null }), "Score");
+assert.equal(scoreChipText({ kind: "fastest", best: 38 }), "0:38");
+// Rows that keep score share the spare height, up to a finger's, and never past the room.
+assert.equal(scoreRowMinPx([30, 30, 50], [true, true, true], 200), 44);
+assert.equal(scoreRowMinPx([30, 30, 50], [true, true, true], 126), 38);
+assert.equal(scoreRowMinPx([30, 30, 50], [true, false, true], 114), 34, "only the ones that keep score grow");
+assert.equal(scoreRowMinPx([30, 30], [true, true], 60), null, "no room: as measured");
+assert.equal(scoreRowMinPx([50, 30], [true, false], 200), null, "nothing to grow");
 assert.equal(padValue("highest", "42"), 42);
 assert.equal(padValue("highest", "0"), 0, "zero is a score");
 assert.equal(padValue("highest", ""), null);
@@ -195,7 +201,7 @@ assert.equal(beatsBest("longest", 66, 65), true, "longest: more is better");
 assert.equal(beatsBest("longest", 64, 65), false);
 assert.equal(beatsBest("longest", 65, 65), false, "a tie isn't a new best");
 assert.equal(scoreText("longest", 65), "1:05", "a longest time reads as a time");
-assert.equal(scoreChipText({ kind: "longest", best: 65 }), "Best 1:05");
+assert.equal(scoreChipText({ kind: "longest", best: 65 }), "1:05");
 assert.equal(bestToBeatLine("highest", 6), "Best to beat: 6");
 assert.equal(bestToBeatLine("fastest", 38), "Time to beat: 0:38 (faster wins)");
 assert.equal(bestToBeatLine("longest", 65), "Time to beat: 1:05 (longer wins)");
@@ -218,7 +224,7 @@ assert.equal(scoreAnswerOf(200, { ok: true, scoreId: "1", kind: "longest", value
   const after = withBest([scored], "7", "1", 9);
   assert.equal(after[0].exercises[0].score.best, 9);
   assert.equal(after[0].exercises[1].score, undefined, "an exercise without a score stays without");
-  assert.equal(withBest([scored], "7", "1", null)[0].exercises[0].score.best, null, "Undo of a first score: back to Add score");
+  assert.equal(withBest([scored], "7", "1", null)[0].exercises[0].score.best, null, "Undo of a first score: back to + Score");
   const heard = [];
   const stop = onKidBest(best => heard.push(best));
   announceKidBest({ name: "Holden", kidColor: null, exercise: "Free throws", value: "9" });
@@ -230,7 +236,7 @@ assert.equal(scoreAnswerOf(200, { ok: true, scoreId: "1", kind: "longest", value
   const made = kidWorkoutsFromApp([{ id: 1, memberId: 3, name: "Hoops", days: 127, points: 1, showsOn: "gym", sets: 2, steps: [
     { id: 10, text: "Free throws", icon: "ball", keepScore: "highest" }, { id: 11, text: "Sprint", icon: "run", keepScore: "fastest" }, { id: 12, text: "Squats", icon: "stretch" },
   ] }], [{ id: 3, name: "Holden", role: "child", color: "#2D6A4F" }], "2026-12-24");
-  assert.deepEqual(made[0].exercises.map(exercise => exercise.score ?? null), [{ kind: "highest", best: null }, { kind: "fastest", best: null }, null], "the preview shows Add score");
+  assert.deepEqual(made[0].exercises.map(exercise => exercise.score ?? null), [{ kind: "highest", best: null }, { kind: "fastest", best: null }, null], "the preview shows + Score");
 }
 
 console.log("kiosk-gym-kids: ok");

@@ -3,7 +3,8 @@
 // again. Scores pay no stars, so deleting one changes nothing else.
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Trash2, Trophy } from "lucide-react";
+import { ChevronDown, Loader2, Trash2, Trophy } from "lucide-react";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 type Kind = "highest" | "fastest" | "longest";
 interface Score { id: string; value: number; day: string; best: boolean }
@@ -11,9 +12,11 @@ interface ExerciseBests { key: string; exercise: string; kind: Kind; best: numbe
 interface KidBests { memberId: string; name: string; exercises: ExerciseBests[] }
 
 const show = (kind: Kind, value: number) => kind === "highest" ? String(value) : `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+/** The same words as the Keep score choices, so a time says whether short or long is good. */
+const BEST_WORD: Record<Kind, string> = { highest: "Highest", fastest: "Fastest", longest: "Longest" };
 const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-export function KidBestsList({ refreshKey }: { refreshKey: unknown }) {
+export function KidBestsList({ refreshKey, colors }: { refreshKey: unknown; colors: ReadonlyMap<string, string | null | undefined> }) {
   const [kids, setKids] = useState<KidBests[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -46,26 +49,27 @@ export function KidBestsList({ refreshKey }: { refreshKey: unknown }) {
   return (
     <div className="space-y-2" data-testid="kid-bests">
       <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground"><Trophy className="h-4 w-4" aria-hidden="true" /> Personal bests</p>
-      <p className="text-sm text-muted-foreground">From the gym screen. Delete a score that was typed wrong and the best is worked out again.</p>
-      <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">From the gym screen. Tap an exercise to see its scores or delete a wrong one.</p>
+      <div className="grid items-start gap-3 lg:grid-cols-2 xl:grid-cols-3">
         {kids.map(kid => (
-          <div key={kid.memberId} className="rounded-xl border border-border">
-            <p className="border-b border-border px-3 py-2 text-sm font-semibold">{kid.name}</p>
+          <div key={kid.memberId} className="min-w-0 rounded-xl border border-border">
+            <p className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm font-semibold"><PersonAvatar memberId={kid.memberId} name={kid.name} color={colors.get(kid.memberId)} className="h-7 w-7 shrink-0 text-xs font-bold" decorative /> {kid.name}</p>
             <ul className="divide-y divide-border">
               {kid.exercises.map(entry => {
                 const id = `${kid.memberId}|${entry.key}|${entry.kind}`;
                 const expanded = open === id;
                 return (
-                  <li key={id} className="px-3 py-2">
+                  <li key={id} className="px-3">
                     <button type="button" onClick={() => setOpen(expanded ? null : id)} aria-expanded={expanded}
-                      className="flex min-h-11 w-full items-center gap-3 text-left md:min-h-9">
+                      className="flex min-h-12 w-full items-center gap-2 py-1.5 text-left md:min-h-11">
                       <span className="min-w-0 flex-1 break-words text-sm">{entry.exercise}</span>
-                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-sm font-semibold tabular-nums text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
-                        Best {show(entry.kind, entry.best)}
+                      <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-sm font-semibold tabular-nums text-secondary-foreground">
+                        {BEST_WORD[entry.kind]} {show(entry.kind, entry.best)}
                       </span>
+                      <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
                     </button>
                     {expanded && (
-                      <ul className="mt-1 space-y-1">
+                      <ul className="-mr-3.5 pb-2">
                         {entry.scores.map(score => (
                           <li key={score.id} className="flex items-center gap-2 text-sm">
                             <span className="w-16 shrink-0 text-muted-foreground">{dayLabel(score.day)}</span>

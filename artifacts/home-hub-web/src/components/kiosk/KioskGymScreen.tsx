@@ -299,19 +299,6 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           </main>
           </GymWeightContext.Provider>
           </GymScoreContext.Provider>
-          {saved && (
-            // Over the bottom of the cards, above the tab bar: the line and Undo, never moving anything.
-            <div className="pointer-events-none fixed inset-x-0 bottom-[5.5rem] z-30 flex justify-center px-4" data-testid="gym-score-saved">
-              <div role="status" className="pointer-events-auto flex max-w-[40rem] items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl">
-                <p className="min-w-0 break-words text-lg font-medium leading-snug">{saved.problem ?? saved.line}</p>
-                {!saved.problem && (
-                  <button type="button" onClick={() => void undoScore()} className="h-11 shrink-0 rounded-xl bg-background/15 px-4 text-lg font-semibold active:bg-background/25">
-                    Undo
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
           {scoring && (
             <KioskGymNumberPad
               label={`${scoring.workout.kidName}'s score for ${scoring.exercise.text}`}
@@ -378,6 +365,19 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {/* The label fades in for a few seconds after a tap in the gap above the tabs, taking no room and no taps:
                   at the top it would sit on the cards' names and Done. */}
               <KioskModeBar exitHint={false} inGap />
+              {saved && (
+                // Over the bottom of the cards, clear of the tab bar (however tall) and its label: the line and Undo.
+                <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-3.5 flex justify-center px-4" data-testid="gym-score-saved">
+                  <div role="status" className="pointer-events-auto flex max-w-[40rem] items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl">
+                    <p className="min-w-0 break-words text-lg font-medium leading-snug">{saved.problem ?? saved.line}</p>
+                    {!saved.problem && (
+                      <button type="button" onClick={() => void undoScore()} className="h-11 shrink-0 rounded-xl bg-background/15 px-4 text-lg font-semibold active:bg-background/25">
+                        Undo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {keypad && state.locked && (
