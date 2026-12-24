@@ -2383,12 +2383,24 @@ screen) or `workout` (a tablet in the gym). Things to know:
   comes from `GET /api/kiosk/gym/photo`) behind frosted cards, its lettering
   and clocks in the household's **Font** (see Wall screen; `KioskEntry` wraps
   it in `data-kiosk-lettering`, and its clocks are `TopBar`'s `.kiosk-clock`
-  and the width-scaled `RestingClockFace`), a `KioskTabBar` with Workouts
-  and Music (and Lock while unlocked), and light and dark by the clock (dark
-  7 PM–7 AM, since it has no weather). Workouts are today's (the workout timezone) for the parents
-  picked for the screen, ordered by scheduled time, else as added: each a
-  glass card with whose, title and every exercise (sets × reps, weight, time,
-  notes), in columns when it's alone, paged per card, never cut off. Done
+  and the width-scaled `RestingClockFace`), a `KioskTabBar` with a tab per
+  kind of workout today, **Workout** and **Run** (AJ, 2026-12-24; one kind,
+  one tab; locked, loading or none today, one Workouts tab), then Music (and
+  Lock while unlocked), and light and dark by the clock (dark 7 PM–7 AM,
+  since it has no weather). The kind is a fixed word rule (`workoutKind` in
+  `lib/gymScreen.ts`: run, jog, treadmill, mile, 5K… in the title, else
+  mostly running exercises), never AI. Workouts are today's (the workout
+  timezone) for the parents picked for the screen, ordered by scheduled
+  time, else as added. A tab shows every workout of its kind side by side,
+  each whole, with no tapping (AJ doesn't want a tab per person): a glass
+  card with whose, title and every exercise (sets × reps, weight, time,
+  notes). Cards are measured unseen at a ladder of column widths
+  (`columnLadder`), `planCards` gives each the narrowest width at which it's
+  whole, and the tab's type steps down evenly from 20 to 11 px
+  (`GYM_ROW_TYPE`; AJ: "we will be walking right up to it"). Only a workout
+  too long at 11 px pages inside its card; more than five cards across page
+  as groups (`cardGroups`). It opens on the tab of the first workout not
+  done. `gymBarPlaces` is the one place the tabs are built. Done
   ("Sure?") and Undo work for a planned workout dated today (30 changes a day
   per screen). There's no timer or set tracking (Harper sets the cadence),
   and workout notes stay in the app. Leaving it is holding the clock, only on
