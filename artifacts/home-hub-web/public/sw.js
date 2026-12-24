@@ -41,9 +41,31 @@ function getNotificationTargetUrl(value) {
   }
 }
 
+// Tags look like the server's (lib/parentAlertRules.ts): "thermo-12", "kids-grocery", "home-check-3".
+const TAG_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
+
+/**
+ * Something read in the app (seen on Home, checked off, opened from the
+ * Archive) closes its push on this device. Matched by the tag the push was
+ * shown with, kept in its data too, since Safari doesn't keep a
+ * notification's tag. Closing only ever removes HomeHub's own notifications.
+ */
+async function closeNotifications(tags) {
+  const wanted = new Set(Array.isArray(tags) ? tags.filter((tag) => typeof tag === "string" && TAG_PATTERN.test(tag)).slice(0, 50) : []);
+  if (wanted.size === 0 || typeof self.registration.getNotifications !== "function") return;
+  const shown = await self.registration.getNotifications();
+  for (const notification of shown) {
+    const tag = notification.data?.tag || notification.tag;
+    if (wanted.has(tag)) notification.close();
+  }
+}
+
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") {
     self.skipWaiting();
+  }
+  if (event.data?.type === "CLOSE_NOTIFICATIONS") {
+    event.waitUntil(closeNotifications(event.data.tags).catch(() => undefined));
   }
 });
 
@@ -91,7 +113,7 @@ self.addEventListener("push", (event) => {
       icon: `${APP_ROOT}icons/app-icon-192.png`,
       badge: `${APP_ROOT}icons/app-icon-192.png`,
       tag: data.tag || "homehub-reminder",
-      data: { url: data.url || APP_ROOT, workoutId },
+      data: { url: data.url || APP_ROOT, workoutId, ...(typeof data.tag === "string" && TAG_PATTERN.test(data.tag) ? { tag: data.tag } : {}) },
       ...(workoutId && maxActions > 0 ? { actions: WORKOUT_ACTIONS.slice(0, maxActions) } : {}),
     }),
   );
