@@ -194,12 +194,17 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
           16rem it left the date and countdown a sliver, and the countdown went down one letter a line.
           A short bar has room for one row of pills: two go side by side and share the width (their words wrap and
           shrink to fit), and the label under them takes one line; stacked, a pill or the label's second line was cut
-          off at the bar's edge. Each starts from the same width and gives up the same amount, never wider than its
-          words: sized by their words, a long game pill squeezed the bus pill until "School" broke in two. */}
+          off at the bar's edge. Each starts from what its words need (usePillWidths) and shares what's left, never
+          wider than its words: sized by their words, a long game pill squeezed the bus pill until "School" broke
+          in two; started at the same width, a long bus name got a sliver beside its countdown. When the two can't
+          both have what they need (two long ones in a window under about 1150 px wide), the second wraps onto a
+          hidden line, like the forecast's parts, and the first takes the row: both lost their last line before. The
+          clip leaves room for the pills' shadow, and the hidden line starts far enough below that its own shadow
+          doesn't show. */}
       {pills || compact ? (
         <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : compact ? "max-w-[min(32rem,34cqw)]" : "max-w-[min(16rem,21cqw)]"}`}>
           {compact && pills ? (
-            <div className="flex max-w-full items-center justify-end gap-2 [&>button]:w-[min(16rem,21cqw)] [&>button]:min-w-0 [&>button]:max-w-max [&>button]:shrink">{pills}</div>
+            <div className="flex max-h-14 max-w-full flex-wrap content-start items-center justify-end gap-x-2 gap-y-[4.5rem] [overflow-clip-margin:2rem] [overflow:clip] [&>button]:min-w-0 [&>button]:max-w-max [&>button]:shrink [&>button]:grow [&>button]:basis-[min(16rem,21cqw)]">{pills}</div>
           ) : pills}
           <KioskModeBar exitHint={canExit} inHero="inline" oneLine={compact && !!pills} />
         </div>

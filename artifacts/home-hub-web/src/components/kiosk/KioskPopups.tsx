@@ -1,4 +1,4 @@
-import { FitPillText, FitText } from "./KioskFitText";
+import { FitPillText, FitText, usePillWidths } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
@@ -206,11 +206,12 @@ export function HomePillButton({ pill, now, glass, onTap, tall = false }: {
   tall?: boolean;
 }) {
   const waiting = usePopupShowing(pill.popupKey, now);
+  const widths = usePillWidths(pill.text);
   if (waiting) return null;
   const Icon = PILL_ICON[pill.kind];
   const tone = pill.tone === "red" ? "bg-red-600 text-white border-transparent" : pill.tone === "amber" ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`;
   return (
-    <button type="button" onClick={onTap} aria-label={pill.label} className={`flex min-h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
+    <button type="button" onClick={onTap} aria-label={pill.label} style={tall ? widths : undefined} className={`flex min-h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
       <Icon className="h-5 w-5 shrink-0" aria-hidden />
       {/* Smaller and on more lines rather than "…" ("Morning · Holden & Daphne" names who's still going), never
           taller than the clock's row has room for. */}
