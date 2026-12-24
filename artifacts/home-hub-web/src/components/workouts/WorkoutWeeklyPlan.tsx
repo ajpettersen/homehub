@@ -498,7 +498,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                 {selectedSessionDetailQuery.data.exercises.length > 0 ? (
                   <div className="space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Exercises</h4>
-                    {!!selectedWeights.data?.length && <p className="text-sm text-muted-foreground">Tap a weight to fix it. The plan stays the same.</p>}
+                    {!!selectedWeights.data?.weights.length && <p className="text-sm text-muted-foreground">Tap a weight to fix it. The plan stays the same.</p>}
                     {selectedSessionDetailQuery.data.exercises.map((exercise, index) => (
                       <div key={exercise.id} className="rounded-lg border border-border bg-background p-3">
                         <div className="flex items-start gap-3">
@@ -520,7 +520,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                             </div>
                             {/* What each person lifted (the gym screen's pad), fixable here; only for people taking part. */}
                             {selectedWeights.data && (
-                              <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} weights={selectedWeights.data} />
+                              <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} data={selectedWeights.data} />
                             )}
                           </div>
                         </div>

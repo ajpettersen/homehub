@@ -14,17 +14,21 @@ export interface LoggedWeight { exerciseId: string; memberId: string; lbs: numbe
 type Person = { id: string; name: string; color?: string | null };
 
 const firstName = (person: Person) => person.name.trim().split(/\s+/)[0];
-// Two even columns on a phone, fixed-width boxes at the row's end on a computer: each person keeps one column all the way down.
+// Two even columns on a phone, fixed-width boxes at the row's end on a computer: each person keeps one column all the way down
+// (EMPTY holds the place of someone with nothing to show).
 const BOXES = "grid grid-cols-2 gap-2 xl:flex xl:justify-end";
+const EMPTY = "xl:w-36";
 
 const key = (workoutId: string) => ["workout-weights", workoutId];
 
-async function readWeights(workoutId: string): Promise<LoggedWeight[] | null> {
+export interface WorkoutWeightsData { weights: LoggedWeight[]; me: string | null }
+
+async function readWeights(workoutId: string): Promise<WorkoutWeightsData | null> {
   const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, { credentials: "include", cache: "no-store" });
   if (response.status === 403 || response.status === 404) return null;
   if (!response.ok) throw new Error("weights");
-  const body = await response.json() as { weights?: LoggedWeight[] };
-  return body.weights ?? [];
+  const body = await response.json() as { weights?: LoggedWeight[]; me?: string | null };
+  return { weights: body.weights ?? [], me: body.me ?? null };
 }
 
 /** The workout's logged weights, or null where this account can't see them. */
@@ -39,7 +43,8 @@ export function typedWeight(text: string): number | null {
 }
 
 /** Each participant's logged weight on one exercise, with a pencil to fix it. */
-export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { workoutId: string; exerciseId: string; people: Person[]; weights: LoggedWeight[] }) {
+export function ExerciseWeights({ workoutId, exerciseId, people, data }: { workoutId: string; exerciseId: string; people: Person[]; data: WorkoutWeightsData }) {
+  const { weights, me } = data;
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -67,10 +72,11 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
     return (
       <div className="-mb-2 xl:my-0">
         <div className={BOXES}>
-          {people.map(person => (
+          {/* Adding is only for yourself: another's weight is theirs to log (a shared one shows below, fixable). */}
+          {people.map(person => person.id !== me ? <span key={person.id} className={EMPTY} aria-hidden="true" /> : (
             <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(""); setProblem(null); }}
               className="min-h-11 min-w-0 break-words rounded-xl px-2.5 text-left text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground xl:w-36">
-              + {firstName(person)}'s weight
+              + Your weight
             </button>
           ))}
         </div>
@@ -109,9 +115,11 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
             <button type="button" onClick={() => { setEditing(null); setProblem(null); }} aria-label="Cancel" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted md:h-9 md:w-9"><X className="h-4 w-4" /></button>
             {lbs !== null && <button type="button" disabled={busy} onClick={() => remove(person, lbs)} className="h-11 rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground md:h-9">Remove {firstName(person)}'s weight</button>}
           </form>
+        ) : lbs === null && person.id !== me ? (
+          <span key={person.id} className={EMPTY} aria-hidden="true" />
         ) : (
           <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(lbs !== null ? weightText(lbs) : ""); setProblem(null); }}
-            aria-label={lbs !== null ? `${person.name} used ${weightText(lbs)} pounds. Change` : `Add ${person.name}'s weight`}
+            aria-label={lbs !== null ? `${person.name} used ${weightText(lbs)} pounds. Change` : "Add your weight"}
             className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-border px-2.5 py-1 text-left hover:bg-muted xl:w-36">
             <PersonAvatar memberId={person.id} name={person.name} color={person.color} className="h-6 w-6 shrink-0 text-xs font-bold" decorative />
             <span className="min-w-0 flex-1">

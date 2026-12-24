@@ -33,3 +33,14 @@ CREATE TABLE IF NOT EXISTS "workout_weights" (
 CREATE INDEX IF NOT EXISTS "workout_weights_person_idx"
   ON "workout_weights" ("household_id", "member_id", "exercise_key", "day" DESC);
 CREATE INDEX IF NOT EXISTS "workout_weights_workout_idx" ON "workout_weights" ("workout_id");
+
+-- Who was taking part in the workout when each weight was logged (the person themselves included), so sharing is
+-- judged by then, not by who is on the workout now: a parent who adds themselves to the other's workout later
+-- doesn't see, change or clear the weights logged before. A weight logged alone is its owner's only. Kept right
+-- through a member merge (memberMerge REFS, sameAs weight_id).
+CREATE TABLE IF NOT EXISTS "workout_weight_sharers" (
+  "weight_id" integer NOT NULL REFERENCES "workout_weights"("id") ON DELETE CASCADE,
+  "member_id" integer NOT NULL REFERENCES "family_members"("id") ON DELETE CASCADE,
+  PRIMARY KEY ("weight_id", "member_id")
+);
+CREATE INDEX IF NOT EXISTS "workout_weight_sharers_member_idx" ON "workout_weight_sharers" ("member_id");
