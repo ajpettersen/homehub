@@ -72,9 +72,10 @@ export function useMeasuredLists(boxes: React.RefObject<Record<number, HTMLEleme
 }
 
 /**
- * Whether a word sticks out of each box (`ids` in `boxes`), measured with a wrap that never breaks a word
- * (MEASURER_WHOLE_WORDS on the measuring copies): true where the longest word is wider than the box, so a narrower
- * column would break it in the middle. Null until measured for `key`.
+ * Whether a word is too wide for its line in each box (`ids` in `boxes`): true where some text's longest word is
+ * wider than the room its element has, so the browser breaks it in the middle (the boxes wrap with break-words, so
+ * their heights stay true; the words are measured with a canvas in each element's own font). Null until measured
+ * for `key`.
  */
 export function useMeasuredOverflow(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, boolean> | null {
   const fonts = useFontsReady();
@@ -85,14 +86,34 @@ export function useMeasuredOverflow(boxes: React.RefObject<Record<number, HTMLEl
     for (const id of ids) {
       const box = boxes.current?.[id];
       if (!box) return;
-      over[id] = box.scrollWidth > box.clientWidth + 1;
+      over[id] = wordTooWide(box);
     }
     setRead(old => old && old.key === fullKey && ids.every(id => old.over[id] === over[id]) ? old : { key: fullKey, over });
   });
   return read && read.key === fullKey ? read.over : null;
 }
-/** On a measuring copy: words wrap only between words, so one too wide for the box sticks out (useMeasuredOverflow). */
-export const MEASURER_WHOLE_WORDS = "[&_*]:![overflow-wrap:normal] [&_*]:![word-break:normal]";
+
+let wordCanvas: CanvasRenderingContext2D | null = null;
+/** Whether any text in `box` has a word wider than its element's line (hyphenated words may break after a hyphen). */
+function wordTooWide(box: HTMLElement): boolean {
+  wordCanvas ??= document.createElement("canvas").getContext("2d");
+  if (!wordCanvas) return false;
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const seen = new Set<Element>();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const element = node.parentElement;
+    if (!element || seen.has(element) || !node.textContent?.trim()) continue;
+    seen.add(element);
+    const style = getComputedStyle(element);
+    const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    if (room <= 0) continue;
+    wordCanvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const text = style.textTransform === "uppercase" ? (element.textContent ?? "").toUpperCase() : element.textContent ?? "";
+    const words = text.split(/\s+/).flatMap(word => word.split(/(?<=-)/)).filter(Boolean);
+    if (words.some(word => wordCanvas!.measureText(word).width > room + 0.5)) return true;
+  }
+  return false;
+}
 
 /**
  * The type step one list needs: it measures at `level`, and when its rows

@@ -45,7 +45,7 @@ import { KioskAvatar } from "./KioskAvatar";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { GYM_ROW_TYPE, GYM_ROW_TYPE_SMALLEST } from "./kioskTextFit";
-import { MEASURER, MEASURER_WHOLE_WORDS, useBoxSize, useFontsReady, useMeasuredLists, useMeasuredOverflow } from "./useTextFit";
+import { MEASURER, useBoxSize, useFontsReady, useMeasuredLists, useMeasuredOverflow } from "./useTextFit";
 
 /** "Sure?" waits this long for the second tap. */
 const CONFIRM_MS = 4_000;
@@ -396,13 +396,13 @@ const CardMeasurers = memo(function CardMeasurers({ cards, ladder, shapes, headW
   return cards.map((card, index) => ladder.map((x, at) => (
     <div key={`${cardKey(card)}:${at}`}>
       {shapes.map((shape, shapeIndex) => (
-        <div key={shape} className={`${MEASURER} ${MEASURER_WHOLE_WORDS}`} aria-hidden="true" style={{ right: "auto", width: headWidth ?? x }}>
+        <div key={shape} className={MEASURER} aria-hidden="true" style={{ right: "auto", width: headWidth ?? x }}>
           <div ref={element => { heads.current[shapeIndex * 10000 + index * 100 + at] = element; }}>
             <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={stillToggle} onKidSet={stillKidSet} still />
           </div>
         </div>
       ))}
-      <div className={`${MEASURER} ${MEASURER_WHOLE_WORDS}`} aria-hidden="true" style={{ right: "auto", width: x }}>
+      <div className={MEASURER} aria-hidden="true" style={{ right: "auto", width: x }}>
         <ol ref={element => { lists.current[index * 100 + at] = element; }} className="flex flex-col">{rowsOf(card, true)}</ol>
       </div>
     </div>
