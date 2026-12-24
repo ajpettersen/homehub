@@ -72,6 +72,29 @@ export function useMeasuredLists(boxes: React.RefObject<Record<number, HTMLEleme
 }
 
 /**
+ * Whether a word sticks out of each box (`ids` in `boxes`), measured with a wrap that never breaks a word
+ * (MEASURER_WHOLE_WORDS on the measuring copies): true where the longest word is wider than the box, so a narrower
+ * column would break it in the middle. Null until measured for `key`.
+ */
+export function useMeasuredOverflow(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, boolean> | null {
+  const fonts = useFontsReady();
+  const fullKey = `${key}|${ids.join(",")}|${fonts}`;
+  const [read, setRead] = useState<{ key: string; over: Record<number, boolean> } | null>(null);
+  useLayoutEffect(() => {
+    const over: Record<number, boolean> = {};
+    for (const id of ids) {
+      const box = boxes.current?.[id];
+      if (!box) return;
+      over[id] = box.scrollWidth > box.clientWidth + 1;
+    }
+    setRead(old => old && old.key === fullKey && ids.every(id => old.over[id] === over[id]) ? old : { key: fullKey, over });
+  });
+  return read && read.key === fullKey ? read.over : null;
+}
+/** On a measuring copy: words wrap only between words, so one too wide for the box sticks out (useMeasuredOverflow). */
+export const MEASURER_WHOLE_WORDS = "[&_*]:![overflow-wrap:normal] [&_*]:![word-break:normal]";
+
+/**
  * The type step one list needs: it measures at `level`, and when its rows
  * don't fit in `room`, asks for the next smaller step, but only while some
  * text wraps and they would all fit if none did (otherwise smaller type can't

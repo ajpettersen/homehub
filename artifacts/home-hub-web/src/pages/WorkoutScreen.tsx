@@ -89,7 +89,9 @@ export default function WorkoutScreen() {
       if (!response.ok || !body || !Array.isArray(body.workouts)) throw new Error(String(response.status));
       setKids(body);
     } catch {
-      // Keep showing what we had; the next minute tries again.
+      // Keep showing what we had (none: as if no kid had one, so a locked screen shows its keypad); the next minute
+      // tries again.
+      setKids(current => current ?? { today: "", workouts: [] });
     }
   }, []);
 
@@ -223,6 +225,7 @@ export default function WorkoutScreen() {
     pinSet,
     locked: !!lock?.locked,
     today: open ? today : null,
+    kids: kids?.workouts ?? null,
     problem: lock ? todayProblem : lockProblem,
   };
   const exit = signedIn ? () => window.location.assign(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/`) : undefined;
@@ -231,7 +234,7 @@ export default function WorkoutScreen() {
       {/* Full screen on the first tap when the browser didn't open that way (never on a parent's computer). */}
       <div className="contents" onPointerDown={goFullscreen}>
         <KioskGymScreen state={state} music={GYM_MUSIC} photoPath="/api/kiosk/gym/photo"
-          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onTouch={onTouch} onRest={onRest} />
+          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onKidSet={onKidSet} onTouch={onTouch} onRest={onRest} />
       </div>
     </ExitContext.Provider>
   );

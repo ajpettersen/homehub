@@ -2,7 +2,8 @@
 // the server answers, how an answer reads, and the one "a kid finished" moment everything else listens to.
 import assert from "node:assert/strict";
 import {
-  CONGRATS_MS, afterTap, announceKidFinished, answerHere, congratsLine, onKidFinished, setAnswerOf, setLooks, setTap, setsDoneOf, setsText, starsLine, withAnswer,
+  CONGRATS_MS, KID_CARD_ACROSS_PX, STACK_ROW_MIN_PX, afterTap, announceKidFinished, answerHere, cardGroupSizes, congratsLine, kidsRowAt, kindsWithKids,
+  onKidFinished, setAnswerOf, setLooks, setTap, setsDoneOf, shownKindWithKids, starsLine, withAnswer,
 } from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
@@ -96,8 +97,6 @@ assert.equal(congratsLine(""), "Great job!");
 assert.equal(starsLine(1), "+1 star");
 assert.equal(starsLine(5), "+5 stars");
 assert.equal(starsLine(0), null);
-assert.equal(setsText(1), "1 set");
-assert.equal(setsText(3), "3 sets");
 assert.ok(CONGRATS_MS >= 2_000 && CONGRATS_MS <= 5_000, "short");
 
 // ── the signed-in preview: today's gym routines from Kids → Routines' own list, as the screen would get them ──
@@ -129,6 +128,41 @@ assert.ok(CONGRATS_MS >= 2_000 && CONGRATS_MS <= 5_000, "short");
   assert.ok(!JSON.stringify(kids).includes("memberId"), "no ids of people");
   assert.deepEqual(kidWorkoutsFromApp(routines.map(r => ({ ...r, showsOn: undefined })), members, "2026-12-24"), [], "before 0151 every routine is the kitchen's");
   assert.equal(kidWorkoutsFromApp([routine(9, 4, { sets: undefined })], members, "2026-12-24")[0].sets, 3, "no sets listed: three");
+}
+
+// The tabs with the kids' cards: always on Workout, open while the parents' are locked, never a Run tab of their own.
+{
+  assert.deepEqual(kindsWithKids([], 0), [], "nobody: no tabs");
+  assert.deepEqual(kindsWithKids([], 2), ["workout"], "only kids: Workout");
+  assert.deepEqual(kindsWithKids(["run"], 1), ["workout", "run"], "a parent's run and a kid's workout: Workout then Run");
+  assert.deepEqual(kindsWithKids(["workout", "run"], 3), ["workout", "run"], "already a Workout tab: as it was");
+  assert.deepEqual(kindsWithKids(["run"], 0), ["run"], "no kids: the parents' tabs");
+  const strength = { title: "Full body strength", exercises: [{ name: "Goblet squat" }], done: false };
+  const run = { title: "Easy run", exercises: [], done: false };
+  assert.equal(shownKindWithKids([run, strength], 2, null), "workout", "with kids, Workout first, even when the run comes first");
+  assert.equal(shownKindWithKids([run], 2, "run"), "run", "Run picked, with a run: Run");
+  assert.equal(shownKindWithKids([strength], 2, "run"), "workout", "Run picked but no run today: Workout");
+  assert.equal(shownKindWithKids([], 1, null), "workout", "only a kid's: Workout");
+  assert.equal(shownKindWithKids([run, strength], 0, null), "run", "no kids: the parents' rule (the first not done)");
+  assert.equal(shownKindWithKids([], 0, null), null, "nobody: nothing");
+}
+
+// How many cards go across: a kid's counts narrower, so two parents and four kids fit the 853 px tablet (821 px
+// inside its margins) with no pager; more go in groups beside a pager, each group as many as fit.
+{
+  assert.equal(KID_CARD_ACROSS_PX < 150, true);
+  assert.deepEqual(cardGroupSizes([], 821, 64), []);
+  assert.deepEqual(cardGroupSizes([false, false, true, true, true, true], 821, 64), [6], "2 parents + 4 kids at 853: one screen");
+  assert.deepEqual(cardGroupSizes([false, false, true, true, true], 930, 64), [5], "2 parents + 3 kids at 962: one screen");
+  assert.deepEqual(cardGroupSizes([false, false, false, false, false, false], 821, 64), [4, 2], "six parents' cards: 4 beside the pager, then 2");
+  assert.deepEqual(cardGroupSizes([false, false, true, true, true], 569, 64), [3, 2], "portrait 601 px: in groups");
+  assert.deepEqual(cardGroupSizes([false], 100, 64), [1], "always at least one");
+  // On a tall screen the kids' go under the parents' instead of a pager.
+  assert.equal(kidsRowAt([false, false, true, true, true], 569, 750), 2, "portrait: the kids' row under the parents'");
+  assert.equal(kidsRowAt([false, false, true, true, true], 569, 2 * STACK_ROW_MIN_PX), null, "too short for two rows: the pager");
+  assert.equal(kidsRowAt([false, false, true, true, true], 930, 750), null, "all fit across: one row");
+  assert.equal(kidsRowAt([true, true, true, true, true, true], 569, 750), null, "only kids: no parents' row to go under");
+  assert.equal(kidsRowAt([false, false, false, false, false, true], 569, 750), null, "the parents' row itself doesn't fit across: the pager");
 }
 
 console.log("kiosk-gym-kids: ok");

@@ -166,7 +166,7 @@ const LADDER_FINE_STEP = 1.08;
 const LADDER_FINE_UNDER_PX = 320;
 const LADDER_STEP = 1.2;
 /** Counting how many cards go across, each this wide: five at 853 px and at 962 (two parents and three kids). */
-const CARD_ACROSS_PX = 150;
+export const CARD_ACROSS_PX = 150;
 
 /** The most cards side by side in `width` px; more page as a group (a pager beside them). */
 export function cardsAcross(width: number): number {
@@ -224,6 +224,12 @@ export interface CardMeasures {
   rows: number[][][];
   /** Each card's header's height when the card is one column of each width (a lone card's: the whole width). */
   heads: number[][];
+  /**
+   * Whether every word of the card (header and rows) fits a column of each width: words[card][width]. A width where
+   * one doesn't is never used, so no word breaks in the middle ("Pla nk") while a wider column or smaller type could
+   * keep it whole. Missing: every width.
+   */
+  words?: boolean[][];
 }
 export interface CardPlan {
   /** The card's width, px (the last card also takes the pixel or two the rounding leaves). */
@@ -255,6 +261,7 @@ export type CardsPlan = { kind: "smaller" } | { kind: "fits" | "pages"; cards: C
 export function planCards(input: { step: number; smallest: number; width: number; height: number; measures: CardMeasures; chrome: number; pagerRow: number }): CardsPlan {
   const { step, smallest, width, height, measures, chrome, pagerRow } = input;
   const { widths, rows, heads } = measures;
+  const wordsFit = (card: number, at: number) => measures.words?.[card]?.[at] !== false;
   const n = rows.length;
   if (n === 0 || widths.length === 0) return { kind: "fits", cards: [], header: null };
   const g = cardsGeometry(n);
@@ -265,6 +272,7 @@ export function planCards(input: { step: number; smallest: number; width: number
   const needs = (card: number, at: number, room: number) => Math.max(1, pagesByHeight(rows[card][at], room).length);
   // Each card at its narrowest whole, and in how many columns.
   const leanest = rows.map((_, card) => widths.reduce<{ width: number; columns: number }>((best, x, at) => {
+    if (!wordsFit(card, at)) return best;
     const columns = needs(card, at, roomUnder(heads[card][at]));
     const cardWidth = columns * x + (columns - 1) * g.columnGap + 2 * g.pad;
     return columns <= Math.min(CARD_COLUMNS_MAX, rowsIn(card)) && cardWidth < best.width ? { width: cardWidth, columns } : best;
@@ -301,7 +309,7 @@ export function planCards(input: { step: number; smallest: number; width: number
     for (let columns = 1; columns <= Math.min(CARD_COLUMNS_MAX, rowsIn(card)); columns++) {
       const x = columnWidthIn(cardWidth, n, columns);
       const at = widestUpTo(x);
-      if (at >= 0) options.push({ columns, x, at });
+      if (at >= 0 && wordsFit(card, at)) options.push({ columns, x, at });
     }
     const holds = (option: { columns: number; at: number }) => needs(card, option.at, room) <= option.columns;
     const easy = Math.max(1, ...options.filter(option => n === 1 && option.x >= COLUMN_EASY_PX).map(option => option.columns));
@@ -437,11 +445,15 @@ export function musicRoomsFailure(status: number | null, error?: unknown): strin
 }
 
 /**
- * Where a tap on the resting screen goes: the workouts, when there's one today and they're open (no PIN,
- * or unlocked), else the music (AJ, 2026-12-23). A locked screen can't know about today's workouts.
+ * Where a tap on the resting screen goes (2026-12-24, with the kids' workouts): the Workout tab whenever anyone has
+ * a workout on it today, else Run, else Music. `kinds` are today's tabs that can open: the parents' only once their
+ * workouts are open (no PIN, or unlocked: a locked screen can't know about them), and Workout whenever a kid has a
+ * workout today (theirs are open while locked; lib/gymKids.ts kindsWithKids).
  */
-export function wakeTab(input: { locked: boolean; workoutsToday: number }): GymTab {
-  return !input.locked && input.workoutsToday > 0 ? "workouts" : "music";
+export function wakeTab(kinds: GymWorkoutKind[]): { tab: GymTab; kind: GymWorkoutKind | null } {
+  if (kinds.includes("workout")) return { tab: "workouts", kind: "workout" };
+  if (kinds.includes("run")) return { tab: "workouts", kind: "run" };
+  return { tab: "music", kind: null };
 }
 
 /** Whether the screen should be resting: ten minutes since the last touch. */

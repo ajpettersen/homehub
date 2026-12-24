@@ -12,10 +12,9 @@
 //                      Workout tab and a Run tab, one card each · "typical" AJ's strength workout (8 exercises)
 //                      and a Together one with Emily (no time): two cards on Workout, no Run tab · "one" only the
 //                      strength workout · "both" AJ's and Emily's days, a strength workout and a run each: two
-//                      cards side by side on each tab · "five" five strength workouts side by side, the most that
-//                      fit at 853 px (AJ's 9 exercises, Emily's 6 and three short ones for made-up kids, standing
-//                      in for the kids' cards to come; the preview, which picks by the screen's people, shows
-//                      AJ's and Emily's), and AJ's run · "busy" five workouts, all on Workout
+//                      cards side by side on each tab · "five" five cards side by side on Workout, the most that
+//                      fit at 853 px: AJ's 9 exercises, Emily's 6 and three kids' (__gymFakeKids defaults to 3
+//                      here), and AJ's run · "busy" five workouts, all on Workout
 //                      (one logged) · "many" twelve, the most the server sends: ten on Workout (more than fit
 //                      across: they page as a group), two on Run · "long" very long names, titles and notes ·
 //                      "huge" a strength workout of 16 exercises with long notes, and the run · "empty" nothing
@@ -47,10 +46,6 @@
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const AJ = { id: "1", name: long() ? "Adam-Jonathan" : "AJ", color: "#1D4ED8" };
   const EMILY = { id: "2", name: long() ? "Emily-Margaret" : "Emily", color: "#C2185B" };
-  // Made-up kids for "five" (the kids' own cards come later, from their own data).
-  const SAM = { id: "11", name: "Sam", color: "#2E7D32" };
-  const MAX = { id: "12", name: "Max", color: "#EF6C00" };
-  const IVY = { id: "13", name: "Ivy", color: "#6A1B9A" };
   const ex = (id, name, sets, reps, weightLbs, durationSeconds, notes = null) => ({ id: String(id), name, sets, reps, weightLbs, durationSeconds, notes });
   const LONG_NOTE = "Keep your chest up and your core braced the whole time, breathe out on the way up, and rest a full two minutes between sets";
   // The strength workout's list at N exercises (`__gymFakeExercises`): again from the top, numbered, as long as needed.
@@ -103,9 +98,6 @@
       const upper = { ...card("103", "Upper body push", EMILY, "07:30", ["Push-up", "Dumbbell bench press", "Overhead press", "Triceps dip", "Lateral raise", "Face pull"].map((name, i) => ex(`103${i}`, name, 3, 10, i % 2 ? 20 : null, null))), durationMinutes: 35 };
       return [
         fullBody("101", AJ, "06:00"), upper,
-        card("121", "Push-ups and planks", SAM, "15:30", [ex("1211", "Push-up", 3, 10, null, null, "Knees down is fine"), ex("1212", "Plank", 3, null, null, 30), ex("1213", "Jumping jacks", 2, 20, null, null)]),
-        card("122", "Soccer drills", MAX, "15:30", [ex("1221", "Toe taps", 3, null, null, 30), ex("1222", "Dribble the cones", 4, null, null, null, "Left foot, then right"), ex("1223", "Wall passes", 3, 20, null, null), ex("1224", "Juggling", null, null, null, 120, "Count your best")]),
-        card("123", "Stretch and balance", IVY, "16:00", [ex("1231", "Tree pose", 2, null, null, 30, "Each leg"), ex("1232", "Bear crawl", 3, null, null, 20), ex("1233", "Frog jumps", 2, 10, null, null)]),
         easyRun("102", AJ, "17:30"),
       ];
     }
@@ -257,7 +249,7 @@
   ];
   const kidsBusy = () => window.__gymFakeKids === "busy";
   const kidsLong = () => kidsBusy() || window.__gymFakeKidsLong === true || long();
-  const kidCount = () => (kidsBusy() ? 4 : Math.max(0, Math.min(4, window.__gymFakeKids === undefined ? 2 : Number(window.__gymFakeKids) || 0)));
+  const kidCount = () => (kidsBusy() ? 4 : Math.max(0, Math.min(4, window.__gymFakeKids === undefined ? (window.__gymFake === "five" ? 3 : 2) : Number(window.__gymFakeKids) || 0)));
   const kidExerciseCount = () => (kidsBusy() ? 12 : Math.max(1, Math.min(12, Number(window.__gymFakeKidExercises) || 4)));
   const kidSets = () => Math.max(1, Math.min(5, Number(window.__gymFakeKidSets) || 3));
   const KID_WORKOUT_NAMES = ["After-school workout", "Hockey strength", "Little workout", "Wiggle workout"];

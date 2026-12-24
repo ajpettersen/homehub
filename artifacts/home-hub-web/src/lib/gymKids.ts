@@ -9,6 +9,8 @@
 // tap means, what the card shows meanwhile, and tells whoever listens that a
 // kid finished. Pure, for test/kiosk-gym-kids.test.mjs.
 
+import { CARD_ACROSS_PX, GYM_KINDS, cardsGeometry, shownKind, type GymWorkoutKind } from "./gymScreen.ts";
+
 /** One exercise: a routine step's words and picture (components/kiosk/routineIcons.ts). */
 export interface GymKidExercise { id: string; text: string; icon: string }
 
@@ -166,7 +168,71 @@ export function starsLine(stars: number): string | null {
   return stars > 0 ? `+${stars} ${stars === 1 ? "star" : "stars"}` : null;
 }
 
-/** "3 sets", "1 set". */
-export function setsText(sets: number): string {
-  return `${sets} ${sets === 1 ? "set" : "sets"}`;
+
+// ── The kids' cards on the Workout tab (components/kiosk/KioskGymWorkouts.tsx, KioskGymScreen.tsx) ──
+// A kid's workout is always on Workout, beside the parents' strength workouts, and open while the parents' are
+// locked. These are the tabs' rules with the kids counted; the parents' own stay in lib/gymScreen.ts.
+
+/** Today's kinds, in tab order, with the kids': Workout as soon as one kid has a workout today. */
+export function kindsWithKids(kinds: GymWorkoutKind[], kids: number): GymWorkoutKind[] {
+  if (kids <= 0 || kinds.includes("workout")) return kinds;
+  return GYM_KINDS.filter(kind => kind === "workout" || kinds.includes(kind));
+}
+
+/**
+ * The tab on screen with the kids' cards: with a kid's workout today, Workout unless Run is picked (and has a
+ * parent's run), as the resting clock's tap does (lib/gymScreen.ts wakeTab); else the parents' rule (shownKind: the
+ * one picked while it has a workout, else the first not done yet).
+ */
+export function shownKindWithKids(workouts: Parameters<typeof shownKind>[0], kids: number, picked: GymWorkoutKind | null): GymWorkoutKind | null {
+  if (kids > 0) return picked === "run" && shownKind(workouts, "run") === "run" ? "run" : "workout";
+  return shownKind(workouts, picked);
+}
+
+/**
+ * Counting how many cards go across: a kid's this narrow, two set buttons side by side (a parent's is
+ * CARD_ACROSS_PX). Two parents and four kids fit across the 853 px tablet.
+ */
+export const KID_CARD_ACROSS_PX = 120;
+
+/**
+ * How a tab's cards go across `width` px, in order (`kid`: which are kids' cards): all of them at once when they fit
+ * at their narrowest, else groups of as many as fit beside a pager `pagerPx` wide. Each entry is a group's size.
+ */
+export function cardGroupSizes(kid: boolean[], width: number, pagerPx: number): number[] {
+  if (kid.length === 0) return [];
+  const gap = cardsGeometry(2).cardGap;
+  const fitFrom = (from: number, room: number) => {
+    let used = -gap;
+    let count = 0;
+    for (let at = from; at < kid.length; at++) {
+      used += gap + (kid[at] ? KID_CARD_ACROSS_PX : CARD_ACROSS_PX);
+      if (used > room) break;
+      count += 1;
+    }
+    return Math.max(1, count);
+  };
+  if (fitFrom(0, width) >= kid.length) return [kid.length];
+  const room = Math.max(0, width - pagerPx);
+  const sizes: number[] = [];
+  for (let at = 0; at < kid.length; at += sizes[sizes.length - 1]) sizes.push(fitFrom(at, room));
+  return sizes;
+}
+
+/** A row of cards is never stacked shorter than this, px (portrait: the parents' over the kids'). */
+export const STACK_ROW_MIN_PX = 320;
+/** Between the two rows, px. */
+export const STACK_ROW_GAP_PX = 8;
+
+/**
+ * On a tall screen (portrait), the parents' cards in one row over the kids' in another, rather than a pager: when
+ * they don't all go across, but each row does and both are at least STACK_ROW_MIN_PX tall. The first kid's card's
+ * place (the kids' come after the parents'), else null.
+ */
+export function kidsRowAt(kid: boolean[], width: number, height: number): number | null {
+  const first = kid.indexOf(true);
+  if (first <= 0 || height < 2 * STACK_ROW_MIN_PX + STACK_ROW_GAP_PX) return null;
+  if (cardGroupSizes(kid, width, 0).length === 1) return null;
+  const fits = (part: boolean[]) => cardGroupSizes(part, width, 0).length === 1;
+  return fits(kid.slice(0, first)) && fits(kid.slice(first)) ? first : null;
 }

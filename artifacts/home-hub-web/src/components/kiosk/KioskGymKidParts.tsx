@@ -1,20 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Loader2 } from "lucide-react";
 import {
-  announceKidFinished, setLooks, setTap, setsText, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
+  announceKidFinished, setLooks, setTap, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
 } from "@/lib/gymKids";
+import { starsChipName } from "@/lib/kioskCelebrate";
 import { KioskAvatar } from "./KioskAvatar";
 import { KIOSK_TAP } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
 import { StarBadge } from "./StarBadge";
 
 // A kid's workout card on the gym screen's Workout tab, beside the parents' (components/kiosk/KioskGymWorkouts.tsx
-// lays them out and measures them): the header (the kid's letter and first name, then the workout's name and what
-// it's worth), the exercises once each with their pictures, and a row of Set 1, Set 2, Set 3 along the bottom. One
-// tap does the next set, a second tap on the last one done takes it back, later ones wait. The last set pays the
-// stars at once (the server's answer says so) and that's the one moment the rest hangs on (lib/gymKids.ts
-// announceKidFinished): the stars, "Great job!", anything later. Words wrap between words and are never cut off;
-// the type comes from the card's step (GYM_ROW_TYPE), shared with the parents' cards.
+// lays them out and measures them): the header (the kid's letter and first name, the workout's name, then a row of
+// Set 1, Set 2, Set 3 ending in what it's worth), and the exercises once each with their pictures. One tap does the
+// next set, a second tap on the last one done takes it back, later ones wait. The last set pays the stars at once
+// (the server's answer says so) and that's the one moment the rest hangs on (lib/gymKids.ts announceKidFinished):
+// the stars, "Great job!", anything later. Words wrap between words and are never cut off; the type comes from the
+// card's step (GYM_ROW_TYPE), shared with the parents' cards.
 
 /** A step of the gym cards' type (GYM_ROW_TYPE in kioskTextFit.ts). */
 export interface GymType { title: string; name: string; detail: string }
@@ -31,38 +32,41 @@ const PICTURE = [
 ] as const;
 const at = <T,>(list: readonly T[], step: number) => list[Math.max(0, Math.min(list.length - 1, step))];
 
-/** The space between two set buttons, px (the measuring copies and the plan agree on it). */
-export const SET_GAP_PX = 6;
-/** A set button's side: a finger's, whatever the type. */
-export const SET_BUTTON_PX = KIOSK_TAP;
-
-/** Set buttons that go across in `width` px, at least one. */
-export function setsPerRow(width: number): number {
-  return Math.max(1, Math.floor((width + SET_GAP_PX) / (SET_BUTTON_PX + SET_GAP_PX)));
-}
+/** The space between two set buttons, px. */
+const SET_GAP_PX = 6;
+/**
+ * A set button: a finger's height, whatever the type, and just narrow enough that two go across the narrowest card
+ * column (90 px, lib/gymScreen.ts cardsGeometry).
+ */
+const SET_BUTTON = { width: 42, height: KIOSK_TAP } as const;
 
 /**
- * A kid's card header: their letter in their colour and first name, then the workout's name (whole, wrapping) with
- * its worth. As tall in every state, so nothing moves under a finger when a set is done.
+ * A kid's card header: their letter in their colour and first name, the workout's name (whole, wrapping between
+ * words), then their sets and what finishing is worth. As tall in every state, so nothing moves under a finger when a
+ * set is done; measured with the parents' headers (`still`: a measuring copy, no taps).
  */
-export function KidCardHeader({ workout, type, minHeight }: {
+export function KidCardHeader({ workout, type, minHeight, onSet, still = false }: {
   workout: GymKidWorkout; type: GymType;
   /** The tallest header among the cards, so their lists start level. */
   minHeight?: number;
+  onSet: OnKidSet;
+  still?: boolean;
 }) {
   return (
-    <header className="flex shrink-0 flex-col gap-1 border-b border-border/60 py-2" style={minHeight ? { minHeight } : undefined}>
-      <div className="flex items-center gap-2">
+    <header className="flex shrink-0 flex-col gap-1 border-b border-border/60 pt-2" style={minHeight ? { minHeight } : undefined}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <KioskAvatar memberId={null} name={workout.kidName} initials={null} color={workout.kidColor} className="h-10 w-10 text-base font-bold" />
-        {/* First names only; a long one wraps between words, never "…". */}
-        <h2 className={`min-w-0 flex-1 break-words font-semibold ${type.title}`}>{workout.kidName}</h2>
+        {/* First names only. One too long for beside the letter goes under it (never broken in two there); wider
+            than the whole card, it wraps, never "…". */}
+        <h2 className={`min-w-0 flex-[1_1_auto] break-words font-semibold ${type.title}`}>{workout.kidName}</h2>
       </div>
-      <div className="flex items-start gap-2">
-        <p className={`min-w-0 flex-1 break-words font-medium text-muted-foreground ${type.detail}`}>
-          {workout.name} · {setsText(workout.sets)}
-        </p>
-        <StarBadge stars={workout.points} size="sm" />
-      </div>
+      <p className={`break-words font-medium text-muted-foreground ${type.detail}`}>{workout.name}</p>
+      <KidSets workout={workout} onSet={onSet} still={still} trailing={workout.points > 0 && (
+        // Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name).
+        <span className="flex shrink-0 items-center" style={{ height: SET_BUTTON.height }} data-kid-stars-name={still ? undefined : starsChipName(workout.kidName)}>
+          <StarBadge stars={workout.points} size="sm" />
+        </span>
+      )} />
     </header>
   );
 }
@@ -84,10 +88,10 @@ export function KidNoExercises({ type, still = false }: { type: GymType; still?:
 }
 
 /**
- * The row of sets along a kid's card: Set 1, Set 2, Set 3, 48 px each, wrapping onto a second row when the card is
- * narrow. One size in every state. `still`: a measuring copy (no taps).
+ * A kid's sets, under their name: Set 1, Set 2, Set 3, a finger's size each, then `trailing` (what it's worth),
+ * wrapping onto another row when the card is narrow. One size in every state. `still`: a measuring copy (no taps).
  */
-export function KidSets({ workout, onSet, still = false }: { workout: GymKidWorkout; onSet: OnKidSet; still?: boolean }) {
+export function KidSets({ workout, onSet, still = false, trailing }: { workout: GymKidWorkout; onSet: OnKidSet; still?: boolean; trailing?: ReactNode }) {
   const looks = setLooks(workout);
   const [busy, setBusy] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -126,16 +130,17 @@ export function KidSets({ workout, onSet, still = false }: { workout: GymKidWork
   };
 
   return (
-    <div className="relative shrink-0 pb-2 pt-2" aria-hidden={still || undefined}>
+    <div className="relative shrink-0 pb-2 pt-1" aria-hidden={still || undefined}>
       <div className="flex flex-wrap" style={{ gap: SET_GAP_PX }} role={still ? undefined : "group"} aria-label={still ? undefined : `${workout.kidName}'s sets`}>
         {looks.map((look, index) => (
           <SetButton key={index} set={index + 1} look={look} saving={busy === index + 1} still={still}
             buttonRef={element => { buttons.current[index + 1] = element; }} onTap={() => void tap(index + 1)} workout={workout} />
         ))}
+        {trailing}
       </div>
-      {/* Over the list's last line for a moment: the card keeps its height. */}
+      {/* Over the list's first lines for a moment, never wider than the card: the card keeps its height. */}
       {problem && (
-        <p role="alert" className="absolute bottom-full left-0 z-10 mb-1 max-w-[16rem] rounded-xl bg-destructive px-2 py-1 text-sm font-semibold leading-tight text-destructive-foreground shadow-lg">
+        <p role="alert" className="absolute inset-x-0 top-full z-10 rounded-xl bg-destructive px-2 py-1 text-center text-sm font-semibold leading-tight text-destructive-foreground shadow-lg">
           {problem}
         </p>
       )}
@@ -147,7 +152,7 @@ const LOOKS: Record<SetLook, string> = {
   done: "bg-emerald-600 text-white",
   undo: "bg-emerald-600 text-white ring-2 ring-emerald-300 ring-offset-2 ring-offset-background active:bg-emerald-700 dark:ring-emerald-700",
   next: "border-2 border-emerald-500 bg-background/70 text-emerald-800 shadow-sm active:bg-emerald-500/15 dark:text-emerald-200",
-  later: "border-2 border-border/70 text-muted-foreground opacity-60",
+  later: "border-2 border-dashed border-muted-foreground/40 bg-background/30 text-muted-foreground",
 };
 
 function SetButton({ set, look, saving, still, buttonRef, onTap, workout }: {
@@ -160,7 +165,7 @@ function SetButton({ set, look, saving, still, buttonRef, onTap, workout }: {
     <button ref={buttonRef} type="button" onClick={onTap} tabIndex={still ? -1 : undefined}
       disabled={!still && (look === "done" || look === "later" || saving)} aria-label={label}
       className={`flex shrink-0 flex-col items-center justify-center rounded-2xl leading-none transition-colors ${LOOKS[look]}`}
-      style={{ width: SET_BUTTON_PX, height: SET_BUTTON_PX }} data-set-look={look}>
+      style={SET_BUTTON} data-set-look={look}>
       <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">Set</span>
       {saving
         ? <Loader2 className="mt-0.5 h-5 w-5 animate-spin" aria-hidden="true" />

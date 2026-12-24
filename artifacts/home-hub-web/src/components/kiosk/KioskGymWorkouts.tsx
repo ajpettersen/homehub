@@ -20,26 +20,32 @@
 // Only a card too long even at 11 px pages, inside itself; more cards than
 // fit across (cardsAcross: five at 853 and 962 px) page as a group.
 //
-// The kids' workouts (next, another builder) join these tabs as cards of
-// their own: one more `GymCard` type, with its header and rows below,
-// measured and laid out with the rest. While the workouts are locked the
-// screen shows the keypad (KioskGymLock) instead of all this; once kids'
-// cards can show while locked, the adults' cards give way to one compact
-// locked card among them that opens the keypad.
+// The kids' workouts (Kids → Routines → Shows on: Gym screen; lib/gymKids.ts)
+// are cards of their own on Workout, after the parents', oldest first: the
+// kid's letter and first name, their sets, then the exercises with their
+// pictures (components/kiosk/KioskGymKidParts.tsx), measured and laid out
+// with the rest. They count narrower than a parent's card for how many go
+// across (cardGroupSizes), so two parents and four kids fit the tablet
+// without a pager. The kids' cards are open while the parents' are locked:
+// then the parents' give way to one compact locked card that opens the
+// keypad (KioskGymScreen.tsx draws it over the screen). With no kid's
+// workout today, the keypad stands for the locked workouts as before.
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronLeft, ChevronRight, Dumbbell, Loader2, Undo2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Dumbbell, Loader2, Lock, Undo2 } from "lucide-react";
 import {
-  cardGroups, cardsAcross, cardsGeometry, columnLadder, defaultKind, exerciseColumns, exerciseLine, exerciseParts, nextTypeStep, peopleText, planCards, workoutsOfKind,
+  cardsGeometry, columnLadder, defaultKind, exerciseColumns, exerciseLine, exerciseParts, nextTypeStep, peopleText, planCards, workoutsOfKind,
   workoutTimeText,
   type GymPerson, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
+import { STACK_ROW_GAP_PX, cardGroupSizes, kidsRowAt, type GymKidWorkout } from "@/lib/gymKids";
 import { FitBlock } from "./KioskFitText";
+import { KidCardHeader, KidExerciseRow, KidNoExercises, type OnKidSet } from "./KioskGymKidParts";
 import { KioskAvatar } from "./KioskAvatar";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { GYM_ROW_TYPE, GYM_ROW_TYPE_SMALLEST } from "./kioskTextFit";
-import { MEASURER, useBoxSize, useFontsReady, useMeasuredLists } from "./useTextFit";
+import { MEASURER, MEASURER_WHOLE_WORDS, useBoxSize, useFontsReady, useMeasuredLists, useMeasuredOverflow } from "./useTextFit";
 
 /** "Sure?" waits this long for the second tap. */
 const CONFIRM_MS = 4_000;
@@ -83,37 +89,81 @@ type OnToggle = (workout: GymWorkout, done: boolean) => Promise<string | null>;
 type HeaderShape = "wide" | "round" | "stacked";
 
 /**
- * A card on the Workout or Run tab: one workout, one person's or a shared one. The kids' workouts are the next
- * type here (one card per kid, from their own data), each with its own header and rows below.
+ * A card on the Workout or Run tab: one workout, one person's or a shared one, or a kid's workout (Workout only),
+ * each with its own header and rows below.
  */
-type GymCard = { type: "workout"; workout: GymWorkout };
+type GymCard = { type: "workout"; workout: GymWorkout } | { type: "kid"; workout: GymKidWorkout };
 
 const cardKey = (card: GymCard) => `${card.type}:${card.workout.id}`;
-/** What's measured on a card: a change starts the type again from the largest. */
-const cardContent = (card: GymCard) => [card.workout.id, card.workout.title, metaText(card.workout), card.workout.planned,
-  card.workout.participants.map(person => person.id),
-  card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()])];
+/** A card's name for buttons read aloud: the workout's title, or the kid's name and workout. */
+const cardTitle = (card: GymCard) => (card.type === "kid" ? `${card.workout.kidName}: ${card.workout.name}` : card.workout.title);
+/**
+ * What's measured on a card: a change starts the type again from the largest. A kid's sets done aren't in it: the
+ * card is as tall whatever's done, so a tap never changes the type.
+ */
+const cardContent = (card: GymCard) => (card.type === "kid"
+  ? [card.workout.id, card.workout.kidName, card.workout.name, card.workout.sets, card.workout.points,
+    card.workout.exercises.map(exercise => [exercise.id, exercise.text, exercise.icon])]
+  : [card.workout.id, card.workout.title, metaText(card.workout), card.workout.planned, card.workout.participants.map(person => person.id),
+    card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()])]);
 /** Its rows: one per exercise, or the one line saying there are none. */
 const rowCount = (card: GymCard) => Math.max(1, card.workout.exercises.length);
 
-export function KioskGymWorkouts({ today, kind, compact, onToggle }: {
-  /** Today's workouts for the screen's people (Settings → Wall screen → Screens), in the server's order. */
-  today: GymToday;
+export function KioskGymWorkouts({ today, kids, kind, compact, onToggle, onKidSet, onOpenLock }: {
+  /** Today's workouts for the screen's people (Settings → Wall screen → Screens), in the server's order; null while locked. */
+  today: GymToday | null;
+  /** The kids' workouts today, oldest first (open while locked). */
+  kids: GymKidWorkout[];
   /** The tab on screen; null: the one the workouts open to. */
   kind: GymWorkoutKind | null;
   compact: boolean;
   /** Checks a planned workout off (true) or undoes it (false); resolves to what went wrong, else null. */
   onToggle: OnToggle;
+  /** Marks a kid's set done or not; resolves to the server's answer. */
+  onKidSet: OnKidSet;
+  /** While the parents' workouts are locked: opens the keypad. */
+  onOpenLock?: () => void;
 }) {
-  if (today.people.length === 0) {
+  const shown = kind ?? (today ? defaultKind(today.workouts) : null) ?? "workout";
+  const kidCards: GymCard[] = shown === "workout" ? kids.map(workout => ({ type: "kid" as const, workout })) : [];
+  if (!today) {
+    // Locked: the parents' cards as one that opens the keypad, then the kids'.
+    return (
+      <div className="flex h-full min-h-0 min-w-0 gap-2">
+        <LockedCard onOpen={onOpenLock} />
+        {kidCards.length > 0 && (
+          <div className="min-h-0 min-w-0 flex-1"><CardGroups key={shown} cards={kidCards} compact={compact} onToggle={onToggle} onKidSet={onKidSet} /></div>
+        )}
+      </div>
+    );
+  }
+  const cards: GymCard[] = [
+    ...(today.people.length > 0 ? workoutsOfKind(today.workouts, shown).map(workout => ({ type: "workout" as const, workout })) : []),
+    ...kidCards,
+  ];
+  if (cards.length === 0 && today.people.length === 0) {
     return <Notice title="Whose workouts?" text="Pick whose workouts this screen shows in HomeHub: Settings → Wall screen → Screens." />;
   }
-  if (today.workouts.length === 0) {
+  if (cards.length === 0) {
     return <Notice title="Rest day" text={`Nothing is planned today for ${peopleText(today.people)}.`} />;
   }
-  const shown = kind ?? defaultKind(today.workouts) ?? "workout";
-  const cards: GymCard[] = workoutsOfKind(today.workouts, shown).map(workout => ({ type: "workout", workout }));
-  return <CardGroups key={shown} cards={cards} compact={compact} onToggle={onToggle} />;
+  return <CardGroups key={shown} cards={cards} compact={compact} onToggle={onToggle} onKidSet={onKidSet} />;
+}
+
+/**
+ * The parents' workouts while locked, beside the kids' cards: one narrow card that opens the keypad. It says nothing
+ * about the workouts (the server sends none until the PIN is right).
+ */
+function LockedCard({ onOpen }: { onOpen?: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} aria-label="Parents' workouts are locked. Tap to type the PIN"
+      className={`flex h-full w-[8.5rem] shrink-0 flex-col items-center justify-center gap-3 rounded-3xl px-3 text-center active:bg-muted/40 ${GLASS}`}
+      data-testid="gym-locked-card">
+      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/12 text-primary"><Lock className="h-7 w-7" aria-hidden /></span>
+      <span className="break-words text-lg font-semibold leading-tight">Parents' workouts</span>
+      <span className={`break-words text-muted-foreground ${KIOSK_TEXT.meta}`}>Locked. Tap to unlock.</span>
+    </button>
+  );
 }
 
 function Notice({ title, text }: { title: string; text: string }) {
@@ -134,18 +184,38 @@ function metaText(workout: GymWorkout): string {
   return [workoutTimeText(workout.scheduledTime), workout.durationMinutes ? `${workout.durationMinutes} min` : null, people].filter(Boolean).join(" · ");
 }
 
-/** The tab's cards, a group at a time when there are more than fit across (a pager beside them). */
-function CardGroups({ cards, compact, onToggle }: { cards: GymCard[]; compact: boolean; onToggle: OnToggle }) {
+/**
+ * The tab's cards, a group at a time when there are more than fit across (a pager beside them); a kid's card counts
+ * narrower than a parent's (cardGroupSizes). On a tall screen the kids' cards go in a row under the parents' instead,
+ * when each row fits across (kidsRowAt).
+ */
+function CardGroups({ cards, compact, onToggle, onKidSet }: { cards: GymCard[]; compact: boolean; onToggle: OnToggle; onKidSet: OnKidSet }) {
   const [areaRef, area] = useBoxSize<HTMLDivElement>();
   const [group, setGroup] = useState(0);
-  const grouped = area.width > 0 && cards.length > cardsAcross(area.width);
+  const kid = cards.map(card => card.type === "kid");
+  const kidsAt = area.width > 0 ? kidsRowAt(kid, area.width, area.height) : null;
+  if (kidsAt !== null) {
+    const rowHeight = Math.floor((area.height - STACK_ROW_GAP_PX) / 2);
+    return (
+      <div ref={areaRef} className="flex h-full min-h-0 min-w-0 flex-col" style={{ gap: STACK_ROW_GAP_PX }}>
+        {[cards.slice(0, kidsAt), cards.slice(kidsAt)].map(row => (
+          <div key={row[0].type} className="flex min-h-0 min-w-0" style={{ height: rowHeight }}>
+            <CardRow key={row.map(cardKey).join()} cards={row} width={area.width} height={rowHeight} compact={compact} onToggle={onToggle} onKidSet={onKidSet} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const sizes = area.width > 0 ? cardGroupSizes(kid, area.width, GROUP_PAGER_PX) : [cards.length];
+  const grouped = sizes.length > 1;
   const width = Math.max(0, area.width - (grouped ? GROUP_PAGER_PX : 0));
-  const groups = cardGroups(cards.length, grouped ? cardsAcross(width) : cards.length).map(([from, to]) => cards.slice(from, to));
+  const groups: GymCard[][] = [];
+  for (let at = 0, index = 0; index < sizes.length; at += sizes[index], index += 1) groups.push(cards.slice(at, at + sizes[index]));
   const current = Math.min(group, groups.length - 1);
   return (
     <div ref={areaRef} className="flex h-full min-h-0 min-w-0 gap-3">
       {area.width > 0 && area.height > 0 && (
-        <CardRow key={`${current}:${groups[current].map(cardKey).join()}`} cards={groups[current]} width={width} height={area.height} compact={compact} onToggle={onToggle} />
+        <CardRow key={`${current}:${groups[current].map(cardKey).join()}`} cards={groups[current]} width={width} height={area.height} compact={compact} onToggle={onToggle} onKidSet={onKidSet} />
       )}
       {grouped && (
         <div className="flex w-[3.25rem] shrink-0 flex-col items-center justify-center gap-2" aria-label="More workouts">
@@ -161,7 +231,9 @@ function CardGroups({ cards, compact, onToggle }: { cards: GymCard[]; compact: b
 }
 
 /** Cards shown together: measured at every ladder width, then drawn as planCards lays them out (see the top). */
-function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]; width: number; height: number; compact: boolean; onToggle: OnToggle }) {
+function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
+  cards: GymCard[]; width: number; height: number; compact: boolean; onToggle: OnToggle; onKidSet: OnKidSet;
+}) {
   const fonts = useFontsReady();
   const n = cards.length;
   const g = cardsGeometry(n);
@@ -181,16 +253,26 @@ function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]
   const headIds = shapes.flatMap((_, shape) => ids.map(id => shape * 10000 + id));
   const measuredHeads = useMeasuredLists(heads, headIds, `${content}|${step}`);
   const measuredRows = useMeasuredLists(lists, ids, `${content}|${step}`);
+  // Where a card's longest word doesn't fit a width, that width is skipped: a kid can't read "Pla nk".
+  const headsOver = useMeasuredOverflow(heads, headIds, `${content}|${step}`);
+  const rowsOver = useMeasuredOverflow(lists, ids, `${content}|${step}`);
   const headHeight = (card: number, at: number, shape: number) => measuredHeads?.[shape * 10000 + card * 100 + at]?.[0] ?? 0;
-  // Beside others, the shorter shape at that width (round on a tie): drawn at that width or wider, it's no taller.
-  const shapeAt = (card: number, at: number): HeaderShape => (n === 1 ? "wide" : headHeight(card, at, 1) < headHeight(card, at, 0) ? "stacked" : "round");
-  const plan = measuredHeads && measuredRows
+  // Beside others, the shorter shape at that width (round on a tie) of those whose words fit: drawn at that width or
+  // wider, it's no taller.
+  const headWhole = (card: number, at: number, shape: number) => !headsOver?.[shape * 10000 + card * 100 + at];
+  const shapeAt = (card: number, at: number): HeaderShape => {
+    if (n === 1) return "wide";
+    if (headWhole(card, at, 0) !== headWhole(card, at, 1)) return headWhole(card, at, 1) ? "stacked" : "round";
+    return headHeight(card, at, 1) < headHeight(card, at, 0) ? "stacked" : "round";
+  };
+  const plan = measuredHeads && measuredRows && headsOver && rowsOver
     ? planCards({
       step, smallest: GYM_ROW_TYPE_SMALLEST, width, height, chrome: LIST_CHROME_PX, pagerRow: CARD_PAGER_ROW_PX,
       measures: {
         widths: ladder,
         rows: cards.map((_, card) => ladder.map((__, at) => measuredRows[card * 100 + at] ?? [])),
         heads: cards.map((_, card) => ladder.map((__, at) => headHeight(card, at, shapes.indexOf(shapeAt(card, at))))),
+        words: cards.map((_, card) => ladder.map((__, at) => !rowsOver?.[card * 100 + at] && !headsOver?.[shapes.indexOf(shapeAt(card, at)) * 10000 + card * 100 + at])),
       },
     })
     : null;
@@ -209,6 +291,10 @@ function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]
   const type = GYM_ROW_TYPE[step];
 
   const row = (card: GymCard, index: number, still: boolean, squeezeRoom = 0) => {
+    if (card.type === "kid") {
+      const move = card.workout.exercises[index];
+      return move ? <KidExerciseRow key={move.id} exercise={move} type={type} step={step} still={still} /> : <KidNoExercises key="none" type={type} still={still} />;
+    }
     const exercise = card.workout.exercises[index];
     if (!exercise) {
       return <li key="none" className={`text-muted-foreground ${type.detail} ${ROW_SPACE[step]}`} aria-hidden={still || undefined}>No exercises listed for this one.</li>;
@@ -248,17 +334,17 @@ function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]
           const page = Math.min(pageOf[key] ?? 0, pages.length - 1);
           const drawn = placed && !placed.pages ? Math.max(1, pages[0].length) : columns;
           // The last resort: an exercise taller than a whole column even at the smallest type gets a page to itself.
-          const squeezeAt = (at: number) => (placed?.pages && rows && rows[at] > placed.room && card.workout.exercises[at]?.notes ? placed.room : 0);
+          const squeezeAt = (at: number) => (card.type === "workout" && placed?.pages && rows && rows[at] > placed.room && card.workout.exercises[at]?.notes ? placed.room : 0);
           const inside = cardWidths[index] - 2 * g.pad;
           // Until measured, the shape for a column of this card's width.
           const shape = placed ? shapeAt(index, placed.headAt) : n === 1 ? "wide" : "stacked";
           const next = page >= pages.length - 1 ? 0 : page + 1;
           return (
-            <section key={key} aria-label={card.workout.title}
+            <section key={key} aria-label={cardTitle(card)}
               // px-4 / px-2 and GLASS's 1 px border are cardsGeometry's pad (17 / 9).
-              className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden ${n === 1 ? "rounded-[1.75rem] px-4" : "rounded-3xl px-2"} ${GLASS} ${card.workout.done ? "ring-2 ring-emerald-500/50" : ""}`}
-              data-testid="gym-workout">
-              <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={onToggle} minHeight={laidOut?.header ?? undefined} />
+              className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden ${n === 1 ? "rounded-[1.75rem] px-4" : "rounded-3xl px-2"} ${GLASS} ${(card.type === "kid" ? card.workout.finished : card.workout.done) ? "ring-2 ring-emerald-500/50" : ""}`}
+              data-testid={card.type === "kid" ? "gym-kid-workout" : "gym-workout"}>
+              <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={onToggle} onKidSet={onKidSet} minHeight={laidOut?.header ?? undefined} />
               <div className="min-h-0 flex-1 pt-1">
                 <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${drawn},minmax(0,1fr))`, columnGap: g.columnGap }}
                   data-testid="gym-exercises" data-step={step} data-columns={drawn} data-pages={pages.length}>
@@ -272,10 +358,10 @@ function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]
               {pages.length > 1 && (inside >= PAGER_BOTH_PX ? (
                 <div className="flex h-14 shrink-0 items-center justify-end gap-2 pb-1">
                   <span className={`tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{page + 1}/{pages.length}</span>
-                  <button type="button" disabled={page === 0} onClick={() => setPageOf(old => ({ ...old, [key]: page - 1 }))} aria-label={`${card.workout.title}: earlier exercises`}
+                  <button type="button" disabled={page === 0} onClick={() => setPageOf(old => ({ ...old, [key]: page - 1 }))} aria-label={`${cardTitle(card)}: earlier exercises`}
                     className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted disabled:opacity-35"><ChevronLeft className="h-6 w-6" /></button>
                   <button type="button" disabled={page >= pages.length - 1} onClick={() => setPageOf(old => ({ ...old, [key]: page + 1 }))}
-                    aria-label={`${card.workout.title}: more exercises (page ${page + 1} of ${pages.length})`}
+                    aria-label={`${cardTitle(card)}: more exercises (page ${page + 1} of ${pages.length})`}
                     className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
                 </div>
               ) : (
@@ -283,7 +369,7 @@ function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]
                 <div className="flex h-14 shrink-0 items-center justify-end gap-2 pb-1">
                   <span className={`tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{page + 1}/{pages.length}</span>
                   <button type="button" onClick={() => setPageOf(old => ({ ...old, [key]: next }))}
-                    aria-label={next === 0 ? `${card.workout.title}: back to the first exercises` : `${card.workout.title}: more exercises (page ${page + 1} of ${pages.length})`}
+                    aria-label={next === 0 ? `${cardTitle(card)}: back to the first exercises` : `${cardTitle(card)}: more exercises (page ${page + 1} of ${pages.length})`}
                     className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90"><ChevronRight className="h-6 w-6" /></button>
                 </div>
               ))}
@@ -310,35 +396,38 @@ const CardMeasurers = memo(function CardMeasurers({ cards, ladder, shapes, headW
   return cards.map((card, index) => ladder.map((x, at) => (
     <div key={`${cardKey(card)}:${at}`}>
       {shapes.map((shape, shapeIndex) => (
-        <div key={shape} className={MEASURER} aria-hidden="true" style={{ right: "auto", width: headWidth ?? x }}>
+        <div key={shape} className={`${MEASURER} ${MEASURER_WHOLE_WORDS}`} aria-hidden="true" style={{ right: "auto", width: headWidth ?? x }}>
           <div ref={element => { heads.current[shapeIndex * 10000 + index * 100 + at] = element; }}>
-            <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={stillToggle} still />
+            <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={stillToggle} onKidSet={stillKidSet} still />
           </div>
         </div>
       ))}
-      <div className={MEASURER} aria-hidden="true" style={{ right: "auto", width: x }}>
+      <div className={`${MEASURER} ${MEASURER_WHOLE_WORDS}`} aria-hidden="true" style={{ right: "auto", width: x }}>
         <ol ref={element => { lists.current[index * 100 + at] = element; }} className="flex flex-col">{rowsOf(card, true)}</ol>
       </div>
     </div>
   )));
 }, (before, after) => before.measured === after.measured);
-/** A measuring copy's Done never saves anything. */
+/** A measuring copy's Done never saves anything, nor its sets. */
 const stillToggle: OnToggle = async () => null;
+const stillKidSet: OnKidSet = async () => ({ ok: false, problem: "", reload: false });
 
 /**
  * A card's header: whose it is, the title (whole, wrapping between words) and when, how long and whose, then Done.
  * A lone card's has Done in words beside the title ("wide"); beside others, Done is a round button, with the title
  * beside the photo ("round") or under the photo and Done ("stacked"), whichever is shorter at the card's width.
  */
-function CardHeader({ card, shape, step, compact, onToggle, minHeight, still = false }: {
-  card: GymCard; shape: HeaderShape; step: number; compact: boolean; onToggle: OnToggle;
+function CardHeader({ card, shape, step, compact, onToggle, onKidSet, minHeight, still = false }: {
+  card: GymCard; shape: HeaderShape; step: number; compact: boolean; onToggle: OnToggle; onKidSet: OnKidSet;
   /** The tallest header among the cards, so their lists start level. */
   minHeight?: number;
   /** A measuring copy. */
   still?: boolean;
 }) {
-  const { workout } = card;
   const type = GYM_ROW_TYPE[step];
+  // A kid's: their letter and first name, their workout and its worth, their sets (the same in every shape).
+  if (card.type === "kid") return <KidCardHeader workout={card.workout} type={type} minHeight={minHeight} onSet={onKidSet} still={still} />;
+  const { workout } = card;
   const meta = metaText(workout);
   const words = (
     <>

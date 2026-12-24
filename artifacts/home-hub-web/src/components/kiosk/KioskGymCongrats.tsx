@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { tabletWarm } from "@/lib/tabletWarm";
-import { celebrateStars, confettiCount, overlayUp, seeded } from "@/lib/kioskCelebrate";
+import { celebrateStars, confettiCount, overlayUp, seeded, starsChipName } from "@/lib/kioskCelebrate";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { CONGRATS_MS, CONGRATS_WAIT_MS, congratsLine, onKidFinished, starsLine, type KidFinished } from "@/lib/gymKids";
 import { KioskAvatar } from "./KioskAvatar";
 import { KioskStarBurst } from "./KioskStarBurst";
 
 // The gym screen's celebrations, mounted once (components/kiosk/KioskGymScreen.tsx): when a kid finishes
-// today's workout (lib/gymKids.ts onKidFinished, the one moment), their stars fly up from the last set's
-// button (KioskStarBurst, the kitchen's) and a short "Great job, Holden!" covers the screen with their
-// letter and the stars they earned, a few stars falling. About 3.5 s; a tap closes it. Two kids finishing
-// together get one each, in turn. It waits while a PIN pad or anything marked data-kiosk-overlay is up
-// (and gives way to one that comes up), takes no tap but its own close, moves only with transforms and
-// opacity, and keeps still with reduced motion. No sound here: a spoken line can listen to the same moment.
+// today's workout (lib/gymKids.ts onKidFinished, the one moment), a short "Great job, Holden!" covers the
+// screen with their letter and the stars they earned, a few stars falling, and their stars fly from the last
+// set's button into the "+1 star" (KioskStarBurst, the kitchen's). About 3.5 s; a tap closes it. Two kids
+// finishing together get one each, in turn. It waits while a PIN pad or anything marked data-kiosk-overlay is
+// up (and gives way to one that comes up; one kept waiting too long just sends the stars to the kid's card),
+// takes no tap but its own close, moves only with transforms and opacity, and keeps still with reduced
+// motion. No sound here: a spoken line can listen to the same moment.
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -32,8 +33,6 @@ export function KioskGymCelebrations() {
   const nextId = useRef(1);
 
   useEffect(() => onKidFinished(finish => {
-    // The stars fly at once from where it happened (they wait behind a keypad by themselves).
-    celebrateStars({ kidName: finish.name, stars: finish.stars, from: finish.from });
     const id = nextId.current++;
     setQueue(list => [...list.slice(-3), { ...finish, id, askedAt: Date.now() }]);
   }), []);
@@ -43,7 +42,12 @@ export function KioskGymCelebrations() {
     if (showing || queue.length === 0) return;
     const tryShow = () => {
       const fresh = queue.filter(entry => Date.now() - entry.askedAt < CONGRATS_WAIT_MS);
-      if (fresh.length !== queue.length) { setQueue(fresh); return true; }
+      if (fresh.length !== queue.length) {
+        // Kept waiting too long: no congratulations, but the stars still fly, to the kid's card.
+        for (const entry of queue) if (!fresh.includes(entry)) celebrateStars({ kidName: entry.name, stars: entry.stars, from: entry.from });
+        setQueue(fresh);
+        return true;
+      }
       if (somethingUp()) return false;
       setShowing(fresh[0]);
       setQueue(fresh.slice(1));
@@ -82,6 +86,11 @@ function CongratsView({ finish, onClose }: { finish: KidFinished; onClose: () =>
     }));
   });
   const stars = starsLine(finish.stars);
+
+  // The stars fly from the last set's button into the "+1 star" below (KioskStarBurst finds it by first name).
+  useEffect(() => {
+    celebrateStars({ kidName: finish.name, stars: finish.stars, from: finish.from });
+  }, [finish]);
 
   useEffect(() => {
     const element = root.current;
@@ -126,7 +135,8 @@ function CongratsView({ finish, onClose }: { finish: KidFinished; onClose: () =>
       </p>
       {finish.workout && <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground">{finish.workout} · all done</p>}
       {stars && (
-        <p className="relative flex items-center gap-2 rounded-full bg-amber-100 px-6 py-2 text-3xl font-bold tabular-nums text-amber-900 shadow-md dark:bg-amber-400 dark:text-amber-950">
+        <p data-kid-stars-name={starsChipName(finish.name)}
+          className="relative flex items-center gap-2 rounded-full bg-amber-100 px-6 py-2 text-3xl font-bold tabular-nums text-amber-900 shadow-md dark:bg-amber-400 dark:text-amber-950">
           <Star className="h-8 w-8 fill-amber-400 text-amber-600 dark:fill-amber-950 dark:text-amber-950" aria-hidden="true" /> {stars}
         </p>
       )}
