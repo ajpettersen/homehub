@@ -132,6 +132,7 @@ const allowedTests = new Set([
     "ring-client.test.ts",
     "roborock-client.test.ts",
     "voice-vacuum.test.ts",
+    "kiosk-vacuum.test.ts",
   "ring-live-view.test.ts",
   "ring-push.test.ts",
   "ring-battery.test.ts",

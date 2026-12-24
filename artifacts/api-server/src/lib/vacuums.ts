@@ -274,9 +274,14 @@ export async function readVacuumsWithin(householdId: number, ms = VOICE_READ_DEA
   return last ? { ...last, stale: true } : { status: "unavailable", vacuums: [], stale: true };
 }
 
-/** How old a reading the wall screen takes: 45 s while a vacuum is going (for at most 3 hours in one go), else 5 minutes. */
+/**
+ * How old a reading the wall screen takes: 45 s while a vacuum is going (for
+ * at most 3 hours in one go), else 5 minutes. Also 5 minutes while Roborock
+ * isn't answering (a stale reading): the client's own back-off still applies
+ * underneath, and a reading that old isn't shown anyway.
+ */
 function wallReadMs(householdId: number, cache: HouseholdCache, now: number): number {
-  const going = [...cache.devices.values()].some(device => device.answered && vacuumGoing(device.status));
+  const going = !cache.stale && [...cache.devices.values()].some(device => device.answered && vacuumGoing(device.status));
   const since = wallGoingSince.get(householdId);
   return going && (since === undefined || now - since < WALL_ACTIVE_FOR_MS) ? WALL_ACTIVE_READ_MS : WALL_IDLE_READ_MS;
 }

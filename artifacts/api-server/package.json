@@ -130,6 +130,7 @@
     "test:ring-client": "node ./test/run-test.mjs ring-client.test.ts",
     "test:roborock-client": "node ./test/run-test.mjs roborock-client.test.ts",
     "test:voice-vacuum": "node ./test/run-test.mjs voice-vacuum.test.ts",
+    "test:kiosk-vacuum": "node ./test/run-test.mjs kiosk-vacuum.test.ts",
     "test:ring-live-view": "node ./test/run-test.mjs ring-live-view.test.ts",
     "test:ring-push": "node ./test/run-test.mjs ring-push.test.ts",
     "test:ring-battery": "node ./test/run-test.mjs ring-battery.test.ts",
