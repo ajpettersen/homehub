@@ -620,9 +620,11 @@ export default function Kiosk() {
     ...doorbellPopups(doorbell),
     ...thermostatPopups(homeThermostats),
     ...leavePopups(readySummary.calendar.events, now),
+    // Ahead of routines and rain: only two show at once, and while the chant
+    // plays its pop-up is how to stop it (UI review, PR #295).
+    ...(gameChant.popup ? [gameChant.popup] : []),
     ...routinePopups(summaryRoutinesForSchool(withStartedAt(readySummary.routines, routines.routines), home), now, readySummary.today, routineDay),
     ...rainPopups(readySummary.weather, now),
-    ...(gameChant.popup ? [gameChant.popup] : []),
   ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup]);
   // A tapped thermostat pop-up opens the thermostats on Home.
   /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */

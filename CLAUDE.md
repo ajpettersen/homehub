@@ -509,7 +509,10 @@ waiting for one counts as use. Taps are swallowed for
 - **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
   a thermostat alert, a routine starting, leaving for an event and rain
   coming each appear once at the top, chime once (never 10 pm–6 am), can be
-  dismissed, and leave at most a pill afterwards. One whose thing is over
+  dismissed, and leave at most a pill afterwards. At most two show at once
+  (side by side in landscape, stacked in portrait), first in this order:
+  someone at the door, a thermostat alert, leaving, a game, a routine, rain.
+  One whose thing is over
   (alert cleared, rain started, everyone finished) closes at once, not after
   its 5 minutes. What was shown is kept in localStorage until it has been
   gone 3 minutes, so a reload doesn't repeat it but an alert that clears and
