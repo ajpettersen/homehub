@@ -111,8 +111,12 @@ const MAIN_PAD_PX = 2 * 12;
 /** The person chips' row, and the tagging hint's two lines of small type. */
 const CHIP_ROW_PX = 48;
 const TAG_HINT_PX = 2 * 20;
-/** Search covers' smallest row (72 px pictures with their names); a shorter area lists the results as rows. */
-const COVER_ROW_LEAST_PX = 72 + COVER_EXTRA_PX;
+/**
+ * Search covers' smallest row: 72 px pictures with their two lines, the cards' empty 8 px bottom padding given up
+ * (CoverGrid's `trim`: the kitchen's tablet with the keyboard up). A shorter area lists the results as rows rather
+ * than cut a name.
+ */
+const COVER_ROW_LEAST_PX = 72 + COVER_EXTRA_PX - 8;
 /** A landscape tab shorter than this gets the compact now-playing view (controls, volume and place on one row). */
 const NOW_COMPACT_MAX_H = 440;
 /** The compact view's one row: shuffle, back, play, next, repeat (264), the volume's least (128), the place (~170), gaps. */
@@ -441,9 +445,11 @@ function Row({ label, onClick, disabled, selected, busy, image, round, Icon, tit
 }
 
 /** A cover card: the picture with the name and a line under it, like Spotify's shelves. */
-function Cover({ px, label, onClick, disabled, busy, image, round, Icon, title, detail }: {
+function Cover({ px, label, onClick, disabled, busy, image, round, Icon, title, detail, trim = 0 }: {
   px: number; label: string; onClick: () => void; disabled?: boolean; busy?: boolean;
   image: string | null; round?: boolean; Icon: LucideIcon; title: string; detail?: string;
+  /** Pixels off the card's 8 px bottom padding (CoverGrid, in an area a little short for it). */
+  trim?: number;
 }) {
   return (
     <button
@@ -451,7 +457,7 @@ function Cover({ px, label, onClick, disabled, busy, image, round, Icon, title, 
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      style={{ width: px + 16 }}
+      style={{ width: px + 16, ...(trim > 0 ? { paddingBottom: 8 - trim } : {}) }}
       className="flex shrink-0 flex-col gap-2 rounded-xl p-2 text-left active:bg-foreground/10 disabled:opacity-60"
     >
       <span className="relative">
@@ -597,7 +603,7 @@ function RowGrid<T>({ items, keyOf, render, minColPx = 300, maxCols = 3, colGapP
 
 /** A paged grid of covers filling the space it has (search results: artists, albums, playlists). */
 function CoverGrid<T>({ items, keyOf, cover, resetKey, head }: {
-  items: T[]; keyOf: (item: T) => string; cover: (item: T, px: number) => React.ReactNode; resetKey: string;
+  items: T[]; keyOf: (item: T) => string; cover: (item: T, px: number, trim: number) => React.ReactNode; resetKey: string;
   head: (arrows: React.ReactNode) => React.ReactNode;
 }) {
   const box = useBoxSize<HTMLDivElement>();
@@ -605,6 +611,9 @@ function CoverGrid<T>({ items, keyOf, cover, resetKey, head }: {
   const twoRows = Math.floor((box.height - GAP_PX) / 2) - COVER_EXTRA_PX;
   const rows = twoRows >= COVER_MIN_PX ? 2 : 1;
   const px = Math.max(72, Math.min(COVER_MAX_PX, rows === 2 ? twoRows : box.height - COVER_EXTRA_PX));
+  // One row of the smallest covers a little taller than the area (COVER_ROW_LEAST_PX): the cards' empty bottom
+  // padding gives way, so nothing goes under the edge and nothing that shows moves.
+  const trim = rows === 1 && box.height > 0 ? Math.min(8, Math.max(0, px + COVER_EXTRA_PX - box.height)) : 0;
   const cols = Math.max(1, Math.floor((box.width + GAP_PX) / (px + 16 + GAP_PX)));
   const { page, pages, setPage, shown } = usePaging(items, cols * rows, `${resetKey}|${cols}x${rows}`);
   return (
@@ -612,7 +621,7 @@ function CoverGrid<T>({ items, keyOf, cover, resetKey, head }: {
       {head(<Pager page={page} pages={pages} onPage={setPage} />)}
       <div ref={box.ref} className="min-h-0 flex-1 overflow-hidden">
         <ul className="flex flex-wrap content-start" style={{ gap: GAP_PX }}>
-          {shown.map(item => <li key={keyOf(item)} className="shrink-0">{cover(item, px)}</li>)}
+          {shown.map(item => <li key={keyOf(item)} className="shrink-0">{cover(item, px, trim)}</li>)}
         </ul>
       </div>
     </>
@@ -1278,9 +1287,10 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   );
   const resultLabel = (item: MusicSearchResult) =>
     `Play ${resultKindLabel(item.type).toLowerCase()} ${item.name}${item.type === "track" || item.type === "album" ? ` by ${item.subtitle}` : ""}`;
-  const resultCover = (item: MusicSearchResult, px: number) => (
+  const resultCover = (item: MusicSearchResult, px: number, trim: number) => (
     <Cover
       px={px}
+      trim={trim}
       label={resultLabel(item)}
       Icon={resultIcon(item.type)}
       image={item.imageUrl}
