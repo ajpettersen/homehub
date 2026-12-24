@@ -20,7 +20,7 @@ import { readHouseholdTopic } from "../lib/voiceHouseholdData";
 import { formatSchoolAhead } from "../lib/voiceHouseholdReads";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { noteIssuedLine } from "../lib/voiceSpeech";
-import { speechAheadFor, warmSpeechLinks } from "./kioskSpeech";
+import { speechAheadFor, warmSpeechLinksFor } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
@@ -1788,7 +1788,7 @@ router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
     lastWarm.set(scope.householdId, now);
     aiDataFor(scope, dateInMaintenanceTimeZone(timeZone, new Date()), timeZone).catch(() => undefined);
     // Only when the screen's sound works: otherwise the tablet's own voice speaks and these would go unused.
-    if (req.body?.speech === true) warmSpeechLinks();
+    if (req.body?.speech === true) void warmSpeechLinksFor(scope.householdId);
     prewarmBrain();
   }
   res.status(204).end();

@@ -18,6 +18,10 @@ import {
   stillOnTheLine,
   matchingWords,
   SPEECH_SPEED,
+  SPEECH_HYPE_MODEL,
+  SPEECH_HYPE_SPEED,
+  speechModelFor,
+  speechSpeedFor,
   wasIssuedLine,
   DEFAULT_SPEECH_STYLE,
   SPEECH_STYLES,
@@ -338,26 +342,46 @@ check("styles: calm (the default) and hype, nothing else", () => {
   for (const bad of ["Hype", "loud", "", null, undefined, 1, ["hype"]]) assert.ok(!isSpeechStyle(bad), String(bad));
 });
 
-check("style: calm is unchanged; hype keeps every read-exactly rule and changes only the delivery line", () => {
+check("style: calm is unchanged; hype keeps every read-exactly rule, the same bytes in the same order", () => {
   assert.equal(readAloudRules("calm"), CALM_RULES_BEFORE);
-  const calm = readAloudRules("calm").split("\n");
-  const hype = readAloudRules("hype").split("\n");
-  assert.equal(hype.length, calm.length);
-  assert.deepEqual(hype.slice(0, -1), calm.slice(0, -1), "the read-exactly rules are the same bytes");
-  const delivery = hype[hype.length - 1];
-  assert.match(delivery, /sports announcer/);
-  assert.match(delivery, /never imitate or impersonate any real person/);
-  assert.match(delivery, /add no words, sounds, cheers or catchphrases/);
-  assert.match(delivery, /never shouting/);
+  const rules = CALM_RULES_BEFORE.split("\n").slice(0, -1);
+  const hype = readAloudRules("hype");
+  assert.ok(hype.includes(rules.join("\n")), "every read-exactly rule, together and unchanged");
+  assert.ok(!hype.includes(CALM_RULES_BEFORE.split("\n").at(-1)!), "not calm's delivery");
+  const before = hype.slice(0, hype.indexOf(rules[0]));
+  const after = hype.slice(hype.indexOf(rules.at(-1)!) + rules.at(-1)!.length);
+  // What hype adds, before and after the rules: how it sounds, never what it says.
+  assert.equal(before.split("\n").filter(Boolean).length, 1, "one line naming the style before the rules");
+  assert.match(before, /HYPE ANNOUNCER/);
+  assert.match(before, /not any real person/);
+  assert.match(after, /announcer/);
+  assert.match(after, /pitch/i);
+  assert.match(after, /never shouting/);
+  assert.match(after, /easy for young kids to follow/);
+  assert.match(after, /never sound mocking/);
+  assert.match(after, /Never imitate or impersonate any real person, announcer or athlete/);
+  assert.match(after, /Say every word exactly as written and nothing else: no added words, sounds, cheers, laughter or catchphrases/);
+  assert.ok(hype.length < 2 * CALM_RULES_BEFORE.length + 400, "short enough that the rules aren't buried");
 });
 
-check("style: a hype line goes out with the hype delivery, the same speed and voice, and the same <read> text", async () => {
+check("style: hype is spoken by the larger Realtime model, a little faster; calm keeps the mini model and its speed", () => {
+  assert.equal(speechModelFor("calm"), SPEECH_MODEL);
+  assert.equal(speechSpeedFor("calm"), SPEECH_SPEED);
+  assert.equal(SPEECH_HYPE_MODEL, "gpt-realtime-2.1");
+  assert.equal(speechModelFor("hype"), SPEECH_HYPE_MODEL);
+  assert.equal(speechSpeedFor("hype"), SPEECH_HYPE_SPEED);
+  assert.ok(SPEECH_HYPE_SPEED > SPEECH_SPEED && SPEECH_HYPE_SPEED <= 1.5, "within the API's range");
+});
+
+check("style: a hype line goes out to hype's model with the hype delivery and speed, the same voice and the same <read> text", async () => {
   const fake = fakeRealtime(speaks("Touchdown, Holden! Ten stars!"));
   await synthesizeSpeech(fake.connect, "Touchdown, Holden! Ten stars!", { voice: "cedar", style: "hype" });
+  assert.deepEqual(fake.calls, [{ model: SPEECH_HYPE_MODEL }]);
   const [session, item] = fake.sent as Array<{ session?: any; item?: any }>;
   assert.equal(session.session.instructions, readAloudRules("hype"));
-  assert.equal(session.session.audio.output.speed, SPEECH_SPEED);
+  assert.equal(session.session.audio.output.speed, SPEECH_HYPE_SPEED);
   assert.equal(session.session.audio.output.voice, "cedar");
+  assert.equal(session.session.max_output_tokens, 1_000, "the same cap on a line");
   assert.deepEqual(item.item.content, [{ type: "input_text", text: "<read>Touchdown, Holden! Ten stars!</read>" }]);
 });
 

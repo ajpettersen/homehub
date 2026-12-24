@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, kioskSpeakAhead, playChime, playHeardCue, speak, stopSpeaking } from "@/lib/kioskAudio";
 import { isQuietHour } from "@/lib/kioskPopups";
+import { refreshSpeechChoice } from "@/lib/deviceSpeech";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { findTimers, spokenTimerName } from "@/lib/kioskTimerMath";
 import { pausedHereSince } from "@/components/kiosk/musicHold";
@@ -664,6 +665,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 }, (wake ? voiceFitForWake(wake.at) : null) ?? {});
     lastFirstAudio.current = null;
     turnEndedAt.current = null;
+    // A voice or style just changed in Settings is heard from this conversation's first reply.
+    if (!followUp) refreshSpeechChoice();
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
     void fetch("/api/kiosk/voice/warm", {
       method: "POST",

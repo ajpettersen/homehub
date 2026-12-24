@@ -7,6 +7,9 @@ import { build } from "esbuild";
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
   "voice-style.test.ts",
+  "voice-style-live.test.ts",
+  "speech-prosody.test.ts",
+  "realtime-link-pool.test.ts",
   "voice-style.integration.ts",
   "voice-cheer-season.test.ts",
   "music-clean-version.test.ts",

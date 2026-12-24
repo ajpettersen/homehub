@@ -161,6 +161,16 @@ holdDone = false;
 tabletChosen = false;
 await device.readSpeechChoice();
 assert.equal(device.tabletVoiceInUse(), false);
+// A conversation starting asks again (KioskVoice), so a voice or style just changed in Settings
+// is heard in its first reply, but never within a few seconds of the last ask.
+asked.length = 0;
+const choiceAsks = () => asked.filter(item => item.url.startsWith("/api/kiosk/voice/speech?")).length;
+device.refreshSpeechChoice();
+assert.equal(choiceAsks(), 0, "asked a moment ago");
+device.refreshSpeechChoice(Date.now() + 6_000);
+assert.equal(choiceAsks(), 1);
+await wait(10);
+assert.equal(device.tabletVoiceInUse(), false);
 // Sound locked (no AudioContext yet): nothing to play the server's voice, so only check ahead.
 assert.equal(audio.kioskSpeakAhead(), "check");
 asked.length = 0;
