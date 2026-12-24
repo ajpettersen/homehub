@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
-  CARD_GAP, GYM_REST_AFTER_MS, STILL_HERE_EVERY_MS, cardGrid, durationText, exerciseParts, gymRoomsLabel, gymWorkoutOf, localDate, peopleText, restDue,
-  stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutScreenOrder, workoutTimeText,
+  CARD_GAP, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS, cardGrid, durationText, exerciseParts, gymRoomsLabel, gymWorkoutOf, localDate,
+  musicRoomsFailure, peopleText, restDue, stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutScreenOrder, workoutTimeText,
 } from "../src/lib/gymScreen.ts";
 
 // ── an exercise's line: only what's set, in a fixed order ──
@@ -43,6 +43,15 @@ assert.equal(gymRoomsLabel([]), null);
 assert.equal(gymRoomsLabel(["Sport Court"]), "Sport Court");
 assert.equal(gymRoomsLabel(["Sport Court", "Sport Court 2"]), "Sport Court and Sport Court 2");
 assert.equal(gymRoomsLabel(["Sport Court", "Sport Court 2", "Gym"]), "Sport Court + 2 more");
+// Settings → Screens when the rooms to tick don't come back: one plain sentence, never the server's "Internal
+// server error" (Sonos not connected or needing a reconnect come back as a `problem`, with their own lines).
+assert.equal(MUSIC_ROOMS_UNREACHABLE, "Couldn't reach Sonos just now. Try again in a minute.");
+assert.equal(musicRoomsFailure(500, "Internal server error"), MUSIC_ROOMS_UNREACHABLE);
+assert.equal(musicRoomsFailure(503), MUSIC_ROOMS_UNREACHABLE);
+assert.equal(musicRoomsFailure(null), MUSIC_ROOMS_UNREACHABLE, "no answer at all");
+assert.equal(musicRoomsFailure(200), MUSIC_ROOMS_UNREACHABLE, "an answer with no rooms in it");
+assert.equal(musicRoomsFailure(404, " "), MUSIC_ROOMS_UNREACHABLE);
+assert.equal(musicRoomsFailure(403, "Only a household admin can change the screens."), "Only a household admin can change the screens.", "a refusal in the server's words");
 
 // ── cards: side by side while each keeps 340 px, stacked on a tall screen, the rest paged ──
 assert.deepEqual(cardGrid(0, 1200, 600), { cols: 1, rows: 1 });

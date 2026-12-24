@@ -115,6 +115,20 @@ export function gymRoomsLabel(names: string[]): string | null {
   return `${shown[0]} + ${shown.length - 1} more`;
 }
 
+export const MUSIC_ROOMS_UNREACHABLE = "Couldn't reach Sonos just now. Try again in a minute.";
+
+/**
+ * What Settings → Screens says when the Sonos rooms to tick didn't come back
+ * (GET /api/household/kiosk-screens/music-rooms; Sonos not connected or
+ * needing a reconnect come back as a `problem`, not here). A refusal keeps the
+ * server's own words; a server failure or no answer at all (`status` null) is
+ * one plain sentence, never "Internal server error".
+ */
+export function musicRoomsFailure(status: number | null, error?: unknown): string {
+  const refused = status !== null && status >= 400 && status < 500;
+  return refused && typeof error === "string" && error.trim() ? error : MUSIC_ROOMS_UNREACHABLE;
+}
+
 /**
  * Where a tap on the resting screen goes: the workouts, when there's one today and they're open (no PIN,
  * or unlocked), else the music (AJ, 2026-12-23). A locked screen can't know about today's workouts.

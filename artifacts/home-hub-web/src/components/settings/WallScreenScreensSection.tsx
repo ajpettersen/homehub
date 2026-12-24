@@ -4,7 +4,7 @@ import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2, Users } f
 import { useGetFamilyMembers, getGetFamilyMembersQueryKey } from "@workspace/api-client-react";
 import { personStyle } from "@/lib/personColors";
 import { duplicateNameIds, screenLabel, seenLabel } from "@/lib/screenLabels";
-import { gymRoomsLabel } from "@/lib/gymScreen";
+import { gymRoomsLabel, musicRoomsFailure } from "@/lib/gymScreen";
 
 type Role = "home" | "workout";
 /** A Sonos room: its player id and Sonos's name for it. */
@@ -66,10 +66,13 @@ export function WallScreenScreensSection() {
     try {
       const response = await fetch("/api/household/kiosk-screens/music-rooms", { cache: "no-store" });
       const body = await response.json().catch(() => null) as { problem?: string | null; rooms?: MusicRoom[]; error?: string } | null;
-      if (!response.ok || !body?.rooms) throw new Error(body?.error ?? "Couldn't list the rooms.");
+      if (!response.ok || !body?.rooms) {
+        setRoomList({ error: musicRoomsFailure(response.status, body?.error) });
+        return;
+      }
       setRoomList({ problem: body.problem ?? null, rooms: body.rooms });
-    } catch (err) {
-      setRoomList({ error: (err as Error).message });
+    } catch {
+      setRoomList({ error: musicRoomsFailure(null) });
     }
   };
   // The Sonos rooms to tick, once there's a workout screen to tick them for (Sonos is asked).
