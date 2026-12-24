@@ -3,9 +3,11 @@
 The families the wall screen can wear (Settings → Wall screen → Font;
 `src/lib/kioskClockFonts.ts`). Each is a clock face for the clocks and
 countdowns plus a text face, in the same style, for everything else. Bundled
-here so the tablet never asks a font CDN: Vite gives each file a hashed name
+here, never fetched from a font CDN: Vite gives each file a hashed name
 under `/assets`, which the server caches for a year. A wall screen declares
-only the family it wears, so it downloads two of these files.
+only the family it wears, so it downloads two of these files. (The app's own
+Inter, Outfit and Fraunces still come from Google Fonts: `index.html` and
+`index.css` ask for their stylesheets on every page, the wall screen's too.)
 
 Each is the Latin subset as published by Fontsource (npm `@fontsource/<name>`
 and `@fontsource-variable/<name>` 5.3.x), under the SIL Open Font License 1.1
