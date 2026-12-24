@@ -1,6 +1,6 @@
 import { FitPillText, FitText, usePillWidths } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, Disc3, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
 import { START_WORD } from "@/lib/kioskGameChant";
 import { hypeCardHidden } from "@/lib/kioskGameHype";
@@ -8,10 +8,12 @@ import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupOrder, popupSh
 import { KioskGameHypeButton } from "./KioskGameHype";
 import { stopGameHype, useGameHype } from "./kioskGameHypePlayer";
 import { KioskRadarButton } from "./KioskRadar";
+import { KioskVacuumCard } from "./KioskVacuumCard";
 import { useScreenShape } from "./kioskLayout";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
-// ── someone at the door, motion at a camera, and a game about to start (its hype button and chant) ──
+// ── someone at the door, motion at a camera, a game about to start (its hype button and chant), ──
+// ── and the vacuum cleaning (its Pause, Resume and Send home) ──
 //
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
 // its line) once, can be closed, and closes itself after POPUP_SHOW_MS (or
@@ -111,6 +113,7 @@ function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "leave") return Car;
   if (item.kind === "doorbell") return item.soft ? Cctv : BellRing;
   if (item.kind === "game") return Megaphone;
+  if (item.kind === "vacuum") return item.tone === "amber" ? AlertTriangle : Disc3;
   return CloudRain;
 }
 
@@ -179,7 +182,10 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
         const Icon = iconFor(item);
         return (
           <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
-            {item.kind === "game" ? (
+            {item.kind === "vacuum" ? (
+              // Like the game's: its buttons sit in it, so only the X closes it.
+              <KioskVacuumCard item={item} Icon={Icon} badge={TONE[item.tone]} />
+            ) : item.kind === "game" ? (
               // The words, then the big button; the button wraps under them when the card is narrow.
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 self-stretch py-2">
                 <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-4">
@@ -215,7 +221,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
   );
 }
 
-const PILL_ICON: Record<HomePill["kind"] | "departure", LucideIcon> = { thermostat: Thermometer, routine: ListChecks, leave: Car, game: Megaphone, departure: Bus };
+const PILL_ICON: Record<HomePill["kind"] | "departure", LucideIcon> = { thermostat: Thermometer, routine: ListChecks, leave: Car, game: Megaphone, vacuum: Disc3, departure: Bus };
 
 /** A small pill on Home's clock: something still going on after its pop-up closed. */
 export function HomePillButton({ pill, now, glass, onTap, tall = false }: {

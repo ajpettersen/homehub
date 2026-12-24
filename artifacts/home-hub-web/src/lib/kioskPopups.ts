@@ -12,10 +12,14 @@ import { openSpanAt, routineClock, routineMinutes, routineWindow, type RoutineDa
 // that needs a look, a routine that's open, a "leave by" time, a game about
 // to start.
 //
+// The vacuum (GET /api/kiosk/vacuum) pops up when it starts cleaning, by
+// voice, the app or its own schedule, with Pause, Resume and Send home on the
+// card, and keeps a pill while it's going.
+//
 // Everything here is pure (a summary and the screen's clock in, lines out),
 // so test/kiosk-popups.test.mjs can check it.
 
-export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell" | "game";
+export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell" | "game" | "vacuum";
 export type PopupTone = "amber" | "red" | "sky" | "primary";
 
 export interface PopupItem {
@@ -35,11 +39,13 @@ export interface PopupItem {
   silent?: boolean;
   /** How long it stays up by itself; POPUP_SHOW_MS unless set (the game's stays until the start). */
   showMs?: number;
+  /** The vacuum's opaque key (an HMAC, never Roborock's id): its card's buttons act on that vacuum. */
+  vacuumKey?: string;
 }
 
 export interface HomePill {
   key: string;
-  kind: "thermostat" | "routine" | "leave" | "game";
+  kind: "thermostat" | "routine" | "leave" | "game" | "vacuum";
   tone: PopupTone;
   /** Short: "48°", "Morning · 2 left", "Hockey 3:40". */
   text: string;
@@ -445,4 +451,108 @@ export function doorbellPopups(door: DoorStateLike | DoorbellLike | null | undef
   }
   // Someone at the door first.
   return items.sort((a, b) => Number(!!a.soft) - Number(!!b.soft));
+}
+
+// ── The vacuum (GET /api/kiosk/vacuum) ──────────────────────────────────────
+//
+// Only vacuums that are going come from the server (cleaning, paused part-way,
+// on the way back, washing or emptying or charging in the middle of a clean,
+// or needing help), with what the card's buttons can do now. A vacuum that's
+// done (docked, charging after the clean) simply isn't in the answer, so its
+// pop-up and pill go at once. Room and vacuum names are Roborock's, cleaned
+// by the server; nothing here is spoken (the pop-up chimes only).
+
+export type WallVacuumPhase = "cleaning" | "paused" | "returning" | "washing" | "emptying" | "charging" | "stuck";
+export type WallVacuumAction = "pause" | "resume" | "home";
+export interface WallVacuumLike {
+  key: string;
+  /** Roborock's name for it, only when the household has more than one; null means "the vacuum". */
+  name: string | null;
+  phase: WallVacuumPhase;
+  battery: number | null;
+  /** The rooms it was asked to clean (names only), while that's what it's doing. */
+  rooms: string[];
+  /** What's wrong, in plain words ("its main brush is jammed"), when it needs help. */
+  help: string | null;
+  can: WallVacuumAction[];
+}
+export interface WallVacuumsLike { vacuums: WallVacuumLike[] }
+
+/** "the Kitchen", "the Kitchen and Hallway", "the Kitchen, Hallway and Office" (Roborock's names, as the app card says them). */
+export function vacuumRoomList(rooms: string[]): string {
+  if (rooms.length === 0) return "";
+  if (rooms.length === 1) return `the ${rooms[0]}`;
+  return `the ${rooms.slice(0, -1).join(", ")} and ${rooms[rooms.length - 1]}`;
+}
+
+function vacuumWho(vacuum: WallVacuumLike): string {
+  return vacuum.name ?? "The vacuum";
+}
+
+/** The card's sentence: "The vacuum is cleaning the Kitchen and Hallway", "Rosie is paused". */
+export function vacuumSentence(vacuum: WallVacuumLike): string {
+  const who = vacuumWho(vacuum);
+  switch (vacuum.phase) {
+    case "cleaning": return vacuum.rooms.length ? `${who} is cleaning ${vacuumRoomList(vacuum.rooms)}` : `${who} is cleaning`;
+    case "paused": return `${who} is paused`;
+    case "returning": return `${who} is going back to the dock`;
+    case "washing": return `${who} is washing its mop`;
+    case "emptying": return `${who} is emptying its bin`;
+    case "charging": return `${who} is charging to finish the clean`;
+    case "stuck": return `${who} needs help`;
+  }
+}
+
+function vacuumBattery(vacuum: WallVacuumLike): string | undefined {
+  return vacuum.battery === null || !Number.isFinite(vacuum.battery) ? undefined : `Battery ${Math.round(vacuum.battery)}%`;
+}
+
+function capital(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/**
+ * The key its pop-up is remembered by: one while it's going (cleaning, paused,
+ * on its way back: the same pop-up, its words changing), and its own when it
+ * needs help, so that pops up (and chimes) anew.
+ */
+export function vacuumPopupKey(vacuum: Pick<WallVacuumLike, "key" | "phase">): string {
+  return vacuum.phase === "stuck" ? `vacuum:${vacuum.key}:help` : `vacuum:${vacuum.key}`;
+}
+
+export function vacuumPopups(answer: WallVacuumsLike | null | undefined): PopupItem[] {
+  if (!answer || !Array.isArray(answer.vacuums)) return [];
+  return answer.vacuums.map(vacuum => {
+    const battery = vacuumBattery(vacuum);
+    const stuck = vacuum.phase === "stuck";
+    const detail = stuck
+      ? [capital(vacuum.help ?? "it needs a hand"), battery].filter(Boolean).join(" · ")
+      : battery;
+    return {
+      key: vacuumPopupKey(vacuum), kind: "vacuum" as const, tone: stuck ? "amber" as const : "primary" as const,
+      title: vacuumSentence(vacuum),
+      ...(detail ? { detail } : {}),
+      vacuumKey: vacuum.key,
+    };
+  });
+}
+
+const VACUUM_PILL_WORD: Record<WallVacuumPhase, string> = {
+  cleaning: "cleaning", paused: "paused", returning: "going home", washing: "cleaning", emptying: "cleaning", charging: "charging", stuck: "needs help",
+};
+
+/** One small pill while a vacuum is going ("Vacuum · cleaning", "Rosie · paused", "Vacuum · needs help +1"). */
+export function vacuumPill(answer: WallVacuumsLike | null | undefined): HomePill | null {
+  const list = answer && Array.isArray(answer.vacuums) ? answer.vacuums : [];
+  // One that needs help first.
+  const first = list.find(vacuum => vacuum.phase === "stuck") ?? list[0];
+  if (!first) return null;
+  const more = list.length - 1;
+  const text = `${first.name ?? "Vacuum"} · ${VACUUM_PILL_WORD[first.phase]}`;
+  return {
+    key: "pill:vacuum", kind: "vacuum", tone: first.phase === "stuck" ? "amber" : "primary",
+    text: more > 0 ? `${text} +${more}` : text,
+    label: vacuumSentence(first),
+    popupKey: vacuumPopupKey(first),
+  };
 }

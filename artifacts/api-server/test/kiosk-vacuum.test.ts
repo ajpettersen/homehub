@@ -12,7 +12,7 @@ import { RoborockError, forgetRoborockSession, refreshRoborockHome, roborockRpc,
 import type { RoborockLoginStore, StoredRoborockLogin } from "../src/lib/roborockConnection";
 import type { VacuumStatus } from "../src/lib/vacuumState";
 import {
-  WALL_ACTIVE_FOR_MS, WALL_ACTIVE_READ_MS, WALL_IDLE_READ_MS, WALL_STALE_MS,
+  WALL_ACTIVE_FOR_MS, WALL_ACTIVE_READ_MS, WALL_AFTER_COMMAND_MS, WALL_IDLE_READ_MS, WALL_STALE_MS,
   readVacuums, readVacuumsForWall, resetVacuums, runVacuumCommand, runWallVacuumCommand, takeWallVacuumCommand, vacuumKey,
   type VacuumDeps,
 } from "../src/lib/vacuums";
@@ -260,6 +260,29 @@ assert.equal((await readVacuumsForWall(HOUSEHOLD, deps)).vacuums[0].phase, "retu
 robot.state = 8;
 clock += WALL_ACTIVE_READ_MS + 1;
 assert.deepEqual(await readVacuumsForWall(HOUSEHOLD, deps), { vacuums: [] }, "docked: the pop-up and pill go");
+
+// Started by voice (or the app) but slow to leave the dock: read at the 45-second pace for 2 minutes after the
+// command, so the pop-up comes within about a minute rather than 5.
+resetVacuums();
+robot.state = 8; robot.inCleaning = 0;
+clock += WALL_IDLE_READ_MS + 1;
+await readVacuumsForWall(HOUSEHOLD, deps);
+await runVacuumCommand(HOUSEHOLD, { key: ROSIE }, "start", [], { memberId: null, label: "Wall screen" }, deps);
+robot.state = 8; robot.inCleaning = 0; // still on the dock a few seconds later
+before = statusReads();
+clock += 9_000;
+assert.deepEqual(await readVacuumsForWall(HOUSEHOLD, deps), { vacuums: [] }, "not off the dock yet");
+assert.equal(statusReads(), before + 1, "read again after the command");
+robot.state = 5; robot.inCleaning = 1;
+clock += WALL_ACTIVE_READ_MS + 1;
+assert.equal((await readVacuumsForWall(HOUSEHOLD, deps)).vacuums[0]?.phase, "cleaning", "seen within a minute of the start");
+robot.state = 8; robot.inCleaning = 0;
+clock += WALL_AFTER_COMMAND_MS;
+await readVacuumsForWall(HOUSEHOLD, deps);
+before = statusReads();
+clock += WALL_ACTIVE_READ_MS + 1;
+await readVacuumsForWall(HOUSEHOLD, deps);
+assert.equal(statusReads(), before, "back to every 5 minutes two minutes after the command, with nothing going");
 
 // The wall's allowance is voice's: 4 a minute, whoever spends it.
 resetVacuums();

@@ -37,8 +37,9 @@ import { KioskPopups, useOpenPopups } from "@/components/kiosk/KioskPopups";
 import { RELOADED_AT_KEY, newBuildOut, runningBuild, shouldReloadForBuild, talkWasUsed } from "@/lib/kioskVersionReload";
 import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
-import { doorbellPopups, leavePopups, rainPopups, routinePopups, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
+import { doorbellPopups, leavePopups, rainPopups, routinePopups, thermostatPopups, vacuumPopups, type PopupItem } from "@/lib/kioskPopups";
 import { useKioskDoorbell } from "@/components/kiosk/useKioskDoorbell";
+import { nudgeKioskVacuum, useKioskVacuumPoll, useKioskVacuums } from "@/components/kiosk/useKioskVacuum";
 import { openKioskCamera } from "@/components/kiosk/KioskCameraView";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { tickerItems } from "@/components/kiosk/KioskTicker";
@@ -565,7 +566,8 @@ export default function Kiosk() {
   const voice = useKioskVoice({
     timeZone,
     timerControls: { timers, start: startTimer, remove: removeTimer, adjust: adjustTimer, max: MAX_TIMERS },
-    onChanged: () => void load(),
+    // A voice command may have moved the vacuum: its pop-up asks once more, a few seconds on.
+    onChanged: () => { void load(); nudgeKioskVacuum(); },
     // After a voice command, show what it did (music, chores…), if this screen has that tab.
     // A section this screen doesn't have (fantasy off): stay put rather than land somewhere else.
     onShowTab: next => openTarget(next, true),
@@ -615,6 +617,9 @@ export default function Kiosk() {
   // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way,
   // a game about to start. Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
   const doorbell = useKioskDoorbell(!!readySummary);
+  // The vacuum cleaning (components/kiosk/useKioskVacuum.ts): never asked in the night clock's hours or while hidden.
+  useKioskVacuumPoll(!!readySummary && !inNightClockHours(now.getHours()));
+  const vacuum = useKioskVacuums();
   const popupItems = useMemo<PopupItem[]>(() => readySummary ? [
     ...doorbellPopups(doorbell),
     ...thermostatPopups(homeThermostats),
@@ -624,7 +629,8 @@ export default function Kiosk() {
     ...(gameChant.popup ? [gameChant.popup] : []),
     ...routinePopups(summaryRoutinesForSchool(withStartedAt(readySummary.routines, routines.routines), home), now, readySummary.today, routineDay),
     ...rainPopups(readySummary.weather, now),
-  ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup]);
+    ...vacuumPopups(vacuum),
+  ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup, vacuum]);
   // A tapped thermostat pop-up opens the thermostats on Home.
   /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */
   const [thermostatsWanted, setThermostatsWanted] = useState(false);

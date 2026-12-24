@@ -61,6 +61,8 @@ export const WALL_ACTIVE_FOR_MS = 3 * 60 * 60_000;
 export const WALL_STALE_MS = 10 * 60_000;
 /** After a command, the next look reads the vacuum again once it has had this long to change. */
 const RECHECK_AFTER_COMMAND_MS = 8_000;
+/** And for this long after a command the wall screen reads at the 45-second pace (a start can take a while to show). */
+export const WALL_AFTER_COMMAND_MS = 2 * 60_000;
 
 export interface VacuumCard {
   /** An HMAC of the vacuum's id (SESSION_SECRET): the page names a vacuum by this, never its id. */
@@ -128,6 +130,8 @@ export const VOICE_READ_DEADLINE_MS = 4_000;
 const askedRooms = new Map<string, { at: number; rooms: string[] }>();
 /** Since when the wall screen has seen a vacuum going without a break (the 45-second reads stop after 3 hours). */
 const wallGoingSince = new Map<number, number>();
+/** When a command was last sent from anywhere (voice, the app, the wall screen's buttons). */
+const lastCommandAt = new Map<number, number>();
 
 const defaultDeps: VacuumDeps = {
   store: roborockLoginStore,
@@ -149,6 +153,7 @@ export function forgetVacuums(householdId: number): void {
   voiceInfo.delete(householdId);
   reading.delete(householdId);
   wallGoingSince.delete(householdId);
+  lastCommandAt.delete(householdId);
   for (const key of askedRooms.keys()) if (key.startsWith(`${householdId}:`)) askedRooms.delete(key);
   forgetRoborockSession(householdId);
 }
@@ -276,12 +281,15 @@ export async function readVacuumsWithin(householdId: number, ms = VOICE_READ_DEA
 
 /**
  * How old a reading the wall screen takes: 45 s while a vacuum is going (for
- * at most 3 hours in one go), else 5 minutes. Also 5 minutes while Roborock
- * isn't answering (a stale reading): the client's own back-off still applies
- * underneath, and a reading that old isn't shown anyway.
+ * at most 3 hours in one go) and for 2 minutes after any command (a clean
+ * started by voice or the app shows soon), else 5 minutes. Also 5 minutes
+ * while Roborock isn't answering (a stale reading): the client's own back-off
+ * still applies underneath, and a reading that old isn't shown anyway.
  */
 function wallReadMs(householdId: number, cache: HouseholdCache, now: number): number {
-  const going = !cache.stale && [...cache.devices.values()].some(device => device.answered && vacuumGoing(device.status));
+  if (cache.stale) return WALL_IDLE_READ_MS;
+  if (now - (lastCommandAt.get(householdId) ?? -Infinity) < WALL_AFTER_COMMAND_MS) return WALL_ACTIVE_READ_MS;
+  const going = [...cache.devices.values()].some(device => device.answered && vacuumGoing(device.status));
   const since = wallGoingSince.get(householdId);
   return going && (since === undefined || now - since < WALL_ACTIVE_FOR_MS) ? WALL_ACTIVE_READ_MS : WALL_IDLE_READ_MS;
 }
@@ -521,6 +529,7 @@ export async function runVacuumCommand(
       entry.at = Math.min(entry.at, d.now() - VACUUM_READ_MS + RECHECK_AFTER_COMMAND_MS);
       entry.recheckAt = d.now() + RECHECK_AFTER_COMMAND_MS;
     }
+    lastCommandAt.set(householdId, d.now());
     const onlyOne = login.vacuums.filter(isV1).length <= 1;
     await (d.record ?? recordActivity)({
       householdId,
@@ -603,6 +612,7 @@ export function resetVacuums(): void {
   reading.clear();
   askedRooms.clear();
   wallGoingSince.clear();
+  lastCommandAt.clear();
   wallWindow.reset();
   appWindow.reset();
 }

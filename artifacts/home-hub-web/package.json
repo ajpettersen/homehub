@@ -46,6 +46,7 @@
     "test:kiosk-frame": "node ./test/kiosk-frame.test.mjs",
     "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs",
     "test:kiosk-popups": "node ./test/kiosk-popups.test.mjs",
+    "test:kiosk-vacuum": "node ./test/kiosk-vacuum.test.mjs",
     "test:ring-lines": "node ./test/ring-lines.test.mjs",
     "test:kiosk-game-chant": "node ./test/kiosk-game-chant.test.mjs",
     "test:kiosk-game-hype": "node ./test/kiosk-game-hype.test.mjs",
