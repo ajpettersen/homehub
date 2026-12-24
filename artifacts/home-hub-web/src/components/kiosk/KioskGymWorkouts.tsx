@@ -55,6 +55,11 @@ const ROW_NUMBER = [
   "h-8 w-8 text-base", "h-8 w-8 text-base", "h-7 w-7 text-[15px]", "h-7 w-7 text-[15px]", "h-6 w-6 text-sm", "h-6 w-6 text-[13px]",
   "h-6 w-6 text-[12px]", "h-5 w-5 text-[11px]", "h-5 w-5 text-[11px]",
 ] as const;
+/**
+ * A card's quiet words (notes; when, how long and whose). They go down to 11 px, so they're stronger than the muted
+ * colour, which drops to about 4.1:1 at the foot of a light card over a dark background.
+ */
+const QUIET = "text-foreground/75";
 /** A card's own pager (the last resort), under its columns: a row of 48 px buttons and a little air. */
 const CARD_PAGER_ROW_PX = 56;
 /** The pager beside a group of cards (more cards than fit across): its column and the gap before it. */
@@ -178,10 +183,13 @@ function Notice({ title, text }: { title: string; text: string }) {
   );
 }
 
-/** "6:00 AM · 50 min · AJ": when, how long and whose, what's known of it. */
+/**
+ * "6:00 AM · 50 min · AJ": when, how long and whose, what's known of it. In a narrow card it wraps after a dot,
+ * never before one, and never inside a time or a length.
+ */
 function metaText(workout: GymWorkout): string {
   const people = workout.participants.length > 1 ? peopleText(workout.participants, "&") : workout.participants[0]?.name ?? null;
-  return [workoutTimeText(workout.scheduledTime), workout.durationMinutes ? `${workout.durationMinutes} min` : null, people].filter(Boolean).join(" · ");
+  return [workoutTimeText(workout.scheduledTime)?.replace(" ", "\u00a0"), workout.durationMinutes ? `${workout.durationMinutes}\u00a0min` : null, people].filter(Boolean).join("\u00a0· ");
 }
 
 /**
@@ -218,10 +226,11 @@ function CardGroups({ cards, compact, onToggle, onKidSet }: { cards: GymCard[]; 
         <CardRow key={`${current}:${groups[current].map(cardKey).join()}`} cards={groups[current]} width={width} height={area.height} compact={compact} onToggle={onToggle} onKidSet={onKidSet} />
       )}
       {grouped && (
-        <div className="flex w-[3.25rem] shrink-0 flex-col items-center justify-center gap-2" aria-label="More workouts">
+        // On glass, like the cards: its count is unreadable straight on a photo.
+        <div className={`flex w-[3.25rem] shrink-0 flex-col items-center gap-2 self-center rounded-[1.125rem] py-px ${GLASS}`} aria-label="More workouts">
           <button type="button" disabled={current === 0} onClick={() => setGroup(current - 1)} aria-label="Earlier workouts"
             className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted disabled:opacity-35"><ChevronLeft className="h-6 w-6" /></button>
-          <span className={`tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{current + 1}/{groups.length}</span>
+          <span className={`tabular-nums text-foreground ${KIOSK_TEXT.meta}`}>{current + 1}/{groups.length}</span>
           <button type="button" disabled={current >= groups.length - 1} onClick={() => setGroup(current + 1)} aria-label={`More workouts (${current + 1} of ${groups.length})`}
             className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
         </div>
@@ -308,10 +317,10 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
         <div className={`min-w-0 flex-1 ${squeeze ? "flex h-full flex-col" : ""}`}>
           {/* The whole name, wrapping between words: never "…". */}
           <p data-fit-text className={`break-words font-semibold ${type.name}`}>{exercise.name}</p>
-          {parts.length > 0 && <p className={`break-words font-medium tabular-nums text-foreground/80 ${type.detail}`}>{exerciseLine(parts)}</p>}
+          {parts.length > 0 && <p className={`break-words font-medium tabular-nums text-foreground/90 ${type.detail}`}>{exerciseLine(parts)}</p>}
           {exercise.notes && (squeeze
-            ? <FitBlock className="min-h-0 flex-1 text-muted-foreground" max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>
-            : <p className={`break-words text-muted-foreground ${type.detail}`}>{exercise.notes}</p>)}
+            ? <FitBlock className={`min-h-0 flex-1 ${QUIET}`} max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>
+            : <p className={`break-words ${QUIET} ${type.detail}`}>{exercise.notes}</p>)}
         </div>
       </li>
     );
@@ -341,8 +350,9 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
           const next = page >= pages.length - 1 ? 0 : page + 1;
           return (
             <section key={key} aria-label={cardTitle(card)}
+              // Done: the ring is drawn inside the card, since the screen's <main> clips anything above its top edge.
               // px-4 / px-2 and GLASS's 1 px border are cardsGeometry's pad (17 / 9).
-              className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden ${n === 1 ? "rounded-[1.75rem] px-4" : "rounded-3xl px-2"} ${GLASS} ${(card.type === "kid" ? card.workout.finished : card.workout.done) ? "ring-2 ring-emerald-500/50" : ""}`}
+              className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden ${n === 1 ? "rounded-[1.75rem] px-4" : "rounded-3xl px-2"} ${GLASS} ${(card.type === "kid" ? card.workout.finished : card.workout.done) ? "ring-2 ring-inset ring-emerald-500/50" : ""}`}
               data-testid={card.type === "kid" ? "gym-kid-workout" : "gym-workout"}>
               <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={onToggle} onKidSet={onKidSet} minHeight={laidOut?.header ?? undefined} />
               <div className="min-h-0 flex-1 pt-1">
@@ -432,14 +442,15 @@ function CardHeader({ card, shape, step, compact, onToggle, onKidSet, minHeight,
   const words = (
     <>
       <h2 className={`break-words font-semibold ${type.title}`}>{workout.title}</h2>
-      {meta && <p className={`break-words font-medium tabular-nums text-muted-foreground ${type.detail}`}>{meta}</p>}
+      {meta && <p className={`break-words font-medium tabular-nums ${QUIET} ${type.detail}`}>{meta}</p>}
     </>
   );
   const done = <WorkoutDone workout={workout} compact={compact} round={shape !== "wide"} onToggle={onToggle} still={still} />;
   if (shape === "stacked") {
+    // gap-1: a photo (36 px) and Done (48 px) still sit side by side in the narrowest card (90 px).
     return (
       <header className="relative flex shrink-0 flex-col gap-1 border-b border-border/60 py-2" style={minHeight ? { minHeight } : undefined}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><Who people={workout.participants} small />{done}</div>
+        <div className="flex flex-wrap items-center justify-between gap-1"><Who people={workout.participants} small />{done}</div>
         <div className="min-w-0">{words}</div>
       </header>
     );
