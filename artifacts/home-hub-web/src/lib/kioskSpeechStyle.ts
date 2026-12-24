@@ -36,7 +36,7 @@ export function noteSpeechChoice(body: { style?: unknown; cheers?: unknown; soun
   if (typeof body.sound === "string" && /^[a-z]{1,20}(\+[a-z]{1,20})?$/.test(body.sound)) noteSpeechVoice(body.sound);
 }
 
-/** For tests. */
+/** Back to calm: when speech switches between the kitchen's and the gym's (lib/deviceSpeech.ts), and in tests. */
 export function resetSpeechStyle(): void {
   style = "calm";
   cheerSets = [];

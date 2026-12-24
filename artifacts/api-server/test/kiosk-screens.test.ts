@@ -65,6 +65,10 @@ const OTHER_GATES: Record<string, string> = {
   "GET /kiosk/gym/music": "requireWorkoutScreen",
   "GET /kiosk/gym/music/search": "requireWorkoutScreen",
   "POST /kiosk/gym/music/:action": "requireWorkoutScreen",
+  // The gym screen's voice: kids' congratulations only (routes/kioskGymSpeech.ts).
+  "GET /kiosk/gym/voice/speech": "requireWorkoutScreen",
+  "POST /kiosk/gym/voice/speak-check": "requireWorkoutScreen",
+  "POST /kiosk/gym/voice/speak-stream": "requireWorkoutScreen",
 };
 // The gym screen's PIN guards its workouts (lib/gymScreen.ts): every
 // workout-screen route needs the screen unlocked, except these, which are
@@ -80,6 +84,12 @@ const OPEN_GYM_ROUTES: Record<string, string | null> = {
   "GET /kiosk/gym/music": "withGymSettings",
   "GET /kiosk/gym/music/search": null,
   "POST /kiosk/gym/music/:action": "withGymSettings",
+  // A kid's congratulations, said in the gym's voice while the workouts may be locked
+  // (kids use the screen on their own; owner, 2026-12-24). It shows nothing, and only
+  // cheer shapes naming the household's children are ever said.
+  "GET /kiosk/gym/voice/speech": null,
+  "POST /kiosk/gym/voice/speak-check": null,
+  "POST /kiosk/gym/voice/speak-stream": null,
 };
 const UNGATED = new Set(["POST /kiosk/pair"]);
 let seen = 0;

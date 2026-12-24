@@ -14,13 +14,14 @@ import { VoiceSettingRow } from "./VoiceSettingRow";
 type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: string; speechStyle?: string; styles?: string[] };
 
 // Homie's style (AJ, 2026-12-23): how lines are delivered, never what they say. An original style, not anyone's voice.
-const STYLE_LABELS: Record<string, string> = { calm: "Calm", hype: "Hype announcer" };
+// (The gym screen's own voice and style use the same names: WallScreenScreensSection.tsx.)
+export const STYLE_LABELS: Record<string, string> = { calm: "Calm", hype: "Hype announcer" };
 const STYLE_NOTES: Record<string, string> = {
   calm: "Warm and everyday.",
   hype: "Says the same words, excited like a sports announcer. Game-day cheers follow the season.",
 };
 
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // A word or two on how each of OpenAI's voices sounds, so parents know which to try first.
 const VOICE_NOTES: Record<string, string> = {
   marin: "Warm and natural",

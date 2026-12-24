@@ -87,7 +87,7 @@ for (const [method, url] of [
   ["DELETE", "/household/kiosk-screens/abc"], ["PATCH", "/household/kiosk-screens/abc"],
   // A gym screen's unlock PIN and music rooms are a paired screen's settings too.
   ["PUT", "/household/kiosk-screens/abc/gym-pin"], ["DELETE", "/household/kiosk-screens/abc/gym-pin"],
-  ["PUT", "/household/kiosk-screens/abc/music-rooms"],
+  ["PUT", "/household/kiosk-screens/abc/music-rooms"], ["PUT", "/household/kiosk-screens/abc/gym-voice"],
   // However it's spelled, it's the same route to Express.
   ["GET", "/KIOSK/summary"], ["GET", "/kiosk/summary/"], ["GET", "//kiosk//summary"],
   ["GET", "/%6Biosk/summary"], ["POST", "/Auth/Change-Password/"], ["POST", "/auth/sign-out?x=1"],

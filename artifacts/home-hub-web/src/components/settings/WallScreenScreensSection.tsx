@@ -1,20 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2, Users } from "lucide-react";
+import { Dumbbell, Eye, Home, Loader2, Lock, Music, Play, RefreshCw, Square, Trash2, Users, Volume2 } from "lucide-react";
 import { useGetFamilyMembers, getGetFamilyMembersQueryKey } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import { personStyle } from "@/lib/personColors";
 import { duplicateNameIds, screenLabel, seenLabel } from "@/lib/screenLabels";
 import { gymRoomsLabel, musicRoomsFailure } from "@/lib/gymScreen";
+import { STYLE_LABELS, capitalize } from "./WallScreenVoiceSection";
 
 type Role = "home" | "workout";
 /** A Sonos room: its player id and Sonos's name for it. */
 interface MusicRoom { id: string; name: string }
 interface Screen {
   id: string; name: string; role: Role; memberIds: number[]; createdAt: string; lastSeenAt: string | null;
-  /** A workout screen's lock and music rooms (missing before migration 0148). */
-  gym?: { pinSet: boolean; musicRooms: MusicRoom[] };
+  /**
+   * A workout screen's lock and music rooms (missing before migration 0148), and its own voice and
+   * style (missing before 0152; null is "Same as the kitchen").
+   */
+  gym?: { pinSet: boolean; musicRooms: MusicRoom[]; voice?: string | null; style?: string | null };
 }
-interface ScreensReply { gymReady?: boolean; screens?: Screen[]; error?: string }
+/** What a workout screen's voice can be: the kitchen's lists (Settings → Voice) and what the kitchen has now. */
+interface GymVoiceOptions { ready: boolean; voices: string[]; tabletVoice: string; styles: string[]; kitchen: { voice: string; style: string } }
+interface ScreensReply { gymReady?: boolean; gymVoice?: GymVoiceOptions; screens?: Screen[]; error?: string }
 type RoomList = { problem: string | null; rooms: MusicRoom[] } | { error: string };
 
 /** Where the preview of the gym screen opens (pages/GymPreview.tsx). */
@@ -26,8 +34,8 @@ export function gymPreviewHref(screenId?: string): string {
  * Settings → Wall screen → Screens. Every paired screen, its name and role:
  * Home (the kitchen wall screen) or Workout (a gym screen: today's workouts
  * for the people picked here, and music in the Sonos rooms ticked here). A
- * workout screen can have an unlock PIN, which guards only the workouts.
- * Removing a screen un-pairs it.
+ * workout screen can have an unlock PIN, which guards only the workouts, and
+ * its own voice for the kids' congratulations. Removing a screen un-pairs it.
  */
 export function WallScreenScreensSection() {
   const [screens, setScreens] = useState<Screen[] | null>(null);
@@ -36,6 +44,7 @@ export function WallScreenScreensSection() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [roomList, setRoomList] = useState<RoomList | null>(null);
+  const [gymVoice, setGymVoice] = useState<GymVoiceOptions | null>(null);
   const { data: members } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const parents = (members ?? []).filter(member => member.role === "parent");
   // Older pairings could repeat a name ("Screen 9" twice): those say when each was last seen.
@@ -46,6 +55,7 @@ export function WallScreenScreensSection() {
   const take = (body: ScreensReply) => {
     setScreens(body.screens ?? []);
     setGymReady(body.gymReady !== false);
+    setGymVoice(body.gymVoice ?? null);
   };
 
   useEffect(() => {
@@ -200,6 +210,12 @@ export function WallScreenScreensSection() {
                   <GymMusicRooms screen={screen} busy={busy} list={roomList} onRefresh={() => void loadRooms()}
                     onSave={(rooms: MusicRoom[]) => void send(screen, "/music-rooms", json("PUT", { roomIds: rooms.map(room => room.id) }),
                       rooms.length ? `Music plays in ${gymRoomsLabel(rooms.map(room => room.name))}.` : "No music rooms now.")} />
+                  {gymVoice && (gymVoice.ready ? (
+                    <GymVoice screen={screen} busy={busy} options={gymVoice}
+                      onSave={change => send(screen, "/gym-voice", json("PUT", change), "Saved. The screen changes within a minute.")} />
+                  ) : (
+                    <p className="border-t border-border pt-3 text-xs text-muted-foreground">Its own voice needs a database update first (migration 0152).</p>
+                  ))}
                 </>
               ) : (
                 <p className="text-xs text-muted-foreground">The unlock PIN and music rooms need a database update first (migration 0148).</p>
@@ -259,6 +275,137 @@ function GymPin({ screen, busy, onSave }: { screen: Screen; busy: boolean; onSav
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The voice and style this screen congratulates the kids in: its own, or "Same as the kitchen"
+ * (Settings → Voice), which follows the kitchen's choice. Test plays the kitchen's sample line in what
+ * this screen would use now (not the tablet's own voice, which only the tablet can play).
+ */
+function GymVoice({ screen, busy, options, onSave }: {
+  screen: Screen; busy: boolean; options: GymVoiceOptions;
+  onSave: (change: { voice: string | null } | { style: string | null }) => Promise<boolean>;
+}) {
+  const [sample, setSample] = useState<"loading" | "playing" | null>(null);
+  const [sampleError, setSampleError] = useState<string | null>(null);
+  const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  // Bumped whenever a sample starts or stops, so a slow one that was cancelled never plays.
+  const sampleRun = useRef(0);
+  const releasePlayer = () => {
+    if (!player.current) return;
+    player.current.audio.pause();
+    URL.revokeObjectURL(player.current.url);
+    player.current = null;
+  };
+  const stopSample = () => {
+    sampleRun.current += 1;
+    releasePlayer();
+    setSample(null);
+  };
+  useEffect(() => () => { sampleRun.current += 1; releasePlayer(); }, []);
+
+  const voice = screen.gym?.voice ?? null;
+  const style = screen.gym?.style ?? null;
+  const voiceNow = voice ?? options.kitchen.voice;
+  const styleNow = style ?? options.kitchen.style;
+  const tablet = voiceNow === options.tabletVoice;
+  const voiceName = (choice: string) => (choice === options.tabletVoice ? "Tablet's own voice" : capitalize(choice));
+  const styleName = (choice: string) => STYLE_LABELS[choice] ?? capitalize(choice);
+  const voices = [...options.voices, options.tabletVoice];
+  // A saved choice the server no longer lists still shows, rather than the list pretending another is picked.
+  if (voice && !voices.includes(voice)) voices.unshift(voice);
+  const styles = style && !options.styles.includes(style) ? [style, ...options.styles] : options.styles;
+  const voiceId = `gym-voice-${screen.id}`;
+  const styleId = `gym-style-${screen.id}`;
+
+  const choose = (change: { voice: string | null } | { style: string | null }) => {
+    stopSample();
+    setSampleError(null);
+    void onSave(change);
+  };
+  const test = async () => {
+    if (sample) return stopSample();
+    stopSample();
+    const run = sampleRun.current;
+    setSample("loading");
+    setSampleError(null);
+    try {
+      const response = await fetch("/api/household/kiosk-voice/sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice: voiceNow, style: styleNow }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(response.status === 429 ? "That's enough samples for today. Try again tomorrow." : body?.error ?? "Couldn't play that sample.");
+      }
+      const blob = await response.blob();
+      if (run !== sampleRun.current) return; // cancelled, or another sample started
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      player.current = { audio, url };
+      const done = () => {
+        if (player.current?.audio !== audio) return;
+        releasePlayer();
+        setSample(null);
+      };
+      audio.onended = done;
+      audio.onerror = done;
+      setSample("playing");
+      await audio.play();
+    } catch (err) {
+      if (run !== sampleRun.current) return;
+      releasePlayer();
+      setSample(null);
+      setSampleError((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Volume2 className="h-3.5 w-3.5" /> Homie's voice</p>
+      <p className="text-xs text-muted-foreground">
+        {tablet
+          ? "It congratulates the kids when they finish a workout. The tablet's own voice plays on the tablet only (wall screen app 12 or later)."
+          : "It congratulates the kids when they finish a workout."}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="min-w-0 space-y-1">
+          <label htmlFor={voiceId} className="block text-xs font-semibold text-muted-foreground">Voice</label>
+          <div className="flex items-center gap-2">
+            <NativeSelect id={voiceId} className="min-w-0 flex-1" value={voice ?? ""} disabled={busy}
+              onChange={event => choose({ voice: event.target.value || null })}>
+              <option value="">Same as the kitchen ({voiceName(options.kitchen.voice)})</option>
+              {voices.map(choice => (
+                <option key={choice} value={choice}>{voiceName(choice)}{choice === options.voices[0] ? " (recommended)" : ""}</option>
+              ))}
+            </NativeSelect>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 w-24 shrink-0 gap-1.5 px-3"
+              disabled={tablet}
+              onClick={() => void test()}
+              aria-label={sample === "loading" ? "Cancel the sample" : sample === "playing" ? "Stop the sample"
+                : tablet ? "Test (plays on the tablet only)" : `Test ${voiceName(voiceNow)}, ${styleName(styleNow)}`}
+            >
+              {sample === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : sample === "playing" ? <Square className="h-3.5 w-3.5" /> : <Play className="h-4 w-4" />}
+              {sample === "loading" ? "Cancel" : sample === "playing" ? "Stop" : "Test"}
+            </Button>
+          </div>
+        </div>
+        <div className="min-w-0 space-y-1">
+          <label htmlFor={styleId} className="block text-xs font-semibold text-muted-foreground">Style</label>
+          <NativeSelect id={styleId} className="w-full" value={style ?? ""} disabled={busy}
+            onChange={event => choose({ style: event.target.value || null })}>
+            <option value="">Same as the kitchen ({styleName(options.kitchen.style)})</option>
+            {styles.map(choice => <option key={choice} value={choice}>{styleName(choice)}</option>)}
+          </NativeSelect>
+        </div>
+      </div>
+      {sampleError && <p role="alert" className="text-xs text-destructive">{sampleError}</p>}
     </div>
   );
 }

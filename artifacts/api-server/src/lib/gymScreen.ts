@@ -53,6 +53,14 @@ function missingTable(err: unknown): boolean {
   return errorCode(err) === "42P01";
 }
 
+// Named columns, never the whole row: the voice columns (0152, lib/gymVoice.ts) may not be there yet.
+const SETTINGS_COLUMNS = {
+  screenId: kioskGymSettingsTable.screenId,
+  pinHash: kioskGymSettingsTable.pinHash,
+  musicRoomIds: kioskGymSettingsTable.musicRoomIds,
+  musicRoomNames: kioskGymSettingsTable.musicRoomNames,
+};
+
 function toPlace(row: { musicRoomIds: string[] | null; musicRoomNames: string[] | null }): PlaybackPlace | null {
   const roomIds = (row.musicRoomIds ?? []).filter(id => typeof id === "string" && id.length > 0).slice(0, GYM_MAX_ROOMS);
   if (!roomIds.length) return null;
@@ -66,7 +74,7 @@ function toPlace(row: { musicRoomIds: string[] | null; musicRoomNames: string[] 
  */
 export async function readGymSettings(screenId: string, householdId: number): Promise<GymSettings | null> {
   try {
-    const [row] = await db.select().from(kioskGymSettingsTable)
+    const [row] = await db.select(SETTINGS_COLUMNS).from(kioskGymSettingsTable)
       .where(sql`${kioskGymSettingsTable.screenId} = ${screenId} AND ${kioskGymSettingsTable.householdId} = ${householdId}`)
       .limit(1);
     return row ? { pinHash: row.pinHash, place: toPlace(row) } : null;
@@ -79,7 +87,7 @@ export async function readGymSettings(screenId: string, householdId: number): Pr
 /** Every screen's gym settings in the household, for Settings (never the hash). */
 export async function listGymSettings(householdId: number): Promise<Map<string, { pinSet: boolean; place: PlaybackPlace | null }>> {
   try {
-    const rows = await db.select().from(kioskGymSettingsTable).where(eq(kioskGymSettingsTable.householdId, householdId));
+    const rows = await db.select(SETTINGS_COLUMNS).from(kioskGymSettingsTable).where(eq(kioskGymSettingsTable.householdId, householdId));
     return new Map(rows.map(row => [row.screenId, { pinSet: !!row.pinHash, place: toPlace(row) }]));
   } catch (err) {
     if (missingTable(err)) throw new GymSettingsNeedMigration();
