@@ -4,10 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 // Who has a photo avatar (People → Your family → photos), for the shared
 // PersonAvatar (components/PersonAvatar.tsx). The signed-in app asks
 // /api/family-members/avatars; the kitchen wall screen asks /api/kiosk/avatars
-// (KioskEntry sets the source). Both answer member ids and versions only; each
-// photo's URL carries its version, so the browser keeps it until it changes.
+// and the gym screen /api/kiosk/gym/avatars, only its own people's and only
+// while its workouts are open (KioskEntry sets the source). All answer member
+// ids and versions only; each photo's URL carries its version, so the browser
+// keeps it until it changes.
 
-export type AvatarSource = "app" | "kiosk" | "none";
+export type AvatarSource = "app" | "kiosk" | "gym" | "none";
+
+/** The paired screens: they look for new photos every few minutes, rather than on focus. */
+const onScreen = (source: AvatarSource) => source === "kiosk" || source === "gym";
 
 export const AvatarSourceContext = createContext<AvatarSource>("app");
 
@@ -16,8 +21,9 @@ interface AvatarList { avatars: Array<{ memberId: number; version: string }> }
 export const memberAvatarsKey = (source: AvatarSource) => ["member-avatars", source] as const;
 
 async function fetchAvatars(source: AvatarSource): Promise<Map<string, string>> {
-  const response = await fetch(source === "kiosk" ? "/api/kiosk/avatars" : "/api/family-members/avatars", { credentials: "include" });
-  // Not paired, a cleaner, or an older server: everyone keeps their letter.
+  const url = source === "kiosk" ? "/api/kiosk/avatars" : source === "gym" ? "/api/kiosk/gym/avatars" : "/api/family-members/avatars";
+  const response = await fetch(url, { credentials: "include" });
+  // Not paired, a cleaner, an older server, or the gym screen's workouts locked: everyone keeps their letter.
   if (!response.ok) return new Map();
   const body = await response.json() as AvatarList;
   return new Map((body.avatars ?? []).map(avatar => [String(avatar.memberId), String(avatar.version)]));
@@ -30,9 +36,9 @@ export function useAvatarVersions(): { source: AvatarSource; versions: Map<strin
     queryKey: memberAvatarsKey(source),
     queryFn: () => fetchAvatars(source),
     enabled: source !== "none",
-    // The wall screen checks for new photos every 5 minutes; the app on focus.
-    staleTime: source === "kiosk" ? 4 * 60_000 : 60_000,
-    refetchInterval: source === "kiosk" ? 5 * 60_000 : false,
+    // The wall screens check for new photos every 5 minutes; the app on focus.
+    staleTime: onScreen(source) ? 4 * 60_000 : 60_000,
+    refetchInterval: onScreen(source) ? 5 * 60_000 : false,
     retry: false,
   });
   return { source, versions: query.data ?? EMPTY };
@@ -43,7 +49,9 @@ const EMPTY = new Map<string, string>();
 export function avatarUrl(source: AvatarSource, memberId: string, version: string | undefined): string | null {
   if (!version || source === "none" || !/^\d+$/.test(memberId)) return null;
   const v = encodeURIComponent(version);
-  return source === "kiosk" ? `/api/kiosk/avatars/${memberId}?v=${v}` : `/api/family-members/${memberId}/avatar?v=${v}`;
+  return source === "kiosk" ? `/api/kiosk/avatars/${memberId}?v=${v}`
+    : source === "gym" ? `/api/kiosk/gym/avatars/${memberId}?v=${v}`
+    : `/api/family-members/${memberId}/avatar?v=${v}`;
 }
 
 /** Re-reads who has a photo (after a parent saves or removes one). */

@@ -19,6 +19,8 @@ const allowedTests = new Set([
   "weather-wear.test.ts",
   "kiosk-radar.test.ts",
   "kiosk-screens.test.ts",
+  "gym-screen.test.ts",
+  "kiosk-gym.integration.ts",
   "tablet-heat.test.ts",
   "weather-alerts.test.ts",
   "activity-feed.test.ts",

@@ -39,6 +39,9 @@ const Onboarding = lazyPage(() => import('@/pages/Onboarding'));
 const AccountSetup = lazyPage(() => import('@/pages/AccountSetup'));
 const PersonalSetup = lazyPage(() => import('@/pages/PersonalSetup'));
 const Landing = lazyPage(() => import('@/pages/Landing'));
+// The gym screen's preview (Settings → Wall screen → Screens): full-window, outside the Shell.
+const GymPreview = lazyPage(() => import('@/pages/GymPreview'));
+const GymPreviewFrame = lazyPage(() => import('@/pages/GymPreviewFrame'));
 
 let prefetched = false;
 /** After the first page has drawn and the browser is idle, fetch the other pages' code (errors ignored: they load on demand). */
@@ -128,6 +131,21 @@ function AppRoutes({ preview = false }: { preview?: boolean }) {
         <Route path="/start" component={StartHere} />
         <Route path="/people" component={People} />
         <Route component={NotFound} />
+      </Switch>
+    </Suspense>
+    </PageErrorBoundary>
+  );
+}
+
+/** The gym screen's preview and the tablet-sized page inside it: signed in, but no sidebar or tab bar. */
+function GymPreviewRoutes() {
+  const [location] = useLocation();
+  return (
+    <PageErrorBoundary location={location}>
+    <Suspense fallback={<PageLoading />}>
+      <Switch>
+        <Route path="/gym-preview/frame" component={GymPreviewFrame} />
+        <Route path="/gym-preview" component={GymPreview} />
       </Switch>
     </Suspense>
     </PageErrorBoundary>
@@ -229,6 +247,7 @@ function SetupRerun() {
 }
 function AuthenticatedApp() {
   const { isLoaded, isSignedIn } = useAuth();
+  const [location] = useLocation();
   const previewMode = isDevelopmentPreviewMode();
 
   if (!isLoaded && !previewMode) {
@@ -239,6 +258,10 @@ function AuthenticatedApp() {
 
   if (!isSignedIn && !previewMode) {
     return <SignInRedirect />;
+  }
+
+  if (location === "/gym-preview" || location.startsWith("/gym-preview/")) {
+    return <GymPreviewRoutes />;
   }
 
   if (previewMode) {

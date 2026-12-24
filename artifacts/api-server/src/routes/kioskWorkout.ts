@@ -21,15 +21,19 @@ import {
   requireWorkoutScreen,
 } from "../lib/kioskAccess";
 import { createKioskScreen } from "../lib/kioskScreens";
+import { requireGymUnlocked } from "../lib/gymScreen";
+import { workoutClock, workoutScreenOrder } from "../lib/gymWorkouts";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 
 // The gym screen (a paired screen whose role is "workout", picked in Settings
 // → Wall screen → Screens). It sees today's workouts for the adults picked for
-// that screen and can check one off or undo that, nothing else. The home
-// screen never reaches these routes, and this screen never reaches the home
-// screen's (lib/kioskAccess.ts). Logs never include workout contents.
+// that screen (what Harper or the app dated today, refreshed every minute)
+// and can check one off or undo that, nothing else; behind the screen's PIN
+// when it has one (lib/gymScreen.ts). The home screen never reaches these
+// routes, and this screen never reaches the home screen's
+// (lib/kioskAccess.ts). Logs never include workout contents.
 
 const router = Router();
 
@@ -79,10 +83,10 @@ async function screenPeople(householdId: number, memberIds: number[]) {
 
 const sessionDate = sql<string>`COALESCE(${workoutsTable.scheduledDate}, ${workoutsTable.workoutDate})`;
 
-/** Today's workouts that include at least one of the screen's people. */
+/** Today's workouts that include at least one of the screen's people, in the screen's order. */
 async function todaysWorkoutIds(householdId: number, peopleIds: number[], today: string): Promise<number[]> {
   if (!peopleIds.length) return [];
-  const rows = await db.selectDistinct({ id: workoutsTable.id, createdAt: workoutsTable.createdAt }).from(workoutsTable)
+  const rows = await db.selectDistinct({ id: workoutsTable.id, createdAt: workoutsTable.createdAt, scheduledTime: workoutsTable.scheduledTime }).from(workoutsTable)
     .innerJoin(workoutParticipantsTable, eq(workoutsTable.id, workoutParticipantsTable.workoutId))
     .innerJoin(familyMembersTable, eq(workoutParticipantsTable.memberId, familyMembersTable.id))
     .where(and(
@@ -92,11 +96,11 @@ async function todaysWorkoutIds(householdId: number, peopleIds: number[], today:
       ne(workoutsTable.sessionStatus, "cancelled"),
     ))
     .orderBy(asc(workoutsTable.createdAt), asc(workoutsTable.id))
-    .limit(12);
-  return rows.map(row => row.id);
+    .limit(50);
+  return workoutScreenOrder(rows).slice(0, 12).map(row => row.id);
 }
 
-router.get("/kiosk/workout/today", requireWorkoutScreen, async (req, res) => {
+router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const scope = getKioskScope(res);
   const screen = scope.screen!;
@@ -124,6 +128,8 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, async (req, res) => {
       workouts: ids.map(id => workouts.find(workout => workout.id === id)!).filter(Boolean).map(workout => ({
         id: String(workout.id),
         title: workout.title,
+        // Harper's (or the app's) time of day for it, shown on its card; the screen keeps no time of its own.
+        scheduledTime: workoutClock(workout.scheduledTime),
         // Planned workouts can be checked off here; logged ones are already done.
         planned: workout.scheduledDate !== null,
         done: workout.sessionStatus === "completed",
@@ -223,7 +229,7 @@ async function setDone(req: import("express").Request, res: import("express").Re
   }
 }
 
-router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, (req, res) => setDone(req, res, true));
-router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, (req, res) => setDone(req, res, false));
+router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, true));
+router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, false));
 
 export default router;

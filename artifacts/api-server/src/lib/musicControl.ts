@@ -215,13 +215,161 @@ function sonosCommand(control: PlaybackControl, roomId: string, playModes: PlayM
   return { kind: control.kind, roomId };
 }
 
-function spotifyCommand(control: PlaybackControl): MusicCommand {
+/** Spotify's command for a control; `onDevice` keeps it to that one speaker (a play then resumes there). */
+function spotifyCommand(control: PlaybackControl, onDevice?: string): MusicCommand {
+  const only = onDevice ? { onDevice } : {};
   switch (control.kind) {
-    case "play": return { kind: "play", playlistId: null, deviceId: null };
-    case "volume": return { kind: "volume", percent: control.percent };
+    case "play": return { kind: "play", playlistId: null, deviceId: onDevice ?? null };
+    case "volume": return { kind: "volume", percent: control.percent, ...only };
     case "shuffle": return { kind: "shuffle", on: control.on };
     case "repeat": return { kind: "repeat", mode: control.mode };
-    default: return { kind: control.kind };
+    default: return { kind: control.kind, ...only };
+  }
+}
+
+// ── One place only (the gym screen, lib/gymMusic.ts) ─────────────────────────
+//
+// A screen that may only play in and control its own rooms: the same controls,
+// sent the same way (Sonos for a Sonos group with music on it, else Spotify,
+// with the same pause hold), but only when the music is in those rooms. Music
+// playing anywhere else is never touched: with nothing there, Pause is
+// "paused already" and the rest are refused. The place is the screen's stored
+// one (lib/gymScreen.ts), never anything in the request.
+
+/**
+ * A screen's own place: one or more Sonos rooms (player ids, "Sport Court" and "Sport Court 2"), which a
+ * play groups together (lib/playInRooms.ts) and the controls reach as the group they're in. `roomNames`
+ * are the names saved with them, for when Sonos doesn't answer.
+ */
+export interface PlaybackPlace {
+  roomIds: string[];
+  roomNames: string[];
+}
+
+/** Why a control in one place went where it did (log codes, no names). */
+export type PlacePickReason = "room_group" | "spotify_on_room" | "nothing_here";
+
+/** The Sonos groups the place's rooms are in now, each once, in the place's room order. */
+export function placeGroups(place: PlaybackPlace, sonos: SonosView): SonosGroupState[] {
+  const found: SonosGroupState[] = [];
+  for (const id of place.roomIds) {
+    const group = (sonos?.groups ?? []).find(item => item.roomIds.includes(id));
+    if (group && !found.includes(group)) found.push(group);
+  }
+  return found;
+}
+
+/** The Spotify speaker that is this place right now, if Spotify's playing (or paused) session is on it. */
+function spotifyHere(place: PlaybackPlace, spotify: SpotifyView, rooms: SonosRoom[], groups: SonosGroupState[]) {
+  const speaker = spotify?.nowPlaying?.speaker ?? null;
+  if (!speaker) return null;
+  // Spotify names a Sonos group by its leading room ("Kitchen + 1"): ours if that room is one of ours or
+  // leads a group one of ours is in.
+  const room = rooms.find(item => placeName(item.name) === placeName(speaker.name));
+  if (room) return place.roomIds.includes(room.id) || groups.some(group => group.roomIds.includes(room.id)) ? speaker : null;
+  // Sonos didn't answer: Spotify's speaker by one of our rooms' saved names.
+  return rooms.length === 0 && place.roomNames.some(name => placeName(name) === placeName(speaker.name)) ? speaker : null;
+}
+
+/**
+ * What a place has on now: its groups, Spotify's speaker (and its group) when Spotify's session is on one
+ * of them, and the group its controls go to: the one playing (Spotify's first), else one paused on
+ * something, else one paused, else the first room's. After the screen plays, its rooms are one group.
+ */
+export function placeNow(place: PlaybackPlace, spotify: SpotifyView, sonos: SonosView) {
+  const rooms = sonos?.rooms ?? [];
+  const groups = placeGroups(place, sonos);
+  const here = spotifyHere(place, spotify, rooms, groups);
+  const spotifyRoom = here ? rooms.find(item => placeName(item.name) === placeName(here.name)) : undefined;
+  const spotifyGroup = spotifyRoom ? groups.find(group => group.roomIds.includes(spotifyRoom.id)) : undefined;
+  const rank = (group: SonosGroupState) => group.playback === "playing" ? (group === spotifyGroup ? 0 : 1)
+    : group.playback === "paused" ? (group.nowPlaying ? 2 : 3) : 4;
+  const group = groups.length ? [...groups].sort((a, b) => rank(a) - rank(b))[0] : undefined;
+  return { groups, group, spotify: here, spotifyGroup };
+}
+
+/**
+ * Where a control for one place goes: its rooms' Sonos group when that has music on it (playing or
+ * paused), else Spotify when its session is on that place (sent to that speaker only), else nowhere.
+ */
+export function pickPlaceSourceWhy(control: PlaybackControl, spotify: SpotifyView, sonos: SonosView, place: PlaybackPlace): { source: PlaybackSource | null; onDevice: string | null; why: PlacePickReason } {
+  const { group, spotify: here } = placeNow(place, spotify, sonos);
+  const nothing = { source: null, onDevice: null, why: "nothing_here" as const };
+  if (group && group.playback !== "idle") {
+    // A paused group plays again only when it has something on it (as the household's rule).
+    if (control.kind === "play" && group.playback === "paused" && !group.nowPlaying && !here) return nothing;
+    return { source: { via: "sonos", roomId: group.coordinatorId, groupId: group.id }, onDevice: null, why: "room_group" };
+  }
+  if (here) return { source: { via: "spotify" }, onDevice: here.id, why: "spotify_on_room" };
+  // An idle place's own volume can still be set (its first room's group; nothing else changes).
+  if (group && control.kind === "volume") return { source: { via: "sonos", roomId: group.coordinatorId, groupId: group.id }, onDevice: null, why: "room_group" };
+  return nothing;
+}
+
+function playingIn(place: PlaybackPlace, spotify: SpotifyView, sonos: SonosView): boolean {
+  const { groups, spotify: here } = placeNow(place, spotify, sonos);
+  if (groups.some(group => group.playback === "playing")) return true;
+  return !!spotify?.nowPlaying?.isPlaying && !!here;
+}
+
+/** What a control in one place did, for its one log line (codes only). */
+export interface PlaceControlTrace {
+  via?: "sonos" | "spotify"; why?: PlacePickReason | "fallback"; outcome?: "ok" | "already_paused" | "nothing_here";
+}
+
+/**
+ * Sends a control to the music in one place only. Resolves with where it went, or null when nothing is
+ * there to control (trace.outcome says whether a Pause found it paused already). Throws SpotifyError or
+ * SonosError like controlPlayback.
+ */
+export async function controlPlaybackIn(householdId: number, place: PlaybackPlace, control: PlaybackControl, deps: ControlDeps, trace: PlaceControlTrace = {}): Promise<ControlResult | null> {
+  let [spotify, sonos] = await readStates(householdId, deps);
+  if (control.kind === "pause" && !playingIn(place, spotify, sonos) && Date.now() - (recheckedAt.get(householdId) ?? 0) >= RECHECK_GAP_MS) {
+    // Looks paused already: look again without the short caches, as controlPlayback does (same 2 s gap).
+    recheckedAt.set(householdId, Date.now());
+    forgetPlayerCache(householdId);
+    if (deps.sonos) forgetSonosStateCache(householdId);
+    [spotify, sonos] = await readStates(householdId, deps);
+  }
+  if (control.kind === "pause" && !playingIn(place, spotify, sonos)) {
+    trace.outcome = "already_paused";
+    return null;
+  }
+  const { source, onDevice, why } = pickPlaceSourceWhy(control, spotify, sonos, place);
+  trace.why = why;
+  if (!source) {
+    trace.outcome = "nothing_here";
+    return null;
+  }
+  trace.via = source.via;
+  if (source.via === "sonos") {
+    if (!deps.sonos) throw new SonosError("not_connected", "Sonos isn't set up");
+    const group = sonos?.groups.find(item => item.id === source.groupId);
+    const playModes = modesAfter(control, group?.playModes ?? NO_MODES);
+    await runSonosCommand(householdId, sonosCommand(control, source.roomId, playModes), deps.sonos.config, deps.sonos.store);
+    trace.outcome = "ok";
+    return playModes ? { ...source, playModes } : source;
+  }
+  if (!deps.spotify) throw new SpotifyError("not_connected", "Spotify isn't set up");
+  try {
+    await runMusicCommand(householdId, spotifyCommand(control, onDevice ?? undefined), deps.spotify.config, deps.spotify.store);
+    const playModes = modesAfter(control, spotify?.nowPlaying?.playModes ?? NO_MODES);
+    trace.outcome = "ok";
+    return playModes ? { via: "spotify", playModes } : { via: "spotify" };
+  } catch (error) {
+    // Spotify can't control it (a restricted speaker): the place's Sonos group can, if it has music on it.
+    const { group } = placeNow(place, spotify, sonos);
+    const fallback = deps.sonos && group && error instanceof SpotifyError && (error.problem === "restricted" || error.problem === "no_device")
+      && (control.kind === "play" ? group.playback === "paused" && group.nowPlaying : group.playback === "playing")
+      ? group : undefined;
+    if (!fallback || !deps.sonos) throw error;
+    trace.via = "sonos";
+    trace.why = "fallback";
+    const playModes = modesAfter(control, fallback.playModes ?? NO_MODES);
+    await runSonosCommand(householdId, sonosCommand(control, fallback.coordinatorId, playModes), deps.sonos.config, deps.sonos.store);
+    trace.outcome = "ok";
+    const went: PlaybackSource = { via: "sonos", roomId: fallback.coordinatorId, groupId: fallback.id };
+    return playModes ? { ...went, playModes } : went;
   }
 }
 

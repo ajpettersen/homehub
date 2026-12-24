@@ -1,0 +1,221 @@
+// Dev only, for layout checks of the gym screen (pages/WorkoutScreen.tsx → components/kiosk/KioskGymScreen.tsx)
+// and its preview in the signed-in app (pages/GymPreview.tsx, pages/GymPreviewFrame.tsx). It answers the gym
+// screen's routes in this tab only, so no screen needs pairing (the dev household is at its 10-screen limit) and
+// nothing reaches the server, Spotify or a speaker.
+//   On /kiosk: paste it into the console (or a javascript tool). It says this browser is a workout screen and
+//   answers /api/kiosk/gym/*, /api/kiosk/workout/*; the page switches within a second.
+//   The preview's screen is a frame: open /gym-preview/frame?view=open (or view=locked, view=rest, time=night)
+//   on its own and paste it there, or inject it before the page loads (a browser tool's "add init script"),
+//   which also covers /gym-preview's frame. It answers the signed-in routes the preview reads.
+//   window.__gymFake = "typical" (default) AJ's strength workout at 6:00 (8 exercises) and a Together one with
+//                      Emily (no time) · "busy" five workouts (the cards page) · "long" very long names and notes ·
+//                      "empty" nothing planned today (Rest day) · "nobody" no people picked for the screen
+//   window.__gymFakeLocked = true   a PIN is set and the workouts are locked; the fake PIN is 2468
+//   window.__gymFakePin = false     no PIN (no lock, no Lock button)
+//   window.__gymFakeMusic = "playing" (default) · "paused" · "off" (nothing playing) · "noroom" (no music rooms
+//                           ticked) · "nospotify" (nothing on, and a play answers as the server does when Spotify
+//                           can't reach the rooms: AJ's two Sport Court rooms before Spotify is set up in the Sonos app)
+//   window.__gymFakeRooms = 1 (only "Sport Court") · 2 (default: "Sport Court" and "Sport Court 2")
+//   window.__gymFakeTheme = "light" | "dark" (else automatic, dark 7 PM to 7 AM)
+//   window.__gymFakeBackground = a preset ("aurora", "winter", "seasonal"…) or "theme"; default "forest".
+//     A photo background needs the photo route itself (/api/kiosk/gym/photo is an <img>, not a fetch).
+// Done, Undo, Lock, the PIN pad and the music's buttons all work, in this tab only. Reload to go back to real data.
+(() => {
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const mode = () => window.__gymFake || "typical";
+  const long = () => mode() === "long";
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const AJ = { id: "1", name: long() ? "Adam-Jonathan" : "AJ", color: "#1D4ED8" };
+  const EMILY = { id: "2", name: long() ? "Emily-Margaret" : "Emily", color: "#C2185B" };
+  const ex = (id, name, sets, reps, weightLbs, durationSeconds, notes = null) => ({ id: String(id), name, sets, reps, weightLbs, durationSeconds, notes });
+
+  function workoutsFor(kind) {
+    if (kind === "empty" || kind === "nobody") return [];
+    const strength = {
+      id: "101", title: long() ? "Lower body strength day with heavy squats and a long cool-down stretch" : "Lower body strength",
+      scheduledTime: "06:00", planned: true, done: false, status: "scheduled", durationMinutes: 55, participants: [AJ],
+      exercises: [
+        ex(1, long() ? "Barbell back squat with a pause at the bottom of every rep" : "Back squat", 5, 5, 225, null, long() ? "Keep your chest up, brace before each rep and drive through the whole foot; rest two to three minutes between the heavy sets" : "Rest 2–3 min"),
+        ex(2, "Romanian deadlift", 3, 8, 185, null),
+        ex(3, long() ? "Bulgarian split squat (rear foot elevated on the bench)" : "Bulgarian split squat", 3, 10, 40, null, long() ? "Each leg; hold a dumbbell in each hand" : "Each leg"),
+        ex(4, "Walking lunges", 3, 12, null, null),
+        ex(5, "Leg curl", 3, 12, 70, null),
+        ex(6, "Standing calf raise", 4, 15, 90, null),
+        ex(7, "Plank", 3, null, null, 60),
+        ex(8, long() ? "Hip flexor and hamstring stretch, slow and easy" : "Stretch", null, null, null, 300),
+      ],
+    };
+    const together = {
+      id: "102", title: long() ? "Together: intervals on the bikes and a full-body mobility circuit" : "Bike intervals + mobility",
+      scheduledTime: null, planned: true, done: false, status: "scheduled", durationMinutes: 40, participants: [EMILY, AJ],
+      exercises: [
+        ex(11, "Warm-up ride", null, null, null, 600),
+        ex(12, long() ? "Hard intervals: 30 seconds all out, 90 seconds easy spinning" : "Intervals 30 s on / 90 s easy", 8, null, null, 120),
+        ex(13, "World's greatest stretch", 2, 5, null, null, "Each side"),
+        ex(14, "Cat-cow", 2, 10, null, null),
+        ex(15, "Cool-down ride", null, null, null, 300),
+      ],
+    };
+    if (kind !== "busy") return [strength, together];
+    const more = (id, title, who, time, names) => ({
+      id, title, scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 30, participants: who,
+      exercises: names.map((name, i) => ex(Number(id) * 10 + i, name, 3, 10, i % 2 ? 25 : null, null)),
+    });
+    return [
+      strength, together,
+      more("103", "Upper body push", [EMILY], "07:30", ["Push-up", "Dumbbell bench press", "Overhead press", "Triceps dip", "Lateral raise", "Face pull"]),
+      more("104", "Core", [AJ], "17:00", ["Dead bug", "Side plank", "Hollow hold", "Bird dog"]),
+      { ...more("105", "Morning walk", [EMILY], null, []), planned: false, done: true, status: "completed" },
+    ];
+  }
+
+  const state = window.__gymFakeState || (window.__gymFakeState = {
+    locked: window.__gymFakeLocked === true,
+    done: {},
+    music: null,
+  });
+  const pinSet = () => window.__gymFakePin !== false;
+  const display = () => ({ themeMode: window.__gymFakeTheme || "auto", darkFrom: null, darkUntil: null });
+  const look = () => ({ display: display(), theme: "cotton-candy", clockFont: "block", background: window.__gymFakeBackground || "forest", photoVersion: "1" });
+
+  // The household's Sonos rooms; the ones ticked in Settings, and their one name (as the server's placeLabel).
+  const ALL_ROOMS = [["RINCON_FAKE1", "Sport Court"], ["RINCON_FAKE2", "Sport Court 2"], ["RINCON_FAKE3", "Kitchen"], ["RINCON_FAKE4", "Basement"]];
+  const rooms = () => state.rooms ?? ALL_ROOMS.slice(0, Number(window.__gymFakeRooms) === 1 ? 1 : 2);
+  const placeName = () => rooms().map(([, name]) => name).join(" and ");
+  // What playIn answers when Spotify can't see the rooms (lib/favoriteMatch.ts roomUnreachableReply, the kitchen's words).
+  const spokenPlace = () => rooms().map(([, name]) => `the ${name}`).join(" and ");
+  const unreachable = () => { const place = spokenPlace(); return `${place.charAt(0).toUpperCase()}${place.slice(1)} isn't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.`; };
+
+  function music() {
+    const musicMode = window.__gymFakeMusic || "playing";
+    if (musicMode === "noroom") return { problem: "no_place", message: "Pick this screen's music rooms in HomeHub: Settings → Wall screen → Screens.", nowPlaying: null, speakers: [], playlists: [], place: null, defaultPlace: null };
+    if (!state.music) {
+      const here = { id: "here", name: placeName(), type: "Speaker", isActive: true, volumePercent: 35, supportsVolume: true };
+      state.music = {
+        playing: musicMode === "playing", song: 0, volume: 35, modes: { shuffle: false, repeat: "off" }, here,
+        on: musicMode !== "off" && musicMode !== "nospotify",
+      };
+    }
+    const songs = long()
+      ? [["The Longest Song Title Anyone Has Ever Put On A Workout Playlist (Extended Gym Remix)", "Somebody And The Very Long Band Name Orchestra"], ["Second Song", "Another Artist"]]
+      : [["Eye of the Tiger", "Survivor"], ["Stronger", "Kelly Clarkson"], ["Can't Hold Us", "Macklemore & Ryan Lewis"]];
+    const [title, subtitle] = songs[state.music.song % songs.length];
+    const here = { ...state.music.here, volumePercent: state.music.volume };
+    const playlist = (id, name, count, people) => ({ id, name, imageUrl: null, trackCount: count, ...(people ? { people } : {}) });
+    return {
+      problem: null, message: null, defaultPlace: null, place: { name: placeName() },
+      nowPlaying: state.music.on ? { isPlaying: state.music.playing, title, subtitle, imageUrl: null, durationMs: 214_000, progressMs: 61_000, speaker: here, canSkip: true, playModes: state.music.modes } : null,
+      speakers: [here],
+      playlists: [
+        playlist("p1", long() ? "Saturday morning garage gym bangers for the whole family to lift to" : "Gym bangers", 48),
+        playlist("p2", "Holden's pump-up mix", 22, ["Holden"]),
+        playlist("p3", "Daphne's dance party", 31, ["Daphne"]),
+        playlist("p4", "Cool-down", 15),
+        playlist("p5", "Family favorites", 120),
+        playlist("p6", long() ? "Emily's long run playlist with every single song she likes for a half marathon" : "Emily's run", 64, ["Emily"]),
+        playlist("p7", "Brody's hockey warm-up", 18, ["Brody"]),
+        playlist("p8", "Throwbacks", 77),
+      ],
+    };
+  }
+
+  const search = query => {
+    const item = (type, id, name, subtitle) => ({ type, id, name, subtitle, imageUrl: null, explicit: false });
+    const q = query.trim();
+    const tracks = [1, 2, 3, 4, 5].map(n => item("track", `t${n}`, `${q} song ${n}${long() ? " (a remastered version with a very long title)" : ""}`, `Artist ${n}`));
+    return {
+      problem: null, message: null, allowExplicit: false, top: tracks[0],
+      results: { tracks, artists: [item("artist", "a1", `${q} band`, "Artist")], albums: [item("album", "al1", `${q} album`, "Album")], playlists: [item("playlist", "pl1", `${q} workout`, "Playlist")], hiddenExplicit: 2 },
+    };
+  };
+
+  const real = window.__gymRealFetch || window.fetch;
+  window.__gymRealFetch = real;
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url, window.location.href);
+    const path = url.pathname.replace(/^\/[^/]+(?=\/api\/)/, "");
+    const method = (init.method || (typeof input === "string" ? "GET" : input.method) || "GET").toUpperCase();
+    const body = () => { try { return JSON.parse(init.body || "{}"); } catch { return {}; } };
+
+    // ── the screen (/kiosk) ──
+    if (path === "/api/kiosk/screen") return json(200, { id: "fake-gym", name: "Sport Court", role: "workout" });
+    if (path === "/api/kiosk/gym/lock" && method === "GET") {
+      return json(200, { pinSet: pinSet(), locked: pinSet() && state.locked, remainingMs: pinSet() && !state.locked ? 600_000 : null, unlockMs: 600_000, ...look() });
+    }
+    if (path === "/api/kiosk/gym/unlock") {
+      if (!pinSet()) return json(200, { ok: true, remainingMs: null });
+      if (body().pin !== "2468") return json(401, { error: "That PIN isn't right." });
+      state.locked = false;
+      return json(200, { ok: true, remainingMs: 600_000 });
+    }
+    if (path === "/api/kiosk/gym/lock" && method === "POST") { state.locked = true; return json(200, { ok: true }); }
+    if (path === "/api/kiosk/gym/still-here") return pinSet() && state.locked ? json(423, { error: "Locked." }) : json(200, { locked: false, remainingMs: 600_000 });
+    if (path === "/api/kiosk/gym/avatars") return json(200, { avatars: [] });
+    if (path === "/api/kiosk/workout/today") {
+      if (pinSet() && state.locked) return json(423, { error: "Locked." });
+      const people = mode() === "nobody" ? [] : [AJ, EMILY];
+      const workouts = workoutsFor(mode()).map(w => (w.id in state.done ? { ...w, done: state.done[w.id], status: state.done[w.id] ? "completed" : "scheduled" } : w));
+      return json(200, { screenName: "Sport Court", date: today(), people, workouts, ...look() });
+    }
+    const check = /^\/api\/kiosk\/workout\/(\d+)\/(complete|reopen)$/.exec(path);
+    if (check) {
+      if (pinSet() && state.locked) return json(423, { error: "Locked." });
+      state.done[check[1]] = check[2] === "complete";
+      return json(200, { ok: true });
+    }
+    if (path === "/api/kiosk/gym/music") return json(200, music());
+    if (path === "/api/kiosk/gym/music/search") return json(200, search(url.searchParams.get("q") || ""));
+    const action = /^\/api\/kiosk\/gym\/music\/([a-z-]+)$/.exec(path);
+    if (action && method === "POST") {
+      music();
+      const m = state.music, b = body();
+      if ((window.__gymFakeMusic || "playing") === "noroom") return json(200, { ok: false, problem: "no_place", error: "Pick this screen's music rooms in HomeHub: Settings → Wall screen → Screens." });
+      if (window.__gymFakeMusic === "nospotify" && (action[1] === "play" || action[1] === "play-item") && (b.playlistId || b.id)) {
+        return json(200, { ok: false, problem: "spotify_not_found", error: unreachable() });
+      }
+      if (action[1] === "pause") m.playing = false;
+      else if (action[1] === "play" || action[1] === "play-item") { if (!m.on && action[1] === "play" && !b.playlistId) return json(200, { ok: false, problem: "nothing_here", error: "Pick a playlist or a song to play." }); m.on = true; m.playing = true; if (b.playlistId || b.id) m.song += 1; }
+      else if (action[1] === "next") m.song += 1;
+      else if (action[1] === "previous") m.song = Math.max(0, m.song - 1);
+      else if (action[1] === "volume") m.volume = Math.max(0, Math.min(100, Number(b.volumePercent ?? b.percent ?? m.volume)));
+      else if (action[1] === "shuffle") m.modes = { ...m.modes, shuffle: !!b.on };
+      else if (action[1] === "repeat") m.modes = { ...m.modes, repeat: b.mode || "off" };
+      return json(200, { ok: true, playModes: m.modes });
+    }
+
+    // ── the preview and Settings → Wall screen → Screens (signed in) ──
+    const screens = () => ({ gymReady: true, screens: [{ id: "fake-gym", name: "Sport Court", role: "workout", memberIds: mode() === "nobody" ? [] : [1, 2], createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), gym: { pinSet: pinSet(), musicRooms: rooms().map(([id, name]) => ({ id, name })) } }] });
+    if (path === "/api/household/kiosk-screens") return json(200, screens());
+    if (path === "/api/household/kiosk-screens/music-rooms") return json(200, { problem: null, rooms: ALL_ROOMS.map(([id, name]) => ({ id, name })) });
+    if (path === "/api/household/kiosk-screens/fake-gym/music-rooms" && method === "PUT") {
+      const wanted = body().roomIds || [];
+      state.rooms = ALL_ROOMS.filter(([id]) => wanted.includes(id));
+      state.music = null;
+      return json(200, screens());
+    }
+    if (path === "/api/family-members") return json(200, [{ ...AJ, id: 1, role: "parent" }, { ...EMILY, id: 2, role: "parent" }, { id: 3, name: "Holden", role: "child", color: "#2D6A4F" }]);
+    if (path === "/api/household/kiosk-background") return json(200, { background: look().background, photoVersion: "1" });
+    if (path === "/api/household/theme") return json(200, { theme: look().theme });
+    if (path === "/api/household/kiosk-clock-font") return json(200, { font: look().clockFont, fonts: [], defaultFont: "block" });
+    if (path === "/api/workout-sessions") {
+      return json(200, workoutsFor(mode()).map(w => ({
+        id: w.id, title: w.title, participants: w.participants, workoutDate: w.planned ? null : today(), scheduledDate: w.planned ? today() : null,
+        scheduledTime: w.scheduledTime ? `${w.scheduledTime}:00` : null, sessionStatus: w.status, durationMinutes: w.durationMinutes,
+        createdAt: new Date(Date.now() - Number(w.id) * 1000).toISOString(), exerciseCount: w.exercises.length,
+      })));
+    }
+    const one = /^\/api\/workouts\/(\d+)$/.exec(path);
+    if (one) {
+      const w = workoutsFor(mode()).find(entry => entry.id === one[1]);
+      if (!w) return json(404, { error: "Not found" });
+      return json(200, { id: w.id, title: w.title, participants: w.participants, workoutDate: w.planned ? null : today(), scheduledDate: w.planned ? today() : null,
+        scheduledTime: w.scheduledTime ? `${w.scheduledTime}:00` : null, sessionStatus: w.status, durationMinutes: w.durationMinutes,
+        createdAt: new Date(Date.now() - Number(w.id) * 1000).toISOString(), exercises: w.exercises });
+    }
+    return real(input, init);
+  };
+  // Ask again now: /kiosk re-checks its role, and every screen reloads its data when the window is visible again.
+  window.dispatchEvent(new Event("homehub:kiosk-role-check"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  return "patched";
+})();

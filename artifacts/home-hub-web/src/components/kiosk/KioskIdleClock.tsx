@@ -68,8 +68,7 @@ export function KioskIdleClock({ asleep, now, weather, onWake }: {
     const timer = window.setTimeout(() => setGuard(false), WAKE_GUARD_MS);
     return () => window.clearTimeout(timer);
   }, [guard]);
-  const time = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
-  const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const { time, date } = restingClockText(now);
   const highLow = highLowText(weather);
   return (
     <button
@@ -87,9 +86,7 @@ export function KioskIdleClock({ asleep, now, weather, onWake }: {
         transition: asleep ? "opacity 1.2s ease-in-out, visibility 0s" : "opacity 0.3s ease-out, visibility 0s linear 0.3s",
       }}
     >
-      {/* .kiosk-clock wears the household's clock font (Settings → Wall screen → Clock font); a wide face shrinks to fit. 28vw keeps "12:45" inside a portrait screen (about 76% of its width). */}
-      <span className="kiosk-clock block leading-none" style={{ fontSize: "min(clamp(6rem, 30vmin, 24rem), calc(28vw / var(--kiosk-clock-width, 1)))" }}>{time}</span>
-      <span className="block font-medium leading-tight text-foreground/85" style={{ fontSize: "clamp(1.5rem, 5.2vmin, 4rem)" }}>{date}</span>
+      <RestingClockFace now={now} />
       {weather && (
         <span className="mt-[1vmin] flex items-center gap-[2.5vmin] leading-none" style={{ fontSize: "clamp(1.5rem, 5vmin, 3.75rem)" }}>
           <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[1.6em] w-[1.6em]" />
@@ -99,5 +96,24 @@ export function KioskIdleClock({ asleep, now, weather, onWake }: {
         </span>
       )}
     </button>
+  );
+}
+
+function restingClockText(now: Date): { time: string; date: string } {
+  return {
+    time: now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, ""),
+    date: now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }),
+  };
+}
+
+/** The resting clock's time and date, big: the kitchen's resting clock and the gym screen's (KioskGymRest.tsx). */
+export function RestingClockFace({ now }: { now: Date }) {
+  const { time, date } = restingClockText(now);
+  return (
+    <>
+      {/* .kiosk-clock wears the household's clock font (Settings → Wall screen → Clock font); a wide face shrinks to fit. 28vw keeps "12:45" inside a portrait screen (about 76% of its width). */}
+      <span className="kiosk-clock block leading-none" style={{ fontSize: "min(clamp(6rem, 30vmin, 24rem), calc(28vw / var(--kiosk-clock-width, 1)))" }}>{time}</span>
+      <span className="block font-medium leading-tight text-foreground/85" style={{ fontSize: "clamp(1.5rem, 5.2vmin, 4rem)" }}>{date}</span>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, count, eq, gt, isNull, lt, isNotNull, or } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull, lt, isNotNull, or, sql } from "drizzle-orm";
 import { db, kioskScreensTable } from "@workspace/db";
 import type { KioskRole, KioskScreen } from "./kioskAccess";
 import { nextScreenName } from "./kioskScreenNames";
@@ -143,16 +143,34 @@ export async function listKioskScreens(householdId: number): Promise<KioskScreen
   }
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * A gym screen's own settings (its unlock PIN and music room, migration 0148,
+ * lib/gymScreen.ts) go with it: when it's removed, and when it's switched back
+ * to Home. In a savepoint, so before 0148 (no table) the rest still happens.
+ */
+async function dropGymSettings(tx: Tx, screenId: string): Promise<void> {
+  await tx.transaction(async savepoint => {
+    await savepoint.execute(sql`DELETE FROM kiosk_gym_settings WHERE screen_id = ${screenId}`);
+  }).catch(err => {
+    if (!missingTable(err)) throw err;
+  });
+}
+
 export async function updateKioskScreen(
   householdId: number,
   screenId: string,
   changes: { name?: string; role?: KioskRole; memberIds?: number[] },
 ): Promise<boolean> {
   try {
-    const rows = await db.update(kioskScreensTable).set(changes)
-      .where(and(eq(kioskScreensTable.id, screenId), eq(kioskScreensTable.householdId, householdId), isNull(kioskScreensTable.removedAt)))
-      .returning({ id: kioskScreensTable.id });
-    return rows.length > 0;
+    return await db.transaction(async tx => {
+      const rows = await tx.update(kioskScreensTable).set(changes)
+        .where(and(eq(kioskScreensTable.id, screenId), eq(kioskScreensTable.householdId, householdId), isNull(kioskScreensTable.removedAt)))
+        .returning({ id: kioskScreensTable.id });
+      if (rows.length > 0 && changes.role === "home") await dropGymSettings(tx, screenId);
+      return rows.length > 0;
+    });
   } catch (err) {
     if (missingTable(err)) throw new KioskScreensNeedMigration();
     throw err;
@@ -162,14 +180,18 @@ export async function updateKioskScreen(
 /**
  * Removing a screen un-pairs it for good: the row is marked removed (not
  * deleted), so neither its cookie nor an old cookie's derived id can bring it
- * back. Pairing again with the key makes a new screen.
+ * back. Pairing again with the key makes a new screen. A gym screen's PIN and
+ * music room are deleted with it.
  */
 export async function deleteKioskScreen(householdId: number, screenId: string): Promise<boolean> {
   try {
-    const rows = await db.update(kioskScreensTable).set({ removedAt: new Date(), role: "home", memberIds: [] })
-      .where(and(eq(kioskScreensTable.id, screenId), eq(kioskScreensTable.householdId, householdId), isNull(kioskScreensTable.removedAt)))
-      .returning({ id: kioskScreensTable.id });
-    return rows.length > 0;
+    return await db.transaction(async tx => {
+      const rows = await tx.update(kioskScreensTable).set({ removedAt: new Date(), role: "home", memberIds: [] })
+        .where(and(eq(kioskScreensTable.id, screenId), eq(kioskScreensTable.householdId, householdId), isNull(kioskScreensTable.removedAt)))
+        .returning({ id: kioskScreensTable.id });
+      if (rows.length > 0) await dropGymSettings(tx, screenId);
+      return rows.length > 0;
+    });
   } catch (err) {
     if (missingTable(err)) throw new KioskScreensNeedMigration();
     throw err;

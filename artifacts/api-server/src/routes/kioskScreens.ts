@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, familyMembersTable } from "@workspace/db";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
@@ -12,10 +12,18 @@ import {
   updateKioskScreen,
 } from "../lib/kioskScreens";
 import { SCREEN_ID_PATTERN, type KioskRole } from "../lib/kioskAccess";
+import { GYM_MAX_ROOMS, GymSettingsNeedMigration, forgetGymScreen, gymPinProblem, listGymSettings, readGymSettings, saveGymMusicPlace, saveGymPin } from "../lib/gymScreen";
+import { sonosConfig } from "../lib/sonosClient";
+import { sonosTokenStore } from "../lib/sonosConnection";
+import { getSonosState } from "../lib/kioskSonos";
 
 // Settings → Wall screen → Screens: a household admin names each paired
 // screen, picks its role (home or workout) and, for a workout screen, whose
-// workouts it shows; or removes it, which un-pairs it. Signed-in app only.
+// workouts it shows, its unlock PIN and the Sonos rooms its music plays in
+// (lib/gymScreen.ts, migration 0148); or removes it, which un-pairs it.
+// Signed-in app only.
+// Never log a PIN or an error object here: a database error's message holds
+// the values it tried to save (the PIN's hash).
 
 const router = Router();
 
@@ -32,11 +40,41 @@ function needsMigration(res: Response) {
   res.status(503).json({ code: "needs_migration", error: "Screens aren't switched on yet (migration 0106)." });
 }
 
+function gymNeedsMigration(res: Response) {
+  res.status(503).json({ code: "needs_migration", error: "The gym screen's lock and music aren't switched on yet (migration 0148)." });
+}
+
+/**
+ * The screens, each workout screen with `gym`: whether it has an unlock PIN
+ * (never the PIN or its hash) and its music rooms (Sonos player id and the
+ * saved name). `gymReady` is false until 0148 is applied (Settings then hides
+ * those controls).
+ */
+async function screensReply(householdId: number) {
+  const screens = await listKioskScreens(householdId);
+  let gym: Awaited<ReturnType<typeof listGymSettings>> | null = null;
+  try {
+    gym = await listGymSettings(householdId);
+  } catch (err) {
+    if (!(err instanceof GymSettingsNeedMigration)) throw err;
+  }
+  return {
+    gymReady: gym !== null,
+    screens: screens.map(screen => {
+      if (screen.role !== "workout") return screen;
+      const settings = gym?.get(screen.id);
+      const place = settings?.place ?? null;
+      const musicRooms = place ? place.roomIds.map((id, index) => ({ id, name: place.roomNames[index] })) : [];
+      return { ...screen, gym: { pinSet: !!settings?.pinSet, musicRooms } };
+    }),
+  };
+}
+
 router.get("/household/kiosk-screens", async (req, res) => {
   const scope = adminScope(res);
   if (!scope) return;
   try {
-    res.json({ screens: await listKioskScreens(scope.householdId) });
+    res.json(await screensReply(scope.householdId));
   } catch (err) {
     if (err instanceof KioskScreensNeedMigration) return needsMigration(res);
     req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to list screens");
@@ -95,7 +133,9 @@ router.patch("/household/kiosk-screens/:id", async (req, res) => {
       res.status(404).json({ error: "Screen not found." });
       return;
     }
-    res.json({ screens: await listKioskScreens(scope.householdId) });
+    // Back to Home: its gym PIN and music room were deleted with the change; forget its unlock too.
+    if (changes.role === "home") forgetGymScreen(screenId);
+    res.json(await screensReply(scope.householdId));
   } catch (err) {
     if (err instanceof KioskScreensNeedMigration) return needsMigration(res);
     req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to change a screen");
@@ -112,10 +152,135 @@ router.delete("/household/kiosk-screens/:id", async (req, res) => {
       res.status(404).json({ error: "Screen not found." });
       return;
     }
-    res.json({ screens: await listKioskScreens(scope.householdId) });
+    forgetGymScreen(screenId);
+    res.json(await screensReply(scope.householdId));
   } catch (err) {
     if (err instanceof KioskScreensNeedMigration) return needsMigration(res);
     req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to remove a screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** Sets (4 digits) or clears a workout screen's unlock PIN. Either way the screen locks again at once. */
+async function setGymPin(req: Request<{ id: string }>, res: Response, pin: string | null) {
+  const scope = adminScope(res);
+  if (!scope) return;
+  const screenId = req.params.id;
+  if (pin !== null) {
+    const problem = gymPinProblem(pin);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+  }
+  try {
+    if (!SCREEN_ID_PATTERN.test(screenId) || !(await saveGymPin(scope.householdId, screenId, pin))) {
+      res.status(404).json({ error: "That isn't a workout screen of this household." });
+      return;
+    }
+    req.log.info({ event: "gym_pin", outcome: pin === null ? "cleared" : "set" }, "Gym screen PIN changed");
+    res.json(await screensReply(scope.householdId));
+  } catch (err) {
+    if (err instanceof GymSettingsNeedMigration) return gymNeedsMigration(res);
+    if (err instanceof KioskScreensNeedMigration) return needsMigration(res);
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to save a gym screen PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+}
+
+/** PUT {pin}: a 4-digit unlock PIN for a workout screen. */
+router.put("/household/kiosk-screens/:id/gym-pin", (req, res) => {
+  const pin = req.body?.pin;
+  return setGymPin(req, res, typeof pin === "string" ? pin : "");
+});
+
+/** DELETE: no PIN, so the workout screen works unlocked. */
+router.delete("/household/kiosk-screens/:id/gym-pin", (req, res) => setGymPin(req, res, null));
+
+/**
+ * The Sonos rooms a workout screen's music can play in (player id and Sonos's own name), read from the
+ * Sonos cloud now, so a room saved is always a real one. Not the relay's rooms (what a device on the
+ * Wi-Fi reports) while Sonos is down: then nothing new can be picked, and the saved rooms stay.
+ */
+async function sonosRoomsNow(householdId: number): Promise<{ rooms: Array<{ id: string; name: string }>; problem: "not_set_up" | "reconnect" | "none_found" | null }> {
+  const config = sonosConfig();
+  if (!config) return { rooms: [], problem: "not_set_up" };
+  const state = await getSonosState(householdId, config, sonosTokenStore).catch(() => null);
+  if (!state || state.error) {
+    const problem = state?.error?.problem;
+    return { rooms: [], problem: problem === "not_connected" ? "not_set_up" : problem === "reconnect" ? "reconnect" : "none_found" };
+  }
+  const rooms = state.rooms.slice(0, 60).map(room => ({ id: room.id, name: room.name }));
+  return { rooms, problem: rooms.length ? null : "none_found" };
+}
+
+/** GET: the Sonos rooms to tick (id and name), or why there are none. */
+router.get("/household/kiosk-screens/music-rooms", async (req, res) => {
+  const scope = adminScope(res);
+  if (!scope) return;
+  try {
+    res.json(await sonosRoomsNow(scope.householdId));
+  } catch (err) {
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to list gym music rooms");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * PUT {roomIds}: the Sonos rooms a workout screen plays music in, together (at most 8); [] clears them.
+ * Each one must be a room Sonos lists for this household now, or one already saved for this screen (so a
+ * room can be unticked while Sonos is down). Names are Sonos's (else the saved ones), never the browser's.
+ */
+router.put("/household/kiosk-screens/:id/music-rooms", async (req, res) => {
+  const scope = adminScope(res);
+  if (!scope) return;
+  const screenId = req.params.id;
+  const asked = req.body?.roomIds;
+  if (!Array.isArray(asked) || asked.some(id => typeof id !== "string" || !id || id.length > 128)) {
+    res.status(400).json({ error: "Pick rooms from the list." });
+    return;
+  }
+  const wanted = [...new Set(asked as string[])];
+  if (wanted.length > GYM_MAX_ROOMS) {
+    res.status(400).json({ error: `Pick at most ${GYM_MAX_ROOMS} rooms.` });
+    return;
+  }
+  try {
+    if (!SCREEN_ID_PATTERN.test(screenId)) {
+      res.status(404).json({ error: "That isn't a workout screen of this household." });
+      return;
+    }
+    let roomIds: string[] = [];
+    let roomNames: string[] = [];
+    if (wanted.length) {
+      const [{ rooms }, saved] = await Promise.all([sonosRoomsNow(scope.householdId), readGymSettings(screenId, scope.householdId)]);
+      const kept = saved?.place ?? null;
+      // In Sonos's own order; saved rooms Sonos doesn't list just now after them.
+      const listed = rooms.filter(room => wanted.includes(room.id));
+      const unlisted = wanted.filter(id => !rooms.some(room => room.id === id));
+      const keptOnly = unlisted.map(id => {
+        const index = kept ? kept.roomIds.indexOf(id) : -1;
+        return index >= 0 && kept ? { id, name: kept.roomNames[index] } : null;
+      });
+      if (keptOnly.some(room => room === null)) {
+        res.status(400).json({ error: "That room isn't available right now. Refresh the list and pick again." });
+        return;
+      }
+      const chosen = [...listed, ...(keptOnly as Array<{ id: string; name: string }>)];
+      roomIds = chosen.map(room => room.id);
+      roomNames = chosen.map(room => room.name);
+    }
+    const place = roomIds.length ? { roomIds, roomNames } : null;
+    if (!(await saveGymMusicPlace(scope.householdId, screenId, place))) {
+      res.status(404).json({ error: "That isn't a workout screen of this household." });
+      return;
+    }
+    req.log.info({ event: "gym_music_rooms", outcome: place ? "set" : "cleared", rooms: roomIds.length }, "Gym screen music rooms changed");
+    res.json(await screensReply(scope.householdId));
+  } catch (err) {
+    if (err instanceof GymSettingsNeedMigration) return gymNeedsMigration(res);
+    if (err instanceof KioskScreensNeedMigration) return needsMigration(res);
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to save a gym screen's music rooms");
     res.status(500).json({ error: "Internal server error" });
   }
 });
