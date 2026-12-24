@@ -1,0 +1,259 @@
+// Questions about a sports team's games, for Homie (the wall screen's voice):
+// "is there a Wolves game tonight", "did the Wild win", "when do the Vikings
+// play", "what channel is the game on". The family calendar rarely lists pro
+// or college games, and on 2026-12-23 the AI step answered "no game tonight"
+// from it. These questions now skip the model and go straight to the
+// answer-only online lookup (lib/voiceWebLookup.ts) with everything it
+// already does: the route's question cleaning, caps and filler, then
+// moderation (`lookupFirst` in lib/voiceAi.ts runVoiceAi).
+//
+// Pattern only: no database and no AI. The route passes the household's
+// Sports news teams (Settings → Wall screen, lib/kioskTicker.ts), else the
+// default Minnesota teams are used; `teamWordsFor` says how each is said.
+// Never a kid's own team or game ("Holden's hockey game", "how's Liam's team
+// doing", "my team"), fantasy, the family's own plans ("are we going to the
+// Wild game"), or an everyday word ("wild rice", the twins, a board game).
+//
+// PR #295 has another table of these teams' names (TEAM_ALIASES in
+// lib/gameChant.ts). Merge the two into one once both have landed.
+
+import { DEFAULT_TEAMS } from "./kioskTicker";
+
+/** A team from Settings → Wall screen → Sports (TickerTeam in lib/kioskTicker.ts). */
+export interface SportsTeam {
+  league: string;
+  id: string;
+  name: string;
+}
+
+/** How a team is said, as transcripts spell it (lower case, no hyphens: "T-Wolves" is "t wolves"). */
+export interface TeamWords {
+  /** Its full name, which the lookup is told ("Minnesota Timberwolves"). */
+  full: string;
+  /** Words that only ever mean the team, anywhere in a question: "timberwolves", "minnesota wild". */
+  names: string[];
+  /** Everyday words that also mean it ("wild", "wolves"): only right after "the" or before a game word. */
+  common: string[];
+  /** When these are said too, a common word means the everyday thing: "wild rice", the Vikings in history class. */
+  ordinary?: RegExp;
+  /**
+   * "Twins" is a family's twins as often as the team: it counts only with a
+   * capital T mid-sentence (transcription writes the team that way) or words
+   * only Major League Baseball uses, and never with a kid's words.
+   */
+  strict?: boolean;
+}
+
+/** Longest question taken (as said); longer ones go to the AI, which may still look them up. */
+export const GAME_QUESTION_MAX = 120;
+
+/** A game word right after a team's everyday name: "a Wolves game", "Wild score". */
+const GAME_NOUN = "(?:games?|score|scores|schedule|record|standings|season|playoffs?|matchup|highlights)";
+
+/** "In the wild" is nature, unless a game word follows: "how many shots in the Wild game". */
+const IN_THE_WILD = `\\bin the wild\\b(?! ${GAME_NOUN}\\b)`;
+const ANIMALS = new RegExp(`\\b(?:animals?|zoo|wildlife|nature|forests?|woods|packs?|howls?|howling|hunts?|hunting|prey|fur|pups?|dens?|species|extinct|endangered|habitat|yellowstone|big bad|werewolf|werewolves|lives? in|living in)\\b|${IN_THE_WILD}`);
+const GOPHER_YARD = /\b(?:yard|garden|lawn|holes?|dig|digs|digging|dug|tunnels?|traps?|get rid)\b/;
+const VIKING_HISTORY = /\b(?:history|historical|ancient|medieval|norse|longships?|ships?|sail|sailed|sailing|raid|raids|raided|raiding|invade|invaded|invasion|explorers?|explored|discovered|settled|settlers|battles?|wars?|swords?|axes|horns|odin|thor|valhalla|ragnar|leif|erikson|eriksson|scandinavia|vinland|romans|saxons|anglo|come from|came from|lived|gods|mythology|myths?|tv show|series|episodes?|actors?|cast)\b/;
+const WILD_ORDINARY = new RegExp(`\\b(?:wild (?:rice|cards?|west|kratts|robot|animals?|things|berries|flowers?|life|horses?|turkeys?|cats?|dogs?|mushrooms?|ride|child|side|guess|fires?|world|birds?)|into the wild|call of the wild|go wild|went wild|gone wild|running wild|wildlife|wildfires?|wildflowers?|meat|venison|elk|deer|ducks?|pheasants?|grouse|hunting|hunters?|cook|cooking|cooked|recipes?|eat|eating|dinner|lunch|freezer|jerky|sausage)\\b|${IN_THE_WILD}`);
+const TWINS_KIDS = /\b(?:twins'|(?:my|our|your|the) twins (?:are|were|is|have|had|need|needs|want|wants)|their|they're|baby|babies|born|naps?|asleep|sleep|sleeping|bed|bedtime|school|class|teacher|homework|recital|lessons?|birthday|party|doctor|dentist|dance|swim|gymnastics|soccer|hockey|basketball|football|volleyball|playdate|daycare|preschool|identical|fraternal|siblings?|brothers?|sisters?|kids?|boys|girls)\b/;
+const BASEBALL_ONLY = /\b(?:mlb|major leagues?|spring training|opening day|world series|al central|american league|target field)\b/;
+
+/**
+ * The default teams (DEFAULT_TEAMS in lib/kioskTicker.ts), by league and
+ * ESPN id, with what the family calls them. A team the household added in
+ * Settings that isn't here gets its words from its name (`wordsFromName`).
+ */
+const KNOWN_TEAMS: Array<{ leagues: string[]; id: string; words: TeamWords }> = [
+  {
+    leagues: ["nfl"], id: "16",
+    words: { full: "Minnesota Vikings", names: ["minnesota vikings", "vikes"], common: ["vikings"], ordinary: VIKING_HISTORY },
+  },
+  {
+    leagues: ["nhl"], id: "30",
+    words: { full: "Minnesota Wild", names: ["minnesota wild"], common: ["wild"], ordinary: WILD_ORDINARY },
+  },
+  {
+    leagues: ["mlb"], id: "9",
+    words: { full: "Minnesota Twins", names: ["minnesota twins"], common: ["twins"], ordinary: TWINS_KIDS, strict: true },
+  },
+  {
+    leagues: ["nba"], id: "16",
+    // "Timber wolves" as two words is the animal as often as the team.
+    words: { full: "Minnesota Timberwolves", names: ["minnesota timberwolves", "timberwolves", "t wolves", "twolves"], common: ["wolves", "timber wolves"], ordinary: ANIMALS },
+  },
+  {
+    leagues: ["wnba"], id: "8",
+    words: { full: "Minnesota Lynx", names: ["minnesota lynx"], common: ["lynx"], ordinary: ANIMALS },
+  },
+  {
+    leagues: ["college-football", "mens-college-basketball", "womens-college-basketball"], id: "135",
+    words: { full: "Minnesota Golden Gophers", names: ["minnesota golden gophers", "golden gophers", "minnesota gophers"], common: ["gophers"], ordinary: new RegExp(`${ANIMALS.source}|${GOPHER_YARD.source}`) },
+  },
+];
+
+/** Nicknames that are two words, so "Boston Red Sox" is also "the Red Sox" and "the Sox". */
+const TWO_WORD_NICKNAMES = new Set([
+  "red sox", "white sox", "blue jays", "maple leafs", "golden knights", "red wings", "blue jackets", "trail blazers",
+  "golden gophers", "crimson tide", "tar heels", "blue devils", "fighting irish", "nittany lions", "golden bears",
+  "red raiders", "sun devils", "horned frogs", "golden eagles", "demon deacons", "yellow jackets", "mean green",
+]);
+
+/** A name as a transcript would have it: lower case, accents and punctuation gone, hyphens as spaces. */
+function spoken(name: string): string {
+  return name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[\p{Pi}\p{Pf}]/gu, "'")
+    .replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Words for a team the household added that isn't in KNOWN_TEAMS: its whole name, and its nickname as an everyday word. */
+export function wordsFromName(name: string): TeamWords | null {
+  const full = name.replace(/\s+/g, " ").trim();
+  const said = spoken(full);
+  const names = said.includes(" ") ? [said] : [];
+  // "Minnesota United FC" is said "Minnesota United".
+  const words = said.replace(/ (?:fc|sc|cf|afc)$/, "").split(" ").filter(Boolean);
+  if (!words.length) return null;
+  if (words.length > 1 && !names.includes(words.join(" "))) names.push(words.join(" "));
+  const pair = words.slice(-2).join(" ");
+  if (words.length > 2 && TWO_WORD_NICKNAMES.has(pair)) names.push(pair);
+  // Most nicknames are animals or everyday words ("the bears", "the heat"): only next to "the" or a game word.
+  return { full, names, common: [words[words.length - 1]!], ordinary: ANIMALS };
+}
+
+/** The household's teams' words (their Settings list, else the default Minnesota teams), one entry per team. */
+export function teamWordsFor(teams: SportsTeam[] | undefined): TeamWords[] {
+  const out: TeamWords[] = [];
+  for (const team of teams ?? DEFAULT_TEAMS) {
+    if (!team || typeof team.name !== "string") continue;
+    const known = KNOWN_TEAMS.find(entry => entry.leagues.includes(team.league) && entry.id === team.id);
+    const words = known?.words ?? wordsFromName(team.name);
+    if (words && !out.some(item => item.full === words.full)) out.push(words);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The question
+
+/** A game, a result, the standings, a time or a channel. */
+const CUE = /\b(?:games?|matchup|play|plays|playing|played|win|wins|won|winning|lose|loses|lost|losing|beat|beats|tie|tied|score|scores|scored|scoring|points|standings|record|(?:first|second|third|last|what|which) place|rank|ranked|ranking|playoffs?|postseason|division|conference|seed|clinch|clinched|eliminated|season|schedule|scheduled|kickoff|kick off|tip off|tipoff|puck drop|first pitch|start|starts|starting|halftime|overtime|period|quarter|inning|innings|home|away|opponent|against|versus|vs|channel|tv|television|station|network|stream|streaming|broadcast|radio|watch|espn|abc|cbs|nbc|fox|tnt|tbs|peacock|prime video|netflix|youtube tv)\b/;
+/** When it is: "when is the Super Bowl", "what time do the Wild play". */
+const WHEN_START = /^(?:when|when's|whens|what time|what day|what date|how long until|how long till|how many days until|how many days till|how soon)\b/;
+/** How a team is doing: "how did the Vikings do", "how are the Wolves looking". */
+const DOING = /^(?:how|how's|hows)\b.*\b(?:do|doing|did|look|looking)\b/;
+/** Where a game is shown: with these, "the game" needs no team ("what channel is the game on"). */
+const BROADCAST = /\b(?:channel|tv|television|station|network|stream|streaming|broadcast|radio|espn|abc|cbs|nbc|fox|tnt|tbs|peacock|prime video|netflix|youtube tv)\b/;
+/** A pro or college game, league or event by name, no team needed: "who's playing in the Super Bowl". */
+const EVENT = /\b(?:nfl|nba|nhl|mlb|wnba|mls|ncaa|super bowl|pro bowl|world series|stanley cup|nba finals|march madness|final four|frozen four|rose bowl|sugar bowl|orange bowl|cotton bowl|fiesta bowl|peach bowl|bowl game|college football|college basketball|big 10|big ten|monday night football|thursday night football|sunday night football|wild card (?:game|games|round|weekend|race|spot)|all star game|world cup)\b/;
+
+/** Asked: "tell me…", "check…", "find out…" (questions themselves come from voiceCommands' own shapes). */
+const REQUEST_LEAD = /^(?:tell me|check|look up|find out|search|google|give me|i want to know|i wanna know|i need to know|let me know|any idea|you know|if|whether)\b/;
+
+/**
+ * Never a lookup: fantasy; the family's own games, plans and people (a
+ * practice, "our", "we", Mom); the screen's other jobs (the calendar,
+ * reminders, groceries, coloring, what to wear, the weather).
+ */
+const NOT_A_GAME_QUESTION = /\b(?:fantasy|my|our|ours|us|practice|practices|tournament|tourney|tryouts?|scrimmage|recital|lessons?|camp|clinic|school|youth|varsity|jv|squirt|peewee|bantam|calendar|reminder|remind|leave|leaving|drive|driving|parking|going to the|go to the|went to the|mom|mommy|dad|daddy|mother|father|brother|sister|son|daughter|grandma|grandpa|aunt|uncle|cousin|kids?|snacks?|chips|pizza|food|drinks?|cookies|candy|treats?|cake|groceries|grocery|store|buy|order|shopping|list|coloring|color|draw|drawing|picture|wear|wearing|jacket|coat|boots|weather|forecast|temperature|cold|hot|warm|rain|raining|snow|snowing)\b/;
+/** The family doing something ("are we going", "when do we play the Wolves"); with a channel or TV it's where the game is on. */
+const WE = /\b(?:we|we're|we'll|we've)\b/;
+/** History and rules the model already knows: "how many Super Bowls have the Vikings won", "how many innings in a game". */
+const HISTORY_OR_RULES = /\b(?:ever|all time|in history|history|historically|years ago|founded|first (?:super bowl|world series|stanley cup|game ever|ever)|how many (?:super bowls|world series|stanley cups|championships|titles|rings|pennants|cups|trophies|national championships)|most (?:points|goals|wins|titles|championships|super bowls|rings|home runs|touchdowns|yards|assists)|in (?:a|an|one|each|every) (?:[a-z]+ )?(?:season|game|half|quarter|period|inning|match)|how long (?:is|are|does|do) (?:a|an)|how many teams|1[89]\d\d|20[01]\d)\b/;
+/** Guessing what will happen, or betting: the AI decides ("will the Vikings win?"). */
+const PREDICTION = /\b(?:bet|bets|betting|odds|spread|favored|favorites?|underdogs?|over under|parlay|predict|prediction|chances?)\b|\b(?:will|would|could|should|might|gonna|going to|think|can)\b.*\b(?:win|beat|lose|make the playoffs|make it)\b/;
+/** Something to do joined on ("…and set a timer"): one thing at a time, as for any request. */
+const ACTION_JOINED = /\b(?:and|then|also)\s+(?:then\s+|also\s+)?(?:set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|play|pause|skip)\b/;
+/** Someone's game or team ("Holden's game", "Liam's team"); only a team's own ("the Wild's record") is a pro game. */
+const POSSESSIVE = /\b([a-z]+)(?:'s|') (?:[a-z]+ )?(?:teams?|games?|match|matchup|practice|tournament|league|season|meet|recital|lessons?|class)\b/g;
+/** Words before "'s" that aren't a person: "what's the game", "tonight's game", "Sunday's game". */
+const NOT_OWNERS = new Set([
+  "what", "who", "that", "it", "there", "here", "where", "when", "how", "let", "he", "she",
+  "today", "tonight", "tomorrow", "yesterday", "night", "week", "weekend", "year", "season",
+  "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+]);
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The words as a whole, with "'s" or "'" after: "wild" in "the Wild's record", never in "wildlife". */
+const wordsIn = (text: string, words: string) => new RegExp(`(?:^| )${escape(words)}(?:'s|')?(?= |$)`).test(text);
+
+/** Which of the household's teams the question names (as the team, not the everyday word). */
+function teamsNamed(text: string, raw: string, teams: TeamWords[]): TeamWords[] {
+  return teams.filter(team => {
+    if (team.names.some(name => wordsIn(text, name))) return true;
+    if (team.ordinary?.test(text)) return false;
+    return team.common.some(word => {
+      if (!wordsIn(text, word)) return false;
+      const w = escape(word);
+      // "The Wild", "the Wild's record", or a game word right after: "a Wolves game", "Wild score".
+      const placed = new RegExp(`(?:^| )the ${w}(?:'s|')?(?= |$)`).test(text)
+        || new RegExp(`(?:^| )${w}(?:'s|')? ${GAME_NOUN}(?= |$)`).test(text);
+      if (!placed) return false;
+      if (!team.strict) return true;
+      // The twins: "Twins" written with a capital mid-sentence, or baseball-only words.
+      return new RegExp(`\\S\\s+(?:the\\s+)?${escape(word.charAt(0).toUpperCase() + word.slice(1))}\\b`).test(raw.trim()) || BASEBALL_ONLY.test(text);
+    });
+  });
+}
+
+/** A few words naming the game and nothing else: "Wolves score", "score of the Wild game", "Super Bowl score". */
+function isFragment(text: string, teams: TeamWords[]): boolean {
+  if (text.split(" ").length > 7) return false;
+  const body = text.replace(/^the /, "");
+  // "Score of the Wild game", "schedule for the Vikings"; never a verb ("record the Vikings game").
+  if (new RegExp(`^${GAME_NOUN} (?:of|for|in)\\b`).test(body)) return true;
+  if (EVENT.test(body) && body.search(EVENT) === 0) return true;
+  return teams.some(team => [...team.names, ...team.common].some(word => body.startsWith(`${word} `) || body.startsWith(`${word}'`)));
+}
+
+export interface GameQuestionOptions {
+  /** voiceCommands' own question shapes: it starts with a question word or a helping verb ("did…", "is there…"). */
+  asks: boolean;
+  /** The household's Sports news teams; the default Minnesota teams when not given. */
+  teams?: SportsTeam[];
+  /** The family's first names (pets too): a question naming one is about the family. */
+  familyNames?: string[];
+  /** Heard without the wake name: a TV may be talking about games, so the AI decides. */
+  followUp?: boolean;
+}
+
+/**
+ * The question to look up, when what was said asks about a pro or college
+ * team's games, times, opponents, scores, results, standings or TV channel:
+ * what was said, plus the full names of the teams it named, so "the Wolves"
+ * can't be anyone else ("Is there a Wolves game tonight? (Minnesota
+ * Timberwolves)"). Null for anything else, which carries on through the
+ * other patterns and the AI.
+ *
+ * `text` is the normalized transcript with its lead words taken off (lib/voiceCommands.ts
+ * normalizeTranscript and questionBody); `raw` is what was said, for the
+ * twins' capital T and the question itself.
+ */
+export function gameQuestion(text: string, raw: string, options: GameQuestionOptions): string | null {
+  if (options.followUp) return null;
+  const said = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  if (!said || said.length > GAME_QUESTION_MAX || !text) return null;
+  if (NOT_A_GAME_QUESTION.test(text) || HISTORY_OR_RULES.test(text) || PREDICTION.test(text) || ACTION_JOINED.test(text)) return null;
+  if (WE.test(text) && !BROADCAST.test(text)) return null;
+  const family = new Set((options.familyNames ?? []).map(name => spoken(name).split(" ")[0]).filter(Boolean));
+  if (text.split(" ").some(word => family.has(word.replace(/'s?$/, "")))) return null;
+
+  const teams = teamWordsFor(options.teams);
+  for (const match of text.matchAll(POSSESSIVE)) {
+    const owner = match[1]!;
+    const team = teams.some(item => [...item.names, ...item.common].some(word => word === owner || word.endsWith(` ${owner}`)));
+    // "Holden's game", "Liam's team", the twins' game: a person's, never a lookup. "The Wild's record" is fine.
+    if (!NOT_OWNERS.has(owner) && (!team || owner === "twins")) return null;
+  }
+
+  const named = teamsNamed(text, said, teams);
+  const event = EVENT.test(text);
+  // "The game" with nothing else only when where it's shown is asked: "what channel is the game on".
+  const broadcastGame = /\bthe game\b/.test(text) && BROADCAST.test(text);
+  if (!named.length && !event && !broadcastGame) return null;
+  if (!CUE.test(text) && !WHEN_START.test(text) && !DOING.test(text)) return null;
+  if (!options.asks && !REQUEST_LEAD.test(text) && !isFragment(text, named)) return null;
+
+  const lower = said.toLowerCase();
+  const fullNames = named.map(team => team.full).filter(full => !lower.includes(full.toLowerCase()));
+  return fullNames.length ? `${said} (${fullNames.join(", ")})` : said;
+}

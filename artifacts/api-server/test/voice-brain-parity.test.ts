@@ -18,7 +18,9 @@ import {
   VOICE_AI_MAX_OUTPUT_TOKENS,
   VOICE_AI_TOOLS,
   WEB_FAILED_REPLY,
+  WEB_LIMIT_REPLY,
   WEB_OFF_REPLY,
+  WEB_SLOW_REPLY,
   runVoiceAi,
   systemPrompt,
   type VoiceAiClient,
@@ -93,6 +95,8 @@ interface Case {
   actionResults?: Partial<Record<string, { ok: boolean; result: string }>>;
   /** Only Claude can produce this (OpenAI's tool use is forced). */
   claudeOnly?: boolean;
+  /** A free pattern already knows this needs a lookup (a sports game, lib/voiceGames.ts): runVoiceAi's lookupFirst. */
+  lookupFirst?: string;
   expect: Partial<Summary>;
 }
 
@@ -293,6 +297,78 @@ const cases: Case[] = [
     web: "none",
     rounds: [{ calls: [call("look_up_online", { needs: "current", question: "who won the game last night" })] }],
     expect: { type: "refused", reply: WEB_OFF_REPLY, lookups: [] },
+  },
+  // A sports team's game (lib/voiceGames.ts): the pattern sends the question straight to the lookup, no model round
+  // (2026-12-23: the model said "no Wolves game tonight" from the family calendar). Everything after is the same.
+  {
+    name: "a game question is looked up first: no model round, the web answer is said",
+    heard: "is there a Wolves game tonight",
+    lookupFirst: "is there a Wolves game tonight (Minnesota Timberwolves)",
+    rounds: [{ calls: [say("There's no Wolves game on the calendar tonight.")] }],
+    web: { kind: "answer", answer: "Yes, the Timberwolves play the Lakers at 7 tonight." },
+    expect: {
+      type: "answer", general: true, web: true, webWhy: "current", webResult: "answer", rounds: 0, reads: 0, actions: [],
+      lookups: ["is there a Wolves game tonight (Minnesota Timberwolves)"], reply: "Yes, the Timberwolves play the Lakers at 7 tonight.",
+      moderated: [["is there a Wolves game tonight", "Yes, the Timberwolves play the Lakers at 7 tonight."]],
+    },
+  },
+  {
+    name: "a game question looked up first, with the day's lookups used up",
+    heard: "did the Wild win",
+    lookupFirst: "did the Wild win (Minnesota Wild)",
+    rounds: [],
+    web: { kind: "limit" },
+    expect: { type: "refused", reply: WEB_LIMIT_REPLY, web: true, webWhy: "current", webResult: "limit", rounds: 0, moderated: [] },
+  },
+  {
+    name: "a game question looked up first, when the search fails",
+    heard: "when do the Vikings play",
+    lookupFirst: "when do the Vikings play (Minnesota Vikings)",
+    rounds: [],
+    web: { kind: "failed" },
+    expect: { type: "refused", reply: WEB_FAILED_REPLY, webResult: "failed", rounds: 0 },
+  },
+  {
+    name: "a game question looked up first, too slow",
+    heard: "what channel is the game on",
+    lookupFirst: "what channel is the game on",
+    rounds: [],
+    web: { kind: "slow" },
+    expect: { type: "refused", reply: WEB_SLOW_REPLY, webResult: "slow", rounds: 0 },
+  },
+  {
+    name: "a game question looked up first, the question refused by the lookup's own check",
+    heard: "who won the Wolves game",
+    lookupFirst: "who won the Wolves game (Minnesota Timberwolves)",
+    rounds: [],
+    web: { kind: "unsuitable" },
+    expect: { type: "refused", reply: UNSUITABLE_REPLY, webResult: "unsuitable", rounds: 0 },
+  },
+  {
+    name: "a game question looked up first: a flagged web answer isn't said",
+    heard: "did the Twins win",
+    lookupFirst: "did the Twins win (Minnesota Twins)",
+    rounds: [],
+    web: { kind: "answer", answer: "They won, flagme." },
+    flagged: text => text.includes("flagme"),
+    expect: { type: "refused", reply: UNSUITABLE_REPLY, web: true, webResult: "answer", rounds: 0 },
+  },
+  {
+    name: "a game question looked up first: moderation down, nothing from the web is said",
+    heard: "did the Gophers win",
+    lookupFirst: "did the Gophers win (Minnesota Golden Gophers)",
+    rounds: [],
+    web: { kind: "answer", answer: "Yes, 31 to 20." },
+    moderationDown: true,
+    expect: { type: "refused", reply: AI_UNAVAILABLE_REPLY, web: true, rounds: 0 },
+  },
+  {
+    name: "a game question with lookups off at the route: the model answers as usual",
+    heard: "is there a Wolves game tonight",
+    lookupFirst: "is there a Wolves game tonight (Minnesota Timberwolves)",
+    web: "none",
+    rounds: [{ calls: [say("I can't check game times from here.", "refuse")] }],
+    expect: { type: "refused", reply: "I can't check game times from here.", web: false, rounds: 1, lookups: [] },
   },
   {
     name: "household reads: at most three, then 'Not available'",
@@ -635,6 +711,7 @@ async function run(test: Case, make: typeof openAiFake, delayMs = 0, earlyParts?
       return test.actionResults?.[action.type] ?? { ok: true, result: `Done: ${action.type}.` };
     }, {
       brain,
+      ...(test.lookupFirst !== undefined ? { lookupFirst: test.lookupFirst } : {}),
       ...(earlyParts ? { onEarly: (part: string) => { earlyParts.push(part); } } : {}),
       ...(fillers ? { onLookup: () => { fillers.push(test.name); } } : {}),
       readHousehold: async () => {
@@ -709,6 +786,22 @@ for (const test of cases) {
     }
   });
 }
+
+await check("a game question looked up first never asks the model, on either brain", async () => {
+  const looked = cases.filter(c => c.lookupFirst !== undefined && c.web !== "none");
+  assert.ok(looked.length >= 5);
+  for (const test of looked) {
+    for (const make of [openAiFake, claudeFake, claudeStreamFake, claudeThinkingOffFake]) {
+      const { seen, summary } = await run(test, make);
+      assert.equal(seen.requests.length, 0, `${test.name}: no model request`);
+      assert.deepEqual(summary.lookups, [test.lookupFirst], `${test.name}: the pattern's question, as is`);
+    }
+  }
+  // With lookups off at the route, the model is asked as usual.
+  const off = cases.find(c => c.lookupFirst !== undefined && c.web === "none")!;
+  assert.equal((await run(off, claudeFake)).seen.requests.length, 1);
+  assert.equal((await run(off, openAiFake)).seen.requests.length, 1);
+});
 
 await check("some answers were started early", async () => {
   console.log(`  speaking early: ${spokeEarly} of ${cases.length} cases started their answer before the round ended`);
