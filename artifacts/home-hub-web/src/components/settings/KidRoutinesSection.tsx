@@ -245,10 +245,11 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     const things = gym ? "exercise" : "step";
     return (
       <li key={routine.id} className="px-3 py-3 sm:px-4">
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* On a phone the buttons go under the name rather than squeezing it. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
           <PersonAvatar memberId={kid?.id} name={kid?.name ?? "?"} color={kid?.color} label={kid ? kid.name.charAt(0) : "?"} lettersOnly={!kid} className="h-8 w-8 shrink-0 text-xs font-bold" decorative />
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-semibold text-foreground">{routine.name}{kid ? ` · ${kid.name}` : ""}</p>
+          <div className="min-w-0 flex-[1_1_14rem]">
+            <p className="break-words font-semibold text-foreground">{routine.name}{kid ? ` · ${kid.name}` : ""}</p>
             <p className="text-xs text-muted-foreground">
               {gym
                 ? `${daysLabel(routine.days)} · ${routine.sets ?? SETS_DEFAULT} set${(routine.sets ?? SETS_DEFAULT) === 1 ? "" : "s"}`
@@ -261,7 +262,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             </div>
           </div>
           {canEdit && (
-            <>
+            <div className="ml-auto flex shrink-0 items-center">
               {gym && others.length > 0 && (
                 <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
                   aria-label={`Copy ${routine.name} to other kids`} aria-expanded={copyFor === routine.id}
@@ -278,7 +279,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                 onClick={() => { if (window.confirm(`Delete "${routine.name}"${kid ? ` for ${kid.name}` : ""}? Its streak goes too.`)) void send(`/api/routines/${encodeURIComponent(routine.id)}`, "DELETE"); }}>
                 <Trash2 className="h-4 w-4" />
               </button>
-            </>
+            </div>
           )}
         </div>
         {copyFor === routine.id && (
