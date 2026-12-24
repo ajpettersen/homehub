@@ -58,6 +58,7 @@ const two = vacuumPill({ vacuums: [v({ name: "Rosie" }), v({ key: "ZyXwVuTsRqPoN
 assert.equal(two.text, "Upstairs · needs help +1", "the one that needs help first");
 assert.equal(two.tone, "amber");
 assert.equal(two.popupKey, "vacuum:ZyXwVuTsRqPoNmLkJiHgFe:help");
+assert.deepEqual(vacuumPopups({ vacuums: [v({ name: "Rosie" }), v({ key: "ZyXwVuTsRqPoNmLkJiHgFe", name: "Upstairs", phase: "stuck", can: ["home"] })] }).map(item => item.title), ["Upstairs needs help", "Rosie is cleaning"], "the pop-up that needs help first too");
 
 // ── the server's answer, checked ─────────────────────────────────────────────
 assert.equal(readVacuumAnswer(null), null);

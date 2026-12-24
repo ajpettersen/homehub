@@ -522,7 +522,9 @@ export function vacuumPopupKey(vacuum: Pick<WallVacuumLike, "key" | "phase">): s
 
 export function vacuumPopups(answer: WallVacuumsLike | null | undefined): PopupItem[] {
   if (!answer || !Array.isArray(answer.vacuums)) return [];
-  return answer.vacuums.map(vacuum => {
+  // One that needs help first (only two pop-ups show at once).
+  const list = [...answer.vacuums].sort((a, b) => Number(b.phase === "stuck") - Number(a.phase === "stuck"));
+  return list.map(vacuum => {
     const battery = vacuumBattery(vacuum);
     const stuck = vacuum.phase === "stuck";
     const detail = stuck
