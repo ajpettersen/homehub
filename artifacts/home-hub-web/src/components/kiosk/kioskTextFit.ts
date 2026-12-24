@@ -19,6 +19,26 @@ export const ROW_TYPE = [
 ] as const;
 export const ROW_TYPE_SMALLEST = ROW_TYPE.length - 1;
 
+/**
+ * The gym screen's workout cards (components/kiosk/KioskGymWorkouts.tsx): ROW_TYPE's steps, then smaller, down to
+ * 11px. That screen shows every workout of a kind whole, side by side, with nothing behind a pager (AJ, 2026-12-24:
+ * "display the entire workout at one time with out clicking"; "the font can get small we will be walking right up
+ * to it"), so it goes below ROW_TYPE's floor. `title` is a card's title; `name` an exercise's name; `detail` the
+ * lines under it (sets × reps, weight, time, its notes) and the card's when and whose, never bigger than the name.
+ */
+export const GYM_ROW_TYPE = [
+  { title: "text-2xl leading-tight", name: ROW_TYPE[0], detail: "text-base leading-snug" },
+  { title: "text-2xl leading-tight", name: ROW_TYPE[1], detail: "text-base leading-snug" },
+  { title: "text-xl leading-tight", name: ROW_TYPE[2], detail: "text-[15px] leading-snug" },
+  { title: "text-xl leading-tight", name: ROW_TYPE[3], detail: "text-[15px] leading-snug" },
+  { title: "text-lg leading-tight", name: "text-[15px] leading-snug", detail: "text-sm leading-snug" },
+  { title: "text-lg leading-tight", name: "text-sm leading-snug", detail: "text-[13px] leading-snug" },
+  { title: "text-base leading-tight", name: "text-[13px] leading-snug", detail: "text-[12px] leading-snug" },
+  { title: "text-[15px] leading-tight", name: "text-[12px] leading-snug", detail: "text-[11px] leading-snug" },
+  { title: "text-sm leading-tight", name: "text-[11px] leading-snug", detail: "text-[11px] leading-snug" },
+] as const;
+export const GYM_ROW_TYPE_SMALLEST = GYM_ROW_TYPE.length - 1;
+
 const sum = (list: number[]) => list.reduce((total, height) => total + height, 0);
 
 /** Whether rows of these heights all fit in `room` px. */

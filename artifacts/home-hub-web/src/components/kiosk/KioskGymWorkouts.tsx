@@ -1,91 +1,124 @@
-// The gym screen's Workouts tab: one frosted card per workout dated today for
-// the screen's people, in the server's order (Harper's time of day, then as
-// added). Each card is whose it is, its title, and the exercises in order:
-// name, sets × reps, weight, time and the exercise's notes. Nothing is timed
-// or counted here (AJ, 2026-12-23: "just the exercises themselves"); the only
-// action is checking a planned workout off, and undoing that.
+// The gym screen's workouts: a tab per kind (components/kiosk/KioskGymScreen.tsx:
+// Workout, Run), and on it every workout of that kind dated today for the
+// screen's people, side by side, each whole (AJ, 2026-12-24: "for workout tab
+// it should show all 4 each day, not each kid seperately otherwise they will
+// be clicking a bunch"; "display the entire workout at one time with out
+// clicking"). A card is whose it is, its title, when and how long, then its
+// exercises in order: name, sets × reps, weight, time and the exercise's notes.
+// Nothing is timed or counted here (AJ, 2026-12-23: "just the exercises
+// themselves"); the only action is checking a planned workout off, and
+// undoing that.
 //
 // Like the kitchen's Kids → Chores: nothing scrolls and nothing is cut off.
-// Every card measures an invisible copy of its rows, all cards wear the
-// smallest type any of them needed (ROW_TYPE, 20 px to 16 px), and only then
-// does a card page its exercises; more cards than fit page too.
+// Each card's header and exercises are measured, unseen, at a ladder of
+// column widths (columnLadder), and the tab wears the largest type
+// (GYM_ROW_TYPE, 20 px down to 11 px) at which every card fits whole side by
+// side (planCards): each as narrow as it can be, then every column gets the
+// same share of the width left over, so a long workout is wider than a short
+// one. A lone workout spreads over the screen. The type is found in at most
+// five tries (nextTypeStep) and remembered, so going back to a tab is quick.
+// Only a card too long even at 11 px pages, inside itself; more cards than
+// fit across (cardsAcross: five at 853 and 962 px) page as a group.
+//
+// The kids' workouts (next, another builder) join these tabs as cards of
+// their own: one more `GymCard` type, with its header and rows below,
+// measured and laid out with the rest. While the workouts are locked the
+// screen shows the keypad (KioskGymLock) instead of all this; once kids'
+// cards can show while locked, the adults' cards give way to one compact
+// locked card among them that opens the keypad.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronLeft, ChevronRight, Dumbbell, Loader2, Undo2 } from "lucide-react";
-import { CARD_GAP, cardGrid, exerciseParts, peopleText, workoutTimeText, type GymPerson, type GymWorkout } from "@/lib/gymScreen";
-import { FitBlock, FitText } from "./KioskFitText";
+import {
+  cardGroups, cardsAcross, cardsGeometry, columnLadder, defaultKind, exerciseColumns, exerciseLine, exerciseParts, nextTypeStep, peopleText, planCards, workoutsOfKind,
+  workoutTimeText,
+  type GymPerson, type GymToday, type GymWorkout, type GymWorkoutKind,
+} from "@/lib/gymScreen";
+import { FitBlock } from "./KioskFitText";
 import { KioskAvatar } from "./KioskAvatar";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_TEXT } from "./kioskSizes";
-import { pagesByHeight, ROW_TYPE } from "./kioskTextFit";
-import { MEASURER, useBoxSize, useMeasured, useSharedStep, useStepNeed } from "./useTextFit";
+import { GYM_ROW_TYPE, GYM_ROW_TYPE_SMALLEST } from "./kioskTextFit";
+import { MEASURER, useBoxSize, useFontsReady, useMeasuredLists } from "./useTextFit";
 
-const GAP = CARD_GAP;
 /** "Sure?" waits this long for the second tap. */
 const CONFIRM_MS = 4_000;
+/** What else in an exercise's row steps down with its type (GYM_ROW_TYPE): the space around it, and its number. */
+const ROW_SPACE = ["gap-3 py-2", "gap-3 py-2", "gap-3 py-1.5", "gap-3 py-1.5", "gap-2.5 py-1", "gap-2 py-1", "gap-2 py-1", "gap-1.5 py-0.5", "gap-1.5 py-0.5"] as const;
+const ROW_NUMBER = [
+  "h-8 w-8 text-base", "h-8 w-8 text-base", "h-7 w-7 text-[15px]", "h-7 w-7 text-[15px]", "h-6 w-6 text-sm", "h-6 w-6 text-[13px]",
+  "h-6 w-6 text-[12px]", "h-5 w-5 text-[11px]", "h-5 w-5 text-[11px]",
+] as const;
 /**
- * Below this list width a card's header goes on two rows (title; then the line under it with the buttons):
- * beside the buttons and the photos the title would have under 200 px (two cards on an 8" tablet).
+ * A card's quiet words (notes; when, how long and whose). They go down to 11 px, so they're stronger than the muted
+ * colour, which drops to about 4.1:1 at the foot of a light card over a dark background.
  */
-const NARROW_CARD_PX = 440;
+const QUIET = "text-foreground/75";
+/** A card's own pager (the last resort), under its columns: a row of 48 px buttons and a little air. */
+const CARD_PAGER_ROW_PX = 56;
+/** The pager beside a group of cards (more cards than fit across): its column and the gap before it. */
+const GROUP_PAGER_PX = 64;
 /**
- * A wide card (one workout across the screen) lists its exercises in columns at least this wide, up to three,
- * rather than one column down its left side with the rest behind the pager.
+ * A card's height that isn't its header or exercises: its glass border (1 px top and bottom), the list starting 4 px
+ * under the header (pt-1), and 4 px kept clear at the foot.
  */
-const EXERCISE_COLUMN_MIN_PX = 340;
-const EXERCISE_COLUMN_GAP_PX = 24;
-const EXERCISE_COLUMNS_MAX = 3;
+const LIST_CHROME_PX = 10;
+/** A card's pager needs this much width for its count and both buttons; narrower, one button goes round the pages. */
+const PAGER_BOTH_PX = 150;
+/** The header shapes a card beside others is measured in; it wears whichever is shorter at its width. */
+const SIDE_SHAPES = ["round", "stacked"] as const;
+/**
+ * The type step each set of cards settled on lately (by what's measured) and whether they were whole there, so
+ * going back to a tab draws it in one try rather than finding it again. It's checked again when drawn: if it no
+ * longer holds, the search goes on from there.
+ */
+const FOUND_STEPS = new Map<string, { step: number; fits: boolean }>();
+const FOUND_STEPS_KEPT = 24;
+function searchFrom(content: string): { content: string; tried: Record<number, boolean>; step: number } {
+  const found = FOUND_STEPS.get(content);
+  return found === undefined ? { content, tried: {}, step: 0 } : { content, tried: { [found.step]: found.fits }, step: found.step };
+}
+function keepFound(content: string, step: number, fits: boolean) {
+  FOUND_STEPS.delete(content);
+  FOUND_STEPS.set(content, { step, fits });
+  if (FOUND_STEPS.size > FOUND_STEPS_KEPT) FOUND_STEPS.delete(FOUND_STEPS.keys().next().value as string);
+}
 
-export function KioskGymWorkouts({ workouts, people, compact, onToggle }: {
-  workouts: GymWorkout[];
-  /** Whose workouts this screen shows (Settings → Wall screen → Screens). */
-  people: GymPerson[];
+type OnToggle = (workout: GymWorkout, done: boolean) => Promise<string | null>;
+type HeaderShape = "wide" | "round" | "stacked";
+
+/**
+ * A card on the Workout or Run tab: one workout, one person's or a shared one. The kids' workouts are the next
+ * type here (one card per kid, from their own data), each with its own header and rows below.
+ */
+type GymCard = { type: "workout"; workout: GymWorkout };
+
+const cardKey = (card: GymCard) => `${card.type}:${card.workout.id}`;
+/** What's measured on a card: a change starts the type again from the largest. */
+const cardContent = (card: GymCard) => [card.workout.id, card.workout.title, metaText(card.workout), card.workout.planned,
+  card.workout.participants.map(person => person.id),
+  card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()])];
+/** Its rows: one per exercise, or the one line saying there are none. */
+const rowCount = (card: GymCard) => Math.max(1, card.workout.exercises.length);
+
+export function KioskGymWorkouts({ today, kind, compact, onToggle }: {
+  /** Today's workouts for the screen's people (Settings → Wall screen → Screens), in the server's order. */
+  today: GymToday;
+  /** The tab on screen; null: the one the workouts open to. */
+  kind: GymWorkoutKind | null;
   compact: boolean;
   /** Checks a planned workout off (true) or undoes it (false); resolves to what went wrong, else null. */
-  onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null>;
+  onToggle: OnToggle;
 }) {
-  const [boxRef, box] = useBoxSize<HTMLDivElement>();
-  const [page, setPage] = useState(0);
-  const { cols, rows } = cardGrid(workouts.length, box.width, box.height);
-  const perPage = cols * rows;
-  const pageCount = Math.max(1, Math.ceil(workouts.length / perPage));
-  const current = Math.min(page, pageCount - 1);
-  const shown = workouts.slice(current * perPage, current * perPage + perPage);
-  // Every card wears the same type: the smallest any of them needed to show its exercises.
-  const [level, onNeed] = useSharedStep(compact ? 1 : 0, shown.map(workout => workout.id));
-  const pagerRoom = pageCount > 1 ? 64 : 0;
-  const cellHeight = box.height > 0 ? Math.floor((box.height - pagerRoom - (rows - 1) * GAP) / rows) : 0;
-
-  if (people.length === 0) {
+  if (today.people.length === 0) {
     return <Notice title="Whose workouts?" text="Pick whose workouts this screen shows in HomeHub: Settings → Wall screen → Screens." />;
   }
-  if (workouts.length === 0) {
-    return <Notice title="Rest day" text={`Nothing is planned today for ${peopleText(people)}.`} />;
+  if (today.workouts.length === 0) {
+    return <Notice title="Rest day" text={`Nothing is planned today for ${peopleText(today.people)}.`} />;
   }
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div ref={boxRef} className="flex min-h-0 flex-1 flex-col">
-        {box.width > 0 && (
-          <>
-            <div className="grid min-h-0" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: GAP }}>
-              {shown.map(workout => (
-                <WorkoutCard key={workout.id} workout={workout} level={level} onNeed={onNeed} onToggle={onToggle} />
-              ))}
-            </div>
-            {pageCount > 1 && (
-              <nav className="mt-auto flex h-12 shrink-0 items-center justify-center gap-3" aria-label="More workouts">
-                <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)} aria-label="Earlier workouts"
-                  className={`flex h-12 w-14 items-center justify-center rounded-2xl disabled:opacity-35 ${GLASS}`}><ChevronLeft className="h-6 w-6" /></button>
-                <span className={`rounded-full px-4 py-1.5 tabular-nums ${KIOSK_TEXT.meta} ${GLASS}`}>{current + 1} of {pageCount}</span>
-                <button type="button" disabled={current >= pageCount - 1} onClick={() => setPage(current + 1)} aria-label="More workouts"
-                  className="flex h-12 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-md shadow-primary/30 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
-              </nav>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
+  const shown = kind ?? defaultKind(today.workouts) ?? "workout";
+  const cards: GymCard[] = workoutsOfKind(today.workouts, shown).map(workout => ({ type: "workout", workout }));
+  return <CardGroups key={shown} cards={cards} compact={compact} onToggle={onToggle} />;
 }
 
 function Notice({ title, text }: { title: string; text: string }) {
@@ -100,133 +133,257 @@ function Notice({ title, text }: { title: string; text: string }) {
   );
 }
 
-function WorkoutCard({ workout, level, onNeed, onToggle }: {
-  workout: GymWorkout; level: number;
-  onNeed: (id: string, need: number) => void;
-  onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null>;
-}) {
-  const [page, setPage] = useState(0);
-  const measurer = useRef<HTMLOListElement>(null);
-  const [listRef, list] = useBoxSize<HTMLDivElement>();
-  const room = Math.max(0, list.height - 4);
-  const columns = Math.max(1, Math.min(EXERCISE_COLUMNS_MAX, Math.floor((list.width + EXERCISE_COLUMN_GAP_PX) / (EXERCISE_COLUMN_MIN_PX + EXERCISE_COLUMN_GAP_PX))));
-  const columnWidth = Math.floor((list.width - (columns - 1) * EXERCISE_COLUMN_GAP_PX) / columns);
-  // What's measured: the exercises, the card's width and room. Its own step starts again when any changes.
-  const content = JSON.stringify([workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()]), list.width, room]);
-  const measured = useMeasured(measurer, `${content}|${level}`);
-  // Columns hold about that many times the room (whole rows each), near enough for whether smaller type would help.
-  const need = useStepNeed(content, level, measured, room * columns);
-  useEffect(() => { onNeed(workout.id, need); }, [workout.id, need, onNeed]);
-  // Rows fill a column, then the next; a page is as many columns as the card has.
-  let columnPages = measured ? pagesByHeight(measured.heights, room) : [[0, workout.exercises.length] as [number, number]];
-  if (measured && columns > 1 && measured.heights.length > 0 && columnPages.length <= columns) {
-    // It all fits on one page: share the rows out over the columns (the least room per column that still holds them).
-    let low = Math.min(room, Math.max(...measured.heights)), high = room;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (pagesByHeight(measured.heights, mid).length <= columns) high = mid; else low = mid + 1;
-    }
-    columnPages = pagesByHeight(measured.heights, low);
-  }
-  const pages: Array<Array<[number, number]>> = [];
-  for (let at = 0; at < columnPages.length; at += columns) pages.push(columnPages.slice(at, at + columns));
-  const current = Math.min(page, pages.length - 1);
-  // A changed workout (Harper replaced it) starts again on its first page.
-  useLayoutEffect(() => { setPage(0); }, [workout.id, workout.exercises.length]);
+/**
+ * "6:00 AM · 50 min · AJ": when, how long and whose, what's known of it. In a narrow card it wraps after a dot,
+ * never before one, and never inside a time or a length.
+ */
+function metaText(workout: GymWorkout): string {
+  const people = workout.participants.length > 1 ? peopleText(workout.participants, "&") : workout.participants[0]?.name ?? null;
+  return [workoutTimeText(workout.scheduledTime)?.replace(" ", "\u00a0"), workout.durationMinutes ? `${workout.durationMinutes}\u00a0min` : null, people].filter(Boolean).join("\u00a0· ");
+}
 
-  // A narrow card (two side by side on an 8" tablet) gives the title the whole width and puts the line under
-  // it beside the buttons, rather than squeezing the title between them into a column of two-word lines.
-  const narrow = list.width > 0 && list.width < NARROW_CARD_PX;
-  const time = workoutTimeText(workout.scheduledTime);
-  const meta = [time, workout.durationMinutes ? `${workout.durationMinutes} min` : null, workout.participants.length > 1 ? peopleText(workout.participants, "&") : workout.participants[0]?.name ?? null]
-    .filter(Boolean).join(" · ");
-  const pager = pages.length > 1 && (
-    <span className="flex shrink-0 items-center gap-1">
-      {current > 0 && <button type="button" onClick={() => setPage(current - 1)} aria-label={`${workout.title}: earlier exercises`}
-        className="flex h-12 w-11 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted"><ChevronLeft className="h-6 w-6" /></button>}
-      <button type="button" disabled={current >= pages.length - 1} onClick={() => setPage(current + 1)} aria-label={`${workout.title}: more exercises (page ${current + 1} of ${pages.length})`}
-        className="flex h-12 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
-    </span>
+/** The tab's cards, a group at a time when there are more than fit across (a pager beside them). */
+function CardGroups({ cards, compact, onToggle }: { cards: GymCard[]; compact: boolean; onToggle: OnToggle }) {
+  const [areaRef, area] = useBoxSize<HTMLDivElement>();
+  const [group, setGroup] = useState(0);
+  const grouped = area.width > 0 && cards.length > cardsAcross(area.width);
+  const width = Math.max(0, area.width - (grouped ? GROUP_PAGER_PX : 0));
+  const groups = cardGroups(cards.length, grouped ? cardsAcross(width) : cards.length).map(([from, to]) => cards.slice(from, to));
+  const current = Math.min(group, groups.length - 1);
+  return (
+    <div ref={areaRef} className="flex h-full min-h-0 min-w-0 gap-3">
+      {area.width > 0 && area.height > 0 && (
+        <CardRow key={`${current}:${groups[current].map(cardKey).join()}`} cards={groups[current]} width={width} height={area.height} compact={compact} onToggle={onToggle} />
+      )}
+      {grouped && (
+        // On glass, like the cards: its count is unreadable straight on a photo.
+        <div className={`flex w-[3.25rem] shrink-0 flex-col items-center gap-2 self-center rounded-[1.125rem] py-px ${GLASS}`} aria-label="More workouts">
+          <button type="button" disabled={current === 0} onClick={() => setGroup(current - 1)} aria-label="Earlier workouts"
+            className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted disabled:opacity-35"><ChevronLeft className="h-6 w-6" /></button>
+          <span className={`tabular-nums text-foreground ${KIOSK_TEXT.meta}`}>{current + 1}/{groups.length}</span>
+          <button type="button" disabled={current >= groups.length - 1} onClick={() => setGroup(current + 1)} aria-label={`More workouts (${current + 1} of ${groups.length})`}
+            className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
+        </div>
+      )}
+    </div>
   );
-  const row = (index: number, still: boolean) => {
-    const exercise = workout.exercises[index];
+}
+
+/** Cards shown together: measured at every ladder width, then drawn as planCards lays them out (see the top). */
+function CardRow({ cards, width, height, compact, onToggle }: { cards: GymCard[]; width: number; height: number; compact: boolean; onToggle: OnToggle }) {
+  const fonts = useFontsReady();
+  const n = cards.length;
+  const g = cardsGeometry(n);
+  const ladder = columnLadder(width, n);
+  const content = JSON.stringify([cards.map(cardContent), width, height, fonts, compact]);
+  // The largest type at which every card is whole (nextTypeStep), found again whenever what's shown changes, unless
+  // these cards were laid out lately (FOUND_STEPS).
+  const [search, setSearch] = useState(() => searchFrom(content));
+  const current = search.content === content ? search : searchFrom(content);
+  const { tried, step } = current;
+  // Every card's rows at this step, unseen, at each ladder width (ids: card × 100 + width's place), and its header:
+  // a lone card's across the screen, else in both shapes at each width (+ 10000 for the stacked one).
+  const shapes: readonly HeaderShape[] = n === 1 ? ["wide"] : SIDE_SHAPES;
+  const heads = useRef<Record<number, HTMLElement | null>>({});
+  const lists = useRef<Record<number, HTMLElement | null>>({});
+  const ids = cards.flatMap((_, card) => ladder.map((__, at) => card * 100 + at));
+  const headIds = shapes.flatMap((_, shape) => ids.map(id => shape * 10000 + id));
+  const measuredHeads = useMeasuredLists(heads, headIds, `${content}|${step}`);
+  const measuredRows = useMeasuredLists(lists, ids, `${content}|${step}`);
+  const headHeight = (card: number, at: number, shape: number) => measuredHeads?.[shape * 10000 + card * 100 + at]?.[0] ?? 0;
+  // Beside others, the shorter shape at that width (round on a tie): drawn at that width or wider, it's no taller.
+  const shapeAt = (card: number, at: number): HeaderShape => (n === 1 ? "wide" : headHeight(card, at, 1) < headHeight(card, at, 0) ? "stacked" : "round");
+  const plan = measuredHeads && measuredRows
+    ? planCards({
+      step, smallest: GYM_ROW_TYPE_SMALLEST, width, height, chrome: LIST_CHROME_PX, pagerRow: CARD_PAGER_ROW_PX,
+      measures: {
+        widths: ladder,
+        rows: cards.map((_, card) => ladder.map((__, at) => measuredRows[card * 100 + at] ?? [])),
+        heads: cards.map((_, card) => ladder.map((__, at) => headHeight(card, at, shapes.indexOf(shapeAt(card, at))))),
+      },
+    })
+    : null;
+  useLayoutEffect(() => {
+    if (!plan) return;
+    const fits = plan.kind === "fits";
+    if (tried[step] === fits) return;
+    // A step not tried yet, or a remembered one that no longer holds: note it and draw the next to try.
+    const now = { ...tried, [step]: fits };
+    const next = nextTypeStep(now, GYM_ROW_TYPE_SMALLEST);
+    if (now[next] !== undefined) keepFound(content, next, now[next]);
+    setSearch({ content, tried: now, step: next });
+  });
+  const [pageOf, setPageOf] = useState<Record<string, number>>({});
+  const laidOut = plan && plan.kind !== "smaller" && plan.cards.length === n ? plan : null;
+  const type = GYM_ROW_TYPE[step];
+
+  const row = (card: GymCard, index: number, still: boolean, squeezeRoom = 0) => {
+    const exercise = card.workout.exercises[index];
+    if (!exercise) {
+      return <li key="none" className={`text-muted-foreground ${type.detail} ${ROW_SPACE[step]}`} aria-hidden={still || undefined}>No exercises listed for this one.</li>;
+    }
     const parts = exerciseParts(exercise);
-    // Taller than the whole list (very long notes): it has a page to itself, and its notes get smaller until they fit.
-    const squeeze = !still && !!exercise.notes && !!measured && (measured.heights[index] ?? 0) > room;
+    // Taller than a whole column even at the smallest type (very long notes): a page to itself, its notes smaller still.
+    const squeeze = squeezeRoom > 0;
     return (
-      <li key={exercise.id} className="flex items-start gap-3 border-b border-border/50 py-2 last:border-b-0" style={squeeze ? { height: room } : undefined} aria-hidden={still || undefined}>
-        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-base font-semibold tabular-nums text-primary">{index + 1}</span>
+      <li key={exercise.id} className={`flex items-start border-b border-border/50 last:border-b-0 ${ROW_SPACE[step]}`} style={squeeze ? { height: squeezeRoom } : undefined} aria-hidden={still || undefined}>
+        <span className={`mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-primary/12 font-semibold tabular-nums text-primary ${ROW_NUMBER[step]}`}>{index + 1}</span>
         <div className={`min-w-0 flex-1 ${squeeze ? "flex h-full flex-col" : ""}`}>
           {/* The whole name, wrapping between words: never "…". */}
-          <p data-fit-text className={`break-words font-semibold ${ROW_TYPE[level]}`}>{exercise.name}</p>
-          {parts.length > 0 && <p className="break-words text-base font-medium tabular-nums leading-snug text-foreground/80">{parts.join(" · ")}</p>}
+          <p data-fit-text className={`break-words font-semibold ${type.name}`}>{exercise.name}</p>
+          {parts.length > 0 && <p className={`break-words font-medium tabular-nums text-foreground/90 ${type.detail}`}>{exerciseLine(parts)}</p>}
           {exercise.notes && (squeeze
-            ? <FitBlock className="min-h-0 flex-1 text-muted-foreground" max={16} min={12} lineHeight={1.375}>{exercise.notes}</FitBlock>
-            : <p className="break-words text-base leading-snug text-muted-foreground">{exercise.notes}</p>)}
+            ? <FitBlock className={`min-h-0 flex-1 ${QUIET}`} max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>
+            : <p className={`break-words ${QUIET} ${type.detail}`}>{exercise.notes}</p>)}
         </div>
       </li>
     );
   };
+  const rowsOf = (card: GymCard, still: boolean) => Array.from({ length: rowCount(card) }, (_, index) => row(card, index, still));
+  // Until measured, the cards share the width evenly, one column each.
+  const cardWidths = laidOut ? laidOut.cards.map(card => card.width) : cards.map(() => Math.floor((width - (n - 1) * g.cardGap) / n));
+
   return (
-    <section className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[1.75rem] px-4 ${GLASS} ${workout.done ? "ring-2 ring-emerald-500/50" : ""}`}
-      aria-label={workout.title} data-testid="gym-workout">
-      {narrow ? (
-        <header className="flex shrink-0 flex-col gap-2 border-b border-border/60 py-3">
-          <div className="flex items-center gap-3">
-            <Who people={workout.participants} />
-            <h2 className="min-w-0 flex-1 font-semibold leading-tight">
-              <FitText className="text-2xl" min={0.75}>{workout.title}</FitText>
-            </h2>
-          </div>
-          <div className="flex items-center gap-3">
-            <p className={`min-w-0 flex-1 break-words leading-snug text-muted-foreground ${KIOSK_TEXT.meta}`}>{meta}</p>
-            {pager}
-            <WorkoutDone workout={workout} onToggle={onToggle} />
-          </div>
-        </header>
-      ) : (
-        <header className="flex shrink-0 items-center gap-3 border-b border-border/60 py-3">
-          <Who people={workout.participants} />
-          <div className="min-w-0 flex-1">
-            <h2 className="font-semibold leading-tight">
-              <FitText className="text-2xl" min={0.75}>{workout.title}</FitText>
-            </h2>
-            {meta && <p className={`break-words leading-snug text-muted-foreground ${KIOSK_TEXT.meta}`}>{meta}</p>}
-          </div>
-          {pager}
-          <WorkoutDone workout={workout} onToggle={onToggle} />
-        </header>
-      )}
-      {workout.exercises.length === 0 ? (
-        <p className={`flex min-h-0 flex-1 items-center justify-center text-center text-muted-foreground ${KIOSK_TEXT.body}`}>No exercises listed for this one.</p>
-      ) : (
-        <div ref={listRef} className="relative min-h-0 flex-1 pt-1">
-          {/* Every exercise at this step, unseen, to measure. */}
-          <div className={MEASURER} aria-hidden="true" style={columns > 1 ? { right: "auto", width: columnWidth } : undefined}>
-            <ol ref={measurer} className="flex flex-col">
-              {workout.exercises.map((_, index) => row(index, true))}
-            </ol>
-          </div>
-          <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${columns},minmax(0,1fr))`, columnGap: EXERCISE_COLUMN_GAP_PX }}>
-            {pages[current].map(([from, to]) => (
-              <ol key={from} className="flex min-w-0 flex-col">{workout.exercises.slice(from, to).map((_, offset) => row(from + offset, false))}</ol>
-            ))}
+    <div className="relative min-h-0 min-w-0 flex-1" data-testid="gym-cards" data-step={step} data-fit={plan?.kind ?? "measuring"} data-height={height}>
+      <CardMeasurers measured={`${content}|${step}`} cards={cards} ladder={ladder} shapes={shapes} headWidth={n === 1 ? width - 2 * g.pad : null}
+        step={step} compact={compact} heads={heads} lists={lists} rowsOf={rowsOf} />
+      <div className="grid h-full min-h-0" style={{ gridTemplateColumns: n === 1 ? "minmax(0,1fr)" : `${cardWidths.slice(0, -1).map(px => `${px}px`).join(" ")} minmax(0,1fr)`, columnGap: g.cardGap }}>
+        {cards.map((card, index) => {
+          const placed = laidOut?.cards[index] ?? null;
+          const rows = placed && measuredRows ? measuredRows[index * 100 + placed.at] ?? null : null;
+          const columns = placed?.columns ?? 1;
+          const pages = rows && placed ? exerciseColumns(rows, placed.room, columns) : [[[0, rowCount(card)] as [number, number]]];
+          const key = cardKey(card);
+          const page = Math.min(pageOf[key] ?? 0, pages.length - 1);
+          const drawn = placed && !placed.pages ? Math.max(1, pages[0].length) : columns;
+          // The last resort: an exercise taller than a whole column even at the smallest type gets a page to itself.
+          const squeezeAt = (at: number) => (placed?.pages && rows && rows[at] > placed.room && card.workout.exercises[at]?.notes ? placed.room : 0);
+          const inside = cardWidths[index] - 2 * g.pad;
+          // Until measured, the shape for a column of this card's width.
+          const shape = placed ? shapeAt(index, placed.headAt) : n === 1 ? "wide" : "stacked";
+          const next = page >= pages.length - 1 ? 0 : page + 1;
+          return (
+            <section key={key} aria-label={card.workout.title}
+              // Done: the ring is drawn inside the card, since the screen's <main> clips anything above its top edge.
+              // px-4 / px-2 and GLASS's 1 px border are cardsGeometry's pad (17 / 9).
+              className={`flex h-full min-h-0 min-w-0 flex-col overflow-hidden ${n === 1 ? "rounded-[1.75rem] px-4" : "rounded-3xl px-2"} ${GLASS} ${card.workout.done ? "ring-2 ring-inset ring-emerald-500/50" : ""}`}
+              data-testid="gym-workout">
+              <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={onToggle} minHeight={laidOut?.header ?? undefined} />
+              <div className="min-h-0 flex-1 pt-1">
+                <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${drawn},minmax(0,1fr))`, columnGap: g.columnGap }}
+                  data-testid="gym-exercises" data-step={step} data-columns={drawn} data-pages={pages.length}>
+                  {pages[page].map(([from, to]) => (
+                    <ol key={from} className="flex min-w-0 flex-col">
+                      {Array.from({ length: to - from }, (_, offset) => row(card, from + offset, false, squeezeAt(from + offset)))}
+                    </ol>
+                  ))}
+                </div>
+              </div>
+              {pages.length > 1 && (inside >= PAGER_BOTH_PX ? (
+                <div className="flex h-14 shrink-0 items-center justify-end gap-2 pb-1">
+                  <span className={`tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{page + 1}/{pages.length}</span>
+                  <button type="button" disabled={page === 0} onClick={() => setPageOf(old => ({ ...old, [key]: page - 1 }))} aria-label={`${card.workout.title}: earlier exercises`}
+                    className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted disabled:opacity-35"><ChevronLeft className="h-6 w-6" /></button>
+                  <button type="button" disabled={page >= pages.length - 1} onClick={() => setPageOf(old => ({ ...old, [key]: page + 1 }))}
+                    aria-label={`${card.workout.title}: more exercises (page ${page + 1} of ${pages.length})`}
+                    className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
+                </div>
+              ) : (
+                // A narrow card: its count and one button that goes round the pages.
+                <div className="flex h-14 shrink-0 items-center justify-end gap-2 pb-1">
+                  <span className={`tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{page + 1}/{pages.length}</span>
+                  <button type="button" onClick={() => setPageOf(old => ({ ...old, [key]: next }))}
+                    aria-label={next === 0 ? `${card.workout.title}: back to the first exercises` : `${card.workout.title}: more exercises (page ${page + 1} of ${pages.length})`}
+                    className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90"><ChevronRight className="h-6 w-6" /></button>
+                </div>
+              ))}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The unseen copies CardRow measures: each card's header in its shapes and its rows, at every ladder width. Drawn
+ * again only when what's measured changes (`measured`), not on every minute's reload.
+ */
+const CardMeasurers = memo(function CardMeasurers({ cards, ladder, shapes, headWidth, step, compact, heads, lists, rowsOf }: {
+  measured: string; cards: GymCard[]; ladder: number[]; shapes: readonly HeaderShape[];
+  /** A lone card's header is as wide as the screen; else as wide as each ladder width. */
+  headWidth: number | null;
+  step: number; compact: boolean;
+  heads: React.RefObject<Record<number, HTMLElement | null>>; lists: React.RefObject<Record<number, HTMLElement | null>>;
+  rowsOf: (card: GymCard, still: boolean) => ReactNode[];
+}) {
+  return cards.map((card, index) => ladder.map((x, at) => (
+    <div key={`${cardKey(card)}:${at}`}>
+      {shapes.map((shape, shapeIndex) => (
+        <div key={shape} className={MEASURER} aria-hidden="true" style={{ right: "auto", width: headWidth ?? x }}>
+          <div ref={element => { heads.current[shapeIndex * 10000 + index * 100 + at] = element; }}>
+            <CardHeader card={card} shape={shape} step={step} compact={compact} onToggle={stillToggle} still />
           </div>
         </div>
-      )}
-    </section>
+      ))}
+      <div className={MEASURER} aria-hidden="true" style={{ right: "auto", width: x }}>
+        <ol ref={element => { lists.current[index * 100 + at] = element; }} className="flex flex-col">{rowsOf(card, true)}</ol>
+      </div>
+    </div>
+  )));
+}, (before, after) => before.measured === after.measured);
+/** A measuring copy's Done never saves anything. */
+const stillToggle: OnToggle = async () => null;
+
+/**
+ * A card's header: whose it is, the title (whole, wrapping between words) and when, how long and whose, then Done.
+ * A lone card's has Done in words beside the title ("wide"); beside others, Done is a round button, with the title
+ * beside the photo ("round") or under the photo and Done ("stacked"), whichever is shorter at the card's width.
+ */
+function CardHeader({ card, shape, step, compact, onToggle, minHeight, still = false }: {
+  card: GymCard; shape: HeaderShape; step: number; compact: boolean; onToggle: OnToggle;
+  /** The tallest header among the cards, so their lists start level. */
+  minHeight?: number;
+  /** A measuring copy. */
+  still?: boolean;
+}) {
+  const { workout } = card;
+  const type = GYM_ROW_TYPE[step];
+  const meta = metaText(workout);
+  const words = (
+    <>
+      <h2 className={`break-words font-semibold ${type.title}`}>{workout.title}</h2>
+      {meta && <p className={`break-words font-medium tabular-nums ${QUIET} ${type.detail}`}>{meta}</p>}
+    </>
+  );
+  const done = <WorkoutDone workout={workout} compact={compact} round={shape !== "wide"} onToggle={onToggle} still={still} />;
+  if (shape === "stacked") {
+    // gap-1: a photo (36 px) and Done (48 px) still sit side by side in the narrowest card (90 px).
+    return (
+      <header className="relative flex shrink-0 flex-col gap-1 border-b border-border/60 py-2" style={minHeight ? { minHeight } : undefined}>
+        <div className="flex flex-wrap items-center justify-between gap-1"><Who people={workout.participants} small />{done}</div>
+        <div className="min-w-0">{words}</div>
+      </header>
+    );
+  }
+  return (
+    <header className={`relative flex shrink-0 items-center border-b border-border/60 ${shape === "wide" ? "gap-3" : "gap-2"} ${compact ? "py-2" : "py-3"}`} style={minHeight ? { minHeight } : undefined}>
+      <Who people={workout.participants} small={shape !== "wide"} />
+      <div className="min-w-0 flex-1">{words}</div>
+      {done}
+    </header>
   );
 }
 
 /** Whose workout: one photo, or two overlapping. */
-function Who({ people }: { people: GymPerson[] }) {
+function Who({ people, small = false }: { people: GymPerson[]; small?: boolean }) {
   if (people.length === 0) return null;
   const shown = people.slice(0, 2);
   return (
     <span className="flex shrink-0 items-center" aria-label={peopleText(people, "and")} role="img">
       {shown.map((person, index) => (
         <KioskAvatar key={person.id} memberId={person.id} name={person.name} initials={null} color={person.color}
-          className={`h-11 w-11 text-base font-semibold ring-2 ring-background ${index > 0 ? "-ml-3" : ""}`} />
+          className={`${small ? "h-9 w-9 text-sm" : "h-11 w-11 text-base"} font-semibold ring-2 ring-background ${index > 0 ? "-ml-3" : ""}`} />
       ))}
     </span>
   );
@@ -234,10 +391,10 @@ function Who({ people }: { people: GymPerson[] }) {
 
 /**
  * Done for a planned workout: tap, then "Sure?" (like the kitchen's chores), then it's checked off; a done one
- * offers Undo. One width in every state, so the title never re-wraps under a finger. A logged workout (already
- * done in the app) just says so.
+ * offers Undo. One size in every state, so the title never re-wraps under a finger: words on a lone card, else a
+ * round button. A logged workout (already done in the app) just says so.
  */
-function WorkoutDone({ workout, onToggle }: { workout: GymWorkout; onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null> }) {
+function WorkoutDone({ workout, compact, round, onToggle, still }: { workout: GymWorkout; compact: boolean; round: boolean; onToggle: OnToggle; still: boolean }) {
   const [step, setStep] = useState<"idle" | "confirm" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -251,9 +408,11 @@ function WorkoutDone({ workout, onToggle }: { workout: GymWorkout; onToggle: (wo
     return () => window.clearTimeout(timer);
   }, [error]);
 
-  const width = "w-[7.25rem]";
+  const size = round ? "h-12 w-12" : `w-[7.25rem] ${compact ? "h-12" : "h-14"}`;
   if (!workout.planned) {
-    return <span className={`flex h-14 shrink-0 items-center justify-center gap-2 rounded-full bg-emerald-600/15 text-base font-semibold text-emerald-800 dark:text-emerald-300 ${width}`}><Check className="h-5 w-5" /> Logged</span>;
+    return round
+      ? <span role="img" aria-label="Logged" className={`flex shrink-0 items-center justify-center rounded-full bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 ${size}`}><Check className="h-6 w-6" /></span>
+      : <span className={`flex shrink-0 items-center justify-center gap-2 rounded-full bg-emerald-600/15 text-base font-semibold text-emerald-800 dark:text-emerald-300 ${size}`}><Check className="h-5 w-5" /> Logged</span>;
   }
   const save = async (done: boolean) => {
     setStep("saving");
@@ -262,7 +421,7 @@ function WorkoutDone({ workout, onToggle }: { workout: GymWorkout; onToggle: (wo
     if (problem) setError(problem);
   };
   const onTap = () => {
-    if (step === "saving") return;
+    if (still || step === "saving") return;
     if (workout.done) { void save(false); return; }
     if (step === "idle") { setError(null); setStep("confirm"); return; }
     void save(true);
@@ -273,16 +432,19 @@ function WorkoutDone({ workout, onToggle }: { workout: GymWorkout; onToggle: (wo
     : step === "idle"
       ? "border-2 border-emerald-500/40 text-emerald-700 active:bg-emerald-500/10 dark:text-emerald-400"
       : "bg-emerald-600 text-white shadow-md shadow-emerald-600/30";
+  const icon = step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : workout.done ? <Undo2 className="h-6 w-6" /> : <Check className="h-6 w-6" />;
   return (
-    <div className="relative flex shrink-0 flex-col items-center">
-      <button type="button" onClick={onTap} disabled={step === "saving"}
+    <div className="flex shrink-0 flex-col items-center">
+      <button type="button" onClick={onTap} disabled={step === "saving"} tabIndex={still ? -1 : undefined}
         aria-label={workout.done ? `Undo: ${workout.title} isn't done` : step === "confirm" ? `Confirm ${workout.title} is done` : `Mark ${workout.title} done`}
-        className={`flex h-14 items-center justify-center gap-2 rounded-full text-base font-semibold transition-colors ${width} ${look}`}>
-        {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : workout.done ? <Undo2 className="h-6 w-6" /> : <Check className="h-6 w-6" />}
-        {label}
+        className={`flex items-center justify-center gap-2 rounded-full font-semibold transition-colors ${round ? "text-xs" : "text-base"} ${size} ${look}`}>
+        {/* Round: the icon, and "Sure?" in words while it waits for the second tap. */}
+        {round ? (step === "confirm" && !workout.done ? label : icon) : <>{icon}{label}</>}
       </button>
-      {/* Under the button, over the list's first line for a moment: the header keeps its height. */}
-      {error && <p role="alert" className="absolute top-full z-10 mt-1 w-40 rounded-xl bg-destructive px-2 py-1 text-center text-sm font-semibold leading-tight text-destructive-foreground shadow-lg">{error}</p>}
+      {/* Under the button, over the list's first line for a moment: the header keeps its height. Inside the
+          narrowest card (one 110 px column) when Done is round. */}
+      {/* Under the header (its containing block), so in a narrow card it's never wider than the card. */}
+      {error && <p role="alert" className={`absolute top-full z-10 mt-1 rounded-xl bg-destructive px-2 py-1 text-center text-sm font-semibold leading-tight text-destructive-foreground shadow-lg ${round ? "inset-x-0" : "right-0 w-40"}`}>{error}</p>}
     </div>
   );
 }

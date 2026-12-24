@@ -50,6 +50,28 @@ export function useMeasured(ref: React.RefObject<HTMLElement | null>, key: strin
 }
 
 /**
+ * useMeasured for lists drawn at several widths at once (the gym screen's workout cards and their headers, each
+ * measured at a ladder of widths it may be drawn at): each measurer's children's heights, by its id
+ * (`boxes.current[id]`), read after layout. Null until every one has been read for this `key`.
+ */
+export function useMeasuredLists(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, number[]> | null {
+  const fonts = useFontsReady();
+  const fullKey = `${key}|${ids.join(",")}|${fonts}`;
+  const [read, setRead] = useState<{ key: string; heights: Record<number, number[]> } | null>(null);
+  useLayoutEffect(() => {
+    const heights: Record<number, number[]> = {};
+    for (const id of ids) {
+      const box = boxes.current?.[id];
+      if (!box) return;
+      heights[id] = [...box.children].map(child => (child as HTMLElement).offsetHeight);
+    }
+    setRead(old => old && old.key === fullKey && ids.every(id => old.heights[id]?.length === heights[id].length && old.heights[id].every((height, i) => height === heights[id][i]))
+      ? old : { key: fullKey, heights });
+  });
+  return read && read.key === fullKey ? read.heights : null;
+}
+
+/**
  * The type step one list needs: it measures at `level`, and when its rows
  * don't fit in `room`, asks for the next smaller step, but only while some
  * text wraps and they would all fit if none did (otherwise smaller type can't

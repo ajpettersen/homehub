@@ -1,11 +1,15 @@
 // The gym screen (a paired screen whose role is "workout"): the kitchen wall
-// screen's look with two tabs. Workouts shows what's dated today for the
-// screen's people; Music is the kitchen's own Music tab, playing only in this
-// screen's room (Settings → Wall screen → Screens). With an unlock PIN set,
-// the PIN guards only the workouts; music is open to anyone at the screen.
-// Ten minutes untouched, the workouts lock again and the screen rests on a
-// big clock (with the music tile while music is on); a tap wakes it to the
-// workouts when there are some today and they're open, else to Music.
+// screen's look with a tab for each kind of workout dated today for the
+// screen's people, Workout and Run (AJ, 2026-12-24: "tabs to switch between
+// workout and run"), each showing all of that kind's workouts side by side,
+// then Music, the kitchen's own Music tab, playing only in this screen's room
+// (Settings → Wall screen → Screens). While the workouts are locked, loading
+// or there are none today, one Workouts tab stands for them. With an unlock
+// PIN set, the PIN guards only the workouts; music is open to anyone at the
+// screen. Ten minutes untouched, the workouts lock again and the screen rests
+// on a big clock (with the music tile while music is on); a tap wakes it to
+// the workouts when there are some today and they're open (the tab of the
+// first not done yet), else to Music.
 //
 // pages/WorkoutScreen.tsx feeds it from /api/kiosk/*; the signed-in preview
 // (pages/GymPreview.tsx) feeds it from the app's own routes, with nothing
@@ -16,7 +20,11 @@ import { Dumbbell, Loader2, Lock, Music } from "lucide-react";
 import { kioskIsDark } from "@/lib/kioskTheme";
 import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
-import { restDue, wakeTab, type GymLook, type GymTab, type GymToday, type GymWorkout } from "@/lib/gymScreen";
+import {
+  gymActivePlace, gymBarPlaces, kindsToday, restDue, shownKind, wakeTab,
+  type GymLook, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
+} from "@/lib/gymScreen";
+import { workoutKindIcon } from "./gymKindIcon";
 import { Backdrop, backdropIsPhoto } from "./KioskBackdrop";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
@@ -31,10 +39,13 @@ import { KioskTabBoundary } from "./KioskTabBoundary";
 import { TopBar } from "./KioskTopBar";
 import type { KioskSummary } from "./kioskTypes";
 
-const TABS: Array<KioskTabItem<GymTab>> = [
-  { id: "workouts", label: "Workouts", Icon: Dumbbell },
-  { id: "music", label: "Music", Icon: Music },
-];
+/** Each tab's picture; the tabs themselves, and their order, come from gymBarPlaces. */
+const PLACE_ICONS: Record<GymPlaceId, KioskTabItem<GymPlaceId>["Icon"]> = {
+  workouts: Dumbbell,
+  workout: workoutKindIcon("workout"),
+  run: workoutKindIcon("run"),
+  music: Music,
+};
 /** How often the screen checks whether it's time to rest. */
 const REST_CHECK_MS = 15_000;
 /**
@@ -77,14 +88,28 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   // Holding the clock leaves, only where the page offers it (a browser signed in to HomeHub).
   const canExit = useContext(ExitContext) !== undefined;
   const [tab, setTab] = useState<GymTab>("workouts");
-  // Tapping the tab you're on draws it again from the top (its pager back to the first page), like the kitchen.
+  // Tapping the tab you're on draws it again from the top (its pagers back to the first page), like the kitchen.
   const [tabReset, setTabReset] = useState(0);
+  // The kind picked by its tab; none: the kind of the first workout not done yet.
+  const [picked, setPicked] = useState<GymWorkoutKind | null>(null);
   const [resting, setResting] = useState(startResting);
   const lastTouch = useRef(Date.now());
   const isDark = useDark(state.look);
   const keyboardUp = useKeyboardUp();
   const quickMusic = useQuickMusic(resting, music);
   const workoutsToday = state.today?.workouts.length ?? 0;
+
+  // A tab per kind once they're open and there are some; until then one Workouts tab stands for them all.
+  const workouts = !state.locked && state.today && state.today.people.length > 0 ? state.today.workouts : [];
+  const kinds = kindsToday(workouts);
+  const shown = shownKind(workouts, picked);
+  // The tab on screen stays picked across the minute's reloads, checked off or not; if Harper took its last
+  // workout away, the default.
+  useEffect(() => {
+    if (shown && shown !== picked) setPicked(shown);
+  }, [shown, picked]);
+  const tabs: Array<KioskTabItem<GymPlaceId>> = gymBarPlaces(kinds).map(place => ({ ...place, Icon: PLACE_ICONS[place.id] }));
+  const active = gymActivePlace(tab, kinds, shown);
 
   const rest = useCallback(() => {
     setResting(true);
@@ -101,6 +126,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     lastTouch.current = Date.now();
     setResting(false);
     setTab(wakeTab({ locked: state.locked, workoutsToday }));
+    // The workouts open on the tab of the first not done yet.
+    setPicked(null);
     setTabReset(count => count + 1);
   };
   const openMusic = () => {
@@ -108,9 +135,11 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     setResting(false);
     setTab("music");
   };
-  const pick = (next: GymTab) => {
-    if (next === tab) setTabReset(count => count + 1);
-    setTab(next);
+  const pick = (next: GymPlaceId) => {
+    if (next === active) { setTabReset(count => count + 1); return; }
+    if (next === "music" || next === "workouts") { setTab(next); return; }
+    setTab("workouts");
+    setPicked(next);
   };
   const touch = () => {
     lastTouch.current = Date.now();
@@ -118,7 +147,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   };
 
   const lockButton = state.pinSet && !state.locked ? (
-    <button type="button" onClick={() => { onLock(); setTab("workouts"); }} aria-label="Lock the workouts"
+    <button type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
       className={tabButtonClass(false, shape.compact)}>
       <Lock className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
       <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Lock</span>
@@ -145,18 +174,21 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               (any tap on a button there closes the keyboard, and they come back). */}
           {!keyboardUp && <GymClock compact={shape.compact} trailing={<div className="shrink-0"><KioskModeBar exitHint={canExit} inHero="inline" /></div>} />}
           <main className={`min-h-0 flex-1 overflow-hidden px-4 pb-3 ${keyboardUp ? "pt-3" : ""}`}>
-            <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
+            <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
+                // Locked, the keypad stands for the workouts. When the kids' cards can show while locked, they go on
+                // the Workout and Run tabs as now, with the adults' cards there one compact locked card that opens
+                // this keypad.
                 state.locked
                   ? <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts workouts={state.today.workouts} people={state.today.people} compact={shape.compact} onToggle={onToggle} />
+                    ? <KioskGymWorkouts today={state.today} kind={shown} compact={shape.compact} onToggle={onToggle} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
-          {!keyboardUp && <KioskTabBar tabs={TABS} active={tab} onPick={pick} compact={shape.compact} trailing={lockButton} />}
+          {!keyboardUp && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={lockButton} />}
         </>
       )}
     </div>

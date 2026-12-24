@@ -2,17 +2,35 @@
 // rows that wrap, type that steps down evenly to a readable floor, then fewer
 // rows per page (owner, 2026-12-17).
 import assert from "node:assert/strict";
-import { ROW_TYPE, ROW_TYPE_SMALLEST, allFit, fitCount, nextStep, pagesByHeight } from "../src/components/kiosk/kioskTextFit.ts";
+import { GYM_ROW_TYPE, GYM_ROW_TYPE_SMALLEST, ROW_TYPE, ROW_TYPE_SMALLEST, allFit, fitCount, nextStep, pagesByHeight } from "../src/components/kiosk/kioskTextFit.ts";
 
 // Type steps get smaller, never below 16px (chore names, read across a kitchen).
-const px = ROW_TYPE.map(step => {
-  const named = { "text-xl": 20, "text-lg": 18, "text-base": 16 };
+const sizeOf = step => {
+  const named = { "text-2xl": 24, "text-xl": 20, "text-lg": 18, "text-base": 16, "text-sm": 14 };
   const match = /text-\[(\d+)px\]/.exec(step);
   return match ? Number(match[1]) : named[step.split(" ")[0]];
-});
+};
+const px = ROW_TYPE.map(sizeOf);
 for (let i = 1; i < px.length; i++) assert.ok(px[i] < px[i - 1], `step ${i} is smaller`);
 assert.ok(Math.min(...px) >= 16, "never below 16px");
 assert.equal(ROW_TYPE_SMALLEST, ROW_TYPE.length - 1);
+
+// The gym screen's workout cards: ROW_TYPE's steps first, then smaller, to 11px (every workout whole, no pager).
+const gymTitles = GYM_ROW_TYPE.map(step => sizeOf(step.title));
+const gymNames = GYM_ROW_TYPE.map(step => sizeOf(step.name));
+const gymDetails = GYM_ROW_TYPE.map(step => sizeOf(step.detail));
+assert.deepEqual(GYM_ROW_TYPE.slice(0, ROW_TYPE.length).map(step => step.name), [...ROW_TYPE], "the same steps as everywhere else first");
+for (let i = 1; i < gymNames.length; i++) assert.ok(gymNames[i] < gymNames[i - 1], `gym step ${i} is smaller`);
+for (let i = 1; i < gymDetails.length; i++) assert.ok(gymDetails[i] <= gymDetails[i - 1], `gym step ${i}'s detail is never bigger`);
+for (let i = 1; i < gymTitles.length; i++) assert.ok(gymTitles[i] <= gymTitles[i - 1], `gym step ${i}'s title is never bigger`);
+assert.equal(Math.min(...gymNames), 11, "down to 11px, no further");
+assert.ok(Math.min(...gymDetails) >= 11, "the lines under a name never below 11px either");
+GYM_ROW_TYPE.forEach((step, i) => {
+  assert.ok(gymDetails[i] <= gymNames[i], `gym step ${i}: the detail never bigger than the name`);
+  assert.ok(gymTitles[i] > gymNames[i], `gym step ${i}: a card's title bigger than its exercises`);
+  assert.ok(gymNames.every(px => Number.isFinite(px)) && Number.isFinite(gymTitles[i]), `gym step ${i}: sizes read`);
+});
+assert.equal(GYM_ROW_TYPE_SMALLEST, GYM_ROW_TYPE.length - 1);
 
 // Fit.
 assert.equal(allFit([80, 80], 160), true);
