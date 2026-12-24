@@ -368,7 +368,7 @@ function GymVoice({ screen, busy, options, onSave }: {
       <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Volume2 className="h-3.5 w-3.5" /> Homie's voice</p>
       <p className="text-xs text-muted-foreground">
         {tablet
-          ? "It congratulates the kids when they finish a workout. The tablet's own voice plays on the tablet only (wall screen app 12 or later)."
+          ? "It congratulates the kids when they finish a workout. The tablet's own voice can't be tested here; it plays on the tablet only. It has no styles: Hype only changes the cheers' words."
           : "It congratulates the kids when they finish a workout."}
       </p>
       {/* Test plays the voice in the style, so it comes after both; each list keeps the width its choices need. */}
@@ -377,7 +377,7 @@ function GymVoice({ screen, busy, options, onSave }: {
           <label htmlFor={voiceId} className="block text-xs font-semibold text-muted-foreground">Voice</label>
           <NativeSelect id={voiceId} className="w-full" value={voice ?? ""} disabled={busy}
             onChange={event => choose({ voice: event.target.value || null })}>
-            <option value="">Same as the kitchen ({voiceName(options.kitchen.voice)})</option>
+            <option value="">Same as kitchen ({voiceName(options.kitchen.voice)})</option>
             {voices.map(choice => (
               <option key={choice} value={choice}>{voiceName(choice)}{choice === options.voices[0] ? " (recommended)" : ""}</option>
             ))}
@@ -387,7 +387,7 @@ function GymVoice({ screen, busy, options, onSave }: {
           <label htmlFor={styleId} className="block text-xs font-semibold text-muted-foreground">Style</label>
           <NativeSelect id={styleId} className="w-full" value={style ?? ""} disabled={busy}
             onChange={event => choose({ style: event.target.value || null })}>
-            <option value="">Same as the kitchen ({styleName(options.kitchen.style)})</option>
+            <option value="">Same as kitchen ({styleName(options.kitchen.style)})</option>
             {styles.map(choice => <option key={choice} value={choice}>{styleName(choice)}</option>)}
           </NativeSelect>
         </div>
