@@ -25,7 +25,7 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
     <div className="flex rounded-xl bg-white/10 p-1" role="radiogroup" aria-label={label}>
       {options.map(([id, text]) => (
         <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onPick(id)}
-          className={`h-9 rounded-lg px-3 text-sm font-semibold ${value === id ? "bg-white text-neutral-900" : "text-white/85 hover:bg-white/10"}`}>
+          className={`h-11 rounded-lg px-3 text-sm font-semibold md:h-9 ${value === id ? "bg-white text-neutral-900" : "text-white/85 hover:bg-white/10"}`}>
           {text}
         </button>
       ))}
@@ -77,7 +77,7 @@ export default function GymPreview() {
           <Choice<View> label="What it shows" value={view} options={VIEWS} onPick={setView} />
           <Choice<Size> label="Tablet size" value={size} options={(Object.keys(SIZES) as Size[]).map(id => [id, SIZES[id].label])} onPick={setSize} />
           <Choice<Time> label="Day or night" value={time} options={TIMES} onPick={setTime} />
-          <button type="button" onClick={close} className="flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-sm font-semibold text-neutral-900">
+          <button type="button" onClick={close} className="flex h-12 items-center gap-1.5 rounded-xl bg-white px-4 text-sm font-semibold text-neutral-900 md:h-10">
             <X className="h-4 w-4" /> Close
           </button>
         </div>
