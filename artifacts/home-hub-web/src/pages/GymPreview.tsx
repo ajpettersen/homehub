@@ -25,7 +25,7 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
     <div className="flex rounded-xl bg-white/10 p-1" role="radiogroup" aria-label={label}>
       {options.map(([id, text]) => (
         <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onPick(id)}
-          className={`h-9 rounded-lg px-3 text-sm font-semibold ${value === id ? "bg-white text-neutral-900" : "text-white/85 hover:bg-white/10"}`}>
+          className={`h-11 rounded-lg px-3 text-sm font-semibold md:h-9 ${value === id ? "bg-white text-neutral-900" : "text-white/85 hover:bg-white/10"}`}>
           {text}
         </button>
       ))}
@@ -72,12 +72,15 @@ export default function GymPreview() {
       <header className="flex flex-wrap items-center gap-3 px-4 py-3">
         <span className="rounded-full bg-amber-300 px-3 py-1 text-xs font-bold uppercase tracking-wide text-neutral-900">Preview</span>
         <h1 className="mr-auto text-base font-semibold">Gym screen</h1>
-        <Choice<View> label="What it shows" value={view} options={VIEWS} onPick={setView} />
-        <Choice<Size> label="Tablet size" value={size} options={(Object.keys(SIZES) as Size[]).map(id => [id, SIZES[id].label])} onPick={setSize} />
-        <Choice<Time> label="Day or night" value={time} options={TIMES} onPick={setTime} />
-        <button type="button" onClick={close} className="flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-sm font-semibold text-neutral-900">
-          <X className="h-4 w-4" /> Close
-        </button>
+        {/* One group, so a narrow window moves the choices and Close down together. */}
+        <div className="flex flex-wrap items-center gap-3">
+          <Choice<View> label="What it shows" value={view} options={VIEWS} onPick={setView} />
+          <Choice<Size> label="Tablet size" value={size} options={(Object.keys(SIZES) as Size[]).map(id => [id, SIZES[id].label])} onPick={setSize} />
+          <Choice<Time> label="Day or night" value={time} options={TIMES} onPick={setTime} />
+          <button type="button" onClick={close} className="flex h-12 items-center gap-1.5 rounded-xl bg-white px-4 text-sm font-semibold text-neutral-900 md:h-10">
+            <X className="h-4 w-4" /> Close
+          </button>
+        </div>
       </header>
       <p className="px-4 pb-2 text-xs text-white/70">
         Today's workouts and your wall screen's look. Nothing here reaches the gym screen: any four digits open it, and the music is a sample.

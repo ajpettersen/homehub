@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2 } from "lucide-react";
+import { Dumbbell, Eye, Home, Loader2, Lock, Music, RefreshCw, Trash2, Users } from "lucide-react";
 import { useGetFamilyMembers, getGetFamilyMembersQueryKey } from "@workspace/api-client-react";
 import { personStyle } from "@/lib/personColors";
 import { duplicateNameIds, screenLabel, seenLabel } from "@/lib/screenLabels";
@@ -103,7 +103,7 @@ export function WallScreenScreensSection() {
         switch it to Workout here; it changes within a minute. Removing a screen un-pairs it.
       </p>
       <Link href={gymPreviewHref(workoutScreens[0]?.id)}
-        className="inline-flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">
+        className="inline-flex h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted md:h-10">
         <Eye className="h-4 w-4" /> Preview gym screen
       </Link>
       {screens === null && !message && (
@@ -141,7 +141,7 @@ export function WallScreenScreensSection() {
                         aria-checked={screen.role === role}
                         disabled={busy}
                         onClick={() => { if (screen.role !== role) void patch(screen, { role }, role === "workout" ? "Switched to Workout." : "Switched to Home."); }}
-                        className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold ${screen.role === role ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                        className={`flex h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold md:h-8 ${screen.role === role ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                       >
                         <Icon className="h-3.5 w-3.5" /> {label}
                       </button>
@@ -154,7 +154,7 @@ export function WallScreenScreensSection() {
                     onClick={() => {
                       if (window.confirm(`Remove ${label}? It will need pairing again.`)) void send(screen, "", { method: "DELETE" }, "Screen removed.");
                     }}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive"
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive md:h-10 md:w-10"
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                   </button>
@@ -165,8 +165,8 @@ export function WallScreenScreensSection() {
                 <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Another screen has this name too. Rename one to tell them apart.</p>
               )}
               {screen.role === "workout" && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground">Whose workouts it shows</p>
+                <div className="space-y-2 border-t border-border pt-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Users className="h-3.5 w-3.5" /> Whose workouts it shows</p>
                   <div className="flex flex-wrap gap-2">
                     {parents.map(parent => {
                       const parentId = Number(parent.id);
@@ -181,7 +181,7 @@ export function WallScreenScreensSection() {
                             memberIds: on ? screen.memberIds.filter(id => id !== parentId) : [...screen.memberIds, parentId],
                           }, "Saved.")}
                           style={on ? personStyle(parent.color) : undefined}
-                          className={`h-9 rounded-full border px-4 text-sm font-semibold ${on ? "border-transparent" : "border-border hover:bg-muted"}`}
+                          className={`min-h-11 max-w-full break-words rounded-full border px-4 py-1.5 text-sm font-semibold md:min-h-9 ${on ? "border-transparent" : "border-border hover:bg-muted"}`}
                         >
                           {parent.name}
                         </button>
@@ -236,23 +236,23 @@ function GymPin({ screen, busy, onSave }: { screen: Screen; busy: boolean; onSav
             autoComplete="off"
             aria-label={`New PIN for ${screen.name}`}
             placeholder="4 digits"
-            className="h-10 w-28 rounded-xl border border-input bg-background px-3 text-center text-sm tracking-[0.3em]"
+            className="h-11 w-28 rounded-xl border border-input bg-background px-3 text-center text-sm tracking-[0.3em] placeholder:tracking-normal md:h-10"
             autoFocus
           />
           <button type="button" disabled={busy || pin.length !== 4} onClick={() => void save()}
-            className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50">Save</button>
+            className="h-11 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50 md:h-10">Save</button>
           <button type="button" disabled={busy} onClick={() => { setEditing(false); setPin(""); }}
-            className="h-10 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">Cancel</button>
+            className="h-11 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted md:h-10">Cancel</button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm">{pinSet ? "A PIN is set." : "No PIN: the workouts are open."}</span>
           <button type="button" disabled={busy} onClick={() => setEditing(true)}
-            className="h-9 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted">{pinSet ? "Change" : "Set a PIN"}</button>
+            className="h-11 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted md:h-9">{pinSet ? "Change" : "Set a PIN"}</button>
           {pinSet && (
             <button type="button" disabled={busy}
               onClick={() => { if (window.confirm("Remove the PIN? The workouts will always be open.")) void onSave(null, "PIN removed. The workouts are open."); }}
-              className="h-9 rounded-xl border border-border px-3 text-sm font-semibold text-destructive hover:bg-muted">Remove</button>
+              className="h-11 rounded-xl border border-border px-3 text-sm font-semibold text-destructive hover:bg-muted md:h-9">Remove</button>
           )}
         </div>
       )}
@@ -283,6 +283,12 @@ function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
     // In the list's order, as the server keeps them.
     onSave(options.filter(item => next.some(chosen => chosen.id === item.id)));
   };
+  // Why no rooms are listed: beside the refresh button when there's nothing to tick, else under the rooms.
+  const note = list && "error" in list
+    ? <p role="alert" className="text-xs text-destructive">{list.error}</p>
+    : list && "rooms" in list && list.problem
+      ? <p className="text-xs text-amber-700 dark:text-amber-300">{ROOMS_PROBLEM[list.problem] ?? "No rooms found."}</p>
+      : null;
   return (
     <div className="space-y-2 border-t border-border pt-3">
       <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Music className="h-3.5 w-3.5" /> Music rooms</p>
@@ -295,26 +301,28 @@ function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
           const away = list !== null && !listed.some(item => item.id === room.id);
           return (
             <label key={room.id}
-              className={`flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${on ? "border-primary bg-primary/10" : "border-border hover:bg-muted"} ${busy ? "opacity-60" : ""}`}>
-              <input type="checkbox" checked={on} disabled={busy || list === null} onChange={() => toggle(room)} className="h-4 w-4 accent-primary" />
-              <span>{room.name}</span>
-              {away && <span className="text-xs font-normal text-muted-foreground">(not answering)</span>}
+              className={`flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold md:min-h-10 ${on ? "border-primary bg-primary/10" : "border-border hover:bg-muted"} ${busy ? "opacity-60" : ""}`}>
+              <input type="checkbox" checked={on} disabled={busy || list === null} onChange={() => toggle(room)} className="h-4 w-4 shrink-0 accent-primary" />
+              <span className="min-w-0 break-words">
+                {room.name}
+                {away && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(not answering)</span>}
+              </span>
             </label>
           );
         })}
         {list === null && options.length === 0 && (
           <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Finding rooms…</span>
         )}
+        {options.length === 0 && note}
         <button type="button" onClick={onRefresh} disabled={list === null} aria-label="Look for rooms again"
-          className="flex h-10 w-10 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted">
+          className="flex h-11 w-11 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted md:h-10 md:w-10">
           {list === null ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
         </button>
       </div>
       {saved.length === 0 && list !== null && options.length > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-300">Tick at least one room, or the screen's music has nowhere to play.</p>
       )}
-      {list && "error" in list && <p role="alert" className="text-xs text-destructive">{list.error}</p>}
-      {list && "rooms" in list && list.problem && <p className="text-xs text-amber-700 dark:text-amber-300">{ROOMS_PROBLEM[list.problem] ?? "No rooms found."}</p>}
+      {options.length > 0 && note}
     </div>
   );
 }
