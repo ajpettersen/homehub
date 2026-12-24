@@ -26,6 +26,8 @@ export interface PopupItem {
   speak?: string;
   /** A doorbell allowed on the wall screen: a tap opens its live view (and nothing else). */
   cameraKey?: string;
+  /** A soft note instead of the chime, and no line (motion at a camera: quieter than someone at the door). */
+  soft?: boolean;
 }
 
 export interface HomePill {
@@ -333,9 +335,14 @@ export function rainPopups(weather: WeatherLike | null | undefined, now: Date): 
   }];
 }
 
-// ── Someone at the door (GET /api/kiosk/ring/doorbell) ──────────────────────
+// ── Someone at the door, motion at a camera (GET /api/kiosk/ring/doorbell) ──
 
 export interface DoorbellLike { id: string; at: string; cameraKey: string | null; name: string | null }
+
+/** One pop-up the server says to show: a ring at an allowed doorbell, or motion at an allowed camera. */
+export interface DoorEventLike { id: string; kind: "ring" | "motion"; at: string; cameraKey: string | null; name: string | null }
+/** Everything the server says is happening at the doors now (newer servers): ring first, then motion, newest first. */
+export interface DoorStateLike { events: DoorEventLike[] }
 
 /** "the front door" / "the door": the family's name for an allowed doorbell, else no name at all. */
 function doorPlace(name: string | null): string {
@@ -344,19 +351,48 @@ function doorPlace(name: string | null): string {
   return /door|porch|gate|entry|step/.test(clean) ? `the ${clean}` : `the ${clean} door`;
 }
 
-/**
- * A ring from the last couple of minutes (the server stops sending it after
- * that, so the pop-up goes away by itself). A tap opens the live view only
- * for a doorbell allowed on the wall screen (it has a camera key).
- */
-export function doorbellPopups(doorbell: DoorbellLike | null | undefined): PopupItem[] {
-  if (!doorbell || typeof doorbell.id !== "string") return [];
-  const place = doorPlace(doorbell.name);
-  return [{
-    key: `doorbell:${doorbell.id}`, kind: "doorbell", tone: "amber",
+/** "the driveway" / "the sport court": the family's name for an allowed camera, without "camera" or "Ring". */
+function cameraPlace(name: string | null): string {
+  const clean = (name ?? "").trim().replace(/^the\s+/i, "").replace(/\b(ring|video|camera|cam)\b/gi, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  return clean ? `the ${clean}` : "a camera";
+}
+
+function ringPopup(ring: { id: string; cameraKey: string | null; name: string | null }): PopupItem {
+  const place = doorPlace(ring.name);
+  return {
+    key: `doorbell:${ring.id}`, kind: "doorbell", tone: "amber",
     title: `Someone's at ${place}`,
-    detail: doorbell.cameraKey ? "Tap to see who it is" : undefined,
+    detail: ring.cameraKey ? "Tap to see who it is" : undefined,
     speak: `Someone's at ${place}.`,
-    ...(doorbell.cameraKey ? { cameraKey: doorbell.cameraKey } : {}),
-  }];
+    ...(ring.cameraKey ? { cameraKey: ring.cameraKey } : {}),
+  };
+}
+
+/**
+ * A ring from the last couple of minutes, and motion from the last minute at
+ * a camera a parent set to pop up on motion (the server sends each only that
+ * long, at most one motion per camera every 2 minutes, so they go away by
+ * themselves). A tap opens that camera's live view (only allowed cameras have
+ * a key). Motion is quieter: a soft note, no line, a calm colour. Takes the
+ * newer answer ({ events }) or an older server's single ring.
+ */
+export function doorbellPopups(door: DoorStateLike | DoorbellLike | null | undefined): PopupItem[] {
+  if (!door) return [];
+  if (!("events" in door)) return typeof door.id === "string" ? [ringPopup(door)] : [];
+  const items: PopupItem[] = [];
+  for (const event of Array.isArray(door.events) ? door.events : []) {
+    if (!event || typeof event.id !== "string") continue;
+    if (event.kind === "ring") items.push(ringPopup(event));
+    else if (event.kind === "motion" && event.cameraKey) {
+      items.push({
+        key: `motion:${event.id}`, kind: "doorbell", tone: "sky",
+        title: `Motion at ${cameraPlace(event.name)}`,
+        detail: "Tap to see the camera",
+        soft: true,
+        cameraKey: event.cameraKey,
+      });
+    }
+  }
+  // Someone at the door first.
+  return items.sort((a, b) => Number(!!a.soft) - Number(!!b.soft));
 }

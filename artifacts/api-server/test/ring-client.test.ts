@@ -37,14 +37,21 @@ assert.deepEqual(posts.sort(), ["apiBase/clients_api/session", "appApiBase/api/v
 const called = [...client.matchAll(/fetch\(`\$\{(\w+)\(\)\}([^`]*)`/g)].map(match => `${match[1]}${match[2].replace(/\$\{[^}]*\}/g, "*")}`);
 assert.deepEqual([...new Set(called)].sort(), [
   "apiBase*", // ringGet: the two reads below
+  "apiBase/clients_api/device", // telling Ring where to push rings and motion (tellRingPushToken, one PATCH)
   "apiBase/clients_api/session",
   "appApiBase/api/v1/clap/ticket/request/signalsocket",
   "oauthBase/oauth/token",
   "snapsBase/snapshots/next/*?max-wait-ms=5000", // the latest still picture; never forced, never a recording
 ]);
 assert.equal((client.match(/\bfetch\(/g) ?? []).length, called.length, "no fetch with an address this test can't read");
+// The one PATCH: this login's push token, to its own "device" entry (what Ring's app does after
+// signing in). Never a camera, a setting or a per-camera subscription.
+const patches = [...client.matchAll(/fetch\(`\$\{(\w+)\(\)\}([^`]*)`,\s*\{\s*method:\s*"PATCH"/g)].map(match => `${match[1]}${match[2]}`);
+assert.deepEqual(patches, ["apiBase/clients_api/device"]);
+assert.ok(!/subscribe/i.test(client), "no per-camera motion or ring subscriptions");
 for (const text of ringFiles) {
-  assert.ok(!/method:\s*"(PUT|PATCH|DELETE)"/.test(text), "nothing changes anything at Ring");
+  const withoutPushToken = text.replace(/fetch\(`\$\{apiBase\(\)\}\/clients_api\/device`, \{\s*method: "PATCH"/, "");
+  assert.ok(!/method:\s*"(PUT|PATCH|DELETE)"/.test(withoutPushToken), "nothing else changes anything at Ring");
   assert.ok(!/\/recording|share\/play|siren_|floodlight_light|devices\/v1|commands\/v1|device_rpc|dings\/active|extras=force|snapshots\/(?!next\/)/i.test(text), "no recordings, sirens, lights, settings or intercom unlock");
 }
 // Every API read is one of two GETs.

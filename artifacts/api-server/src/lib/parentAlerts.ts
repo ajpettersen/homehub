@@ -36,6 +36,7 @@ import { cachedThermostatEntries, signInAlertKey } from "./thermostats";
 import { loadThermostatSettings, settingsOrDefaults, stillHappening, toF } from "./thermostatAlerts";
 import { ringTokenStore } from "./ringConnection";
 import { forgetRingWatchExcept, recentRings, RingWatchError } from "./parentAlertsRing";
+import { onDoorEvent } from "./ringDoorEvents";
 import {
   CLEAR_MAX_AGE_MS,
   KIDS_ASK_MAX_AGE_MS,
@@ -520,6 +521,32 @@ export type Reporter = (what: string, detail: string | undefined) => void;
 let running = false;
 let lastPrune = 0;
 
+/** A ring that just came by Ring's push gets its pass now, not at the next minute (at most one every KICK_GAP_MS). */
+const KICK_GAP_MS = 5_000;
+let kickLog: Parameters<typeof runParentAlerts>[0] | null = null;
+let kickPending = false;
+let kickTimer: NodeJS.Timeout | null = null;
+let lastKickAt = 0;
+
+function scheduleKick(): void {
+  if (!kickLog || kickTimer || running) return;
+  kickTimer = setTimeout(() => {
+    kickTimer = null;
+    if (!kickLog || !kickPending || running) return;
+    kickPending = false;
+    lastKickAt = Date.now();
+    void runParentAlerts(kickLog);
+  }, Math.max(0, lastKickAt + KICK_GAP_MS - Date.now()));
+  kickTimer.unref();
+}
+
+/** Runs a pass as soon as it can (after the one running, if any). Only once startParentAlerts has run. */
+export function kickParentAlerts(): void {
+  if (!kickLog) return;
+  kickPending = true;
+  scheduleKick();
+}
+
 /**
  * Who gets what right now, without sending anything. `onlyHouseholds` is for
  * tests (the dev database has other households).
@@ -598,6 +625,8 @@ export async function runParentAlerts(log: { info: (data: object, message: strin
     report("run", (err as { code?: string })?.code ?? (err instanceof Error ? err.name : undefined));
   } finally {
     running = false;
+    // A ring that came while this pass ran.
+    if (kickPending) scheduleKick();
   }
 }
 
@@ -607,6 +636,11 @@ export function startParentAlerts(log: Parameters<typeof runParentAlerts>[0]): v
   // Keeping the battery rows in line after Home's own Ring reads: a short reason only, never a name.
   onRingBatteryError((what, reason) => log.warn({ what: `ring batteries ${what}`, reason: reason ?? "unknown" }, "Parent alerts: a source failed"));
   keepRingBatteriesInLine();
+  // A ring by Ring's push (lib/ringPushListener.ts) reaches parents' phones at once.
+  kickLog = log;
+  onDoorEvent((_householdId, event) => {
+    if (event.kind === "ring" && event.source === "push") kickParentAlerts();
+  });
   const run = () => void runParentAlerts(log);
   const first = setTimeout(run, 45_000);
   first.unref();

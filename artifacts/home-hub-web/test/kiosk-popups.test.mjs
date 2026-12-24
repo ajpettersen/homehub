@@ -112,4 +112,52 @@ assert.equal(plain.cameraKey, undefined, "a doorbell not on the wall screen open
 assert.equal(plain.detail, undefined);
 assert.equal(doorbellPopups({ id: "g", at: "", cameraKey: "k", name: "Ring Video Doorbell" })[0].title, "Someone's at the door");
 assert.equal(doorbellPopups({ id: "h", at: "", cameraKey: "k", name: "Lakeside" })[0].title, "Someone's at the lakeside door");
+
+// The newer answer: a ring and motion at allowed cameras, ring first; motion is soft (a note, no line) and opens its camera.
+const both = doorbellPopups({ events: [
+  { id: "m1", kind: "motion", at: "2026-12-23T18:00:05Z", cameraKey: "driveKey", name: "Driveway Cam" },
+  { id: "r1", kind: "ring", at: "2026-12-23T18:00:00Z", cameraKey: "frontKey", name: "front door" },
+] });
+assert.deepEqual(both.map(item => item.key), ["doorbell:r1", "motion:m1"]);
+assert.equal(both[0].title, "Someone's at the front door");
+assert.equal(both[0].speak, "Someone's at the front door.");
+assert.equal(both[0].soft, undefined);
+const motion = both[1];
+assert.equal(motion.kind, "doorbell", "a tap opens the camera through the same path as a ring");
+assert.equal(motion.title, "Motion at the driveway");
+assert.equal(motion.cameraKey, "driveKey");
+assert.equal(motion.soft, true);
+assert.equal(motion.speak, undefined, "nothing said for motion");
+assert.equal(motion.tone, "sky");
+assert.equal(doorbellPopups({ events: [{ id: "m2", kind: "motion", at: "", cameraKey: "k", name: "Sport Court" }] })[0].title, "Motion at the sport court");
+assert.equal(doorbellPopups({ events: [{ id: "m3", kind: "motion", at: "", cameraKey: "k", name: "Ring Camera" }] })[0].title, "Motion at a camera");
+assert.deepEqual(doorbellPopups({ events: [{ id: "m4", kind: "motion", at: "", cameraKey: null, name: "Yard" }] }), [], "motion without an allowed camera never shows");
+assert.deepEqual(doorbellPopups({ events: [{ id: "x", kind: "siren", at: "", cameraKey: "k", name: "Yard" }] }), [], "nothing but rings and motion");
+assert.deepEqual(doorbellPopups({ events: [] }), []);
+// The same ring keeps its key across the old and new answers, so a deploy doesn't chime it twice.
+assert.equal(doorbellPopups({ events: [{ id: "abc", kind: "ring", at: "2026-12-14T18:00:00Z", cameraKey: "key12345", name: "Front Door" }] })[0].key, door.key);
+
+// The screen's reading of the server's answer (components/kiosk/useKioskDoorbell.ts).
+const { readDoorAnswer } = await import("../src/components/kiosk/useKioskDoorbell.ts");
+assert.equal(readDoorAnswer(null), null);
+const read = readDoorAnswer({ doorbell: null, events: [
+  { id: "r1", kind: "ring", at: "2026-12-23T18:00:00Z", cameraKey: "frontKey", name: "front door", extra: "dropped" },
+  { id: "bad", kind: "siren", at: "2026-12-23T18:00:00Z", cameraKey: "k", name: "x" },
+  { id: "m1", kind: "motion", at: "2026-12-23T18:00:05Z", cameraKey: "driveKey", name: "Driveway" },
+], v: "AbC_12-xyz", waitMs: 0 });
+assert.deepEqual(read, {
+  door: { events: [
+    { id: "r1", kind: "ring", at: "2026-12-23T18:00:00Z", cameraKey: "frontKey", name: "front door" },
+    { id: "m1", kind: "motion", at: "2026-12-23T18:00:05Z", cameraKey: "driveKey", name: "Driveway" },
+  ] },
+  tag: "AbC_12-xyz",
+  waitMs: 0,
+});
+// An older server: one ring, no tag, the old 20-second poll.
+assert.deepEqual(readDoorAnswer({ doorbell: { id: "abc", at: "2026-12-14T18:00:00Z", cameraKey: null, name: null } }), {
+  door: { events: [{ id: "abc", kind: "ring", at: "2026-12-14T18:00:00Z", cameraKey: null, name: null }] }, tag: null, waitMs: 20_000,
+});
+assert.deepEqual(readDoorAnswer({ doorbell: null, events: [], v: "none", waitMs: 20_000 }).door, { events: [] });
+assert.equal(readDoorAnswer({ events: [], v: "not a tag!", waitMs: -5 }).tag, null);
+assert.equal(readDoorAnswer({ events: [], v: "none", waitMs: 999_999 }).waitMs, 20_000);
 console.log("kiosk popup tests passed");

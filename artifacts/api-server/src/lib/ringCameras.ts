@@ -6,8 +6,8 @@
 // (`onWallScreen`), and is never given the list of the others.
 
 import { randomBytes } from "node:crypto";
-import { db, ringCamerasTable, ringWallSettingsTable } from "@workspace/db";
-import { and, eq } from "drizzle-orm";
+import { db, ringCamerasTable, ringMotionPopupsTable, ringWallSettingsTable } from "@workspace/db";
+import { and, eq, inArray } from "drizzle-orm";
 import { cameraLabel, kioskCameraList, type KioskCamera } from "./ringCameraNames";
 import { fetchRingCameraRefs, type RingCameraRef, type RingTokenStore } from "./ringClient";
 
@@ -70,6 +70,7 @@ export async function syncRingCameras(householdId: number, refs: RingCameraRef[]
     if (row.onWallScreen && !listed.has(row.ringDeviceId)) {
       await db.update(ringCamerasTable).set({ onWallScreen: false, updatedAt: new Date() })
         .where(and(eq(ringCamerasTable.householdId, householdId), eq(ringCamerasTable.ringDeviceId, row.ringDeviceId)));
+      await clearMotionPopups(householdId, [row.cameraKey]);
     }
   }
   for (const ref of refs) {
@@ -127,6 +128,43 @@ export async function updateRingCamera(householdId: number, key: string, change:
     .where(and(eq(ringCamerasTable.householdId, householdId), eq(ringCamerasTable.cameraKey, key)))
     .returning();
   return row ? target(row) : null;
+}
+
+// ── motion pop-ups on the wall screen (migration 0150) ───────────────────────
+
+/**
+ * Which cameras pop up on the wall screen when they see motion, by key, and
+ * whether the switch exists yet (`ready`: false before migration 0150, when
+ * nothing pops up for motion). Only ever used together with `onWallScreen`.
+ */
+export async function motionPopupState(householdId: number): Promise<{ ready: boolean; keys: Set<string> }> {
+  try {
+    const rows = await db.select({ cameraKey: ringMotionPopupsTable.cameraKey }).from(ringMotionPopupsTable)
+      .where(eq(ringMotionPopupsTable.householdId, householdId));
+    return { ready: true, keys: new Set(rows.map(row => row.cameraKey)) };
+  } catch (err) {
+    if (isMissingRingCameras(err)) return { ready: false, keys: new Set() };
+    throw err;
+  }
+}
+
+/** Turns a camera's motion pop-ups on or off. Throws before migration 0150 (isMissingRingCameras). */
+export async function setMotionPopup(householdId: number, key: string, on: boolean): Promise<void> {
+  if (on) {
+    await db.insert(ringMotionPopupsTable).values({ householdId, cameraKey: key }).onConflictDoNothing();
+  } else {
+    await db.delete(ringMotionPopupsTable).where(and(eq(ringMotionPopupsTable.householdId, householdId), eq(ringMotionPopupsTable.cameraKey, key)));
+  }
+}
+
+/** A camera taken off the wall screen loses its motion pop-ups too, so turning it back on starts quiet. */
+export async function clearMotionPopups(householdId: number, keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  try {
+    await db.delete(ringMotionPopupsTable).where(and(eq(ringMotionPopupsTable.householdId, householdId), inArray(ringMotionPopupsTable.cameraKey, keys)));
+  } catch (err) {
+    if (!isMissingRingCameras(err)) throw err;
+  }
 }
 
 /** Disconnecting Ring forgets its cameras, so another account's can never inherit a switch. */

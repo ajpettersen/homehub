@@ -12,6 +12,8 @@ import { startWalletJob } from "./lib/walletBucketJob";
 import { startHomeCheckStillsTidy } from "./lib/homeCheckPlans";
 import { startGrabExpiry } from "./lib/choreGrabs";
 import { attachLiveTranscribe } from "./routes/kioskLiveTranscribe";
+import { startRingPushIfEnabled } from "./lib/ringPushStart";
+import { ringTokenStore } from "./lib/ringConnection";
 
 const rawPort = process.env["PORT"];
 
@@ -58,6 +60,8 @@ const server = app.listen(port, async (err) => {
   startHomeCheckStillsTidy({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Up-for-grabs copies not done 24 hours after they were grabbed go back up for grabs (lib/choreGrabs.ts). Counts only.
   startGrabExpiry({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
+  // Ring's own push, so rings and motion arrive in seconds (lib/ringPushListener.ts). Reason codes and counts only.
+  startRingPushIfEnabled({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) }, ringTokenStore);
 });
 
 // The wall screen's live transcription stream (a WebSocket, so not an Express route).

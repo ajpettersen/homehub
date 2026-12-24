@@ -216,7 +216,8 @@ export function RingSection() {
           {(showing.events.length > 0 || !showing.problemMessage) && (
             <div className="space-y-2">
               <h3 className="font-semibold text-foreground">Recent rings and motion</h3>
-              <RingEventList events={showing.events} />
+              {/* The newest 40: Home has every one behind "See all". */}
+              <RingEventList events={showing.events} limit={40} />
               {showing.eventsPartial && <p className="text-xs text-muted-foreground">Ring didn't answer for every camera, so some may be missing.</p>}
             </div>
           )}

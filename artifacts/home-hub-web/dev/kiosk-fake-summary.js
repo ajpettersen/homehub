@@ -53,8 +53,11 @@
 // (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), the Notes board (window.__kioskFakeNotes = "off"
 // switches it off, "empty" has no notes), and school.menuWeek (a school breakfast menu, Monday to
 // Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast fills in).
-// window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
-// (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
+// window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now), "motion"
+// (motion at the driveway camera, set to pop up on motion), "both" (the ring and the motion), "long" (motion at a
+// camera with a long name, plus the ring) or "other" (a doorbell not allowed: the server sends nothing) answers
+// /api/kiosk/ring/doorbell (the newer answer, with events and a tag; it waits a few seconds like the real one when
+// nothing changed). A ring stays two minutes and motion one, from the first ask after setting it.
 // window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
 // window.__kioskFakeMix = "on" (the owner's morning, 2026-12-17): "Pack your swim bag" for all three kids due now (one
 // spoken line), two more reminders each (one for Emma already Done), every kid on a 6-step morning routine with
@@ -425,13 +428,25 @@
         needsParent: window.__kioskFakeSignIn === true,
       });
     }
-    const response = await real(input, init);
     if (path === "/api/kiosk/ring/doorbell" && window.__kioskFakeDoorbell) {
-      if (!window.__fakeDoorbellAt) window.__fakeDoorbellAt = new Date().toISOString();
-      // Only a doorbell allowed on the wall screen pops up; the server sends nothing for any other.
-      if (window.__kioskFakeDoorbell !== "allowed") return fakeJson({ doorbell: null });
-      return fakeJson({ doorbell: { id: `fake-${window.__fakeDoorbellAt}`, at: window.__fakeDoorbellAt, cameraKey: "fake-front", name: "Front Door" } });
+      const mode = window.__kioskFakeDoorbell;
+      if (window.__fakeDoorbellMode !== mode) { window.__fakeDoorbellMode = mode; window.__fakeDoorbellAt = Date.now(); }
+      const since = window.__fakeDoorbellAt;
+      const iso = new Date(since).toISOString();
+      const ring = { id: `fake-ring-${since}`, kind: "ring", at: iso, cameraKey: "fake-front", name: "Front Door" };
+      const motion = { id: `fake-motion-${since}`, kind: "motion", at: iso, cameraKey: "fake-drive", name: mode === "long" ? "Driveway by the garage and the basketball hoop" : "Driveway" };
+      // Only cameras allowed on the wall screen pop up; the server sends nothing for any other. A ring lasts 2 minutes, motion 1.
+      const events = [
+        ...(["allowed", "both", "long"].includes(mode) && Date.now() - since < 120_000 ? [ring] : []),
+        ...(["motion", "both", "long"].includes(mode) && Date.now() - since < 60_000 ? [motion] : []),
+      ];
+      const v = events.length === 0 ? "none" : `t${since % 1e9}-${events.map(event => event.kind[0]).join("")}`;
+      const seen = new URL(url, location.origin).searchParams.get("v");
+      // Like the real route: hold the ask a little when nothing changed (5 s here, 25 s there).
+      if (seen === v) await new Promise(resolve => setTimeout(resolve, 5_000));
+      return fakeJson({ doorbell: events[0]?.kind === "ring" ? { id: ring.id, at: ring.at, cameraKey: ring.cameraKey, name: ring.name } : null, events, v, waitMs: 0 });
     }
+    const response = await real(input, init);
     if (!url.includes("/api/kiosk/summary") || !response.ok) return response;
     const s = await response.json();
     if (window.__kioskFakeDay) s.today = window.__kioskFakeDay;

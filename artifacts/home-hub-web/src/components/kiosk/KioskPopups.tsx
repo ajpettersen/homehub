@@ -1,16 +1,18 @@
 import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
-import { announce, playChime } from "@/lib/kioskAudio";
+import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
 import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskRadarButton } from "./KioskRadar";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
+// ── someone at the door, motion at a camera ──
 //
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
 // its line) once, can be closed, and closes itself after POPUP_SHOW_MS. What
 // was said and closed is kept in localStorage, so a reload doesn't repeat it;
-// nothing chimes from 10 pm to 6 am. A pop-up whose thing is over (an alert
+// nothing chimes from 10 pm to 6 am. Motion at a camera is quieter: one soft
+// note, no line, and only when nothing louder came up with it. A pop-up whose thing is over (an alert
 // that cleared, rain that started) leaves the list and closes at once. The
 // lines and the memory rules come from lib/kioskPopups.ts.
 
@@ -90,7 +92,7 @@ function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "thermostat") return item.key === "thermostat:sign-in" || item.title.includes("isn't reporting") ? WifiOff : AlertTriangle;
   if (item.kind === "routine") return ListChecks;
   if (item.kind === "leave") return Car;
-  if (item.kind === "doorbell") return BellRing;
+  if (item.kind === "doorbell") return item.soft ? Cctv : BellRing;
   return CloudRain;
 }
 
@@ -113,8 +115,11 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
     const next = { ...memory };
     for (const item of toSay) next[item.key] = { ...next[item.key], said: true };
     write(next);
+    // Only motion at a camera: one soft note, nothing said.
+    const loud = toSay.filter(item => !item.soft);
+    if (loud.length === 0) { playSoftNote(); return; }
     // One chime, then each line (a sign-in notice has none: just the chime).
-    const lines = toSay.map(item => item.speak).filter(Boolean).join(" ");
+    const lines = loud.map(item => item.speak).filter(Boolean).join(" ");
     void (lines ? announce(lines) : playChime("reminder"));
   }, [unsaid]); // eslint-disable-line react-hooks/exhaustive-deps
 

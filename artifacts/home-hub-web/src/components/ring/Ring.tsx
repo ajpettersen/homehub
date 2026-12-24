@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { RingWatchButtons } from "@/components/ring/RingCameras";
 import { AlertTriangle, BatteryFull, BatteryLow, BatteryMedium, Bell, BellRing, Cctv, PersonStanding, Plug, Wifi, WifiOff } from "lucide-react";
 import { settingsLink } from "@/lib/settingsLinks";
+import { LOW_BATTERY, ringLineText, ringLineTrouble, ringLines, type RingLine } from "@/lib/ringLines";
 
 /** HomeHub shows Ring's device list and recent dings and motion, and a parent can watch a camera live (RingCameras.tsx). No recordings or controls. */
 export type RingDeviceKind = "doorbell" | "camera" | "chime";
@@ -33,14 +34,21 @@ export interface RingSnapshot extends RingStatus {
   devices: RingDevice[];
   events: RingEvent[];
   eventsPartial: boolean;
+  /** Ring's push is reaching HomeHub: rings and motion show up within seconds, so the page asks more often. */
+  live: boolean;
 }
 
 const REFRESH_MS = 5 * 60_000;
+/** While Ring's push is live, new rings and motion are in HomeHub's memory at once: look every minute (HomeHub only, never Ring). */
+const LIVE_REFRESH_MS = 60_000;
 
-/** Loads the Ring devices and recent events (parents only), and again every five minutes while the page is open. */
+/**
+ * Loads the Ring devices and recent events (parents only), and again while the
+ * page is open: every minute while Ring's push is live, else every five.
+ */
 export function useRing() {
   const [snapshot, setSnapshot] = useState<RingSnapshot | null>(null);
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     try {
       const [devicesResponse, eventsResponse] = await Promise.all([
         fetch("/api/ring/devices", { cache: "no-store" }),
@@ -48,22 +56,29 @@ export function useRing() {
       ]);
       if (!devicesResponse.ok || !eventsResponse.ok) throw new Error();
       const devices = await devicesResponse.json() as RingStatus & { devices: RingDevice[] };
-      const events = await eventsResponse.json() as RingStatus & { events: RingEvent[]; eventsPartial: boolean };
-      setSnapshot({ ...devices, events: events.events, eventsPartial: events.eventsPartial });
+      const events = await eventsResponse.json() as RingStatus & { events: RingEvent[]; eventsPartial: boolean; live?: boolean };
+      const live = events.live === true;
+      setSnapshot({ ...devices, events: events.events, eventsPartial: events.eventsPartial, live });
+      return live;
     } catch {
       // Keep whatever was shown; the next poll tries again.
+      return false;
     }
   }, []);
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
+    let stopped = false;
+    let timer = 0;
+    const tick = async () => {
+      const live = await load();
+      if (!stopped) timer = window.setTimeout(() => void tick(), live ? LIVE_REFRESH_MS : REFRESH_MS);
+    };
+    void tick();
+    return () => { stopped = true; window.clearTimeout(timer); };
   }, [load]);
   return { snapshot, reload: load };
 }
 
 const KIND_LABEL: Record<RingDeviceKind, string> = { doorbell: "Doorbell", camera: "Camera", chime: "Chime" };
-const LOW_BATTERY = 20;
 
 function DeviceIcon({ kind, className }: { kind: RingDeviceKind; className?: string }) {
   return kind === "camera" ? <Cctv className={className} /> : kind === "chime" ? <Bell className={className} /> : <BellRing className={className} />;
@@ -163,14 +178,43 @@ export function RingProblem({ snapshot }: { snapshot: RingSnapshot }) {
   );
 }
 
-const HOME_EVENTS = 5;
+function LineIcon({ line }: { line: RingLine }) {
+  const className = "mt-0.5 h-4 w-4 shrink-0";
+  if (line.trouble === "offline") return <WifiOff className={`${className} text-destructive`} aria-hidden />;
+  if (line.trouble === "battery") return <BatteryLow className={`${className} text-destructive`} aria-hidden />;
+  if (line.ringAt) return <BellRing className={`${className} text-primary`} aria-hidden />;
+  return <DeviceIcon kind={line.kind} className={`${className} text-muted-foreground`} />;
+}
 
-/** Home page: recent rings and motion, only once Ring is connected. Parents only (the server refuses anyone else). */
+/** One camera's line: "Driveway · motion 6:12 PM · 4 today", with what's wrong in red. */
+function RingLineRow({ line, now }: { line: RingLine; now: Date }) {
+  // A chime has no rings or motion of its own: it's only listed when something's wrong.
+  const what = line.kind === "chime" ? null : ringLineText(line, now);
+  const trouble = ringLineTrouble(line);
+  return (
+    <li className="flex items-start gap-2.5 px-3.5 py-2 text-sm">
+      <LineIcon line={line} />
+      <p className="min-w-0 flex-1 break-words leading-snug">
+        <span className={line.ringAt ? "font-semibold text-foreground" : "font-medium text-foreground"}>{line.name}</span>
+        {what && <span className="text-muted-foreground"> · {what}</span>}
+        {trouble && <span className="font-semibold text-destructive"> · {trouble}</span>}
+      </p>
+    </li>
+  );
+}
+
+/**
+ * Home page: one short line per camera (its latest ring or motion and today's
+ * count, cameras that rang today first, offline or low batteries in red), and
+ * every ring and motion one tap away. Only once Ring is connected. Parents
+ * only (the server refuses anyone else).
+ */
 export function HomeRing({ className = "" }: { className?: string }) {
   const { snapshot } = useRing();
   const [all, setAll] = useState(false);
   if (!snapshot?.connected) return null;
-  const trouble = snapshot.devices.filter(device => device.online === false || (device.battery !== null && device.battery <= LOW_BATTERY));
+  const now = new Date();
+  const lines = ringLines(snapshot.devices, snapshot.events, now);
   return (
     <section className={`space-y-2 ${className}`} aria-label="Ring" data-testid="home-ring">
       <div className="flex items-center justify-between">
@@ -179,23 +223,19 @@ export function HomeRing({ className = "" }: { className?: string }) {
       </div>
       <RingProblem snapshot={snapshot} />
       <RingWatchButtons />
-      {trouble.length > 0 && (
-        <ul className="space-y-1 rounded-xl border border-border bg-card px-4 py-3 text-sm">
-          {trouble.map((device, index) => (
-            <li key={index} className="flex items-center gap-2 font-semibold text-destructive">
-              {device.online === false ? <WifiOff className="h-4 w-4 shrink-0" /> : <BatteryLow className="h-4 w-4 shrink-0" />}
-              <span className="truncate">{device.name} {device.online === false ? "is offline" : `battery is at ${device.battery}%`}</span>
-            </li>
-          ))}
+      {lines.length > 0 && (
+        <ul className="divide-y divide-border rounded-xl border border-border bg-card" data-testid="ring-lines">
+          {lines.map(line => <RingLineRow key={line.name} line={line} now={now} />)}
         </ul>
       )}
-      {(snapshot.events.length > 0 || !snapshot.problemMessage) && <RingEventList events={snapshot.events} limit={all ? undefined : HOME_EVENTS} />}
+      {lines.length === 0 && !snapshot.problemMessage && <p className="text-sm text-muted-foreground">No rings or motion lately.</p>}
       {snapshot.eventsPartial && <p className="text-xs text-muted-foreground">Ring didn't answer for every camera, so some may be missing.</p>}
-      {snapshot.events.length > HOME_EVENTS && (
+      {snapshot.events.length > 0 && (
         <button type="button" onClick={() => setAll(value => !value)} className="min-h-11 text-sm font-semibold text-primary hover:underline" aria-expanded={all}>
-          {all ? "Show fewer" : `Show all ${snapshot.events.length}`}
+          {all ? "Hide the list" : `See all ${snapshot.events.length}`}
         </button>
       )}
+      {all && <RingEventList events={snapshot.events} />}
     </section>
   );
 }

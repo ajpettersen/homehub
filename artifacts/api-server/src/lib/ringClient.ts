@@ -65,7 +65,7 @@ export const RING_BACKOFF_MAX_MS = 15 * 60_000;
 /** Doorbells and cameras whose history is read, and how much of it. */
 const MAX_HISTORY_DEVICES = 8;
 const HISTORY_PER_DEVICE = 20;
-export const RING_MAX_EVENTS = 40;
+export const RING_MAX_EVENTS = 160;
 
 // ── errors ───────────────────────────────────────────────────────────────────
 
@@ -257,7 +257,20 @@ export function forgetRingSession(householdId: number): void {
 export function rememberRingSession(householdId: number, tokens: RingTokens, hardwareId: string): void {
   forgetRingSession(householdId);
   sessions.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt, hardwareId });
-  void registerSession(tokens.accessToken, hardwareId);
+  void registerSession(householdId, tokens.accessToken, hardwareId);
+}
+
+const sessionListeners = new Set<(householdId: number) => void>();
+
+/**
+ * Hears each time HomeHub registers a Ring session (after signing in and after
+ * every refresh). Ring may forget where to send this login's push
+ * notifications when that happens, so the push listener
+ * (lib/ringPushListener.ts) tells Ring its token again, as both libraries do.
+ */
+export function onRingSessionRegistered(listener: (householdId: number) => void): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
 }
 
 function apiHeaders(token: string, hardwareId: string): Record<string, string> {
@@ -269,7 +282,7 @@ function apiHeaders(token: string, hardwareId: string): Record<string, string> {
  * (both libraries do the same before reading). Best effort: reads are tried
  * either way.
  */
-async function registerSession(token: string, hardwareId: string): Promise<void> {
+async function registerSession(householdId: number, token: string, hardwareId: string): Promise<void> {
   try {
     const response = await fetch(`${apiBase()}/clients_api/session`, {
       method: "POST",
@@ -281,6 +294,14 @@ async function registerSession(token: string, hardwareId: string): Promise<void>
     await response.body?.cancel().catch(() => undefined);
   } catch {
     // Not fatal.
+    return;
+  }
+  for (const listener of sessionListeners) {
+    try {
+      listener(householdId);
+    } catch {
+      // A listener's problem is its own.
+    }
   }
 }
 
@@ -324,7 +345,7 @@ async function sessionFor(householdId: number, store: RingTokenStore, now: () =>
         sessions.set(householdId, session);
         backoff.delete(householdId);
       }
-      await registerSession(session.token, session.hardwareId);
+      await registerSession(householdId, session.token, session.hardwareId);
       return session;
     } catch (error) {
       const problem = error instanceof RingError ? error.problem : "unavailable";
@@ -582,6 +603,35 @@ export async function fetchRingLiveTicket(householdId: number, store: RingTokenS
   });
   if (!value || value.length > 4096) throw new RingError("unavailable", "no live-view ticket");
   return value;
+}
+
+/**
+ * Tells Ring where to send this login's push notifications (rings and
+ * motion): the token from lib/ringPushClient.ts. The only PATCH HomeHub
+ * sends Ring, and the request python-ring-doorbell and ring-client-api send.
+ * It changes nothing on a camera or in the account's settings: it names this
+ * login's own "HomeHub" device (by its hardware id), so a new token replaces
+ * the last one rather than adding a device.
+ */
+export async function tellRingPushToken(householdId: number, store: RingTokenStore, token: string, now: () => number = Date.now): Promise<void> {
+  if (!/^[\w:-]{20,512}$/.test(token)) throw new RingError("unavailable", "not a push token");
+  await withSession(householdId, store, now, async session => {
+    const response = await fetch(`${apiBase()}/clients_api/device`, {
+      method: "PATCH",
+      headers: { ...apiHeaders(session.token, session.hardwareId), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        device: {
+          metadata: { api_version: RING_API_VERSION, device_model: RING_DEVICE_NAME, pn_dict_version: "2.0.0", pn_service: "fcm" },
+          os: "android",
+          push_notification_token: token,
+        },
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    await response.body?.cancel().catch(() => undefined);
+    return { status: response.status, value: null };
+  });
 }
 
 export const RING_STILL_MAX_BYTES = 2 * 1024 * 1024;
