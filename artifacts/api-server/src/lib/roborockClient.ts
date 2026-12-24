@@ -26,6 +26,8 @@
 // When Roborock asks for anything HomeHub can't do plainly (a captcha, a
 // robot check, a web page instead of an answer), it stops and says so. It
 // never works around it, and a refused login is never retried on its own.
+// After Roborock refuses codes (9002, 3011), HomeHub holds off signing in
+// for hours, server-wide (roborockCodeHold below).
 //
 // Logs: none here. Errors carry a short problem code; callers log that, and
 // never the email, a token, a key, a vacuum id, a serial or a room name.
@@ -59,8 +61,10 @@ export type RoborockProblem =
   | "bad_email"
   /** The emailed code is wrong or expired. */
   | "wrong_code"
-  /** Roborock says too many codes were asked for. */
+  /** Roborock says too many codes were asked for (9002): HomeHub holds off asking (roborockCodeHold). */
   | "too_many_codes"
+  /** Roborock won't email any more codes today (3011): HomeHub holds off for a day. */
+  | "too_many_codes_today"
   /** The Roborock app's user agreement has to be accepted (again) first, or it's a Mi Home account. */
   | "agreement"
   /** A captcha, a robot check, or a web page instead of an answer: HomeHub stops here. */
@@ -86,11 +90,14 @@ export class RoborockError extends Error {
   readonly problem: RoborockProblem;
   /** Roborock's own numeric code, when it gave one (safe to log). */
   readonly code: number | null;
-  constructor(problem: RoborockProblem, code: number | null = null) {
+  /** After refused codes: HomeHub's hold on signing in. With no `code`, the hold answered and nothing was sent. */
+  readonly hold: RoborockCodeHold | null;
+  constructor(problem: RoborockProblem, code: number | null = null, hold: RoborockCodeHold | null = null) {
     super(`Roborock: ${problem}${code !== null ? ` (${code})` : ""}`);
     this.name = "RoborockError";
     this.problem = problem;
     this.code = code;
+    this.hold = hold;
   }
 }
 
@@ -313,6 +320,65 @@ export function resetRoborockLimits(): void {
   homeReadWindows.clear();
   backoff.clear();
   noAnswerRestarts.clear();
+  codeHold = null;
+}
+
+// ---------------------------------------------------------------------------
+// Holding off after Roborock refuses codes (in memory, for the whole server;
+// a deploy resets it). Roborock's 9002 ("too many codes") or 3011 (no more
+// code emails today) may be about the family's account, or about this
+// server's address, which other apps on Railway share. python-roborock's
+// maintainer says too many login requests can get an address banned (its
+// issue 360), and asking again can stretch a block. So after one, HomeHub
+// sends Roborock no sign-in request at all, neither asking for a code nor
+// using one, until the hold ends: 2 hours after a 9002, doubled by each 9002
+// after a hold ends, up to a day; a day after a 3011. A code sent
+// successfully clears it. Checked before anything is sent and before
+// takeSignIn spends a slot.
+
+export const CODE_HOLD_FIRST_MS = 2 * HOUR;
+export const CODE_HOLD_MAX_MS = DAY;
+
+export interface RoborockCodeHold {
+  /** Why: Roborock's 9002 (too many codes) or 3011 (no more code emails today). */
+  problem: "too_many_codes" | "too_many_codes_today";
+  /** When HomeHub may sign in again (ms). */
+  until: number;
+  /** How long this hold is (ms). */
+  ms: number;
+}
+
+let codeHold: RoborockCodeHold | null = null;
+
+/** The hold in effect, or null. */
+export function roborockCodeHold(now = Date.now()): RoborockCodeHold | null {
+  return codeHold && codeHold.until > now ? { ...codeHold } : null;
+}
+
+/**
+ * Starts a hold after Roborock's 9002 or 3011 and returns the one in effect.
+ * Exported for tests; the client calls it on Roborock's own answer.
+ */
+export function holdRoborockCodes(roborockCode: 9002 | 3011, now = Date.now()): RoborockCodeHold {
+  const last = codeHold;
+  const held = last !== null && last.until > now;
+  // A refusal already on its way when the hold began doesn't double it.
+  const ms = roborockCode === 3011 ? CODE_HOLD_MAX_MS
+    : held ? last.ms
+      : last ? Math.min(last.ms * 2, CODE_HOLD_MAX_MS) : CODE_HOLD_FIRST_MS;
+  if (!held || now + ms > last.until) {
+    codeHold = { problem: roborockCode === 3011 ? "too_many_codes_today" : "too_many_codes", until: now + ms, ms };
+  }
+  return { ...codeHold! };
+}
+
+function refuseWhileHeld(): void {
+  const hold = roborockCodeHold();
+  if (hold) throw new RoborockError(hold.problem, null, hold);
+}
+
+function codesRefused(roborockCode: 9002 | 3011): RoborockError {
+  return new RoborockError(roborockCode === 3011 ? "too_many_codes_today" : "too_many_codes", roborockCode, holdRoborockCodes(roborockCode));
 }
 
 // ---------------------------------------------------------------------------
@@ -332,6 +398,7 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,}$/;
  * (the regional server and the country), never anything secret.
  */
 export async function requestRoborockCode(email: string): Promise<PendingRoborockSignIn> {
+  refuseWhileHeld();
   const address = email.trim();
   if (!EMAIL.test(address) || address.length > 254) throw new RoborockError("bad_email");
   const clientId = clientIdHeader(address, randomBytes(16).toString("base64url"));
@@ -349,15 +416,20 @@ export async function requestRoborockCode(email: string): Promise<PendingRoboroc
     // Like python-roborock: no region for this email here, try the next server.
     if (!url || !country || !countryCode) continue;
     if (!roborockUrlAllowed("api", url)) throw new RoborockError("login_changed");
+    // Again here: a hold may have begun while this was on its way.
+    refuseWhileHeld();
     const { body: sent } = await roborockFetch(url, "/api/v4/email/code/send", {
       method: "POST",
       form: { email: address, type: "login", platform: "" },
       headers: { header_clientid: clientId, header_clientlang: "en" },
     });
     const sentCode = codeOf(sent);
-    if (sentCode === 200) return { baseUrl: url, country, countryCode, clientId };
+    if (sentCode === 200) {
+      codeHold = null;
+      return { baseUrl: url, country, countryCode, clientId };
+    }
     if (sentCode === 2008) throw new RoborockError("bad_email", sentCode);
-    if (sentCode === 9002) throw new RoborockError("too_many_codes", sentCode);
+    if (sentCode === 9002 || sentCode === 3011) throw codesRefused(sentCode);
     // Roborock: this account lives on another region's server.
     if (sentCode === 3030) continue;
     throw unexpected(sent);
@@ -372,6 +444,7 @@ const ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
  * keep (sealed by the caller). The code is used once and never kept.
  */
 export async function signInWithRoborockCode(pending: PendingRoborockSignIn, email: string, code: string, householdId: number): Promise<RoborockLogin> {
+  refuseWhileHeld();
   const address = email.trim();
   const digits = code.replace(/\s+/g, "");
   if (!/^\d{4,8}$/.test(digits)) throw new RoborockError("wrong_code");
@@ -387,6 +460,7 @@ export async function signInWithRoborockCode(pending: PendingRoborockSignIn, ema
 
   const agreement = await agreementVersion(pending);
 
+  refuseWhileHeld();
   const { body: login } = await roborockFetch(pending.baseUrl, "/api/v4/auth/email/login/code", {
     method: "POST",
     form: {
@@ -411,7 +485,7 @@ export async function signInWithRoborockCode(pending: PendingRoborockSignIn, ema
   if (loginCode === 2018) throw new RoborockError("wrong_code", loginCode);
   if (loginCode === 3009 || loginCode === 3006) throw new RoborockError("agreement", loginCode);
   if (loginCode === 3039 || loginCode === 2008) throw new RoborockError("bad_email", loginCode);
-  if (loginCode === 9002) throw new RoborockError("too_many_codes", loginCode);
+  if (loginCode === 9002 || loginCode === 3011) throw codesRefused(loginCode);
   if (loginCode !== 200) throw unexpected(login);
   const data = (login.data ?? {}) as Json;
   const token = typeof data.token === "string" ? data.token : "";

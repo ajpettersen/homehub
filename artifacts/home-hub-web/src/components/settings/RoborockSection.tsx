@@ -4,6 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { connectionsChanged } from "@/lib/connectionHealth";
 
+/** HomeHub's pause on signing in to Roborock after Roborock refused codes (9002, or 3011 for the day). */
+interface CodeHold {
+  problem: "too_many_codes" | "too_many_codes_today";
+  /** When it ends (ISO). */
+  until: string;
+}
+
 interface RoborockConnection {
   /** false until migration 0139 is applied. */
   ready: boolean;
@@ -11,6 +18,22 @@ interface RoborockConnection {
   connected: boolean;
   needsReconnect: boolean;
   vacuums: Array<{ name: string; model: string; supported: boolean }>;
+  /** Set while the server holds off signing in to Roborock. */
+  codeHold?: CodeHold | null;
+}
+
+/** "11:00 AM", or "9:15 AM tomorrow": when the hold ends on this browser's clock, rounded up to the minute. */
+function holdEnds(until: string, now = new Date()): string {
+  const end = new Date(Math.ceil(Date.parse(until) / 60_000) * 60_000);
+  const time = end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (end.toDateString() === now.toDateString()) return time;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return end.toDateString() === tomorrow.toDateString() ? `${time} tomorrow` : `${time} on ${end.toLocaleDateString([], { weekday: "long" })}`;
+}
+
+function holdMessage(hold: CodeHold): string {
+  const first = hold.problem === "too_many_codes_today" ? "Roborock won't send any more codes today." : "Roborock is refusing new codes right now.";
+  return `${first} Try once more after ${holdEnds(hold.until)}. If it says this again on the first try, Roborock may be refusing HomeHub's server; HomeHub won't try to get around it.`;
 }
 
 /**
@@ -42,10 +65,26 @@ export function RoborockSection() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // The server says when a hold ends; ask it again then (at least hourly, and every 30 s if
+  // this browser's clock runs ahead of the server's), so Connect comes back by itself.
+  const hold = connection?.codeHold ?? null;
+  useEffect(() => {
+    if (!hold) return;
+    const wait = Date.parse(hold.until) - Date.now() + 1_000;
+    const timer = window.setTimeout(() => { void load(); }, wait > 0 ? Math.min(wait, 60 * 60_000) : 30_000);
+    return () => window.clearTimeout(timer);
+  }, [hold, load]);
+
   const reset = () => {
     setForm("closed");
     setCode("");
     setPendingId(null);
+  };
+
+  /** Roborock refused codes: say when to try once more, with the form closed so nothing is pressed again until then. */
+  const holdCodes = (codeHold: CodeHold) => {
+    setConnection(current => (current ? { ...current, codeHold } : current));
+    reset();
   };
 
   const askForCode = async () => {
@@ -57,7 +96,11 @@ export function RoborockSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
-      const result = await response.json().catch(() => null) as { id?: string; error?: string } | null;
+      const result = await response.json().catch(() => null) as { id?: string; error?: string; codeHold?: CodeHold } | null;
+      if (result?.codeHold) {
+        holdCodes(result.codeHold);
+        return;
+      }
       if (!response.ok || !result?.id) throw new Error(result?.error ?? "Couldn't ask Roborock for a code.");
       setPendingId(result.id);
       setCode("");
@@ -78,8 +121,12 @@ export function RoborockSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: pendingId, code }),
       });
-      const result = await response.json().catch(() => null) as { connected?: boolean; error?: string; problem?: string } | null;
+      const result = await response.json().catch(() => null) as { connected?: boolean; error?: string; problem?: string; codeHold?: CodeHold } | null;
       setCode("");
+      if (result?.codeHold) {
+        holdCodes(result.codeHold);
+        return;
+      }
       if (!response.ok) {
         // A wrong code can be tried again; anything else starts over.
         if (result?.problem !== "wrong_code") {
@@ -160,9 +207,16 @@ export function RoborockSection() {
 
             {!connection.canManage && <p className="text-xs text-muted-foreground">A household administrator can connect or disconnect Roborock.</p>}
 
+            {connection.canManage && hold && (
+              <p role="status" className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="roborock-code-hold">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{holdMessage(hold)}</span>
+              </p>
+            )}
+
             {connection.canManage && form === "closed" && (
               <div className="flex flex-wrap gap-2">
-                <Button type="button" onClick={() => { setForm("email"); setError(null); setDone(false); }} disabled={busy}>
+                <Button type="button" onClick={() => { setForm("email"); setError(null); setDone(false); }} disabled={busy || hold !== null}>
                   <Disc3 className="mr-2 h-4 w-4" />
                   {connection.connected ? (connection.needsReconnect ? "Reconnect Roborock" : "Connect a different account") : "Connect Roborock"}
                 </Button>
@@ -185,7 +239,7 @@ export function RoborockSection() {
                 <Input type="email" autoComplete="off" data-1p-ignore data-lpignore="true" placeholder="Roborock app email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} aria-label="Roborock email" />
                 <p className="text-xs text-muted-foreground">Next, Roborock will email you a code.</p>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="submit" disabled={busy || !email.trim()}>
+                  <Button type="submit" disabled={busy || !email.trim() || hold !== null}>
                     {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Email me a code
                   </Button>
                   <Button type="button" variant="ghost" onClick={reset} disabled={busy}>Cancel</Button>
@@ -198,10 +252,10 @@ export function RoborockSection() {
                 <p className="text-sm text-muted-foreground">Roborock emailed you a code. Enter it here.</p>
                 <Input inputMode="numeric" autoComplete="one-time-code" placeholder="123456" value={code} onChange={event => setCode(event.target.value)} required maxLength={12} aria-label="Roborock code" autoFocus />
                 <div className="flex flex-wrap gap-2">
-                  <Button type="submit" disabled={busy || !code.trim()}>
+                  <Button type="submit" disabled={busy || !code.trim() || hold !== null}>
                     {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Finish connecting
                   </Button>
-                  <Button type="button" variant="ghost" onClick={() => void askForCode()} disabled={busy}>Send a new code</Button>
+                  <Button type="button" variant="ghost" onClick={() => void askForCode()} disabled={busy || hold !== null}>Send a new code</Button>
                   <Button type="button" variant="ghost" onClick={reset} disabled={busy}>Cancel</Button>
                 </div>
               </form>
