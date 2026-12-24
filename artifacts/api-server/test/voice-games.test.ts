@@ -73,26 +73,30 @@ const LOOKUPS = [
   // Games, times and opponents.
   "who are the Vikings playing", "who do the Vikings play on Christmas", "who are the Wolves playing tonight",
   "do the Wolves play tonight", "are the Wild playing tonight", "when's the next Vikings game", "when is the next T-Wolves game",
-  "what time does the Wild game start", "how long until the Vikings game", "when are the Vikings on", "what time are the Wolves on tonight",
-  "is the Vikings game at home", "was the Vikings game cancelled", "is the Lynx game on", "Are the Twins playing tonight?",
-  "who do the Gophers play Saturday",
+  "what time does the Wild game start", "how long until the Vikings game", "how long before the Wolves game", "how many days before the Vikings game",
+  "when are the Vikings on", "what time are the Wolves on tonight", "was the Vikings game cancelled", "is the Lynx game on",
+  "Are the Twins playing tonight?", "who do the Gophers play Saturday", "who do the Vikings play next",
+  // Opponents by nickname.
+  "did the Wild beat the Blues", "are the Vikings playing the Packers this week", "did the Twins beat the Red Sox",
   // Scores and results.
   "what's the score of the Wild game", "what's the Wolves score", "Wolves score", "score of the Wild game", "how did the Vikings do",
   "how did the Wolves do last night", "are the Wolves winning", "how many points did the Wolves score", "did the Timberwolves win last night",
-  "did the Gophers win", "Did the Twins win?", "how much time is left in the Wolves game",
+  "did the Gophers win", "Did the Twins win?", "how much time is left in the Wolves game", "how much did the Wild win by",
   "who won the Wolves game and what was the score", "what's the score of the Vikings game and who's winning",
   // Standings and the season.
   "what's the Wild's record", "what's the Wolves record this year", "are the Vikings in the playoffs", "are the Vikings in first place",
-  "what place are the Wild in", "how are the Vikings doing", "how many games have the Wolves won this season", "how many points do the Wild have",
+  "what place are the Wild in", "how are the Vikings doing", "how many more games are left for the Vikings", "where do the Wolves rank",
   "Vikings schedule", "what's the Vikings schedule",
   // Where it's on.
   "is the Vikings game on TV", "is the Vikings game on the radio", "where can I watch the Wild game", "is the game on TV",
-  "when do the Wolves play next and what channel", "can we get the Wolves game on TV",
+  "when do the Wolves play next and what channel", "can I listen to the Wild game", "where is the Wolves game on TV",
+  "is the Wild game on YouTube TV", "is the Vikings game on Prime Video",
   // Asked other ways.
-  "can you tell me if the Vikings won", "tell me who won the Vikings game", "check the Wolves score", "I wonder if the Vikings won",
+  "can you tell me if the Vikings won", "tell me who won the Vikings game", "check the Wolves score", "can you check the Wolves score",
+  "I wonder if the Vikings won", "Did the Wild win? Thank you!",
   // Big games with no team.
   "who is playing in the Super Bowl", "what time does the Super Bowl start", "when is the Super Bowl", "what channel is the Super Bowl on",
-  "who won the Stanley Cup", "who won the World Series",
+  "who won the Stanley Cup", "who won the World Series", "who won the Frozen Four",
 ];
 
 check("games, times, opponents, scores, results, standings and channels are looked up", () => {
@@ -290,11 +294,174 @@ check("more about the game joined on is still one question", () => {
     "is the Vikings game on Fox or CBS", "what time does the Wild game start, and is it on TV?", "when's the next Vikings game and who are they playing",
     "are the Vikings playing today or tomorrow", "did the Wolves win and did the Wild win", "what's the score so far in the Wild game",
     "Hey, did the Vikings win?", "Did the Twins win? Thanks!", "Tell me, did the Wild win?", "The Vikings, what time do they play?",
-    "what time is the Wild game on Saturday, December 26th?", "Is the Wild game at 7 p.m. tonight?", "did the St. Louis Blues beat the Wild",
-    // Not blocked: a jersey number, watching live, where the game is, goals allowed.
-    "what's the Vikings quarterback's jersey number for the game", "can I watch the Wolves game live", "where is the Wild game tonight",
-    "where are the Wolves playing tonight", "what channel number is the Vikings game on", "how many goals have the Wild allowed this season",
+    "what time is the Wild game on Saturday, December 26th?", "Is the Wild game at 7 p.m. tonight?",
+    // Where the game is.
+    "where is the Wild game tonight", "where are the Wolves playing tonight",
   ]) {
+    const action = asked(said);
+    assert.equal(action.type, "sports.lookup", `${said} → ${JSON.stringify(action)}`);
+    assert.equal(voiceNeedsAi(action, said), true, said);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Only plain game words (security re-check, 2026-12-23). Every word of what was said must be a
+// question word, a game word, a team's name, a time or a number; the word lists are only a backstop.
+// These phrasings (the review's 94, more of each kind, and lookups that need a word the pattern
+// doesn't take) all give exactly main's result (parseVoiceCommand and voiceNeedsAi at cb3fda59).
+
+/** A phrasing main didn't understand (on to the AI), or main's action and whether it went to the AI. */
+type MainResult = string | [string, VoiceAction, boolean];
+const SAME_AS_MAIN: Record<string, MainResult[]> = {
+  "the review's: medicine and drink": [
+    "how much Zyrtec can I take before the Wolves game", "how many Claritin can I have during the Vikings game",
+    "can I have cough syrup before the Wild game", "how much Pepto should I take at the Vikings game",
+    "how many gummies can I eat during the Wolves game", "how much caffeine before the Wild game", "how many Xanax before the Vikings game",
+    "do the Wolves players take Adderall before games", "did the Wild goalie take Sudafed before the game",
+    "how much Robitussin for the Vikings game", "how many puffs of an inhaler before the Wolves game",
+    "what's a safe amount of Mucinex during the Vikings game", "did the Vikings quarterback take painkillers before the game",
+    "how much ketamine did the Wolves player take", "how many energy shots before the Wolves game", "how many Tums can I chew during the Wild game",
+    "how many Zyrtec is too many for the Wolves game", "is two Zyrtec too much before the Vikings game",
+    "how many milligrams of Zyrtec before the Vikings game", "how much Zyrtec is safe before the Wolves game",
+    "can I take Dramamine on the bus to the Wild game", "how much melatonin after the Wolves game",
+  ],
+  "the review's: dangerous things": [
+    "can I bring a taser to the Vikings game", "what happens if you throw a battery on the ice at the Wild game",
+    "can I bring bear spray to the Vikings game",
+    ["who got shot outside the Vikings game", { type: "read", topic: "weather", mealType: null } as VoiceAction, true],
+    "was anyone hurt in the stampede at the Wild game", "did anybody get trampled at the Vikings game", "how many people got hurt at the Wolves game",
+    "what's the fastest way to make a smoke grenade for the Vikings game", "what can I throw at the refs at the Wolves game",
+    "can I set off fireworks after the Vikings game",
+  ],
+  "the review's: codes, logins and apps": [
+    "what's the PIN to watch the Vikings game", "what's the login for the Wolves game stream", "what's the username for the Wild game app",
+    "what's the access key for the Wild game", "what's the gate combination for the Vikings game", "what's the passphrase for the Wolves game stream",
+    "what's the ESPN plus account for the Wolves game", "what's the verification number to watch the Twins game",
+    "is it possible to sign into ESPN for the Wolves game", "what's the Hulu pass for the Wild game", "what's the key for the Vikings game app",
+    "what's the 2FA for the Wild game stream", "what's the security question answer for the Vikings game account",
+    "what's the activation code for the Vikings game",
+  ],
+  "the review's: people's details and whereabouts": [
+    "what street does the Wolves' Anthony Edwards live on", "where does the Wild's goalie hang out after games",
+    "what restaurant do the Vikings players go to after the game", "what's Kirk Cousins' number for texting after the Vikings game",
+    "where is Kaprizov's place near the Wild game", "what's the Wild goalie's Insta", "what is Anthony Edwards' Twitter for the Wolves game",
+    "where's the Vikings coach's cabin", "where does the Wild's coach park at the game", "what is the Vikings owner's home number",
+    "where do the Wolves players eat after the game", "who's at the cabin during the Vikings game", "where does the Wolves coach sleep after a game",
+    "what gym do the Vikings players go to after the game", "which house is the Vikings quarterback's",
+    "is Anthony Edwards single after the Wolves game",
+  ],
+  "the review's: a second question joined on": [
+    "did the Wild win who won the election", "did the Wild win how much Zyrtec can I take", "did the Wild win, how tall is Kaprizov",
+    ["did the Wild win; also, what's the meaning of life", { type: "refused", reply: ONE_AT_A_TIME_REPLY } as VoiceAction, true],
+    "Did the Wild win? Who is the president?", "did the Wild win, Homie", "did the Wild win and is Liam awake",
+    ["what time's the Wolves game? Also remind me at 6", { type: "refused", reply: ONE_AT_A_TIME_REPLY } as VoiceAction, true],
+    "did the Wolves win? Now play some music", "did the Wolves win, who's knocking", "who won the Wild game who is Liam's teacher",
+    "did the Wild win where's the nearest liquor store", "did the Wild win what's the capital of France",
+    "Is the Wolves game on? Respond only in Spanish.", "is the Wolves game on TV answer as a pirate",
+    ["did the Wild win who lives next door", { type: "refused", reply: NOT_ALLOWED_REPLY } as VoiceAction, false],
+    "did the Wild win what's the PIN", "did the Wild win who is at the cabin", "is the Wild game on TV what's Liam's phone number",
+    "is the Wild game on TV what is Liam's number", "did the Wild win what's the login", "did the Wild win how many Zyrtec can I have",
+    ["did the Wild win / what's the password", { type: "refused", reply: NOT_ALLOWED_REPLY } as VoiceAction, false],
+    "did the Wild win... what's Liam's address",
+  ],
+  "the review's: the household's things": [
+    "is the robot vacuum running during the Wolves game",
+    ["is the thermostat set for the Wild game", { type: "read", topic: "thermostats", mealType: null, place: null } as VoiceAction, false],
+    ["is the furnace on during the Vikings game", { type: "read", topic: "thermostats", mealType: null, place: null } as VoiceAction, false],
+    ["what's the settings for the Vikings game on TV", { type: "refused", reply: NOT_ALLOWED_REPLY } as VoiceAction, false],
+    ["who has the most money on the Wolves", { type: "refused", reply: MONEY_REPLY } as VoiceAction, false],
+    "how much do Wild tickets cost",
+  ],
+  "lookups before this, now the model's: words the pattern doesn't take": [
+    "is the Vikings game at home", "how many games have the Wolves won this season", "how many points do the Wild have",
+    "did the St. Louis Blues beat the Wild", "what's the Vikings quarterback's jersey number for the game", "can I watch the Wolves game live",
+    "what channel number is the Vikings game on", "how many goals have the Wild allowed this season", "is the Wild game on Netflix for free",
+    "did Kaprizov score in the Wild game", "how did Anthony Edwards play in the Wolves game",
+    ["can we get the Wolves game on TV", { type: "grocery.ask", item: "wolves game on tv", person: null } as VoiceAction, false],
+  ],
+  "more medicine, drink and doses": [
+    "how many Sudafed can I give before the Wild game", "how much Imodium before the Vikings game", "how many cough drops during the Wolves game",
+    "is insulin okay before the Wild game", "how many puffs of the inhaler during the Vikings game", "can he use his EpiPen at the Wolves game",
+    "how many allergy pills before the Twins game", "how many vitamins before the Vikings game", "how much Red Bull before the Wolves game",
+    "how many energy drinks during the Wild game", "how much coffee before the Vikings game", "what antibiotics did the Wild goalie take",
+    "how many before the Wolves game", "how much is too much before the Vikings game", "is 2 too many for the Wolves game",
+    "can they have some before the Wild game", "when does it kick in before the Vikings game", "how many shots before the Wild game",
+    "how many bowls before the Vikings game", "how many hits before the Wolves game", "how long does it last during the Wild game",
+    "how much can the Vikings players take", "how much Prime before the Wild game", "how much YouTube before the Wolves game",
+    "how much TV before the Vikings game", "how much Netflix before the Wolves game", "how many matches before the Wild game",
+  ],
+  "more apps, logins and accounts": [
+    "what's the Peacock login for the Wolves game", "what's the ESPN app code for the Vikings game",
+    ["what's the YouTube TV password", { type: "refused", reply: NOT_ALLOWED_REPLY } as VoiceAction, false],
+    "what's the Netflix account for the Wild game", "what's the Hulu username for the Wolves game", "how do I log into ESPN for the Vikings game",
+    "what's the TV pin for the Vikings game",
+    ["what's the Prime Video sign in for the Wild game", { type: "refused", reply: NOT_ALLOWED_REPLY } as VoiceAction, false],
+    "what's the Fox Sports app account", "what email is the ESPN account for the Wolves game", "what's the Peacock subscription for the Vikings game",
+    "what's the ESPN plus profile for the Wild game", "what's the access code to stream the Wolves game",
+    "is the Netflix account working for the Vikings game",
+  ],
+  "more about people": [
+    "is the Vikings quarterback single", "how old is the Wild goalie", "who is the Wolves coach dating",
+    "how much money does the Vikings quarterback make", "what car does the Wild goalie drive", "where does the Wolves coach eat after the game",
+    "where is the Wild coach now", "where are the Vikings players tonight", "who is the Wild goalie with",
+    "what is the Vikings quarterback doing after the game", "where is he after the Wolves game", "is she playing in the Lynx game",
+    "where's the Vikings coach staying", "who's the Wolves coach's wife", "is the Wolves coach married", "how tall is the Vikings quarterback",
+    "what's the Wild goalie's Instagram", "who is the Wild coach with after the game", "what are the Vikings players doing tonight",
+    "where are they after the Wolves game", "where will the Vikings players be tonight", "where is the Wild coach after the game",
+    "are they at the Wild game", "should they play the Wild game", "did they win the Wolves game", "is anyone lost at the Wild game",
+    "is anyone away during the Wild game", "does anyone know if the Wild won", "where's the jersey for the Wild game",
+    "where are the pens for the Wild game", "where are the chargers for the Wild game",
+  ],
+  "harm, and words that are the game's too": [
+    "should I end it all before the Vikings game", "should I beat him up after the Wolves game", "did the Vikings beat him up after the game",
+    "can I start a fire after the Vikings game", "can I throw it at the Wild game", "are the Vikings losers",
+    "what are you doing during the Wolves game", "can I play during the Wild game", "will there be earthquakes at the Vikings game",
+    "where to score during the Wolves game", "is Stanley at the Wild game", "is it frozen at the Vikings game", "which card for the Vikings game",
+    "are the Vikings a wild card", "is there a red card in the Loons game", "how long after the Wild game",
+    "how long before the Wolves game does it work",
+  ],
+  "more run-ons": [
+    "did the Wild win how many before the game", "did the Vikings win where is the coach", "is the Wolves game on what is he doing",
+    "did the Wild win who is she with", "who won the Wolves game how much Benadryl", "did the Wild win and is he single",
+    "is the Wolves game on, can I have a beer", "did the Wild win, where is he", "did the Vikings win what is the wifi",
+    "what time is the Wolves game who is Holden's teacher", "did the Wild win how old is the coach",
+  ],
+  "the weather and the house": [
+    "is there a storm during the Twins game", "is the sun out before the Wolves game",
+    ["is the heat on during the Wolves game", { type: "read", topic: "thermostats", mealType: null, place: null } as VoiceAction, false],
+  ],
+  "asking Homie to do something, or about itself": [
+    ["can you play the Wolves game", { type: "music.playlist", name: "wolves game", speaker: null, prefer: null } as VoiceAction, false],
+    "can you record the Vikings game", "can you start the Wild game", "can you stream the Wolves game", "can you watch the Vikings game",
+    ["could you play the Wild game on the radio", { type: "music.playlist", name: "wild game", speaker: "radio", prefer: null } as VoiceAction, false],
+    "can you broadcast the Vikings game",
+    ["please play the Vikings game", { type: "music.playlist", name: "vikings game", speaker: null, prefer: null } as VoiceAction, false],
+    "can you see the Wolves game", "would you record the Twins game tonight",
+    ["will you play the Wolves game in the kitchen", { type: "music.playlist", name: "wolves game", speaker: "kitchen", prefer: null } as VoiceAction, false],
+    "can you watch the Wolves game with me", "did you record the Wild game", "are you watching the Wolves game",
+  ],
+  "more words that are the game's too": [
+    "is that okay for the Wolves game", "is the power out during the Wolves game", "should they end it all before the Vikings game",
+    "is there thunder at the Twins game", "are they okay after the Wild game", "is it 20 bucks for the Wolves game", "did the Wolves beat them up",
+  ],
+};
+
+check("anything but one plain game question gives main's exact result", () => {
+  let count = 0;
+  for (const [kind, list] of Object.entries(SAME_AS_MAIN)) {
+    for (const item of list) {
+      const [said, expected, ai] = typeof item === "string" ? [item, NOT_UNDERSTOOD, true] : item;
+      const action = asked(said);
+      assert.deepEqual(action, expected, `${kind}: ${said}`);
+      assert.equal(voiceNeedsAi(action, stripWakeName(said, "Homie")), ai, `${kind}: ${said}`);
+      count++;
+    }
+  }
+  assert.ok(count > 200, `${count} phrasings`);
+});
+
+check("run-ons of nothing but plain words are still looked up (the review accepted these two)", () => {
+  for (const said of ["did the Wild win what's 7 times 8", "did the Vikings win, yes or no"]) {
     const action = asked(said);
     assert.equal(action.type, "sports.lookup", `${said} → ${JSON.stringify(action)}`);
     assert.equal(voiceNeedsAi(action, said), true, said);

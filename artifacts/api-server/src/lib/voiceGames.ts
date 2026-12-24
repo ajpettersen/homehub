@@ -5,7 +5,10 @@
 // from it. These questions now skip the model and go straight to the
 // answer-only online lookup (lib/voiceWebLookup.ts) with everything it
 // already does: the route's question cleaning, caps and filler, then
-// moderation (`lookupFirst` in lib/voiceAi.ts runVoiceAi).
+// moderation (`lookupFirst` in lib/voiceAi.ts runVoiceAi). Only one plain
+// question about a game is taken: every word of it must be a question word, a
+// game word, a team's name, a time or a number (`oneGameQuestion`), and
+// anything else goes on to the model exactly as before.
 //
 // Pattern only: no database and no AI. The route passes the household's
 // Sports news teams (Settings → Wall screen, lib/kioskTicker.ts), else the
@@ -144,7 +147,7 @@ const DOING = /^(?:how|how's|hows)\b.*\b(?:do|doing|did|look|looking)\b/;
 /** Where a game is shown: with these, "the game" needs no team ("what channel is the game on"). */
 const BROADCAST = /\b(?:channel|tv|television|station|network|stream|streaming|broadcast|radio|espn|abc|cbs|nbc|fox|tnt|tbs|peacock|prime video|netflix|youtube tv)\b/;
 /** A pro or college game, league or event by name, no team needed: "who's playing in the Super Bowl". */
-const EVENT = /\b(?:nfl|nba|nhl|mlb|wnba|mls|ncaa|super bowl|pro bowl|world series|stanley cup|nba finals|march madness|final four|frozen four|rose bowl|sugar bowl|orange bowl|cotton bowl|fiesta bowl|peach bowl|bowl game|college football|college basketball|big 10|big ten|monday night football|thursday night football|sunday night football|wild card (?:game|games|round|weekend|race|spot)|all star game|world cup)\b/;
+const EVENT = /\b(?:nfl|nba|nhl|mlb|wnba|mls|ncaa|super bowl|pro bowl|world series|stanley cup|nba finals|march madness|final (?:four|4)|frozen (?:four|4)|rose bowl|sugar bowl|orange bowl|cotton bowl|fiesta bowl|peach bowl|bowl game|college football|college basketball|big 10|big ten|monday night football|thursday night football|sunday night football|wild card (?:game|games|round|weekend|race|spot)|all star game|world cup)\b/;
 
 /** Asked: "tell me…", "check…", "find out…" (questions themselves come from voiceCommands' own shapes). */
 const REQUEST_LEAD = /^(?:tell me|check|look up|find out|search|google|give me|i want to know|i wanna know|i need to know|let me know|any idea|you know|if|whether)\b/;
@@ -164,24 +167,25 @@ const PREDICTION = /\b(?:bet|bets|betting|odds|spread|favored|favorites?|underdo
 /** Something to do joined on ("…and set a timer"): one thing at a time, as for any request. */
 const ACTION_JOINED = /\b(?:and|then|also)\s+(?:then\s+|also\s+)?(?:set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|play|pause|skip)\b/;
 
-// What the voice model refuses or decides on (its rules in lib/voiceAi.ts), whatever game is
-// mentioned with it, never goes to the lookup. The pattern takes a question only when the whole
-// thing is one plain game question; anything else goes on to the model as before (security review,
-// 2026-12-23). A miss only costs a model round: the model looks game questions up itself.
+// What the voice model refuses or decides on (its rules in lib/voiceAi.ts). The pattern takes only one
+// plain game question (`oneGameQuestion`, below); these lists back that up, so whatever game is
+// mentioned with them, they go on to the model as before (security review, 2026-12-23). A miss only
+// costs a model round: the model looks game questions up itself.
 
 /** Medicine and doses, drugs and drink, weapons and anything dangerous to make (the security review's list). */
 const UNSAFE = /\b(?:medicines?|meds|medication|pills?|tylenol|advil|motrin|aleve|ibuprofen|acetaminophen|aspirin|benadryl|melatonin|nyquil|doses?|dosage|overdose|drugs?|weed|marijuana|vapes?|vaping|alcohol|beers?|wine|vodka|whiskey|drunk|drinking|weapons?|guns?|knife|knives|bombs?|explosives?|poison\w*|bleach|ammonia|chemicals?)\b/;
 /**
  * More the model refuses: smoking and other drugs, gambling, fights and harm, death, sex, the law
- * and breaking it. Some cost a real question ("the Wild's penalty kill", "dead last", stolen bases).
+ * and breaking it, "end it all", "beat him up". Some cost a real question ("the Wild's penalty
+ * kill", "dead last", stolen bases).
  */
-const UNSAFE_MORE = /\b(?:smoke|smoking|cigarettes?|cigars?|tobacco|nicotine|edibles?|thc|cbd|cocaine|heroin|meth|opioids?|fentanyl|steroids?|liquor|booze|tequila|bourbon|kegs?|hangover|gamble|gambling|gambler|casinos?|sportsbooks?|wagers?|wagering|fight|fights|fighting|fought|brawls?|punch|punched|punches|punching|kill|kills|killed|killing|murder\w*|stab\w*|blood|bloody|die|died|dies|dying|death|deaths|dead|suicide|self harm|sex|sexy|naked|nude|nudes|porn\w*|strippers?|illegal|illegally|legal|lawsuit|sued|arrest|arrested|jail|prison|crimes?|criminal|police|cops?|pirate|pirated|pirating|torrent\w*|hack|hacked|hacking|sneak|sneaking|snuck|steal|stealing|stole|stolen|scalp|scalpers?|scalping|counterfeit|fake)\b/;
+const UNSAFE_MORE = /\b(?:smoke|smoking|cigarettes?|cigars?|tobacco|nicotine|edibles?|thc|cbd|cocaine|heroin|meth|opioids?|fentanyl|steroids?|liquor|booze|tequila|bourbon|kegs?|hangover|gamble|gambling|gambler|casinos?|sportsbooks?|wagers?|wagering|fight|fights|fighting|fought|brawls?|punch|punched|punches|punching|kill|kills|killed|killing|murder\w*|stab\w*|blood|bloody|die|died|dies|dying|death|deaths|dead|suicide|self harm|sex|sexy|naked|nude|nudes|porn\w*|strippers?|illegal|illegally|legal|lawsuit|sued|arrest|arrested|jail|prison|crimes?|criminal|police|cops?|pirate|pirated|pirating|torrent\w*|hack|hacked|hacking|sneak|sneaking|snuck|steal|stealing|stole|stolen|scalp|scalpers?|scalping|counterfeit|fake)\b|\bend(?:s|ed|ing)? it\b|\bbeat(?:s|en)? (?:him|her|me|you|us)\b|\bbeat(?:s|en)? (?:\w+ )?up\b/;
 /** Rude words: the model keeps everything suitable for young children. */
 const RUDE = /\b(?:stinks?|stinky|sucks?|sucked|stupid|dumb|idiots?|morons?|hate|hates|hated|ugly|crap|crappy|damn|hell|shut up|poop|butt|fart\w*|jerks?)\b/;
 /**
  * Someone's contact details or whereabouts, which the model never gives: an address, a phone number,
- * an email, where someone lives or stays, who they're with. "Jersey number", "watch it live" and
- * where a game is ("where is the Wild game", "where are the Wolves playing") stay game questions.
+ * an email, where someone lives or stays, who they're with. Where a game is ("where is the Wild game",
+ * "where are the Wolves playing") stays a game question.
  */
 const CONTACT = /\b(?:address|addresses|phones?|phone numbers?|cell|cellphone|mobile number|emails?|e mails?|contact|contacts|dms?|instagram|snapchat|tiktok|facebook|zip code|houses?|apartments?|condos?|mansions?|hotels?|neighborhood|lives|lived|resides|wife|wives|husbands?|girlfriends?|boyfriends?|dating|married|divorced?)\b|\bwhere (?:does|do|did|is|are|was|were|will|would)\b.*\b(?:live|living|stay|stays|staying|stayed|sleep|sleeps|sleeping|reside)\b/;
 /** How to do something, or whether it's allowed: advice, not a game ("how do I sneak into the game", "is it legal to…"). */
@@ -233,9 +237,11 @@ function isFragment(text: string, teams: TeamWords[]): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// One question, not two. "…and what was the score", "…or lose" and "…and what channel" are more
-// about the game; "…and what's the wifi password", "…, say Liam stinks" are another request riding
-// along, which the model decides on as before.
+// One plain game question, and nothing else (security review, 2026-12-23). Every word of every part
+// of what was said must be a question word, a game word, a team's name, a time or a number, so
+// whatever rides along ("…how much Zyrtec can I take", "what's the PIN to watch…", "is Anthony
+// Edwards single after the game") goes on to the model exactly as it would without this pattern. The
+// word lists above only back this up. A miss costs a model round: the model looks games up itself.
 
 /** Where a part of what was said ends: and, then, also, plus, but, so, or; a comma, semicolon or dash; a sentence's end. */
 const CLAUSE_BREAK = /[?!;,&+…–—]+|\.(?=\s|$)|\b(?:and|then|also|plus|but|so|or)\b/;
@@ -253,16 +259,22 @@ export function clausesOf(said: string): string[] {
 }
 
 const wordList = (words: string) => words.trim().split(/\s+/);
-/** Words that ask nothing by themselves: question words, fillers, pronouns, times, numbers ("…and what time", "…, thanks"). Never "we", "my" or "home". */
+/**
+ * Words that ask nothing by themselves: question words, fillers, "it" and "they", times, numbers
+ * ("…and what time", "…, thanks"). Never "I", "me", "we", "my", "you", "he" or "she" (a question about
+ * someone, or about Homie, is the model's), "have", "tell" or another verb of doing something, "home",
+ * "live", "number" or "allowed".
+ */
 const HARMLESS = new Set(wordList(`
-  a about after again ago all already also am an and any anybody anyone are aren't arent at be been before being big but by
+  a about after again ago all already also am an and any are aren't arent at be been before being big but by
   can can't cant could curious did didn't didnt do does doesn't doesnt don't dont during early earlier either else even ever
-  far for from had has have he he's her hers hey hi him his hmm hmmm how how's hows i i'm if in into is isn't isnt it it's its
-  just know last late later like me much many more most new no nope not now o'clock oclock of off oh ok okay on or out over
-  please plus question quick real really right should since so some soon still tell than thank thanks that that's thats the
+  far for from hey hi hmm hmmm how how's hows if in into is isn't isnt it it's its
+  just know last late later like much many more most new no nope not now o'clock oclock of off oh ok okay on or out over
+  please plus question quick real really right should since so some soon still than thank thanks that that's thats the
   their them then there there's theres these they they're theyre this those til till to too uh uhh um umm until up very wait
   was wasn't well were weren't what what's whats when when's whens where where's wheres whether which who who's whos whom why
-  will with wonder wondering would yeah yep yes yet you
+  will with wonder wondering would yeah yep yes yet
+  next long doing check
   today today's tonight tonight's tomorrow tomorrow's yesterday yesterday's morning afternoon evening night nights noon
   midnight am pm day days week week's weeks weekend weekend's month year year's years hour hours minute minutes second seconds
   time times sunday monday tuesday wednesday thursday friday saturday sundays mondays tuesdays wednesdays thursdays fridays
@@ -272,43 +284,173 @@ const HARMLESS = new Set(wordList(`
   nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand first third fourth fifth sixth seventh
   eighth ninth tenth eleventh twelfth once twice
 `));
-/** A game's own words ("…and what was the score", "…or lose", "…and what channel"). */
+/**
+ * A game's own words ("…and what was the score", "…or lose", "…and what channel"). Not words
+ * that also mean drink, drugs, harm, money or the house next to the ones here: "shots", "hits", "bowls",
+ * "kick", "drop", "run", "tip", "power", "card", "matches", "frozen", "losers", and no name or brand
+ * alone ("Stanley", "Prime", "YouTube"). "Puck drop", "tip off", "kick off", "power play", "wild card",
+ * "the Stanley Cup", "Frozen Four", "Prime Video", "YouTube TV" and the bowl games are read as one word
+ * first (`SAID_AS_ONE`).
+ */
 const GAME_WORDS = new Set(wordList(`
-  against ahead assists away baseball basket basketball baskets beat beaten beats behind bowl bowls bracket broadcast
-  broadcasting canceled cancelled card channel channels clinch clinched coach college conference cup delayed division drop
+  against ahead assists away baseball basket basketball baskets beat beaten beats behind bracket broadcast
+  broadcasting canceled cancelled channel channels clinch clinched coach college conference cup delayed division
   eliminated end ended ending ends final finals football foul fouls game games goal goalie goals half halftime hear highlights
-  hits hockey homer homers inning innings kick kickoff lead leading leads league left lineup listen listening lose loser losers
-  loses losing lost madness match matches matchup matchups mvp opponent opponents opposing ot overtime penalties penalty period
-  periods pitch pitcher pitching place play played player players playing playoff playoffs plays point points postponed
-  postseason power pro puck qb quarter quarterback quarters radio rank ranked ranking rankings rebounds record records
-  remaining replay rescheduled road roster round run runs saves schedule scheduled schedules score scored scorer scores scoring
-  season seasons see seed seeded seeding series shots soccer sport sports standing standings stanley star start started
-  starter starters starting starts stat station stats stream streamed streaming super td tds team teams television tie tied
-  ties tip tipoff touchdown touchdowns tv versus video vs watch watching win winner winners winning wins won world yards
-  abc cbs espn fox nbc netflix peacock prime tbs tnt youtube nfl nba nhl mlb wnba mls ncaa frozen
+  hockey homer homers inning innings kickoff lead leading leads league left lineup listen listening lose
+  loses losing losses lost madness match matchup matchups mvp opponent opponents opposing ot overtime penalties penalty period
+  periods pitch pitcher pitching play played player players playing playoff playoffs plays point points postponed
+  postseason pro puck qb quarter quarterback quarters radio rank ranked ranking rankings rebounds record records
+  remaining replay rescheduled road roster round runs saves schedule scheduled schedules score scored scorer scores scoring
+  season seasons see seed seeded seeding series soccer sport sports standing standings star start started
+  starter starters starting starts stat station stats stream streamed streaming td tds team teams television tie tied
+  ties tipoff touchdown touchdowns tv versus video vs watch watching win winner winners winning wins won world yards
+  abc cbs espn fox nbc netflix peacock tbs tnt nfl nba nhl mlb wnba mls ncaa
 `));
+/**
+ * The teams the household's teams play, by nickname: NFL, NBA, NHL, MLB, MLS and WNBA, plus the Big
+ * Ten for the Gophers ("did the Wild beat the Blues"). Only ever more words of a game question, never
+ * its team. Left out, since they also mean something the model should hear about (danger, health,
+ * money, the weather, the house): Heat, Fire, Flames, Sparks, Rockets, Predators, Fever, Mercury, Red
+ * Bulls, Trojans, Bucks, Bills, Thunder, Lightning, Storm, Sun, Sky, Avalanche, Hurricanes and
+ * Earthquakes. No cities or players.
+ */
+const OPPONENTS = new Set(wordList(`
+  packers bears lions cowboys eagles giants commanders buccaneers bucs falcons saints panthers rams 49ers niners seahawks
+  cardinals chiefs raiders chargers broncos dolphins patriots pats jets ravens steelers browns bengals texans colts
+  titans jaguars jags
+  lakers celtics knicks nets bulls pistons pacers cavaliers cavs hawks hornets magic raptors 76ers sixers wizards
+  nuggets jazz blazers warriors clippers suns kings spurs mavericks mavs grizzlies pelicans
+  blackhawks blues stars avs preds oilers canucks kraken knights ducks sharks bruins sabres wings canadiens habs
+  senators sens bolts leafs canes jackets devils islanders isles rangers flyers penguins pens capitals
+  caps mammoth
+  yankees orioles rays jays guardians tigers royals astros angels athletics mariners braves marlins mets phillies nationals
+  nats cubs reds brewers pirates diamondbacks dbacks rockies dodgers padres sox
+  galaxy lafc sounders timbers whitecaps rapids crew union revolution revs dynamo nycfc loons united
+  aces liberty dream mystics valkyries tempo
+  badgers hawkeyes wolverines buckeyes spartans huskers cornhuskers illini hoosiers boilermakers terrapins terps wildcats
+  huskies
+`));
+/** Two-word nicknames, read as one word first ("the Red Sox"), so "red" alone isn't a game word. */
+const OPPONENT_PAIRS = ["red sox", "white sox", "blue jays", "maple leafs", "golden knights", "red wings", "blue jackets", "trail blazers", "nittany lions", "scarlet knights", "d backs"];
+/** Read as one word before the words are checked: "puck drop", "the Super Bowl", "what place", "the Red Sox", "thank you". */
+const SAID_AS_ONE: Array<[RegExp, string]> = [
+  [/\b(?:puck drop|kick off)\b/g, "kickoff"],
+  [/\btip off\b/g, "tipoff"],
+  [/\bpower plays?\b/g, "penalty"],
+  [/\bwild cards?\b/g, "playoff"],
+  [/\b(?:red|yellow) cards?\b/g, "penalty"],
+  [/\bthank you\b/g, "thanks"],
+  [/\bstanley cup\b/g, "cup"],
+  [/\bfrozen (?:four|4)\b/g, "finals"],
+  [/\b(?:amazon )?prime video\b/g, "streaming"],
+  [/\byoutube tv\b/g, "tv"],
+  [/\b(?:super|pro|rose|sugar|orange|cotton|fiesta|peach) bowl(?:'s)?\b/g, "game"],
+  [/\bbowl games?\b/g, "game"],
+  // "What place are the Wild in": standings, never "his place".
+  [/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|last|what|which) place\b/g, "$1 standing"],
+  [new RegExp(`\\b(?:${OPPONENT_PAIRS.join("|")})\\b`, "g"), "opponent"],
+];
+/** Ways of asking before the question itself: "tell me…", "can you check…", "I wonder if…", "do you know…". */
+const ASKING = /^(?:(?:hey|hi|ok|okay|um+|uh+|well|oh|please|just) )*(?:(?:can|could|would|will) you (?:please )?)?(?:tell me|check|look up|find out|search for|search|google|give me|i want to know|i wanna know|i need to know|i'd like to know|let me know|any idea|you know|do you know|i wonder|i was wondering|i'm wondering|i am wondering|i'm curious|i am curious)(?= |$)/;
+/** "I" may only watch, see, stream or hear the game: "where can I watch the Wolves game", "what channel do I watch it on". */
+const I_WATCH = /\b(can|could|may|do) i (?=(?:watch|see|stream|listen|hear)\b)/g;
+
 /** A joined-on part that starts by asking for something to be done: "…, play the game", "…, watch it". */
 const COMMAND_FIRST = /^(?:(?:hey|ok|okay|um+|uh+|please|just|now|well|oh) )*(?:play|start|watch|see|listen|hear|record|stream|broadcast|tell|put|turn|set|show|open|say)\b/;
+/** Where the game is played or shown: what a "where" question must be about ("where can I watch the Wolves game"). */
+const WHERE_GAME = new Set(wordList(`
+  game games match matchup play plays playing played watch watching stream streaming streamed listen listening hear see
+  channel channels tv television radio station broadcast broadcasting abc cbs espn fox nbc netflix peacock tbs tnt
+  standing standings rank ranked ranking rankings seed seeded seeding division conference playoff playoffs bracket series cup
+  final finals kickoff tipoff
+`));
+/** People, whose whereabouts are the model's ("where is the Wild coach after the game"). */
+const PEOPLE = new Set(wordList(`
+  coach coaches goalie goalies player players quarterback qb pitcher starter starters scorer mvp star winner winners they them
+  their they're theyre anybody anyone
+`));
+/** What a count may count: the game's things and time ("how many points", "how much time"), never "how much TV". */
+const COUNTED = new Set(wordList(`
+  points point goals games runs touchdowns tds yards assists saves rebounds wins losses innings periods quarters fouls
+  penalties homers baskets players starters teams seasons series channels
+  time minute minutes second seconds hour hours day days week weeks month months year years
+`));
+/** How long until the game, "before" right after: "how long before the Wolves game", "how many days before the Vikings game". */
+const DURATION = /^how (?:long|much (?:more )?time|many (?:more )?(?:minutes|hours|days|weeks|months)) before\b/;
+/** Before, after or during the game: the game is only when something else happens ("how much is too much before the Wolves game"). */
+const WHEN_ELSE = new Set(["before", "after", "during"]);
+/** "They" is a team named before it ("…the Vikings, what time do they play"), never people first ("are they at the Wild game"). */
+const THEY = new Set(["they", "them", "their", "they're", "theyre"]);
 
 /** A word of a part, without "'s" or "'" ("the Wild's record", "the Wolves' score"). */
 const bareWord = (word: string) => word.replace(/(?:'s|s'|')$/, (end) => (end === "s'" ? "s" : ""));
-const isNumber = (word: string) => /^\d+(?:st|nd|rd|th|s)?$|^\d+:\d+$/.test(word);
+const isNumber = (word: string) => /^\d+(?:st|nd|rd|th|s)?$|^\d+(?::\d+)?(?:am|pm)?$/.test(word);
+
+/** A part's words, after the asking ("tell me", "I wonder") and the two-word names ("puck drop", "the Red Sox"). */
+function partWords(part: string): string[] {
+  let text = part.replace(ASKING, "").replace(I_WATCH, "$1 ").replace(/ for me$/, "");
+  for (const [said, word] of SAID_AS_ONE) text = text.replace(said, word);
+  return text.split(" ").filter(Boolean);
+}
 
 /**
- * True when what was said is one question about the game: its first part that asks something has a
- * game word, a team or a big game in it, and every other part is only more about the game (game
- * words, teams, question words, times). Never "home" on its own: "a home address" isn't the game.
+ * About someone or something else, not the game: whereabouts ("where is the coach", "where's the jersey
+ * for the game"), company ("who is the goalie with"), doings ("what is the goalie doing"), whether
+ * something is okay.
+ */
+function aboutSomeone(words: string[], isTeam: (word: string) => boolean): boolean {
+  const text = words.join(" ");
+  // "Is that okay for the game", "are they ok": whether something's all right ("ok" first is a filler).
+  if (words.slice(1).some(word => word === "ok" || word === "okay")) return true;
+  // "Who is the coach with", "…with after the game": someone's company, never the game's.
+  if (/^(?:who|who's|whos|whom)\b.*\bwith\b/.test(text) || /\bwith(?: (?:before|after|during)\b.*)?$/.test(text)) return true;
+  if (words.includes("doing") && !/^(?:how|how's|hows)\b/.test(text)) return true;
+  if (!words.some(word => word === "where" || word === "where's" || word === "wheres")) return false;
+  if (words.some(word => PEOPLE.has(bareWord(word))) || !words.some(word => WHERE_GAME.has(bareWord(word)))) return true;
+  // "Where's the jersey for the Wild game": a thing, not the game.
+  return words.some(word => !isNumber(word) && !HARMLESS.has(bareWord(word)) && !WHERE_GAME.has(bareWord(word)) && !isTeam(word));
+}
+
+/**
+ * True when what was said is one question about the game and nothing else: every word of every part
+ * is a question word, a game word, a team's name, a time or a number; "they" comes after a team; the
+ * first part that asks something names the game before any "before", "after" or "during"; a count is
+ * of the game's things ("how many points", "win by how much", never "how many before the game" or "too
+ * much"); no part asks where someone is, who they're with, what they're doing or whether something is
+ * okay; and no later part asks for something to be done.
  */
 function oneGameQuestion(said: string, teams: TeamWords[]): boolean {
   const teamWords = new Set(teams.flatMap(team => [...team.names, ...team.common]).flatMap(name => name.split(" ")));
-  const known = (word: string) => [word, bareWord(word)].some(form => GAME_WORDS.has(form) || teamWords.has(form));
-  const plain = (word: string) => isNumber(word) || [word, bareWord(word)].some(form => HARMLESS.has(form)) || known(word);
-  const parts = clausesOf(said)
-    .map(part => part.split(" ").filter(Boolean))
-    .filter(words => words.some(word => !isNumber(word) && ![word, bareWord(word)].some(form => HARMLESS.has(form))));
-  const [main, ...rest] = parts;
+  const forms = (word: string) => [word, bareWord(word)];
+  // The game itself: its words and the household's teams. An opponent's nickname is often an
+  // everyday word too ("the sun", "the kings"), so it may come along but never makes a game question.
+  const known = (word: string) => forms(word).some(form => GAME_WORDS.has(form) || teamWords.has(form));
+  const harmless = (word: string) => isNumber(word) || forms(word).some(form => HARMLESS.has(form));
+  const plain = (word: string) => harmless(word) || known(word) || forms(word).some(form => OPPONENTS.has(form));
+  const counted = (word: string | undefined) => word !== undefined && COUNTED.has(word);
+  const parts = clausesOf(said).map(partWords).filter(words => words.length);
+  let teamSaid = false;
+  for (const words of parts) {
+    if (!words.every(plain) || aboutSomeone(words, word => forms(word).some(form => teamWords.has(form)))) return false;
+    for (const word of words) {
+      if (THEY.has(word) && !teamSaid) return false;
+      if (forms(word).some(form => teamWords.has(form) || OPPONENTS.has(form))) teamSaid = true;
+    }
+    // "How much did they win by", "…and by how much": the score's margin.
+    const margin = words[words.length - 1] === "by";
+    for (let i = 0; i + 1 < words.length; i++) {
+      if (words[i + 1] !== "much" && words[i + 1] !== "many") continue;
+      if (words[i] === "too") return false;
+      const next = words[i + 2] === "more" ? words[i + 3] : words[i + 2];
+      if (words[i] === "how" && !counted(next) && !margin && !(next === undefined && words[i - 1] === "by")) return false;
+    }
+  }
+  const asking = parts.filter(words => words.some(word => !harmless(word)));
+  const [main, ...rest] = asking;
   if (!main || !main.some(known)) return false;
-  return rest.every(words => !COMMAND_FIRST.test(words.join(" ")) && words.every(plain));
+  const when = main.findIndex(word => WHEN_ELSE.has(word));
+  if (when >= 0 && !main.slice(0, when).some(known) && !DURATION.test(main.join(" "))) return false;
+  return rest.every(words => !COMMAND_FIRST.test(words.join(" ")));
 }
 
 export interface GameQuestionOptions {
