@@ -1,6 +1,8 @@
 // The gym screen's rules (src/lib/gymScreen.ts): how an exercise reads, how workout cards are laid out,
-// when the screen rests and where a tap wakes it, and how often a touch tells the server.
+// when the screen rests and where a tap wakes it, and how often a touch tells the server. And what the
+// preview in the app makes of its reads (src/lib/gymPreview.ts).
 import assert from "node:assert/strict";
+import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
   CARD_GAP, GYM_REST_AFTER_MS, STILL_HERE_EVERY_MS, cardGrid, durationText, exerciseParts, gymRoomsLabel, gymWorkoutOf, localDate, peopleText, restDue,
   stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutScreenOrder, workoutTimeText,
@@ -115,5 +117,53 @@ assert.equal(shaped.scheduledTime, "07:05");
 assert.deepEqual(shaped.exercises, [{ id: "8", name: "Squat", sets: 3, reps: 5, weightLbs: 185, durationSeconds: null, notes: "Slow down" }]);
 assert.equal(gymWorkoutOf(workout("1")).planned, true);
 assert.equal(localDate(new Date(2026, 0, 5, 23, 30)), "2026-01-05");
+
+// ── the preview's reads: only Settings' list of screens refusing means "not a household admin" ──
+{
+  const day = localDate();
+  const legs = { ...workout("21"), scheduledDate: day, title: "Legs" };
+  const bodies = {
+    "/api/household/kiosk-screens": { screens: [{ id: "gym-1", role: "workout", memberIds: [1], gym: { pinSet: true, musicRooms: [{ id: "R1", name: "Sport Court" }] } }] },
+    "/api/family-members": [{ id: 1, name: "AJ", role: "parent", color: "blue" }, { id: 3, name: "Holden", role: "child", color: "green" }],
+    "/api/household/kiosk-background": { background: "seasonal", photoVersion: null },
+    "/api/household/theme": { theme: "ocean" },
+    "/api/household/kiosk-clock-font": { font: "rounded" },
+    "/api/workout-sessions": [legs],
+    "/api/workouts/21": { ...legs, exercises: [{ id: 8, name: "Squat", sets: 3, reps: 5, weightLbs: 185, durationSeconds: null, notes: null }] },
+  };
+  const asked = [];
+  // `answer`: a status for a path (anything else answers 200 with its body above).
+  const app = (answer = {}) => async (url, init) => {
+    asked.push([url, init.credentials, init.cache]);
+    const status = answer[url.split("?")[0]] ?? 200;
+    if (status !== 200) return Response.json({ error: status === 403 ? "Workouts are for parents' own accounts" : "Internal server error" }, { status });
+    return Response.json(bodies[url.split("?")[0]] ?? null);
+  };
+  const exercises = data => data.today.workouts.map(w => [w.id, w.exercises.map(e => e.name)]);
+
+  // A parent: today's workout with its exercises, the screen's look, PIN and rooms.
+  let data = await loadGymPreview(null, false, app());
+  assert.deepEqual(exercises(data), [["21", ["Squat"]]]);
+  assert.deepEqual([data.pinSet, data.room, data.look.theme, data.look.clockFont, data.look.display.themeMode], [true, "Sport Court", "ocean", "rounded", "light"]);
+  assert.deepEqual(data.today.people.map(p => p.name), ["AJ"], "the screen's people");
+  assert.ok(asked.some(([url]) => url === `/api/workout-sessions?weekStart=${day}`));
+  assert.ok(asked.every(([, credentials, cache]) => credentials === "include" && cache === "no-store"));
+
+  // A household admin who isn't a parent (workouts are parents' own: 403 on both workout reads): the
+  // preview still shows, with no workouts, its own PIN and rooms, and the look.
+  data = await loadGymPreview(null, true, app({ "/api/workout-sessions": 403, "/api/workouts/21": 403 }));
+  assert.deepEqual(data.today.workouts, [], "no workouts to show");
+  assert.deepEqual([data.pinSet, data.room, data.look.theme, data.look.display.themeMode], [true, "Sport Court", "ocean", "dark"]);
+  // The list loads but one workout's details are refused: as the list has it.
+  data = await loadGymPreview(null, false, app({ "/api/workouts/21": 403 }));
+  assert.deepEqual(exercises(data), [["21", []]]);
+  // Settings' list of screens refused: the one "not a household admin".
+  await assert.rejects(loadGymPreview(null, false, app({ "/api/household/kiosk-screens": 403 })), GymPreviewNotAdmin);
+  // Any other refusal or failure never says that: the default look, and the workouts as they are.
+  data = await loadGymPreview(null, false, app({ "/api/household/theme": 403, "/api/household/kiosk-background": 500, "/api/family-members": 403 }));
+  assert.deepEqual([data.look.theme, data.look.background, data.today.people.length, data.pinSet], [null, null, 0, true]);
+  data = await loadGymPreview(null, false, app({ "/api/household/kiosk-screens": 500 }));
+  assert.deepEqual([data.pinSet, data.room, exercises(data)], [false, null, [["21", ["Squat"]]]], "no screen: every parent's workouts");
+}
 
 console.log("kiosk gym tests passed");
