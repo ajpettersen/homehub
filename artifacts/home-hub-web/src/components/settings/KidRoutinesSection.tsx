@@ -75,7 +75,7 @@ const STARTERS: Starter[] = [
  * or the longest time. */
 type KeepScore = "highest" | "fastest" | "longest";
 const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
-  { value: null, label: "Off" }, { value: "highest", label: "Highest number" }, { value: "fastest", label: "Fastest time" }, { value: "longest", label: "Longest time" },
+  { value: null, label: "No score" }, { value: "highest", label: "Highest score" }, { value: "fastest", label: "Fastest time" }, { value: "longest", label: "Longest time" },
 ];
 type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null };
 type Draft = {
@@ -367,6 +367,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
 
       <div className="space-y-2">
         <p className="flex items-center gap-2 text-sm font-semibold"><ListOrdered className="h-4 w-4" /> {gymDraft ? "Exercises, in order" : "Steps, in order"}</p>
+        {gymDraft && <p className="flex items-start gap-1.5 text-sm text-muted-foreground"><Trophy className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> Kids type their score on the gym screen and try to beat it.</p>}
         <ol className="space-y-2">
           {draft.steps.map((step, index) => {
             const Icon = routineIcon(step.icon);
@@ -379,7 +380,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     <Icon className="h-5 w-5" />
                   </button>
                   <Input value={step.text} maxLength={60} className="w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] lg:flex-1" placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
-                  <div className="order-last flex shrink-0 items-center lg:order-none lg:gap-2">
+                  <div className="order-last -mr-2 flex shrink-0 items-center lg:mr-0">
                     <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
                     <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
                     <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label={gymDraft ? "Remove exercise" : "Remove step"} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
@@ -392,18 +393,10 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     <span className="hidden text-xs lg:inline">(snow, snow on the ground, or a low under 32°F)</span>
                   </label>}
                   {gymDraft && (
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 pl-1 text-sm lg:basis-full" role="radiogroup" aria-label={`Keep score for exercise ${index + 1}`}>
-                      <span className="flex items-center gap-1 text-muted-foreground"><Trophy className="h-4 w-4" aria-hidden="true" /> Keep score</span>
-                      {KEEP_SCORE_CHOICES.map(choice => {
-                        const on = (step.keepScore ?? null) === choice.value;
-                        return (
-                          <button key={choice.label} type="button" role="radio" aria-checked={on} onClick={() => setStep(index, { keepScore: choice.value })}
-                            className={`min-h-11 rounded-lg border px-2.5 text-sm font-medium md:min-h-9 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
-                            {choice.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <NativeSelect size="sm" aria-label={`Keep score for exercise ${index + 1}`} value={step.keepScore ?? ""} className="flex-[1_1_8.25rem] lg:w-40 lg:flex-none"
+                      onChange={event => setStep(index, { keepScore: KEEP_SCORE_CHOICES.find(choice => choice.value === event.target.value)?.value ?? null })}>
+                      {KEEP_SCORE_CHOICES.map(choice => <option key={choice.label} value={choice.value ?? ""}>{choice.label}</option>)}
+                    </NativeSelect>
                   )}
                 </div>
                 {iconFor === index && (
@@ -545,7 +538,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
         </div>
       )}
 
-      {canEdit && gymRoutines.length > 0 && <KidBestsList refreshKey={routines} />}
+      {canEdit && gymRoutines.length > 0 && <KidBestsList colors={new Map(kids.map(kid => [String(kid.id), kid.color]))} refreshKey={routines} />}
 
       {draft && !editingId && form(draft)}
 
