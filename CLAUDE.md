@@ -283,7 +283,9 @@ waiting for one counts as use. Taps are swallowed for
 - **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
   `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
   Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
-  missing = mixed). With the switch on, `/api/kiosk/summary` and the voice
+  missing = mixed). A calendar labelled Game schedule is none of these: it
+  is never shown or sorted (see Game-time chant). With the switch on,
+  `/api/kiosk/summary` and the voice
   context leave out work events. Order: a parent's correction, then the
   calendar's label, then for Mixed calendars an AI sort (`gpt-5.6-luna`,
   batches of 40 from one calendar, title/time/all-day/calendar name only,
@@ -523,6 +525,65 @@ waiting for one counts as use. Taps are swallowed for
   ring of the last 2 minutes as an opaque id, the camera key and spoken
   name, never a history. A tap opens that doorbell's live view through the
   usual view route. Test: `test:kiosk-doorbell`.
+- **Game-time chant** (AJ, 2026-12-23: "When games are about to start and
+  we are going to be home for it you could do a chant"; server
+  `lib/gameChant.ts`, `routes/kiosk.ts`; screen `lib/kioskGameChant.ts`,
+  `components/kiosk/useKioskGameChant.ts`, `playClaps` in
+  `lib/kioskAudio.ts`). Five minutes before one of the Sports teams plays
+  (Settings → Wall screen → Verse of the day → Teams; on while the Sports
+  switch is, no setting of its own, so the default Minnesota teams count),
+  the screen shows a silent pop-up ("Wolves · tip-off at 7:00", tap to
+  close, gone at the start, no Home line), claps a synthesized rhythm and
+  says one of a few original lines per sport ("Let's go Wolves! Tip-off in
+  five!"), taking turns. Once per game (localStorage
+  `homehub.kiosk.gameChant`, written before any sound), and never twice for
+  a team within 2 hours or more than 3 times in any 24 hours
+  (`chantedLately`: this is the limit; security review: a game's key is
+  team + start, so a watch party, the TV's time or a stranger's run of
+  "Wolves vs Lakers" invitations would otherwise each be a new game). The
+  price: a fourth game in a day stays silent, and a run of fake games early
+  in the day can use up the three. The server keeps a game that started in
+  the last 2 hours for merging the same team's later events and sends only
+  a game still ahead; that narrows repeats but doesn't bound them (its
+  window slides with the clock). Never 10 PM–6 AM; never over Talk, a
+  ringing timer, cooking, a PIN pad, a camera, the screen's own sound or
+  anything marked `data-kiosk-overlay` (it waits inside its five minutes);
+  only when sound works. Closing the pop-up, or any of those starting,
+  stops it (a camera or overlay within a second). The line takes the normal
+  speech path (the household's voice and style, moderated like any line the
+  server didn't write), never `isOwnLine`. No real person's catchphrases.
+  - **Finding the game** (calendar first: no sports-data service, no AI): a
+    timed event today (household zone) that hasn't started, whose title
+    names a household team as whole words (`TEAM_ALIASES`, one tested
+    table; an everyday-word nickname like "Wild", "Twins" or "Wolves" only
+    in a game-shaped title like "Wild vs Kings", "Go Twins" or "Wolves
+    game"; kids' teams, practice, camps and the draft never). Only the
+    household's team, never the opponent. Sources: the wall screen's own
+    calendars (work-sorted events ignored) and Game schedule calendars; the
+    same team within 2 hours is one game, at the schedule's time.
+  - **Only when home**: skipped when another family event covers the start
+    (timed, not work, not itself a game). All-day events never count as
+    being out. A family event for going to the game counts as the game.
+  - The summary carries only `game: { teamShort, sport, startsAt }` or
+    null: never a title, opponent, calendar or link. Never log titles or
+    which team matched.
+  - **Game schedule calendars** (Settings → Calendar & weather, label "Game
+    schedule", `kind: "games"` in the encrypted calendars JSON, no
+    migration): a team's schedule, for example from Calendar Labs
+    (third-party and unofficial: check its times against the team's
+    official schedule). `getKioskCalendar` never fetches them, so their
+    games never reach the wall calendar, Home, the time tile, countdowns,
+    leave-by, departures, the app's Calendar, Homie or the AI, get-ready
+    ideas, or the family/work and who-is-it-for passes
+    (`withoutGameSchedules` also guards the sorter). Only
+    `getGameScheduleCalendar` reads them (same fetcher, link checks, caps,
+    cache and last-good copy), from the summary, while the chant is on,
+    waiting at most 1 s. A game on one never counts as being out. Use
+    `calendarsToShow()` for any new reader of the calendar settings.
+  - Local check: `window.__kioskFakeGame = "soon" | "hockey" | "long" |
+    "later"` (`dev/kiosk-fake-summary.js`). Tests: `test:game-chant`
+    (api-server; a made-up Calendar Labs-style fixture, never a real
+    fetch), `test:kiosk-game-chant` (web).
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
