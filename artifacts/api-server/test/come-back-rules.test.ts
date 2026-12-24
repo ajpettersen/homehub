@@ -4,13 +4,13 @@
 import assert from "node:assert/strict";
 import {
   DAILY_KINDS, ITEM_KEY_PATTERN, TABLET_AGAIN_MS, THERMOSTAT_AGAIN_MS, comeBackZone, comesBackDaily, dailyComeBack,
-  dailyMarkTime, nextDailyComeBack, tabletItemKey, thermostatItemKey, timedComeBack, zonedTime,
+  dailyMarkTime, dailyPushUntil, nextDailyComeBack, tabletItemKey, thermostatItemKey, timedComeBack, zonedTime,
 } from "../src/lib/comeBackRules";
 import {
   DEFAULT_PARENT_ALERT_PREFS, activityPushTag, connectionAgainAlert, connectionAlert, dedupeKey, homeCheckAgainAlert,
   homeCheckDueAlert, homeCheckPushTag, lastKidsPushKey, planParentAlerts, ringBatteryAgainAlert, ringBatteryAlert,
-  tabletAgainAlert, tabletHotAlert, thermostatAgainAlert, thermostatClearedAlert, thermostatRaisedAlert,
-  type Device, type KidAsk, type ParentAlertPrefs, type PlanInput,
+  againSentFrom, tabletAgainAlert, tabletHotAlert, tabletOkAlert, thermostatAgainAlert, thermostatClearedAlert, thermostatRaisedAlert,
+  timedQuiet, withoutAccounts, type Device, type KidAsk, type ParentAlertPrefs, type PlanInput,
 } from "../src/lib/parentAlertRules";
 import { ACTIONABLE_KINDS } from "../src/lib/activityFeed";
 
@@ -95,8 +95,8 @@ for (const key of [thermostatItemKey(12), tabletItemKey(at("2026-12-16T18:00:00Z
 assert.equal(activityPushTag({ id: 5, kind: "thermostat.low" }, 12), "thermo-12");
 assert.equal(activityPushTag({ id: 5, kind: "thermostat.low" }, null), null, "a cleared alert: nothing to close");
 assert.equal(activityPushTag({ id: 5, kind: "tablet.hot" }), "tablet-heat");
-assert.equal(activityPushTag({ id: 5, kind: "connection.broken" }), "conn-5");
-assert.equal(activityPushTag({ id: 5, kind: "ring.battery-low" }), "ring-battery-5");
+assert.equal(activityPushTag({ id: 5, kind: "connection.broken" }), "conn-5 conn-still", "its own push, and the morning's grouped one");
+assert.equal(activityPushTag({ id: 5, kind: "ring.battery-low" }), "ring-battery-5 ring-battery-still");
 assert.equal(activityPushTag({ id: 5, kind: "request.grocery" }), "kids-grocery");
 assert.equal(activityPushTag({ id: 5, kind: "money.ask" }), "kids-money");
 assert.equal(activityPushTag({ id: 5, kind: "chore.done" }), null);
@@ -104,8 +104,8 @@ const coldRow = { id: 12, householdId: 1, kind: "low" as const, name: "Main floo
 const firstCold = thermostatRaisedAlert(coldRow);
 assert.equal(firstCold.tag, activityPushTag({ id: 1, kind: "thermostat.low" }, 12), "the activity row's tag is the push's");
 assert.equal(tabletHotAlert(1, now, 116).tag, "tablet-heat");
-assert.equal(connectionAlert({ id: 40, householdId: 1, label: "Spotify", problem: "reconnect", link: null })!.tag, activityPushTag({ id: 40, kind: "connection.broken" }));
-assert.equal(ringBatteryAlert({ id: 8, householdId: 1, name: "Front Door", detail: null }).tag, activityPushTag({ id: 8, kind: "ring.battery-low" }));
+assert.ok(activityPushTag({ id: 40, kind: "connection.broken" })!.split(" ").includes(connectionAlert({ id: 40, householdId: 1, label: "Spotify", problem: "reconnect", link: null })!.tag));
+assert.ok(activityPushTag({ id: 8, kind: "ring.battery-low" })!.split(" ").includes(ringBatteryAlert({ id: 8, householdId: 1, name: "Front Door", detail: null }).tag));
 assert.equal(homeCheckDueAlert({ householdId: 1, propertyId: 3, name: "Cabin", dueDay: "2026-12-16" }).tag, homeCheckPushTag(3));
 for (const tag of ["thermo-12", "tablet-heat", "conn-5", "ring-battery-5", "kids-grocery", "home-check-3"]) {
   assert.ok(/^[a-z][a-z0-9-]{0,39}$/.test(tag), `${tag} fits the service worker's pattern`);
@@ -165,10 +165,10 @@ assert.equal(morning("2026-12-15T23:00:00Z").length, 0, "the day it broke: only 
 assert.equal(morning("2026-12-16T14:30:00Z").length, 0, "8:30 the next morning: not yet");
 plans = morning("2026-12-16T15:05:00Z");
 assert.deepEqual(plans.map(p => p.alert.title), ["HomeHub still needs you"], "9:05: it comes back");
-assert.equal(plans[0]!.dedupeKey, dedupeKey(`${connAgain.key}:2026-12-16`, 1), "once that day");
+assert.equal(plans[0]!.dedupeKey, dedupeKey("conn-again:1:2026-12-16", 1), "once that day, for every connection together");
 assert.equal(plans[0]!.alert.tag, connFirst.tag, "the same tag");
-assert.equal(morning("2026-12-16T15:05:00Z", { sent: new Set([dedupeKey(connFirst.key, 1), dedupeKey(`${connAgain.key}:2026-12-16`, 1)]) }).length, 0, "already sent today");
-assert.equal(morning("2026-12-17T15:05:00Z", { sent: new Set([dedupeKey(connFirst.key, 1), dedupeKey(`${connAgain.key}:2026-12-16`, 1)]) }).length, 1, "and the next morning");
+assert.equal(morning("2026-12-16T15:05:00Z", { sent: new Set([dedupeKey(connFirst.key, 1), dedupeKey("conn-again:1:2026-12-16", 1)]) }).length, 0, "already sent today");
+assert.equal(morning("2026-12-17T15:05:00Z", { sent: new Set([dedupeKey(connFirst.key, 1), dedupeKey("conn-again:1:2026-12-16", 1)]) }).length, 1, "and the next morning");
 assert.equal(morning("2026-12-17T02:30:00Z").length, 0, "8:30 PM: not today any more");
 assert.equal(morning("2026-12-16T15:05:00Z", {}, device(1, "aj", {}, { quiet: true })).length, 0, "quiet hours hold it");
 assert.equal(morning("2026-12-16T15:05:00Z", {}, device(1, "aj", { connections: false })).length, 0, "switch off: no repeat");
@@ -190,10 +190,15 @@ plans = planParentAlerts(base({
   alerts: [homeCheckDueAlert(due), homeCheckAgainAlert(due)], devices: [device(1, "aj")],
   sent: new Set([dedupeKey(homeCheckDueAlert(due).key, 1)]), now: at("2026-12-16T15:05:00Z"),
 }));
-assert.deepEqual(plans.map(p => p.alert.tag), ["home-check-3"], "a home check: again the next morning");
+assert.equal(plans.length, 0, "a home check: not every morning");
+plans = planParentAlerts(base({
+  alerts: [homeCheckDueAlert(due), homeCheckAgainAlert(due)], devices: [device(1, "aj")],
+  sent: new Set([dedupeKey(homeCheckDueAlert(due).key, 1)]), now: at("2026-12-22T15:05:00Z"),
+}));
+assert.deepEqual(plans.map(p => p.alert.tag), ["home-check-3"], "a home check: again a week later");
 plans = planParentAlerts(base({
   alerts: [homeCheckDueAlert(due), homeCheckAgainAlert(due)], devices: [device(1, "aj", { homeChecks: false })],
-  sent: new Set([dedupeKey(homeCheckDueAlert(due).key, 1)]), now: at("2026-12-16T15:05:00Z"),
+  sent: new Set([dedupeKey(homeCheckDueAlert(due).key, 1)]), now: at("2026-12-22T15:05:00Z"),
 }));
 assert.equal(plans.length, 0, "home checks switched off");
 
@@ -209,8 +214,65 @@ assert.equal(planParentAlerts(base({ waitingAsks: { grocery: yesterday, reward: 
 assert.equal(planParentAlerts(base({ waitingAsks: { grocery: [ask(7, "Brody", "2026-12-16T14:00:00Z")], reward: [] }, devices: [kidsDevice], now: at("2026-12-16T15:05:00Z") })).length, 0, "asked today: not a come-back");
 plans = planParentAlerts(base({
   waitingAsks: { grocery: yesterday, reward: [] }, devices: [kidsDevice], now: at("2026-12-16T15:05:00Z"),
-  lastKidsPush: new Map([[lastKidsPushKey(1, "parent.kids-grocery"), { at: at("2026-12-16T15:00:00Z"), entityId: 20 }]]),
+  lastKidsPush: new Map([[lastKidsPushKey(1, "parent.kids-grocery"), { at: at("2026-12-16T14:00:00Z"), entityId: 20 }]]),
 }));
 assert.equal(plans[0]?.alert.entityId, 20, "never below the last push's newest ask, so newer asks aren't pushed twice");
+
+// ── review fixes ─────────────────────────────────────────────────────────────
+
+// The first push never follows a come-back: a parent with a come-back row doesn't get it.
+plans = planParentAlerts(base({ alerts: [withoutAccounts(firstCold, ["aj"])], devices: [device(1, "aj"), device(2, "emily")] }));
+assert.deepEqual(plans.map(p => p.device.subscriptionId), [2], "AJ already had it come back: no first push for him");
+// The tablet's repeat waits out quiet hours like anything else.
+plans = planParentAlerts(base({ alerts: [hot, hotAgain], devices: [device(1, "aj", {}, { quiet: true })], sent: new Set([dedupeKey(hot.key, 1)]) }));
+assert.equal(plans.length, 0, "tablet repeat: never in quiet hours");
+
+// "Back to normal" and "cooled down" also go to a phone that only got a repeat.
+assert.deepEqual([...againSentFrom([dedupeKey(again.key, 1), "parent:conn:1:4:web:1"])], [dedupeKey(firstCold.key, 1)]);
+plans = planParentAlerts(base({ alerts: [cleared], devices: [device(1, "aj")], againSent: againSentFrom([dedupeKey(again.key, 1)]) }));
+assert.equal(plans.length, 1, "back to normal after only a repeat");
+const cooled = tabletOkAlert(1, now - 2 * H, now, 100);
+plans = planParentAlerts(base({ alerts: [cooled], devices: [device(1, "aj")], againSent: againSentFrom([dedupeKey(hotAgain.key, 1)]) }));
+assert.equal(plans.length, 1, "cooled down after only a repeat");
+
+// Timed repeats on an unknown clock wait, as the daily ones do (the 5° rule doesn't).
+assert.equal(timedQuiet({ ...prefs, timezone: null }, new Date(now), "UTC"), true, "no zone at all: held");
+assert.equal(timedQuiet({ ...prefs, timezone: null }, new Date(now), CHI), false, "the household's clock: noon there");
+assert.equal(timedQuiet({ ...prefs, timezone: null, quietHours: false }, new Date(now), "UTC"), true, "held even with quiet hours off");
+assert.equal(timedComeBack({ kind: "low", lastAt: now - 60_000, lastF: 50, nowF: 44, now, quiet: true }), "worse");
+
+// Quiet hours over 9 AM to 8 PM: the daily push comes after they end, not never.
+const dayQuiet = { ...prefs, quietStart: "08:00", quietEnd: "20:30" };
+assert.equal(dailyPushUntil(prefs), "20:00");
+assert.equal(dailyPushUntil(dayQuiet), "24:00", "until the day ends");
+assert.equal(dailyPushUntil({ ...prefs, quietStart: "22:00", quietEnd: "20:30" }), "22:00", "until quiet hours start again");
+plans = morning("2026-12-17T02:45:00Z", {}, device(1, "aj", { quietStart: "08:00", quietEnd: "20:30" }));
+assert.equal(plans.length, 1, "8:45 PM, just after their quiet hours: it goes");
+
+// A new-ask push and "still waiting" don't go a minute apart.
+plans = planParentAlerts(base({
+  waitingAsks: { grocery: yesterday, reward: [] }, devices: [kidsDevice], now: at("2026-12-16T15:05:00Z"),
+  lastKidsPush: new Map([[lastKidsPushKey(1, "parent.kids-grocery"), { at: at("2026-12-16T15:04:00Z"), entityId: 99 }]]),
+}));
+assert.equal(plans.length, 0, "a push a minute ago covers it");
+plans = planParentAlerts(base({
+  waitingAsks: { grocery: yesterday, reward: [] }, devices: [kidsDevice], now: at("2026-12-16T16:00:00Z"),
+  lastKidsPush: new Map([[lastKidsPushKey(1, "parent.kids-grocery"), { at: at("2026-12-16T15:04:00Z"), entityId: 99 }]]),
+}));
+assert.equal(plans.length, 0, "a push after this morning's 9 AM already told them today");
+
+// Several broken connections or low batteries in the morning: one push for each kind.
+const sonos = { id: 41, householdId: 1, label: "Sonos", problem: "reconnect", link: null, since: brokeAt };
+plans = planParentAlerts(base({
+  alerts: [connFirst, connAgain, connectionAlert(sonos)!, connectionAgainAlert(sonos)!],
+  devices: [device(1, "aj")], sent: new Set([dedupeKey(connFirst.key, 1), dedupeKey(connectionAlert(sonos)!.key, 1)]), now: at("2026-12-16T15:05:00Z"),
+}));
+assert.deepEqual(plans.map(p => [p.alert.title, p.alert.tag]), [["2 connections still need you", "conn-still"]], "one push, two connections");
+const battery2 = { id: 9, householdId: 1, name: "Back Yard", detail: "8%", since: brokeAt };
+plans = planParentAlerts(base({
+  alerts: [ringBatteryAlert(battery), ringBatteryAgainAlert(battery), ringBatteryAlert(battery2), ringBatteryAgainAlert(battery2)],
+  devices: [device(1, "aj")], sent: new Set([dedupeKey(ringBatteryAlert(battery).key, 1), dedupeKey(ringBatteryAlert(battery2).key, 1)]), now: at("2026-12-16T15:05:00Z"),
+}));
+assert.deepEqual(plans.map(p => [p.alert.title, p.alert.tag]), [["2 camera batteries still low", "ring-battery-still"]]);
 
 console.log("come-back rules tests passed");

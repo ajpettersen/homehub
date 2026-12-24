@@ -88,7 +88,7 @@ try {
      VALUES (1, 'k-main', 'low', 'Main floor', 'Cabin', 51, 55, $1) RETURNING id`, [minutesAgo(300)],
   )).rows[0].id as number;
   const tabletStarted = minutesAgo(180);
-  await admin.query(`INSERT INTO kiosk_tablet_battery (household_id, temperature_f, alert_started_at) VALUES (1, 116, $1)`, [tabletStarted]);
+  await admin.query(`INSERT INTO kiosk_tablet_battery (household_id, temperature_f, alert_started_at, reported_at) VALUES (1, 116, $1, now())`, [tabletStarted]);
   const activity = async (kind: string, at: Date, extra: { actor?: number | null; target?: string | null; audience?: string } = {}) =>
     (await admin.query(
       `INSERT INTO household_activity (household_id, kind, actor_member_id, actor_label, target, audience, created_at, updated_at)
@@ -143,6 +143,10 @@ try {
   assert.equal(byId(items, choreRow).pushTag, null, "ordinary news has no push");
   assert.equal(byId(items, coldRow).needsAction, true);
   assert.equal(await runComeBacks(new Date()), 0, "before 0153: the pass does nothing");
+  // Nothing can come back on a timer yet, so reading a thermostat alert or the hot tablet doesn't archive it.
+  ok(await call("POST", "/activity/read", {}), 200, "AJ reads everything before 0153");
+  assert.deepEqual(ids(await home()), [coldRow, hotRow].sort((a, b) => a - b), "before 0153: the cold cabin and the hot tablet stay on Home");
+  assert.equal(byId(await archive(), choreRow).pushTag, null);
   await admin.query(migration);
   await admin.query(migration); // safe to run twice
 
@@ -168,7 +172,11 @@ try {
   assert.ok(byId(await home("emily"), askRow), "the rest stays");
 
   // --- Coming back: the thermostat after 4 hours, the tablet after 1, per parent -----
-  assert.equal(await runComeBacks(new Date()), 4, "cold for 5 hours and hot for 3: both come back to both parents");
+  // Two servers at once (a deploy's overlap): each come-back is written and counted once.
+  const both = await Promise.all([runComeBacks(new Date()), runComeBacks(new Date())]);
+  assert.equal(both[0] + both[1], 4, "cold for 5 hours and hot for 3: both come back to both parents, once");
+  const kept = (await admin.query(`SELECT reading_f FROM home_item_returns WHERE item_key = $1`, [`thermo:${thermoAlert}`])).rows;
+  assert.deepEqual(kept.map(row => row.reading_f), [51, 51], "no reading in the cache: the alert's own is kept for the 5° rule");
   const returns = (await admin.query(`SELECT clerk_id, item_key FROM home_item_returns ORDER BY clerk_id, item_key`)).rows;
   assert.deepEqual(returns.map(row => `${row.clerk_id} ${row.item_key}`), [
     `user_aj tablet:${tabletStarted.getTime()}`, `user_aj thermo:${thermoAlert}`,
@@ -190,6 +198,21 @@ try {
   assert.equal(await runComeBacks(new Date()), 1, "four more hours: back once more for AJ");
   assert.ok(byId(await home(), coldRow), "back on Home");
 
+  // A reading bouncing around the limit (or alerts switched off a while) doesn't reset its clock.
+  await admin.query(`INSERT INTO thermostat_settings (household_id, thermostat_key, alerts_enabled) VALUES (1, 'k-main', false)`);
+  assert.equal(await runComeBacks(new Date()), 0);
+  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_item_returns WHERE item_key = $1`, [`thermo:${thermoAlert}`])).rows[0].n, 2, "not happening right now, but not cleared: its come-backs are kept");
+  await admin.query(`DELETE FROM thermostat_settings`);
+  assert.equal(await runComeBacks(new Date()), 0, "happening again: not back straight away");
+
+  // A tablet that stops reporting while hot doesn't come back every hour.
+  await admin.query(`UPDATE home_item_returns SET came_back_at = now() - interval '2 hours' WHERE item_key LIKE 'tablet:%'`);
+  await admin.query(`UPDATE kiosk_tablet_battery SET reported_at = now() - interval '1 hour'`);
+  assert.equal(await runComeBacks(new Date()), 0, "no report for an hour: no repeat");
+  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_item_returns WHERE item_key LIKE 'tablet:%'`)).rows[0].n, 2, "still raised: kept");
+  await admin.query(`UPDATE kiosk_tablet_battery SET reported_at = now()`);
+  assert.equal(await runComeBacks(new Date()), 2, "reporting again, still hot: back to both");
+
   // --- When it ends it stops coming back and stays in the Archive -------------------
   await admin.query(`UPDATE thermostat_alerts SET cleared_at = now() WHERE id = $1`, [thermoAlert]);
   await runComeBacks(new Date());
@@ -198,6 +221,7 @@ try {
   assert.equal(byId(await home("emily"), coldRow), undefined);
   past = await archive();
   assert.equal(byId(past, coldRow).needsAction, false, "in the Archive, no longer still happening");
+  assert.equal(byId(past, coldRow).pushTag, null, "opening a finished row closes no push");
   await admin.query(`UPDATE kiosk_tablet_battery SET alert_started_at = NULL, alert_cleared_at = now()`);
   await runComeBacks(new Date());
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_item_returns`)).rows[0].n, 0, "the tablet cooled down: nothing left");
@@ -216,6 +240,22 @@ try {
   await admin.query(`UPDATE grocery_requests SET status = 'approved', decided_at = now() WHERE id = $1`, [ask]);
   assert.equal(byId(await home(), askRow), undefined, "approved: gone, read or not");
   assert.equal(byId(await archive(), askRow).needsAction, false);
+  assert.equal(byId(await archive(), askRow).pushTag, null, "an answered ask doesn't close today's kids' push");
+
+  // --- A grocery ask said at the wall screen with no name, later moved to a kid -----
+  const wallAsk = (await admin.query(
+    `INSERT INTO grocery_requests (household_id, member_id, text, status) VALUES (1, NULL, 'Popcorn', 'pending') RETURNING id`,
+  )).rows[0].id as number;
+  const wallRow = (await admin.query(
+    `INSERT INTO household_activity (household_id, kind, actor_member_id, actor_label, target, audience) VALUES (1, 'request.grocery', NULL, 'Wall screen', 'Popcorn', 'adults') RETURNING id`,
+  )).rows[0].id as number;
+  items = await home();
+  assert.equal(byId(items, wallRow)?.needsAction, true, "a nameless ask is on Home, waiting");
+  await admin.query(`UPDATE grocery_requests SET member_id = 3 WHERE id = $1`, [wallAsk]);
+  await admin.query(`INSERT INTO voice_asker_marks (household_id, grocery_request_id, source) VALUES (1, $1, 'answer')`, [wallAsk]);
+  assert.equal(byId(await home(), wallRow)?.needsAction, true, "moved to Holden by \"Who's asking?\": still waiting");
+  await admin.query(`UPDATE grocery_requests SET status = 'declined', decided_at = now() WHERE id = $1`, [wallAsk]);
+  assert.equal(byId(await home(), wallRow), undefined, "declined: in the Archive");
 
   // --- Home's own rows (overdue maintenance, a home check): read until the next 9 AM --
   ok(await call("POST", "/home/snoozes", { key: "maintenance-overdue", read: true, timezone: ZONE }), 204, "read the overdue row");
@@ -226,6 +266,8 @@ try {
   assert.ok(until - Date.now() > 12 * 60 * 60_000 && until - Date.now() < 24 * 60 * 60_000, "about a day away (it's about noon there)");
   assert.equal(ok(await call("GET", "/home/snoozes", undefined, "emily"), 200, "Emily's").snoozed.length, 0, "per person");
   ok(await call("POST", "/home/snoozes", { key: "maintenance-overdue", until: new Date(Date.now() + 60 * 60_000).toISOString() }), 204, "the old Not today still works");
+  ok(await call("POST", "/home/snoozes", { key: `activity:${coldRow}`, read: true, timezone: ZONE }), 400, "read: true is for Home's own rows only");
+  ok(await call("POST", "/home/snoozes", { key: "home-check-due:4", read: true, timezone: ZONE }), 204, "a home due for its check");
 
   console.log("come-backs integration tests passed");
 } catch (err) {

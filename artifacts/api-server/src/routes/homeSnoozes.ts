@@ -17,7 +17,7 @@ import { and, desc, eq, gt, inArray, lte, ne } from "drizzle-orm";
 import { db, homeItemSnoozesTable } from "@workspace/db";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { isMissingTable } from "../lib/dbErrors";
-import { MAX_SNOOZES, isSnoozeKey, snoozeUntil } from "../lib/homeSnoozes";
+import { MAX_SNOOZES, isReadableHomeRow, isSnoozeKey, snoozeUntil } from "../lib/homeSnoozes";
 import { comeBackZone, nextDailyComeBack } from "../lib/comeBackRules";
 import { prefsOrDefaults, validTimezone } from "../lib/parentAlertRules";
 import { readParentAlertPrefs } from "../lib/parentAlerts";
@@ -86,7 +86,7 @@ router.post("/home/snoozes", async (req, res) => {
     if (!scope) return;
     const body = (req.body ?? {}) as { key?: unknown; until?: unknown; read?: unknown; timezone?: unknown };
     const until = body.read === true ? await readUntil(scope, body.timezone) : snoozeUntil(body.until);
-    if (!isSnoozeKey(body.key) || !until) {
+    if (!isSnoozeKey(body.key) || !until || (body.read === true && !isReadableHomeRow(body.key))) {
       res.status(400).json({ error: "Bad item or time" });
       return;
     }

@@ -32,6 +32,7 @@ import { householdZones } from "../lib/householdClock";
 import { isMissingTable, nullIfMissingTable } from "../lib/dbErrors";
 import { pendingKidJobs } from "../lib/maintenanceKidJobs";
 import { logger } from "../lib/logger";
+import { groceryAskerSources } from "../lib/voiceAskerMarks";
 
 onActivityError((what, name) => logger.warn({ err: { name } }, what));
 
@@ -121,7 +122,7 @@ async function openThings(householdId: number): Promise<OpenThings> {
       .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)))),
     nullIfMissingTable(db.select({ startedAt: kioskTabletBatteryTable.alertStartedAt }).from(kioskTabletBatteryTable)
       .where(eq(kioskTabletBatteryTable.householdId, householdId)).limit(1)),
-    nullIfMissingTable(db.select({ memberId: groceryRequestsTable.memberId, createdAt: groceryRequestsTable.createdAt })
+    nullIfMissingTable(db.select({ id: groceryRequestsTable.id, memberId: groceryRequestsTable.memberId, createdAt: groceryRequestsTable.createdAt })
       .from(groceryRequestsTable)
       .where(and(eq(groceryRequestsTable.householdId, householdId), eq(groceryRequestsTable.status, "pending")))),
     nullIfMissingTable(db.select({ memberId: rewardRequestsTable.memberId, createdAt: rewardRequestsTable.createdAt })
@@ -132,10 +133,12 @@ async function openThings(householdId: number): Promise<OpenThings> {
       .where(and(eq(walletInvestRequestsTable.householdId, householdId), eq(walletInvestRequestsTable.status, "pending")))),
     pendingKidJobs(db, householdId),
   ]);
+  // Asks filed from the wall screen without a name and then moved to a kid by "Who's asking?" (empty before 0135).
+  const moved = await groceryAskerSources(householdId, (groceryAsks ?? []).filter(ask => ask.memberId !== null).map(ask => ask.id));
   return {
     thermostatAlerts: (alerts ?? []).map(alert => ({ id: alert.id, kind: alert.kind, label: thermostatLabel(alert.place, alert.name) })),
     tabletAlertStartedAt: tablet?.[0]?.startedAt ?? null,
-    groceryAsks: groceryAsks ?? [],
+    groceryAsks: (groceryAsks ?? []).map(ask => ({ memberId: ask.memberId, createdAt: ask.createdAt, ...(moved.get(ask.id) === "answer" ? { fromWallScreen: true } : {}) })),
     rewardAsks: rewardAsks ?? [],
     moneyAsks: moneyAsks ?? [],
     kidJobs,
@@ -148,10 +151,11 @@ async function openThings(householdId: number): Promise<OpenThings> {
  * home_item_returns (nothing before 0153), a waiting thing from today's or
  * yesterday's 9 AM on their clock.
  */
-async function comeBacks(scope: Scope, myMemberId: number | null, rows: Row[], open: OpenThings, browserZone: string | null): Promise<Map<number, Date>> {
+async function comeBacks(scope: Scope, myMemberId: number | null, rows: Row[], open: OpenThings, browserZone: string | null): Promise<{ backs: Map<number, Date>; pinned: Set<number> }> {
   const map = new Map<number, Date>();
+  const pinned = new Set<number>();
   const needing = rows.filter(row => isActionableKind(row.item.kind) && stillNeedsAction(row.item, open));
-  if (needing.length === 0) return map;
+  if (needing.length === 0) return { backs: map, pinned };
   const [returns, prefs, zones] = await Promise.all([
     nullIfMissingTable(db.select({ key: homeItemReturnsTable.itemKey, at: homeItemReturnsTable.cameBackAt }).from(homeItemReturnsTable).where(and(
       eq(homeItemReturnsTable.householdId, scope.householdId),
@@ -161,6 +165,11 @@ async function comeBacks(scope: Scope, myMemberId: number | null, rows: Row[], o
     householdZones([scope.householdId]),
   ]);
   const timed = new Map((returns ?? []).map(row => [row.key, row.at]));
+  // Before 0153 nothing comes back on a timer, so a thermostat alert or the hot tablet still going
+  // stays on Home however it was read, as before (else read once, it would stay quiet for good).
+  if (returns === null) {
+    for (const { item } of needing) if (item.kind === "tablet.hot" || thermostatAlertFor(item, open)) pinned.add(item.id);
+  }
   const zone = comeBackZone(prefs, zones.get(scope.householdId), browserZone);
   const now = Date.now();
   for (const { item } of needing) {
@@ -174,7 +183,7 @@ async function comeBacks(scope: Scope, myMemberId: number | null, rows: Row[], o
     }
     if (back) map.set(item.id, back);
   }
-  return map;
+  return { backs: map, pinned };
 }
 
 const browserZone = (value: unknown) => (typeof value === "string" && validTimezone(value) ? value : null);
@@ -197,8 +206,12 @@ function shape(row: Row, myMemberId: number | null, unread: boolean, needsAction
     cameBack: cameBackAt !== null && cameBackAt > item.updatedAt,
     unread,
     needsAction,
-    /** The tag its push wore, so the screen can close that push once it's read here. */
-    pushTag: activityPushTag(item, thermostatAlertFor(item, open)?.id ?? null),
+    /**
+     * The tag(s) its push wore, space-separated, so the screen can close that push once it's read
+     * here. Only while it's still happening: an old, finished row shares a tag (the tablet's, kids'
+     * asks) with a push that may be about something current.
+     */
+    pushTag: needsAction ? activityPushTag(item, thermostatAlertFor(item, open)?.id ?? null) : null,
   };
 }
 
@@ -226,11 +239,11 @@ router.get("/activity", async (req, res) => {
       rows.some(row => isActionableKind(row.item.kind)) ? openThings(scope.householdId) : NOTHING_OPEN,
       itemReads(scope, rows.map(row => row.item.id)),
     ]);
-    const backs = await comeBacks(scope, myMemberId, rows, open, browserZone(req.query.timezone));
+    const { backs, pinned } = await comeBacks(scope, myMemberId, rows, open, browserZone(req.query.timezone));
     const readOf = (id: number) => reads?.get(id) ?? null;
     const backOf = (id: number) => backs.get(id) ?? null;
     const cutoff = visitCutoff(readAt, parseTime(req.query.keepFrom));
-    const home = rows.filter(row => onHome(row.item, cutoff, myMemberId, open, readOf(row.item.id), backOf(row.item.id)))
+    const home = rows.filter(row => pinned.has(row.item.id) || onHome(row.item, cutoff, myMemberId, open, readOf(row.item.id), backOf(row.item.id)))
       // Newest first by when it was last put in front of this account, so what came back is at the top.
       .sort((a, b) => noticedAt(b.item, backOf(b.item.id)).getTime() - noticedAt(a.item, backOf(a.item.id)).getTime());
     // What still needs a parent goes before the cut, so a long unread list can't push it off Home.
@@ -279,7 +292,7 @@ router.get("/activity/history", async (req, res) => {
       itemReads(scope, page.map(row => row.item.id)),
       page.some(row => isActionableKind(row.item.kind)) ? openThings(scope.householdId) : NOTHING_OPEN,
     ]);
-    const backs = await comeBacks(scope, myMemberId, page, open, browserZone(req.query.timezone));
+    const { backs } = await comeBacks(scope, myMemberId, page, open, browserZone(req.query.timezone));
     res.set("Cache-Control", "no-store");
     res.json({
       items: page.map(row => {

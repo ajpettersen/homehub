@@ -51,8 +51,12 @@ export interface OpenThings {
   /** The wall tablet's heat alert, if it's still raised. */
   tabletAlertStartedAt: Date | null;
   /** Kids' asks still waiting for a parent. */
-  /** memberId null: an ask said at the wall screen without a name. */
-  groceryAsks: { memberId: number | null; createdAt: Date }[];
+  /**
+   * memberId null: an ask said at the wall screen without a name.
+   * fromWallScreen: filed nameless, then moved to a kid by "Who's asking?"
+   * (its activity row still has no actor).
+   */
+  groceryAsks: { memberId: number | null; createdAt: Date; fromWallScreen?: boolean }[];
   rewardAsks: { memberId: number; createdAt: Date }[];
   /** Asks to move Invest money to Spend (empty before migration 0131). */
   moneyAsks?: { memberId: number; createdAt: Date }[];
@@ -70,10 +74,14 @@ export const thermostatLabel = (place: string, name: string) => `${place} · ${n
 const ASK_SLACK_MS = 2 * 60_000;
 
 function askWaiting(row: FeedRow, asks: OpenThings["groceryAsks"]): boolean {
-  if (row.actorMemberId === null) return false;
   const from = row.createdAt.getTime() - ASK_SLACK_MS;
   const to = row.updatedAt.getTime() + ASK_SLACK_MS;
-  return asks.some(ask => ask.memberId === row.actorMemberId && ask.createdAt.getTime() >= from && ask.createdAt.getTime() <= to);
+  // A row with no actor is an ask filed from the wall screen with no name: it matches those asks,
+  // including one a kid's "Who's asking?" answer has since moved to them.
+  const sameAsker = (ask: OpenThings["groceryAsks"][number]) => row.actorMemberId === null
+    ? ask.memberId === null || ask.fromWallScreen === true
+    : ask.memberId === row.actorMemberId && ask.fromWallScreen !== true;
+  return asks.some(ask => sameAsker(ask) && ask.createdAt.getTime() >= from && ask.createdAt.getTime() <= to);
 }
 
 /** The active thermostat alert an activity row is about, if it's still up. */
@@ -151,7 +159,11 @@ export function onHome(
   row: FeedRow, cutoff: Date | null, myMemberId: number | null, open: OpenThings,
   itemReadAt: Date | null = null, cameBackAt: Date | null = null,
 ): boolean {
-  if (isActionableKind(row.kind) && !stillNeedsAction(row, open)) return false;
+  if (isActionableKind(row.kind)) {
+    if (!stillNeedsAction(row, open)) return false;
+    // Something still waiting is news to its asker too: a parent may file an ask in their own name.
+    return isUnread(row, cutoff, null, itemReadAt, cameBackAt);
+  }
   return isUnread(row, cutoff, myMemberId, itemReadAt, cameBackAt);
 }
 

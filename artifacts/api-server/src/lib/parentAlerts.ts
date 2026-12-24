@@ -50,6 +50,9 @@ import {
   ringBatteryAgainAlert,
   tabletAgainAlert,
   thermostatAgainAlert,
+  againSentFrom,
+  timedQuiet,
+  withoutAccounts,
   isQuietNow,
   homeCheckDueAlert,
   lastKidsPushKey,
@@ -73,6 +76,7 @@ import { keepRingBatteriesInLine, lowRingBatteries, onRingBatteryError, watchRin
 import { guessedGroceryAsks } from "./voiceAskerMarks";
 import { dueHomeChecks } from "./homeCheckReminders";
 import { tabletItemKey, thermostatItemKey, timedComeBack } from "./comeBackRules";
+import { FRESH_MS as TABLET_FRESH_MS } from "./tabletHeat";
 
 /** Missing table (42P01) or column (42703): migration 0121 hasn't been applied. */
 
@@ -302,8 +306,10 @@ async function tabletAlerts(householdIds: number[], now: number): Promise<Parent
   for (const row of rows) {
     if (row.alertStartedAt) {
       const startedAt = row.alertStartedAt.getTime();
-      alerts.push(tabletHotAlert(row.householdId, startedAt, row.temperatureF));
-      for (const back of returns.get(`${row.householdId}|${tabletItemKey(startedAt)}`) ?? []) {
+      const backs = returns.get(`${row.householdId}|${tabletItemKey(startedAt)}`) ?? [];
+      // Once it has come back to a parent, the first push is stale for them, however long ago that was.
+      alerts.push(withoutAccounts(tabletHotAlert(row.householdId, startedAt, row.temperatureF), backs.map(back => back.clerkId)));
+      for (const back of backs.filter(recent(now))) {
         alerts.push(tabletAgainAlert(row.householdId, startedAt, row.temperatureF, back));
       }
     } else if (row.alertClearedAt && now - row.alertClearedAt.getTime() <= CLEAR_MAX_AGE_MS) {
@@ -348,8 +354,9 @@ async function thermostatAlerts(householdIds: number[], now: number): Promise<Pa
       if (!row.clearedAt) {
         // Shown in the app and on the wall screen only while it's still happening.
         if (limits.alertsEnabled && stillHappening(row, entries, settings)) {
-          alerts.push(thermostatRaisedAlert(row));
-          for (const back of returns.get(`${householdId}|${thermostatItemKey(row.id)}`) ?? []) alerts.push(thermostatAgainAlert(row, back));
+          const backs = returns.get(`${householdId}|${thermostatItemKey(row.id)}`) ?? [];
+          alerts.push(withoutAccounts(thermostatRaisedAlert(row), backs.map(back => back.clerkId)));
+          for (const back of backs.filter(recent(now))) alerts.push(thermostatAgainAlert(row, back));
         }
         continue;
       }
@@ -460,15 +467,15 @@ async function homeCheckAlerts(householdIds: number[], zones: Map<number, string
 /** A come-back this old isn't pushed to a phone that missed it: the next one will come. */
 const AGAIN_PUSH_MAX_AGE_MS = 2 * 60 * 60_000;
 
-/** Timed come-backs (thermostat, tablet) of the last two hours, by "householdId|itemKey". Empty before 0153. */
-async function recentReturns(householdIds: number[], now: number): Promise<Map<string, Array<{ clerkId: string; at: number; readingF: number | null }>>> {
+/** A come-back recent enough to push (AGAIN_PUSH_MAX_AGE_MS). */
+const recent = (now: number) => (back: { at: number }) => back.at > now - AGAIN_PUSH_MAX_AGE_MS;
+
+/** Timed come-backs (thermostat, tablet), by "householdId|itemKey", however old (pushes use only recent ones). Empty before 0153. */
+async function recentReturns(householdIds: number[], _now: number): Promise<Map<string, Array<{ clerkId: string; at: number; readingF: number | null }>>> {
   const map = new Map<string, Array<{ clerkId: string; at: number; readingF: number | null }>>();
   if (householdIds.length === 0) return map;
   try {
-    const rows = await db.select().from(homeItemReturnsTable).where(and(
-      inArray(homeItemReturnsTable.householdId, householdIds),
-      gt(homeItemReturnsTable.cameBackAt, new Date(now - AGAIN_PUSH_MAX_AGE_MS)),
-    ));
+    const rows = await db.select().from(homeItemReturnsTable).where(inArray(homeItemReturnsTable.householdId, householdIds));
     for (const row of rows) {
       const key = `${row.householdId}|${row.itemKey}`;
       map.set(key, [...(map.get(key) ?? []), { clerkId: row.clerkId, at: row.cameBackAt.getTime(), readingF: row.readingF }]);
@@ -506,7 +513,8 @@ async function parentAccounts(householdIds: number[], now: Date): Promise<Array<
   return rows.map(row => ({
     clerkId: row.clerkId,
     householdId: row.householdId,
-    quiet: isQuietNow(prefsOrDefaults(byMember.get(`${row.householdId}:${row.memberId}`)), now, zones.get(row.householdId) ?? "UTC"),
+    // Their own clock, else the household's; an unknown one holds a repeat (only the 5° rule gets through).
+    quiet: timedQuiet(prefsOrDefaults(byMember.get(`${row.householdId}:${row.memberId}`)), now, zones.get(row.householdId)),
   }));
 }
 
@@ -528,6 +536,9 @@ export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promis
   }
   type Live = { householdId: number; key: string; kind: "low" | "high" | "offline" | "tablet"; startedAt: number; startF: number | null; nowF: number | null };
   const live: Live[] = [];
+  // Still raised, whether or not it can come back right now: only these keep their rows. A reading
+  // bouncing around the limit, a stale provider or a tablet gone quiet doesn't reset the clock.
+  const raised = new Set<string>();
   const thermostats = await db.select().from(thermostatAlertsTable).where(and(
     isNull(thermostatAlertsTable.clearedAt),
     onlyHouseholds ? inArray(thermostatAlertsTable.householdId, onlyHouseholds) : undefined,
@@ -538,6 +549,7 @@ export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promis
     const settings = await loadThermostatSettings(householdId);
     for (const row of thermostats.filter(candidate => candidate.householdId === householdId)) {
       if (signInKeys.has(row.thermostatKey)) continue;
+      raised.add(`${householdId}|${thermostatItemKey(row.id)}`);
       if (!(settings.get(row.thermostatKey) ?? settingsOrDefaults(undefined)).alertsEnabled || !stillHappening(row, entries, settings)) continue;
       const entry = entries.find(candidate => candidate.key === row.thermostatKey);
       const reporting = entry && !entry.stale && entry.reading.online && entry.reading.temperature !== null;
@@ -547,18 +559,20 @@ export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promis
       });
     }
   }
-  const tablets = await db.select({ householdId: kioskTabletBatteryTable.householdId, startedAt: kioskTabletBatteryTable.alertStartedAt })
+  const tablets = await db.select({ householdId: kioskTabletBatteryTable.householdId, startedAt: kioskTabletBatteryTable.alertStartedAt, reportedAt: kioskTabletBatteryTable.reportedAt })
     .from(kioskTabletBatteryTable)
     .where(and(isNotNull(kioskTabletBatteryTable.alertStartedAt), onlyHouseholds ? inArray(kioskTabletBatteryTable.householdId, onlyHouseholds) : undefined))
-    .catch((err): Array<{ householdId: number; startedAt: Date | null }> => { if (needsMigration(err)) return []; throw err; });
+    .catch((err): Array<{ householdId: number; startedAt: Date | null; reportedAt: Date | null }> => { if (needsMigration(err)) return []; throw err; });
   for (const row of tablets) {
     if (!row.startedAt) continue;
+    raised.add(`${row.householdId}|${tabletItemKey(row.startedAt.getTime())}`);
+    // A tablet that stopped reporting while hot isn't known to be hot any more: no repeat until it reports again.
+    if (!row.reportedAt || nowMs - row.reportedAt.getTime() > TABLET_FRESH_MS) continue;
     live.push({ householdId: row.householdId, key: tabletItemKey(row.startedAt.getTime()), kind: "tablet", startedAt: row.startedAt.getTime(), startF: null, nowF: null });
   }
 
   // Ended: the alert cleared, or a new hot spell started.
-  const liveKeys = new Set(live.map(item => `${item.householdId}|${item.key}`));
-  for (const row of existing.filter(candidate => !liveKeys.has(`${candidate.householdId}|${candidate.itemKey}`))) {
+  for (const row of existing.filter(candidate => !raised.has(`${candidate.householdId}|${candidate.itemKey}`))) {
     await db.delete(homeItemReturnsTable).where(and(
       eq(homeItemReturnsTable.householdId, row.householdId),
       eq(homeItemReturnsTable.clerkId, row.clerkId),
@@ -581,13 +595,23 @@ export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promis
         quiet: account.quiet,
       });
       if (!decision) continue;
-      came += 1;
-      await db.insert(homeItemReturnsTable)
-        .values({ householdId: item.householdId, clerkId: account.clerkId, itemKey: item.key, cameBackAt: now, readingF: item.nowF })
-        .onConflictDoUpdate({
-          target: [homeItemReturnsTable.householdId, homeItemReturnsTable.clerkId, homeItemReturnsTable.itemKey],
-          set: { cameBackAt: now, readingF: item.nowF },
-        });
+      // The reading the next 5° check compares against: now's, else the last one kept (an empty cache
+      // after a deploy or a stale provider mustn't switch the rule off), else the alert's own.
+      const readingF = item.nowF ?? last?.readingF ?? item.startF;
+      // Only if nobody else (a second server during a deploy) got there first: the loser neither writes nor counts.
+      const written = last
+        ? await db.update(homeItemReturnsTable).set({ cameBackAt: now, readingF }).where(and(
+          eq(homeItemReturnsTable.householdId, item.householdId),
+          eq(homeItemReturnsTable.clerkId, account.clerkId),
+          eq(homeItemReturnsTable.itemKey, item.key),
+          // At the millisecond precision it was read with.
+          sql`date_trunc('milliseconds', ${homeItemReturnsTable.cameBackAt}) = ${last.cameBackAt.toISOString()}::timestamptz`,
+        )).returning({ key: homeItemReturnsTable.itemKey })
+        : await db.insert(homeItemReturnsTable)
+          .values({ householdId: item.householdId, clerkId: account.clerkId, itemKey: item.key, cameBackAt: now, readingF })
+          .onConflictDoNothing()
+          .returning({ key: homeItemReturnsTable.itemKey });
+      if (written.length > 0) came += 1;
     }
   }
   return came;
@@ -600,6 +624,16 @@ async function sentKeys(keys: string[]): Promise<Set<string>> {
   const rows = await db.select({ key: notificationDeliveryTable.dedupeKey }).from(notificationDeliveryTable)
     .where(and(inArray(notificationDeliveryTable.dedupeKey, keys), isNotNull(notificationDeliveryTable.sentAt)));
   return new Set(rows.map(row => row.key));
+}
+
+/** Sent come-backs of these first pushes (`parent:<key>:again:…`). Keys are fixed shapes (letters, digits, - and :), so LIKE needs no escaping. */
+async function sentAgainKeys(firstKeys: string[]): Promise<string[]> {
+  if (firstKeys.length === 0) return [];
+  const rows = await db.select({ key: notificationDeliveryTable.dedupeKey }).from(notificationDeliveryTable).where(and(
+    isNotNull(notificationDeliveryTable.sentAt),
+    sql`(${sql.join(firstKeys.map(key => sql`${notificationDeliveryTable.dedupeKey} LIKE ${`parent:${key}:again:%`}`), sql` OR `)})`,
+  ));
+  return rows.map(row => row.key);
 }
 
 /** Kids' asks this old still come back each morning (Activity keeps a month). */
@@ -775,7 +809,9 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     asks.grocery.length + asks.reward.length + asks.money.length + waiting.grocery.length + waiting.reward.length + waiting.money.length + ideas.length > 0
       ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
   ]);
-  const plans = planParentAlerts({ alerts, kidAsks: asks, waitingAsks: waiting, calendarIdeas: ideas, zones: found.zones, devices, sent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
+  // "Back to normal" also follows a come-back that was the only push a phone got.
+  const againSent = againSentFrom(await sentAgainKeys([...new Set(alerts.flatMap(alert => (alert.follows ? [alert.follows] : [])))]));
+  const plans = planParentAlerts({ alerts, kidAsks: asks, waitingAsks: waiting, calendarIdeas: ideas, zones: found.zones, devices, sent, againSent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
   return { plans, zones: found.zones };
 }
 

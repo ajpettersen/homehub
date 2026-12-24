@@ -119,4 +119,18 @@ assert.equal(parseTime("soon"), null);
 assert.equal(parseTime(undefined), null);
 assert.equal(parseTime(["2026-12-14"]), null);
 
+// A grocery ask said at the wall screen without a name (no actor): it waits like any other.
+const wallAsk = row("request.grocery", 5, { createdAt: t(-60), actorMemberId: null });
+assert.equal(stillNeedsAction(wallAsk, { ...open, groceryAsks: [{ memberId: null, createdAt: t(-60) }] }), true, "a nameless ask still waiting");
+assert.equal(onHome(wallAsk, readAt, AJ, { ...open, groceryAsks: [{ memberId: null, createdAt: t(-60) }] }), true, "on Home until read");
+assert.equal(stillNeedsAction(wallAsk, { ...open, groceryAsks: [{ memberId: 7, createdAt: t(-60), fromWallScreen: true }] }), true, "moved to a kid by \"Who's asking?\": still the same ask");
+assert.equal(stillNeedsAction(wallAsk, { ...open, groceryAsks: [{ memberId: 7, createdAt: t(-60) }] }), false, "a kid's own ask is the kid's row, not this one");
+assert.equal(stillNeedsAction(wallAsk, { ...open, groceryAsks: [] }), false, "answered");
+
+// An ask filed in a parent's own name still shows on that parent's Home (a parent may ask by voice).
+const mineAsk = row("request.grocery", 5, { createdAt: t(-60), actorMemberId: AJ });
+assert.equal(onHome(mineAsk, readAt, AJ, { ...open, groceryAsks: [{ memberId: AJ, createdAt: t(-60) }] }), true, "my own ask, still waiting");
+assert.equal(onHome(mineAsk, t(10), AJ, { ...open, groceryAsks: [{ memberId: AJ, createdAt: t(-60) }] }), false, "read: archived as usual");
+assert.equal(onHome(row("chore.done", 5, { actorMemberId: AJ }), readAt, AJ, open), false, "my own ordinary news is never new");
+
 console.log("activity feed tests passed");

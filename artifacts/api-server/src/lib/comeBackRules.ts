@@ -53,6 +53,24 @@ export function dailyMarkTime(prefs: ClockPrefs): string {
   return DAILY_AT;
 }
 
+/**
+ * "HH:MM" (or "24:00", the day's end): a daily come-back's push may go until
+ * this. 8 PM, unless the parent's quiet hours run past it from before 9 AM:
+ * then from when they end until they start again, or the day ends, so it's
+ * late rather than never.
+ */
+export function dailyPushUntil(prefs: ClockPrefs): string {
+  const mark = dailyMarkTime(prefs);
+  if (mark < DAILY_PUSH_UNTIL) return DAILY_PUSH_UNTIL;
+  return prefs.quietStart > mark ? prefs.quietStart : "24:00";
+}
+
+/** Whole days from one "YYYY-MM-DD" to a later one. */
+export function daysBetween(from: string, to: string): number {
+  const ms = (day: string) => { const [y, m, d] = day.split("-").map(Number); return Date.UTC(y!, m! - 1, d!); };
+  return Math.round((ms(to) - ms(from)) / 86_400_000);
+}
+
 function zoneOffsetMs(at: number, zone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
