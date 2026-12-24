@@ -218,6 +218,11 @@ export const SAME_GAME_MS = 2 * 60 * 60_000;
 /**
  * Today's next game (household's day, `timeZone`) that hasn't started, for a team in `teams`,
  * that no other family event covers. Null when there's none.
+ *
+ * A game that started in the last two hours still counts when merging copies of the same game,
+ * so once it starts, a copy of it ("Wolves watch party" at 7:30, "Wolves game" at the TV's 7:10)
+ * doesn't become the next game. The screen also keeps to one chant per team every two hours and
+ * three a day (lib/kioskGameChant.ts chantedLately on the web), whatever this sends.
  */
 export function gameToday(input: {
   teams: Array<{ league: string; name: string }>;
@@ -237,7 +242,8 @@ export function gameToday(input: {
   const consider = (event: CalendarEventLike, schedule: boolean) => {
     if (event.allDay) return;
     const at = Date.parse(event.start);
-    if (!Number.isFinite(at) || at <= nowMs) return;
+    // Kept up to two hours after the start, only so later copies of the same game merge into it.
+    if (!Number.isFinite(at) || at <= nowMs - SAME_GAME_MS) return;
     if (dateInMaintenanceTimeZone(input.timeZone, new Date(at)) !== today) return;
     const team = match(event.title);
     if (team) found.push({ ...team, at, schedule });
@@ -246,7 +252,8 @@ export function gameToday(input: {
   for (const event of input.schedules) consider(event, true);
   if (found.length === 0) return null;
 
-  // One per game: the same team within two hours. A game schedule's time is the official one.
+  // One per game: the same team within two hours (a game that already started included). A game
+  // schedule's time is the official one.
   found.sort((a, b) => a.at - b.at || a.order - b.order);
   const games: Found[] = [];
   for (const game of found) {
@@ -262,6 +269,7 @@ export function gameToday(input: {
     .filter(span => Number.isFinite(span.start) && Number.isFinite(span.end) && span.end > span.start);
   const home = (at: number) => !out.some(span => span.start <= at && at < span.end);
 
-  const next = games.filter(game => home(game.at)).sort((a, b) => a.at - b.at || a.order - b.order)[0];
+  // Only a game still ahead: one that started (with any copies merged into it) is over for the chant.
+  const next = games.filter(game => game.at > nowMs && home(game.at)).sort((a, b) => a.at - b.at || a.order - b.order)[0];
   return next ? { teamShort: next.short, sport: next.sport, startsAt: new Date(next.at).toISOString() } : null;
 }

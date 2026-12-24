@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  CHANT_KEEP_MS, CHANT_LEAD_MS, CHANT_LINES, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow,
-  gamePopup, gamePopupTitle, readChantMemory, soonWords,
+  CHANTS_PER_DAY, CHANT_KEEP_MS, CHANT_LEAD_MS, CHANT_LINES, CHANT_TEAM_GAP_MS, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid,
+  chantWindow, chantedLately, gamePopup, gamePopupTitle, readChantMemory, soonWords,
 } from "../src/lib/kioskGameChant.ts";
 
 const local = (hh, mm) => { const d = new Date(2026, 11, 23); d.setHours(hh, mm, 0, 0); return d; };
@@ -19,6 +19,7 @@ assert.equal(chantGame({ teamShort: "Wild", sport: "hockey", startsAt: "soon" })
 assert.equal(chantGame({ teamShort: "x".repeat(41), sport: "hockey", startsAt: local(19, 0).toISOString() }), null);
 assert.equal(chantGame({ teamShort: "Gophers", sport: "curling", startsAt: local(19, 0).toISOString() }).sport, "other");
 assert.equal(chantGame({ teamShort: "  Golden   Knights ", sport: "hockey", startsAt: local(19, 0).toISOString() }).teamShort, "Golden Knights");
+assert.equal(chantGame({ teamShort: "Wolves:x", sport: "basketball", startsAt: local(19, 0).toISOString() }), null, "no \":\" (the memory's keys use it)");
 
 // The five minutes before the start; nothing before, nothing once it's started.
 assert.equal(CHANT_LEAD_MS, 5 * 60_000);
@@ -54,6 +55,71 @@ assert.equal(chantWindow(wolves, at + 60_000), "over");
     const read = readChantMemory(bad);
     assert.deepEqual(Object.keys(read.said).length, 0, bad);
     assert.ok(read.turn >= 0, bad);
+  }
+}
+
+// Once per game is once per team every two hours, and three a day at most (security review of #295:
+// a game's key is its team and start, so a copy at another time was a new game).
+{
+  const min = 60_000;
+  const hour = 60 * min;
+  assert.equal(CHANT_TEAM_GAP_MS, 2 * hour);
+  assert.equal(CHANTS_PER_DAY, 3);
+  const game = (team, hh, mm, sport = "basketball") => chantGame({ teamShort: team, sport, startsAt: local(hh, mm).toISOString() });
+  let memory = readChantMemory(null);
+  const first = game("Wolves", 19, 0);
+  assert.equal(chantedLately(memory, first, first.at - 5 * min), false, "nothing chanted yet");
+  memory = chantMemoryAfter(memory, first, first.at - 5 * min); // 6:55
+  // The watch party at 7:30 and the TV's 7:10 are copies of the same game: no second chant.
+  assert.equal(chantedLately(memory, game("Wolves", 19, 30), local(19, 25).getTime()), true, "watch party at 7:30");
+  assert.equal(chantedLately(memory, game("Wolves", 19, 10), local(19, 5).getTime()), true, "the TV's 7:10");
+  assert.equal(chantedLately(memory, game("Wolves", 20, 50), local(20, 45).getTime()), true, "still within two hours");
+  assert.equal(chantedLately(memory, game("Wolves", 21, 0), local(20, 55).getTime()), false, "two hours on, a new game (a doubleheader)");
+  // Another team is its own, and a name that only starts the same is another team.
+  assert.equal(chantedLately(memory, game("Wild", 19, 30, "hockey"), local(19, 25).getTime()), false);
+  assert.equal(chantedLately(memory, game("Wolverines", 19, 30), local(19, 25).getTime()), false);
+  // Three a day, whichever teams; the oldest falls out after 24 hours.
+  memory = chantMemoryAfter(memory, game("Wild", 19, 30, "hockey"), local(19, 25).getTime());
+  memory = chantMemoryAfter(memory, game("Twins", 20, 0, "baseball"), local(19, 55).getTime());
+  assert.equal(chantedLately(memory, game("Vikings", 21, 0, "football"), local(20, 55).getTime()), true, "a fourth today");
+  assert.equal(chantedLately(memory, game("Vikings", 21, 0, "football"), local(18, 56).getTime() + 24 * hour), false, "a day after the first");
+}
+
+// A run of game-shaped events (anyone's "Wolves vs Lakers" invitations, or a published feed), with a
+// server that names a new game each time (the worst case): one chant per team every two hours, three a day.
+{
+  const min = 60_000;
+  const hour = 60 * min;
+  const dayStart = local(0, 0).getTime();
+  // The hook's own order: the five minutes, said already, chanted lately, then it chants.
+  function screen(gameAt, from, to) {
+    let memory = readChantMemory(null);
+    const chants = [];
+    for (let now = from; now < to; now += min) {
+      const game = chantGame(gameAt(now));
+      if (!game || chantWindow(game, now) !== "open" || chantSaid(memory, game) || chantedLately(memory, game, now)) continue;
+      memory = chantMemoryAfter(memory, game, now);
+      chants.push({ team: game.teamShort, at: now });
+    }
+    return chants;
+  }
+  // Events every 10 minutes for two days; the server sends the next one still ahead.
+  const teams = [["Wolves", "basketball"], ["Wild", "hockey"], ["Twins", "baseball"], ["Vikings", "football"]];
+  for (const mixed of [false, true]) {
+    const starts = [];
+    for (let t = dayStart + 5 * min, i = 0; t < dayStart + 48 * hour; t += 10 * min, i++) starts.push({ at: t, team: mixed ? teams[i % teams.length] : teams[0] });
+    const chants = screen(now => {
+      const next = starts.find(start => start.at > now);
+      return next ? { teamShort: next.team[0], sport: next.team[1], startsAt: new Date(next.at).toISOString() } : null;
+    }, dayStart, dayStart + 48 * hour);
+    assert.ok(chants.length > 0, "it still chants");
+    for (const chant of chants) {
+      const day = chants.filter(other => other.at <= chant.at && chant.at - other.at < 24 * hour);
+      assert.ok(day.length <= CHANTS_PER_DAY, `at most three in any 24 hours (${mixed ? "mixed" : "one team"})`);
+      const before = chants.filter(other => other.team === chant.team && other.at < chant.at).at(-1);
+      assert.ok(!before || chant.at - before.at >= 2 * hour, `one per team every two hours (${mixed ? "mixed" : "one team"})`);
+    }
+    assert.equal(chants.length, 6, "three a day over two days");
   }
 }
 
@@ -104,6 +170,13 @@ assert.equal(popup.speak, undefined, "no line of its own: the chant says it");
     assert.ok(hook.includes(check), `waits on ${check}`);
   }
   assert.match(hook, /speak\(line, OWNER/, "said through the normal speech path (the server clears it)");
+  // The guard sits after the five-minute check and before anything waits or is remembered.
+  const order = ['if (phase === "before")', "if (chantedLately(memory, parsed!, now)) { later(parsed!.at - now + 50); return; }", "if (waiting())", "writeMemory(chantMemoryAfter("]
+    .map(text => hook.indexOf(text));
+  assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `guard order: ${order}`);
+  // While it runs, a camera or a full-screen overlay (the bus countdown) stops it, not only Talk, a timer, cooking or a PIN pad.
+  assert.match(hook, /setInterval\(\(\) => \{\s*if \(run\.current !== token\) window\.clearInterval\(watch\);\s*else if \(overlayUp\(\) \|\| kioskCameraOpen\(\)\) stop\(\);/);
+  assert.match(hook, /useEffect\(\(\) => \{ if \(busy\) stop\(\); \}, \[busy, stop\]\);/);
   assert.ok(!/isOwnLine/.test(hook), "never added to the screen's own fixed lines");
   const kiosk = readFileSync(new URL("../src/pages/Kiosk.tsx", import.meta.url), "utf8");
   assert.match(kiosk, /useKioskGameChant\(readySummary\?\.game, !!readySummary, voice\.phase\.kind !== "idle" \|\| ringing \|\| !!cooking \|\| pinUp\)/);

@@ -9,7 +9,8 @@ import type { PopupItem } from "./kioskPopups.ts";
 // sends only `{ teamShort, sport, startsAt }` (summary.game). Five minutes
 // before the start the screen pops up "Wolves · tip-off at 7:00", claps a
 // rhythm and Homie says a short chant ("Let's go Wolves! Tip-off in five!"),
-// once per game (remembered in localStorage, so a reload doesn't repeat it).
+// once per game (remembered in localStorage, so a reload doesn't repeat it),
+// never twice for a team within two hours and at most three times a day.
 // The pop-up goes away at the start. components/kiosk/useKioskGameChant.ts
 // waits for a quiet moment (never over Talk, a ringing timer, cooking, a
 // camera, a PIN pad or the bus countdown, never 10 PM–6 AM, only when sound
@@ -28,13 +29,18 @@ export const CHANT_LEAD_MS = 5 * 60_000;
 export const GAME_CHANT_KEY = "homehub.kiosk.gameChant";
 /** A game's entry is kept this long (a game is over long before). */
 export const CHANT_KEEP_MS = 2 * 24 * 60 * 60_000;
+/** No chant within this long of the same team's last one (a copy of a game, or a run of game-shaped events). */
+export const CHANT_TEAM_GAP_MS = 2 * 60 * 60_000;
+/** At most this many chants in any 24 hours, whatever the calendars hold. */
+export const CHANTS_PER_DAY = 3;
 
 /** summary.game, checked (it's the server's, but an odd one must never break the screen). */
 export function chantGame(value: unknown): ChantGame | null {
   if (!value || typeof value !== "object") return null;
   const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown };
   const teamShort = typeof game.teamShort === "string" ? game.teamShort.replace(/\s+/g, " ").trim() : "";
-  if (!teamShort || teamShort.length > 40) return null;
+  // No ":" (the server never sends one): chantedLately reads the team back out of "game:<team>:<start>".
+  if (!teamShort || teamShort.length > 40 || teamShort.includes(":")) return null;
   const at = typeof game.startsAt === "string" ? Date.parse(game.startsAt) : Number.NaN;
   if (!Number.isFinite(at)) return null;
   const sport = SPORTS.includes(game.sport as ChantSport) ? game.sport as ChantSport : "other";
@@ -141,6 +147,18 @@ export function readChantMemory(raw: string | null | undefined): ChantMemory {
 
 export function chantSaid(memory: ChantMemory, game: ChantGame): boolean {
   return chantKey(game) in memory.said;
+}
+
+/**
+ * Once per game means once per team every two hours, and three chants a day at most: a game's
+ * key is its team and start, so a copy of the game at another time (a watch party at 7:30, the
+ * TV's 7:10) or anyone's run of "Wolves vs Lakers" invitations would otherwise be a new game
+ * each time (security review of #295). Team names never hold ":", so the key's prefix is the team.
+ */
+export function chantedLately(memory: ChantMemory, game: ChantGame, now: number): boolean {
+  const recent = Object.entries(memory.said).filter(([, at]) => now - at < 24 * 60 * 60_000);
+  return recent.length >= CHANTS_PER_DAY
+    || recent.some(([key, at]) => key.startsWith(`game:${game.teamShort}:`) && now - at < CHANT_TEAM_GAP_MS);
 }
 
 /** The memory once this game's chant starts: marked said, the next line's turn, old games dropped. */
