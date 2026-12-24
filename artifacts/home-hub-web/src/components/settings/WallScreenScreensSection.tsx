@@ -181,7 +181,7 @@ export function WallScreenScreensSection() {
                             memberIds: on ? screen.memberIds.filter(id => id !== parentId) : [...screen.memberIds, parentId],
                           }, "Saved.")}
                           style={on ? personStyle(parent.color) : undefined}
-                          className={`h-9 rounded-full border px-4 text-sm font-semibold ${on ? "border-transparent" : "border-border hover:bg-muted"}`}
+                          className={`min-h-9 max-w-full break-words rounded-full border px-4 py-1.5 text-sm font-semibold ${on ? "border-transparent" : "border-border hover:bg-muted"}`}
                         >
                           {parent.name}
                         </button>
@@ -295,10 +295,12 @@ function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
           const away = list !== null && !listed.some(item => item.id === room.id);
           return (
             <label key={room.id}
-              className={`flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${on ? "border-primary bg-primary/10" : "border-border hover:bg-muted"} ${busy ? "opacity-60" : ""}`}>
-              <input type="checkbox" checked={on} disabled={busy || list === null} onChange={() => toggle(room)} className="h-4 w-4 accent-primary" />
-              <span>{room.name}</span>
-              {away && <span className="text-xs font-normal text-muted-foreground">(not answering)</span>}
+              className={`flex min-h-10 max-w-full cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${on ? "border-primary bg-primary/10" : "border-border hover:bg-muted"} ${busy ? "opacity-60" : ""}`}>
+              <input type="checkbox" checked={on} disabled={busy || list === null} onChange={() => toggle(room)} className="h-4 w-4 shrink-0 accent-primary" />
+              <span className="min-w-0 break-words">
+                {room.name}
+                {away && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(not answering)</span>}
+              </span>
             </label>
           );
         })}
