@@ -1,5 +1,5 @@
 import { Link } from "wouter";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { KidBestsList } from "./KidBestsList";
 import { ArrowDown, ArrowUp, Check, Copy, Dumbbell, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, Trophy, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ROUTINE_ICON_KEYS, ROUTINE_ICON_SET, routineIcon } from "@/components/kiosk/routineIcons";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { guessRoutineIcon } from "@/lib/routineIconGuess";
 
 // Kids → Routines: morning, after school and bedtime routines per kid, shown
 // on the kitchen's wall screen one step at a time while the window is open.
@@ -16,6 +17,9 @@ import { PersonAvatar } from "@/components/PersonAvatar";
 // place, may be made for several kids at once (one routine each), and "Copy
 // to…" makes the same one for more kids later. Editing opens the form in place
 // of its row, so on a phone it opens where the parent tapped.
+// A new gym workout starts for nobody, on today only (owner, 2026-12-24: a
+// workout had landed on the wrong kid and every day); a step's picture follows
+// its words (lib/routineIconGuess.ts) until the parent picks one.
 
 /** Where a routine shows: the kitchen's wall screen, or the gym screen as a kid's workout. */
 type Place = "kitchen" | "gym";
@@ -30,6 +34,8 @@ interface Routine {
   /** Missing from a server before this change: the kitchen's. */
   showsOn?: Place;
   sets?: number;
+  /** A gym workout for this one day only (migration 0154; the owner's assistant makes these). */
+  date?: string | null;
   steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null }[];
 }
 /** "snow_or_cold": the wall screen shows the step only on a snowy or cold day (snow, snow on the ground, or a low under 32°F). */
@@ -67,7 +73,7 @@ const STARTERS: Starter[] = [
     { text: "Pajamas on", icon: "moon" }, { text: "Brush teeth", icon: "toothbrush" }, { text: "Read a book", icon: "book" }, { text: "Lights out", icon: "bed" },
   ] },
   { name: "Workout", label: "Gym workout", showsOn: "gym", ...ALL_DAY, days: 127, steps: [
-    { text: "10 push-ups", icon: "dumbbell" }, { text: "20 jumping jacks", icon: "jump" }, { text: "10 squats", icon: "stretch" }, { text: "30-second plank", icon: "timer" },
+    { text: "10 push-ups", icon: "push-up" }, { text: "20 jumping jacks", icon: "jump" }, { text: "10 squats", icon: "squat" }, { text: "30-second plank", icon: "plank" },
   ] },
 ];
 
@@ -77,7 +83,8 @@ type KeepScore = "highest" | "fastest" | "longest";
 const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
   { value: null, label: "No score" }, { value: "highest", label: "Highest score" }, { value: "fastest", label: "Fastest time" }, { value: "longest", label: "Longest time" },
 ];
-type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null };
+/** `auto`: the picture still follows the words (nobody picked one). */
+type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null; auto?: boolean };
 type Draft = {
   memberId: string;
   /** Who a new routine is for: one routine each. A change is for `memberId` alone. */
@@ -86,6 +93,8 @@ type Draft = {
   showsOn: Place; sets: number;
   /** Whether the parent typed the stars (else they follow the place's default). */
   pointsSet: boolean;
+  /** A one-day gym workout's date: shown, never changed here. */
+  date: string | null;
   steps: DraftStep[];
 };
 
@@ -97,6 +106,21 @@ function timeLabel(time: string): string {
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
 }
 
+/** The picture its words suggest, if the app has it. */
+function guessedIcon(text: string): string {
+  const icon = guessRoutineIcon(text);
+  return ROUTINE_ICON_SET[icon] ? icon : "star";
+}
+/** A step's picture follows its words while it's what they'd suggest anyway (or Anything); a different one was picked. */
+const followsWords = (step: { text: string; icon: string }) => step.icon === "star" || step.icon === guessedIcon(step.text);
+
+/** "Thursday, December 25" for a one-day workout's date. */
+function dateLabel(date: string, long = false): string {
+  const [year, month, day] = date.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, long
+    ? { weekday: "long", month: "long", day: "numeric" } : { weekday: "short", month: "short", day: "numeric" });
+}
+
 function daysLabel(days: number): string {
   return PRESETS.find(preset => preset.days === days)?.label ?? DAY_NAMES.filter((_, index) => days & (1 << index)).join(", ");
 }
@@ -104,6 +128,29 @@ function daysLabel(days: number): string {
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
   return body?.error ?? fallback;
+}
+
+/**
+ * A step's words in a box that grows onto a second (or third) line rather than hiding the end of a long one on a phone.
+ * One line of text, like the inputs around it; Enter adds no line break.
+ */
+function StepText({ value, placeholder, label, onChange }: { value: string; placeholder: string; label: string; onChange: (text: string) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight + 2}px`; };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [value]);
+  return (
+    <textarea ref={ref} rows={1} value={value} maxLength={60} placeholder={placeholder} aria-label={label}
+      className="block min-h-10 w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] resize-none overflow-hidden rounded-xl border border-input bg-background px-3 py-2 text-sm leading-6 shadow-sm ring-offset-background transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:flex-1"
+      onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
+      onChange={event => onChange(event.target.value.replace(/[\r\n]+/g, " "))} />
+  );
 }
 
 export function KidRoutinesSection({ members, canEdit }: { members: Member[]; canEdit: boolean }) {
@@ -116,6 +163,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Save was pressed with something missing: from then on the form says what's still missing, live.
+  const [triedSave, setTriedSave] = useState(false);
   // "Copy to…": which routine, and the kids picked.
   const [copyFor, setCopyFor] = useState<string | null>(null);
   const [copyKids, setCopyKids] = useState<string[]>([]);
@@ -166,14 +215,19 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
 
   const start = (starter = STARTERS[0]) => {
     const showsOn = starter.showsOn ?? "kitchen";
-    const first = kids[0] ? String(kids[0].id) : "";
+    const gym = showsOn === "gym";
+    // A kitchen routine starts for the oldest kid on its usual days; a gym workout for nobody, today only.
+    const first = !gym && kids[0] ? String(kids[0].id) : "";
     setEditingId(null);
     setIconFor(null);
     setCopyFor(null);
     setNotice(null);
+    setError(null);
+    setTriedSave(false);
     setDraft({
-      memberId: first, memberIds: first ? [first] : [], name: starter.name, days: starter.days, startsAt: starter.startsAt, endsAt: starter.endsAt,
-      points: DEFAULT_POINTS[showsOn], pointsSet: false, showsOn, sets: SETS_DEFAULT, steps: starter.steps.map(step => ({ ...step })),
+      memberId: first, memberIds: first ? [first] : [], name: starter.name, days: gym ? 1 << new Date().getDay() : starter.days,
+      startsAt: starter.startsAt, endsAt: starter.endsAt, points: DEFAULT_POINTS[showsOn], pointsSet: false, showsOn, sets: SETS_DEFAULT, date: null,
+      steps: starter.steps.map(step => ({ ...step, auto: followsWords(step) })),
     });
   };
   const edit = (routine: Routine) => {
@@ -181,15 +235,18 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setIconFor(null);
     setCopyFor(null);
     setNotice(null);
+    setError(null);
+    setTriedSave(false);
     setDraft({
       memberId: routine.memberId, memberIds: [routine.memberId], name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
-      points: String(routine.points), pointsSet: true, showsOn: placeOf(routine), sets: routine.sets ?? SETS_DEFAULT,
-      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, keepScore: step.keepScore ?? null })),
+      points: String(routine.points), pointsSet: true, showsOn: placeOf(routine), sets: routine.sets ?? SETS_DEFAULT, date: routine.date ?? null,
+      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, keepScore: step.keepScore ?? null, auto: followsWords(step) })),
     });
   };
   /** Kitchen or gym: the stars follow the place's default until the parent types some; a gym workout is on all day. */
   const moveTo = (showsOn: Place) => {
-    if (!draft || draft.showsOn === showsOn) return;
+    // A one-day workout stays on the gym screen.
+    if (!draft || draft.showsOn === showsOn || draft.date) return;
     const allDay = draft.startsAt === ALL_DAY.startsAt && draft.endsAt === ALL_DAY.endsAt;
     setDraft({
       ...draft, showsOn,
@@ -201,6 +258,12 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   };
   const save = async () => {
     if (!draft) return;
+    if (missing.length) {
+      setNotice(null);
+      setError(null);
+      setTriedSave(true);
+      return;
+    }
     const gym = draft.showsOn === "gym";
     const forMany = !editingId;
     const body = {
@@ -237,7 +300,14 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       skipped.length ? `${names(skipped)} already ${skipped.length === 1 ? "has" : "have"} it.` : "",
     ].filter(Boolean).join(" "));
   };
-  const setStep = (index: number, change: Partial<DraftStep>) => draft && setDraft({ ...draft, steps: draft.steps.map((step, i) => i === index ? { ...step, ...change } : step) });
+  const setStep = (index: number, change: Partial<DraftStep>) => draft && setDraft({ ...draft, steps: draft.steps.map((step, i) => {
+    if (i !== index) return step;
+    const next = { ...step, ...change };
+    // Typing moves an unpicked picture along with the words; picking one stops that.
+    if (change.icon !== undefined) next.auto = false;
+    else if (change.text !== undefined && step.auto) next.icon = guessedIcon(change.text);
+    return next;
+  }) });
   const moveStep = (index: number, by: number) => {
     if (!draft) return;
     const steps = [...draft.steps];
@@ -249,8 +319,18 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
 
   const gymDraft = draft?.showsOn === "gym";
   const forMany = !editingId;
-  const valid = !!draft && (forMany ? draft.memberIds.length > 0 : !!draft.memberId) && !!draft.name.trim() && draft.days > 0
-    && (gymDraft || draft.startsAt < draft.endsAt) && draft.steps.length > 0 && draft.steps.every(step => step.text.trim());
+  /** What Save still needs, in plain words (Save says so rather than sitting greyed out). */
+  const missing = !draft ? [] : [
+    (forMany ? draft.memberIds.length === 0 : !draft.memberId) ? "pick who it's for" : "",
+    draft.name.trim() ? "" : "give it a name",
+    draft.days > 0 ? "" : "pick at least one day",
+    gymDraft || draft.startsAt < draft.endsAt ? "" : "make it end after it starts",
+    draft.steps.length > 0 && draft.steps.every(step => step.text.trim()) ? "" : `write every ${gymDraft ? "exercise" : "step"} (or remove the empty one)`,
+  ].filter(Boolean);
+  /** Who and when, said in words above Save. */
+  const forWhom = !draft ? "" : forMany ? (draft.memberIds.length ? names(draft.memberIds) : "") : kidById.get(draft.memberId)?.name.split(" ")[0] ?? "";
+  const when = !draft ? "" : draft.date ? `only ${dateLabel(draft.date, true)}` : draft.days === 0 ? ""
+    : draft.days === 127 ? "every day" : `on ${daysLabel(draft.days)}`;
   const kitchenRoutines = (routines ?? []).filter(routine => placeOf(routine) === "kitchen");
   const gymRoutines = (routines ?? []).filter(routine => placeOf(routine) === "gym");
 
@@ -341,7 +421,12 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       )}
       {!gymDraft && draft.startsAt >= draft.endsAt && <p className="text-xs font-semibold text-destructive">It has to end after it starts, on the same day.</p>}
 
-      <div className="space-y-2">
+      {draft.date ? (
+        <div className="space-y-1">
+          <p className="text-sm font-semibold">Day</p>
+          <p className="text-sm text-foreground">Only {dateLabel(draft.date, true)}. It won't come back next week.</p>
+        </div>
+      ) : <div className="space-y-2">
         <p className="text-sm font-semibold" id="routine-days">Days</p>
         <div className="flex gap-1.5" role="group" aria-labelledby="routine-days">
           {DAY_LETTERS.map((letter, index) => {
@@ -363,7 +448,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
       <div className="space-y-2">
         <p className="flex items-center gap-2 text-sm font-semibold"><ListOrdered className="h-4 w-4" /> {gymDraft ? "Exercises, in order" : "Steps, in order"}</p>
@@ -379,7 +464,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40">
                     <Icon className="h-5 w-5" />
                   </button>
-                  <Input value={step.text} maxLength={60} className="w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] lg:flex-1" placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
+                  <StepText value={step.text} placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={text => setStep(index, { text })} />
                   <div className="order-last -mr-2 flex shrink-0 items-center lg:mr-0">
                     <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
                     <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
@@ -418,18 +503,27 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
           })}
         </ol>
         {draft.steps.length < STEPS_MAX && (
-          <Button type="button" variant="outline" size="sm" className="h-11 md:h-9" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { text: "", icon: "star" }] })}>
+          <Button type="button" variant="outline" size="sm" className="h-11 md:h-9" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { text: "", icon: "star", auto: true }] })}>
             <Plus className="mr-1 h-4 w-4" /> {gymDraft ? "Add an exercise" : "Add a step"}
           </Button>
         )}
       </div>
 
+      <p className="text-sm" aria-live="polite">
+        <span className="font-semibold">For </span>
+        {forWhom ? <span className="font-semibold text-foreground">{forWhom}</span> : <span className="text-destructive">nobody yet</span>}
+        <span className="font-semibold">{" · "}</span>
+        {when ? <span className="text-foreground">{when}</span> : <span className="text-destructive">no day picked</span>}
+      </p>
+      {triedSave && missing.length > 0
+        ? <p role="alert" className="text-sm font-semibold text-destructive">Before saving: {missing.join(", ")}.</p>
+        : error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
       <div className="flex gap-2">
-        <Button type="submit" className="h-11 md:h-10" disabled={busy || !valid}>
+        <Button type="submit" className="h-11 md:h-10" disabled={busy}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {editingId ? "Save" : draft.memberIds.length > 1 ? `Add for ${draft.memberIds.length} kids` : gymDraft ? "Add workout" : "Add routine"}
         </Button>
-        <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); }}>Cancel</Button>
+        <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); setTriedSave(false); }}>Cancel</Button>
       </div>
     </form>
   );
@@ -449,7 +543,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             <p className="break-words font-semibold text-foreground">{routine.name}{kid ? ` · ${kid.name}` : ""}</p>
             <p className="text-xs text-muted-foreground">
               {gym
-                ? `${daysLabel(routine.days)} · ${routine.sets ?? SETS_DEFAULT} set${(routine.sets ?? SETS_DEFAULT) === 1 ? "" : "s"}`
+                ? `${routine.date ? `Only ${dateLabel(routine.date)}` : daysLabel(routine.days)} · ${routine.sets ?? SETS_DEFAULT} set${(routine.sets ?? SETS_DEFAULT) === 1 ? "" : "s"}`
                 : `${timeLabel(routine.startsAt)}–${timeLabel(routine.endsAt)} · ${daysLabel(routine.days)}`}
               {` · ${routine.steps.length} ${things}${routine.steps.length === 1 ? "" : "s"}`}
               {routine.points > 0 ? ` · ${routine.points}\u00a0★` : ""}
@@ -543,7 +637,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       {draft && !editingId && form(draft)}
 
       {notice && <p role="status" className="text-sm font-semibold text-foreground">{notice}</p>}
-      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+      {error && !draft && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
 
       {canEdit && !draft && kids.length > 0 && (
         <div className="flex flex-wrap gap-2">

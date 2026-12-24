@@ -13,6 +13,7 @@ import {
   type RoutineMoment,
 } from "../src/lib/kidRoutines";
 import { balanceOf } from "../src/lib/chorePoints";
+import { GUESSED_ICONS, guessRoutineIcon } from "../src/lib/routineIconGuess";
 
 class Rollback extends Error {}
 
@@ -63,6 +64,34 @@ assert.equal(parseRoutineInput({ ...good, startsAt: "6:45" }).ok, false);
 // The web's icon list matches the server's.
 const webIcons = readFileSync(path.resolve("../home-hub-web/src/components/kiosk/routineIcons.ts"), "utf8");
 for (const icon of ROUTINE_ICONS) assert.ok(webIcons.includes(`"${icon}":`), `web has a picture for ${icon}`);
+
+// ── a step's picture from its words (lib/routineIconGuess.ts; owner, 2026-12-24) ──
+// One rule on both sides: the web's copy is the same file, byte for byte.
+assert.equal(readFileSync(path.resolve("../home-hub-web/src/lib/routineIconGuess.ts"), "utf8"), readFileSync(path.resolve("src/lib/routineIconGuess.ts"), "utf8"),
+  "home-hub-web/src/lib/routineIconGuess.ts must be a copy of api-server/src/lib/routineIconGuess.ts");
+for (const icon of GUESSED_ICONS) assert.ok((ROUTINE_ICONS as readonly string[]).includes(icon), `the guess's ${icon} is in ROUTINE_ICONS`);
+for (const [text, icon] of [
+  // What the owner saw picked wrongly.
+  ["10 bodyweight squats", "squat"], ["8 reverse lunges (each side)", "lunge"], ["10 mini squats", "squat"],
+  ["10-sec bear crawl", "crawl"], ["15-sec plank", "plank"],
+  // Movement words, written apart, together or hyphenated, plural or not.
+  ["10 push-ups", "push-up"], ["10 push ups", "push-up"], ["10 pushups", "push-up"], ["1 push up", "push-up"],
+  ["5 pull-ups", "pull-up"], ["5 pullups", "pull-up"], ["Hang from the bar for 20 seconds", "pull-up"], ["Dead hang", "pull-up"],
+  ["20 jumping jacks", "jump"], ["10 squat jumps", "jump"], ["5 frog jumps", "jump"], ["Hop on one foot 10 times", "jump"],
+  ["10 burpees", "jump"], ["Run to the fence and back", "run"], ["Sprint 3 laps", "run"], ["Side shuffle", "run"],
+  ["20 crunches", "sit-up"], ["15 sit-ups", "sit-up"], ["Jump rope for 1 minute", "jump-rope"], ["Skipping rope 50", "jump-rope"],
+  ["Dribble a basketball for 2 minutes", "ball"], ["Throw the ball against the wall 100 times", "ball"],
+  ["10 free throws", "hoop"], ["Shoot 20 baskets", "hoop"], ["Balance on one leg", "balance"], ["Crab walk", "crawl"],
+  ["30-second wall sit", "squat"], ["Mountain climbers", "plank"], ["Toe touches", "stretch"], ["Cool-down stretch", "stretch"],
+  ["Hold for 30 seconds", "timer"], ["2 minutes", "timer"], ["Do your best", "star"],
+  // Whole words only: "crunch" has "run" in it, "handstand" has no "hand" rule, "jacket" isn't "jack".
+  ["10 crunches", "sit-up"], ["Zip your jacket", "shirt"],
+  // A kitchen routine's steps don't get worse.
+  ["Jump in the shower", "shower"], ["Brush teeth", "toothbrush"], ["Eat breakfast", "breakfast"], ["Get dressed", "shirt"],
+  ["Hang up your coat", "shirt"], ["Hang up your backpack", "backpack"], ["Read a book", "book"], ["Read for 20 minutes", "book"],
+  ["Shoes on", "shoes"], ["Feed the dog", "pet"], ["Homework", "homework"], ["Lights out", "bed"], ["Take your vitamins", "medicine"],
+  ["Water the plants", "plant"], ["Drink water", "water"], ["Practice piano", "practice"], ["Brush hair", "hair"],
+]) assert.equal(guessRoutineIcon(text), icon, `"${text}" → ${icon}`);
 
 // ── days and streaks ──────────────────────────────────────────────────────
 const WEEKDAYS = 62; // Mon–Fri

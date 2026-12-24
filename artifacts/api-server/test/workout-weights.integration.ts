@@ -54,7 +54,8 @@ try {
   await admin.query(`
     INSERT INTO households (id, name) VALUES (1, 'Gym weights test'), (2, 'Neighbors test');
     INSERT INTO family_members (id, household_id, name, role, avatar_initials) VALUES
-      (1, 1, 'AJ', 'parent', 'A'), (2, 1, 'Emily', 'parent', 'E'), (3, 1, 'Holden', 'child', 'H'), (10, 2, 'Neighbor', 'parent', 'N');
+      (1, 1, 'AJ', 'parent', 'A'), (2, 1, 'Emily', 'parent', 'E'), (3, 1, 'Holden', 'child', 'H'), (10, 2, 'Neighbor', 'parent', 'N'),
+      (4, 1, 'Grandpa', 'parent', 'G'), (5, 1, 'AJ Pettersen', 'parent', 'AP');
     INSERT INTO user_profiles (clerk_id, household_id, role, is_admin, linked_family_member_id) VALUES
       ('user_aj', 1, 'family', true, 1), ('user_emily', 1, 'family', false, 2), ('user_kid', 1, 'family', false, 3), ('user_neighbor', 2, 'family', true, 10);
     INSERT INTO user_credentials (clerk_id, email) VALUES
@@ -128,7 +129,7 @@ try {
       (101, 2, 'Lift', '${yesterday}', '${yesterday}', '${ZONE}', 'completed', 'weekly_plan'),
       (102, 1, 'AJ only', '${today}', '${today}', '${ZONE}', 'scheduled', 'weekly_plan'),
       (103, 1, 'Later', '${addMaintenanceDays(today, 2)}', '${addMaintenanceDays(today, 2)}', '${ZONE}', 'scheduled', 'weekly_plan');
-    INSERT INTO workout_participants (workout_id, member_id) VALUES (100, 1), (100, 2), (101, 2), (102, 1), (103, 1), (103, 2);
+    INSERT INTO workout_participants (workout_id, member_id) VALUES (100, 1), (100, 2), (100, 4), (101, 2), (102, 1), (103, 1), (103, 2);
     INSERT INTO workout_exercises (id, workout_id, sort_order, name, sets, reps, weight_lbs, duration_seconds, notes) VALUES
       (1000, 100, 0, 'Goblet squat', 2, 10, 30, NULL, NULL),
       (1001, 100, 1, 'Plank', NULL, NULL, NULL, 60, NULL),
@@ -149,11 +150,22 @@ try {
   await admin.query(m0156);
   await admin.query(m0156); // safe twice
 
-  // Emily's goblet squat yesterday (other words' spacing and case): her "last".
-  await admin.query(`INSERT INTO workout_weights (household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id)
-    VALUES (1, 2, 'goblet squat', 'goblet  SQUAT', 80, '${yesterday}', 101, 1010)`);
+  // Emily's goblet squat yesterday, alone (other words' spacing and case): never on the shared card.
+  await admin.query(`INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id)
+    VALUES (9001, 1, 2, 'goblet squat', 'goblet  SQUAT', 80, '${yesterday}', 101, 1010);
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9001, 2)`);
+  // Only the people picked for this screen (AJ and Emily, not Grandpa); on a shared card, only weights logged together.
+  assert.deepEqual((await exerciseOn("1000")).weights, [{ memberId: "1", today: null, last: null }, { memberId: "2", today: null, last: null }], "Emily's solo weight stays off the shared card; Grandpa isn't on this screen");
+  await admin.query(`INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day)
+    VALUES (9002, 1, 2, 'goblet squat', 'Goblet squat', 70, '${addMaintenanceDays(today, -3)}');
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9002, 1), (9002, 2)`);
   const squat = await exerciseOn("1000");
-  assert.deepEqual(squat.weights, [{ memberId: "1", today: null, last: null }, { memberId: "2", today: null, last: 40 }], "each participant, Emily's last");
+  assert.deepEqual(squat.weights, [{ memberId: "1", today: null, last: null }, { memberId: "2", today: null, last: 35 }], "Emily's last from a workout shared with AJ");
+  // A one-person card uses that person's own: AJ's solo row on 102.
+  await admin.query(`INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day)
+    VALUES (9003, 1, 1, 'row', 'Row', 60, '${yesterday}');
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9003, 1)`);
+  assert.deepEqual((await exerciseOn("1020")).weights, [{ memberId: "1", today: null, last: 30 }], "a one-person card: their own last");
   assert.equal((await exerciseOn("1001")).weights, undefined, "time only: no chip");
   assert.equal((await exerciseOn("1002")).weights, undefined, "marked bodyweight: no chip");
 
@@ -172,7 +184,8 @@ try {
   ok(await weigh(100, 1000, { memberId: "2", lbs: 22.5 }), 200, "Emily, a half");
   ok(await weigh(100, 1000, { memberId: "1", lbs: 55 }), 200, "AJ again");
   const saved = await exerciseOn("1000");
-  assert.deepEqual(saved.weights, [{ memberId: "1", today: 55, last: null }, { memberId: "2", today: 22.5, last: 40 }]);
+  assert.deepEqual(saved.weights, [{ memberId: "1", today: 55, last: null }, { memberId: "2", today: 22.5, last: 35 }]);
+  assert.deepEqual((await admin.query(`SELECT array_agg(sh.member_id ORDER BY sh.member_id) AS who FROM workout_weight_sharers sh JOIN workout_weights w ON w.id = sh.weight_id WHERE w.member_id = 2 AND w.day = $1`, [today])).rows[0].who, [1, 2, 4], "who took part, noted when logged");
   assert.equal(saved.weightLbs, 30, "the planned weight stays");
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM workout_weights WHERE member_id = 1 AND day = $1`, [today])).rows[0].n, 1, "one row a day");
   ok(await weigh(100, 1000, { memberId: "1", lbs: null }), 200, "cleared");
@@ -197,10 +210,10 @@ try {
   // The lists: AJ sees his own and Emily's on shared workouts only; Emily the same way round; the key both.
   const ajList = ok(await call("GET", "/workout-weights"), 200, "AJ's list").people as any[];
   const emilyInAj = ajList.find(person => person.memberId === "2");
-  assert.deepEqual(emilyInAj.exercises[0].recent.map((entry: any) => entry.workoutId), ["100"], "Emily's only from the shared workout");
+  assert.deepEqual(emilyInAj.exercises[0].recent.map((entry: any) => entry.workoutId), ["100", null], "Emily's only those logged with AJ (not her solo 101)");
   assert.equal(ajList.find(person => person.memberId === "1").exercises[0].latest, 50);
   const keyList = ok(await call("GET", "/workout-weights", undefined, "key"), 200, "the key's list").people as any[];
-  assert.deepEqual(keyList.find(person => person.memberId === "2").exercises[0].recent.map((entry: any) => [entry.workoutId, entry.lbs]), [["100", 25], ["101", 45]], "the key reads both parents'");
+  assert.deepEqual(keyList.find(person => person.memberId === "2").exercises[0].recent.map((entry: any) => [entry.workoutId, entry.lbs]), [["100", 25], ["101", 45], [null, 35]], "the key reads both parents', solo ones too");
   assert.equal(ok(await call("GET", "/workout-sessions/101/weights", undefined, "key"), 200, "the key reads any workout's").weights[0].lbs, 45);
   for (const [method, url, body] of [
     ["PUT", "/workout-sessions/100/weights", { exerciseId: "1000", memberId: "1", lbs: 60 }],
@@ -210,16 +223,75 @@ try {
   assert.deepEqual(ok(await call("GET", "/workout-weights", undefined, "neighbor"), 200, "a neighbor's").people, []);
   ok(await call("GET", "/workout-health", undefined, "key"), 200, "Health unchanged for the key");
 
+  // Sharing is judged by who took part then: AJ joining Emily's solo workout later sees and changes nothing of hers.
+  await admin.query(`INSERT INTO workout_participants (workout_id, member_id) VALUES (101, 1)`);
+  assert.deepEqual(ok(await call("GET", "/workout-sessions/101/weights"), 200, "AJ, now on 101").weights, [], "her solo weight stays hers");
+  ok(await call("PUT", "/workout-sessions/101/weights", { exerciseId: "1010", memberId: "2", lbs: 99 }), 404, "AJ can't change it");
+  ok(await call("PUT", "/workout-sessions/101/weights", { exerciseId: "1010", memberId: "2", lbs: null }), 404, "or clear it");
+  assert.ok(!(ok(await call("GET", "/workout-weights"), 200, "AJ's list").people as any[]).find(person => person.memberId === "2")?.exercises[0].recent.some((entry: any) => entry.workoutId === "101"), "nor list it");
+  assert.equal(ok(await call("GET", "/workout-sessions/101/weights", undefined, "emily"), 200, "Emily").weights[0].lbs, 45, "still hers");
+  assert.equal(ok(await call("GET", "/workout-sessions/101/weights", undefined, "key"), 200, "the key").weights[0].lbs, 45, "the key still reads it");
+
+  // A replace remakes the exercise rows (Harper's PUT by-external-id): the weights follow the words.
+  await admin.query(`DELETE FROM workout_exercises WHERE id = 1000;
+    INSERT INTO workout_exercises (id, workout_id, sort_order, name, sets, reps) VALUES (1004, 100, 0, 'Goblet Squat', 3, 8)`);
+  const remade = ok(await call("GET", "/workout-sessions/100/weights"), 200, "after a replace").weights as any[];
+  assert.deepEqual(remade.map(entry => entry.exerciseId).sort(), ["1004", "1004"], "matched to the new row by its words");
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1004", memberId: "2", lbs: 27.5 }), 200, "and still fixable");
+
+  // A moved workout: a fix or clear works on the day the weight was logged, never another day's solo weight.
+  const d1 = addMaintenanceDays(today, -5), d2 = addMaintenanceDays(today, -4);
+  await admin.query(`
+    INSERT INTO workouts (id, member_id, title, workout_date, scheduled_date, scheduled_timezone, session_status, session_kind)
+      VALUES (104, 1, 'Moved', '${d1}', '${d1}', '${ZONE}', 'completed', 'weekly_plan');
+    INSERT INTO workout_participants (workout_id, member_id) VALUES (104, 1), (104, 2);
+    INSERT INTO workout_exercises (id, workout_id, sort_order, name, sets, reps) VALUES (1040, 104, 0, 'Reverse lunge', 2, 8);
+    INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id) VALUES
+      (9020, 1, 2, 'reverse lunge', 'Reverse lunge', 40, '${d1}', 104, 1040),
+      (9021, 1, 2, 'reverse lunge', 'Reverse lunge', 60, '${d2}', NULL, NULL);
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9020, 1), (9020, 2), (9021, 2);
+    UPDATE workouts SET workout_date = '${d2}', scheduled_date = '${d2}' WHERE id = 104;
+  `);
+  const lunges = async () => (await admin.query(`SELECT day::text AS day, half_lbs AS half FROM workout_weights WHERE member_id = 2 AND exercise_key = 'reverse lunge' ORDER BY day`)).rows;
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: 22.5 }), 200, "AJ fixes Emily's shared weight on the moved workout");
+  assert.deepEqual(await lunges(), [{ day: d1, half: 45 }, { day: d2, half: 60 }], "fixed on its own day; her solo one untouched");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: 25 }, "emily"), 200, "Emily fixes her own");
+  assert.deepEqual(await lunges(), [{ day: d1, half: 50 }, { day: d2, half: 60 }], "the owner's fix uses the logged day too");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: null }), 200, "AJ clears it");
+  assert.deepEqual(await lunges(), [{ day: d2, half: 60 }], "cleared on its day; the solo one stays");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: 30 }), 404, "nothing left of hers to fix: adding is only for yourself");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "1", lbs: 30 }), 200, "AJ adds his own");
+  assert.equal((await admin.query(`SELECT day::text AS day FROM workout_weights WHERE member_id = 1 AND exercise_key = 'reverse lunge'`)).rows[0].day, d2, "a new one goes on the workout's day");
+  assert.equal(ok(await call("GET", "/workout-sessions/104/weights"), 200, "AJ's view").me, "1", "who is asking");
+
+  // Someone leaving a shared workout: that workout answers 404, but the weights shared then stay in their list.
+  await admin.query(`DELETE FROM workout_participants WHERE workout_id = 100 AND member_id = 2`);
+  ok(await call("GET", "/workout-sessions/100/weights", undefined, "emily"), 404, "Emily left the workout");
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1004", memberId: "2", lbs: 30 }, "emily"), 404, "nor changes it there");
+  const emilyList = ok(await call("GET", "/workout-weights", undefined, "emily"), 200, "Emily's list").people as any[];
+  assert.ok(emilyList.find(person => person.memberId === "1")?.exercises.find((entry: any) => entry.key === "goblet squat")?.recent.some((entry: any) => entry.workoutId === "100"), "AJ's weights shared then are still in her list");
+
+  // A member merge keeps who took part: the duplicate AJ's weight shared with Emily is AJ's, still shared.
+  await admin.query(`INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day)
+    VALUES (9010, 1, 5, 'curl', 'Curl', 40, '${yesterday}'), (9011, 1, 2, 'curl', 'Curl', 20, '${yesterday}');
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9010, 5), (9010, 2), (9011, 2), (9011, 5), (9011, 1)`);
+  const { mergeMembers } = await import("../src/lib/memberMerge");
+  await mergeMembers(1, 1, 5);
+  assert.deepEqual((await admin.query(`SELECT member_id FROM workout_weights WHERE id = 9010`)).rows[0], { member_id: 1 }, "the weight moved");
+  assert.deepEqual((await admin.query(`SELECT array_agg(member_id ORDER BY member_id) AS who FROM workout_weight_sharers WHERE weight_id = 9010`)).rows[0].who, [1, 2], "its sharers moved");
+  assert.deepEqual((await admin.query(`SELECT array_agg(member_id ORDER BY member_id) AS who FROM workout_weight_sharers WHERE weight_id = 9011`)).rows[0].who, [1, 2], "counted once");
+  assert.ok((ok(await call("GET", "/workout-weights", undefined, "emily"), 200, "Emily's list").people as any[]).find(person => person.memberId === "1")?.exercises.some((entry: any) => entry.key === "curl"), "Emily still sees the merged AJ's shared curl");
+
   // Bounded: the latest 30 days per person and words.
   await admin.query(`INSERT INTO workout_weights (household_id, member_id, exercise_key, exercise, half_lbs, day)
     SELECT 1, 1, 'goblet squat', 'Goblet squat', n, ($1::date - n) FROM generate_series(2, 40) n`, [today]);
   resetWeightLimits();
-  ok(await weigh(100, 1000, { memberId: "1", lbs: 52.5 }), 200, "a save trims");
+  ok(await weigh(100, 1004, { memberId: "1", lbs: 52.5 }), 200, "a save trims");
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM workout_weights WHERE member_id = 1 AND exercise_key = 'goblet squat'`)).rows[0].n, WEIGHTS_KEPT);
 
   // Deleting the workout keeps the history (its link falls away); deleting the person takes theirs.
   await admin.query(`DELETE FROM workouts WHERE id = 100`);
-  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM workout_weights WHERE workout_id IS NULL AND member_id = 2`)).rows[0].n, 1, "kept without the workout");
+  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM workout_weights WHERE workout_id IS NULL AND member_id = 2 AND day = $1`, [today])).rows[0].n, 1, "kept without the workout");
   console.log("workout weights integration tests passed");
 } catch (error) {
   failed = true;

@@ -26,6 +26,9 @@ const schema = `agent_api_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const KEY = crypto.randomBytes(32).toString("hex");
 const OWNER_EMAIL = "owner@agent-test.example";
 const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0112_agent_api.sql"), "utf8");
+// Kids' gym workouts: 0151 (gym routines; may already be in the copied schema, and safe to rerun) and 0154 (the API).
+const m0151 = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0151_gym_kid_workouts.sql"), "utf8");
+const m0154 = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0154_gym_kid_workouts_api.sql"), "utf8");
 
 const admin = new pg.Client({ connectionString: baseUrl });
 await admin.connect();
@@ -409,6 +412,41 @@ try {
   const sinceEdit = ok(await call("GET", `/agent/changes?since=${encodeURIComponent(afterEdit)}`), 200, "after the edit");
   assert.deepEqual(sinceEdit.workouts.map((w: any) => w.id), [logged.id]);
   assert.ok(Array.isArray(later.workouts));
+
+  // --- Kids' gym workouts -------------------------------------------------------------------
+  await admin.query(m0151);
+  await admin.query(`DROP INDEX IF EXISTS kid_routines_external_id_member; ALTER TABLE kid_routines DROP COLUMN IF EXISTS on_date;
+    ALTER TABLE kid_routines DROP COLUMN IF EXISTS external_id; DROP TABLE IF EXISTS kid_routine_external_days;`);
+  await admin.query(`INSERT INTO family_members (id, household_id, name, role, avatar_initials) VALUES (4, 1, 'Ben', 'child', 'B'), (5, 1, 'Cleo', 'child', 'C')`);
+  ok(await call("GET", "/routines"), 200, "routines before 0154");
+  ok(await call("GET", "/gym-kid-workouts"), 503, "kids' gym workouts before 0154");
+  await admin.query(m0154);
+  await admin.query(m0154);
+  const today = new Date().toISOString().slice(0, 10);
+  const kidsBody = {
+    memberIds: ["3", "4", "5"], title: "Morning workout", sets: 3, stars: 2, date: today,
+    exercises: [{ text: "10 bodyweight squats" }, { text: "15-sec plank" }, { text: "10 jumping jacks", icon: "jump" }],
+  };
+  const madeKids = ok(await call("PUT", `/gym-kid-workouts/by-external-id/harper-kids-${today}`, kidsBody), 201, "three kids' workout");
+  assert.equal(madeKids.workouts.length, 3);
+  assert.deepEqual(madeKids.workouts[0].exercises.map((e: any) => e.icon), ["squat", "plank", "jump"]);
+  const sameKids = ok(await call("PUT", `/gym-kid-workouts/by-external-id/harper-kids-${today}`, kidsBody), 200, "the same again");
+  assert.equal(sameKids.changed, false);
+  assert.deepEqual(sameKids.workouts.map((w: any) => w.id), madeKids.workouts.map((w: any) => w.id), "no duplicates");
+  const twoKids = ok(await call("PUT", `/gym-kid-workouts/by-external-id/harper-kids-${today}`, { ...kidsBody, memberIds: ["3", "5"] }), 200, "drop a kid");
+  assert.deepEqual(twoKids.workouts.map((w: any) => w.memberId).sort(), ["3", "5"]);
+  ok(await call("GET", `/gym-kid-workouts/by-external-id/harper-kids-${today}`), 200, "read by id");
+  ok(await call("POST", "/gym-kid-workouts", { ...kidsBody, externalId: `harper-kids-${today}` }), 409, "the id is taken");
+  ok(await call("PUT", `/gym-kid-workouts/by-external-id/x`, { ...kidsBody, memberIds: ["1"] }), 400, "a parent isn't a kid");
+  ok(await call("PUT", `/gym-kid-workouts/by-external-id/x`, { ...kidsBody, stars: 5000 }), 400, "stars past a parent's");
+  ok(await call("PUT", `/gym-kid-workouts/by-external-id/x`, kidsBody, "kid"), 403, "a kid can't write");
+  const routines = ok(await call("GET", "/routines", undefined, "cookie"), 200, "the app's list");
+  assert.equal(routines.filter((r: any) => r.date === today).length, 2, "the app sees them, with their date");
+  const one = twoKids.workouts[0];
+  ok(await call("PUT", `/gym-kid-workouts/${one.id}`, { ...kidsBody, memberIds: [one.memberId], sets: 2 }), 200, "replace one kid's");
+  ok(await call("DELETE", `/gym-kid-workouts/${one.id}`), 204, "delete one kid's");
+  ok(await call("DELETE", `/gym-kid-workouts/by-external-id/harper-kids-${today}`), 204, "delete the rest");
+  ok(await call("GET", `/gym-kid-workouts/by-external-id/harper-kids-${today}`), 404, "gone");
 
   // --- Activity: the owner, via Harper ---------------------------------------------------
   await new Promise(resolve => setTimeout(resolve, 300));
