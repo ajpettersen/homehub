@@ -100,6 +100,19 @@ const BAR_PX = 72;
 const NOTICE_PX = 56;
 /** The left column's three 48 px rows need this much height; less, they sit side by side as icons. */
 const SIDE_NAV_MIN_H = 3 * 48 + 2 * 4 + 16;
+/**
+ * A tab narrower than SIDE_NAV_MIN_W and shorter than this (an 8" tablet in landscape, 853×533) gets a slim column of
+ * icons for Home / Search / Library beside the main area: a row across the top (76 px) would leave the main area too
+ * short for a row of covers or results once the bar's status line is showing.
+ */
+const SLIM_NAV_MAX_H = 440;
+/** The main area's padding, top and bottom. */
+const MAIN_PAD_PX = 2 * 12;
+/** The person chips' row, and the tagging hint's two lines of small type. */
+const CHIP_ROW_PX = 48;
+const TAG_HINT_PX = 2 * 20;
+/** Search covers' smallest row (72 px pictures with their names); a shorter area lists the results as rows. */
+const COVER_ROW_LEAST_PX = 72 + COVER_EXTRA_PX;
 /** A landscape tab shorter than this gets the compact now-playing view (controls, volume and place on one row). */
 const NOW_COMPACT_MAX_H = 440;
 /** The compact view's one row: shuffle, back, play, next, repeat (264), the volume's least (128), the place (~170), gaps. */
@@ -517,6 +530,12 @@ function Shelf<T>({ shelf, width, px: fitPx, compact }: { shelf: ShelfSpec<T>; w
   );
 }
 
+/** How one shelf fits a height, as Shelves picks: 3 titled with 104 px covers or more, 2 titled smaller, 1 no title row, 0 none. */
+function shelfFit(height: number): number {
+  const covers = height - SHELF_HEAD_PX - COVER_EXTRA_PX;
+  return covers >= COVER_MIN_PX ? 3 : covers >= COVER_TINY_PX ? 2 : height - COVER_EXTRA_PX >= COVER_TINY_PX ? 1 : 0;
+}
+
 /**
  * Home: as many shelves as fit with covers at least 104 px (bigger when
  * there's room), in the order given. The rest are in Your Library.
@@ -794,6 +813,8 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   const tab = useBoxSize<HTMLDivElement>();
   /** The glass area beside the Home / Search / Library column: whether the Top result card fits. */
   const mainArea = useBoxSize<HTMLElement>();
+  /** Search's line over the results (explicit songs hidden…): its last height, for whether a row of covers fits under it. */
+  const searchNote = useBoxSize<HTMLParagraphElement>();
 
   // Opening Search puts the cursor in the box, like Spotify.
   useEffect(() => {
@@ -1304,6 +1325,14 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     ? <EmptyMusic text="Playlists will be back when Spotify is." />
     : <EmptyMusic text="No playlists yet. Find something to play with Search." onSearch={() => goTo("search")} />;
 
+  // The one line in the bar: what's happening, what went wrong (and what to do), or Spotify being down.
+  const statusLine: Status | null = status
+    ?? (outage ? { kind: "problem", text: offline ? "Spotify isn't available right now. Check the tablet's Wi-Fi." : state.message ?? "Spotify isn't available right now." } : null)
+    ?? (webProblem ? { kind: "problem", text: webProblem } : null)
+    ?? (sample ? { kind: "info", text: sample.note } : null);
+  // The main area's height inside its padding (0 until measured).
+  const mainRoom = Math.max(0, mainArea.height - MAIN_PAD_PX);
+
   // ── the main area: the list of places or rooms over whichever section is open ──
   let main: React.ReactNode;
   if (picker === "rooms" && sonos.available) {
@@ -1365,27 +1394,34 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     // first row. Only on a tab tall enough that the bar never steps aside for the search box, so focusing or leaving
     // the box can't swap the card for a row under a finger.
     const topCard = resultKind === "all" && !!top && tab.width >= 1000 && tab.height >= BAR_HIDES_FOCUSED_MAX_H && mainArea.height >= TOP_CARD_MIN_H;
-    const covers = resultKind === "artists" || resultKind === "albums" || resultKind === "playlists";
+    const coverKind = resultKind === "artists" || resultKind === "albums" || resultKind === "playlists";
     const items = !results ? [] : resultKind === "all" ? (top && !topCard ? [top, ...everything] : everything) : results[resultKind];
     const note = search.message ?? (searching && search.empty && !search.loading ? `Nothing found for "${search.query.trim()}".${hidden ? " Explicit songs are hidden." : ""}` : short ? null : hidden);
     const kinds = results && !search.empty ? (
-      <div className="flex shrink-0 overflow-hidden" style={{ gap: GAP_PX }} role="tablist" aria-label="Kind of result">
+      // Narrow (a small portrait screen, the arrows beside them): slimmer chips, so all five fit on the line; past that
+      // they wrap onto a second line rather than cut "Playlists" off.
+      <div className="flex shrink-0 flex-wrap" style={{ gap: GAP_PX }} role="tablist" aria-label="Kind of result">
         {RESULT_KINDS.map(kind => {
           const count = kind.id === "all" ? everything.length + (top ? 1 : 0) : results[kind.id].length;
           return (
             <button key={kind.id} type="button" role="tab" aria-selected={resultKind === kind.id} disabled={count === 0} onClick={() => setResultKind(kind.id)}
-              className={`${CHIP} disabled:opacity-35 ${resultKind === kind.id ? "bg-primary text-primary-foreground" : "bg-foreground/10 text-foreground active:bg-foreground/20"}`}>
+              className={`${CHIP} @max-[28rem]:px-3 disabled:opacity-35 ${resultKind === kind.id ? "bg-primary text-primary-foreground" : "bg-foreground/10 text-foreground active:bg-foreground/20"}`}>
               {kind.label}
             </button>
           );
         })}
       </div>
     ) : null;
+    // Covers when a row of them fits under the search box, the kinds and the line above (a short screen with the bar's
+    // status line showing has no room for one); else the same results as rows, never covers cut off at the bottom.
+    // (The kinds count as one line: they only wrap on a screen narrower than any the wall screen opens on.)
+    const coversRoom = mainRoom - (48 + GAP_PX) - (kinds ? 48 + GAP_PX : 0) - (note ? (searchNote.height || 20) + GAP_PX : 0);
+    const covers = coverKind && (mainRoom === 0 || coversRoom >= COVER_ROW_LEAST_PX);
     const head = (arrows: React.ReactNode) => (
       <div className="flex shrink-0 flex-col" style={{ gap: GAP_PX }}>
-        {(kinds || arrows) && <div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1">{kinds}</div>{arrows}</div>}
+        {(kinds || arrows) && <div className="flex min-w-0 items-center gap-2"><div className="@container min-w-0 flex-1">{kinds}</div>{arrows}</div>}
         {note && (
-          <p role={search.message ? "alert" : undefined} className={`break-words text-sm font-medium ${search.message ? "text-destructive dark:text-red-300" : "text-foreground/70"}`}>{note}</p>
+          <p ref={searchNote.ref} role={search.message ? "alert" : undefined} className={`break-words text-sm font-medium ${search.message ? "text-destructive dark:text-red-300" : "text-foreground/70"}`}>{note}</p>
         )}
       </div>
     );
@@ -1573,10 +1609,15 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     if (favorites.length && (!who || who === SONOS_FILTER)) {
       shelves.push({ key: "sonos", title: "Sonos Favorites", items: favorites, keyOf: item => `sonos:${(item as SonosFavorite).kind}:${item.id}`, cover: (item, px) => favoriteCover(item as SonosFavorite, px), onShowAll: who ? undefined : () => showLibrary(SONOS_FILTER) });
     }
+    // A short screen: while the bar's status line takes its height from here, the chips (and the tagging hint) step
+    // aside if they'd shrink the shelf, so the covers keep their size; at any time, rather than leave no covers at all.
+    const headPx = (filterChips ? CHIP_ROW_PX + GAP_PX : 0) + (tagHint ? TAG_HINT_PX + GAP_PX : 0);
+    const headCosts = mainRoom > 0 && headPx > 0 && shelfFit(mainRoom - headPx) < shelfFit(mainRoom);
+    const headAside = headCosts && (!!statusLine || shelfFit(mainRoom - headPx) === 0);
     main = (
       <>
-      {filterChips}
-      {tagHint}
+      {!headAside && filterChips}
+      {!headAside && tagHint}
       <Shelves
         shelves={shelves}
         empty={emptyMusic}
@@ -1658,11 +1699,6 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     </button>
   );
 
-  // The one line in the bar: what's happening, what went wrong (and what to do), or Spotify being down.
-  const statusLine: Status | null = status
-    ?? (outage ? { kind: "problem", text: offline ? "Spotify isn't available right now. Check the tablet's Wi-Fi." : state.message ?? "Spotify isn't available right now." } : null)
-    ?? (webProblem ? { kind: "problem", text: webProblem } : null)
-    ?? (sample ? { kind: "info", text: sample.note } : null);
   const retry = statusLine?.kind === "problem" && status?.retry && !picker ? status.retry : null;
   const instead = retry ? places.find(place => place.ready && place.key !== retry.from.key && !failed.has(place.key)) ?? null : null;
   const narrowBar = tab.width > 0 && tab.width < NARROW_BAR_MAX_W;
@@ -1717,6 +1753,10 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   // The height left over the bar; too little for the column's three 48 px rows, they sit side by side as icons.
   const areaHeight = tabHeight - (hideBar ? 0 : BAR_PX + GAP_PX + 4 + (notice ? NOTICE_PX : 0));
   const tinyNav = sideNav && tabHeight > 0 && areaHeight < SIDE_NAV_MIN_H;
+  // Narrow and short (an 8" tablet in landscape): the three as icons in a slim column, so the main area keeps its height.
+  // Not when even that column doesn't fit (the keyboard up), which keeps the row across the top.
+  const slimNav = !sideNav && tabHeight > 0 && tabHeight < SLIM_NAV_MAX_H && areaHeight >= SIDE_NAV_MIN_H;
+  const iconNav = tinyNav || slimNav;
 
   const bar = (
     <div className={`shrink-0 overflow-hidden rounded-2xl ${GLASS}`}>
@@ -1824,14 +1864,14 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   );
 
   const nav = (
-    <nav aria-label="Music" className={`shrink-0 rounded-2xl p-2 ${GLASS} ${tinyNav ? "flex w-52 items-start justify-around gap-1" : sideNav ? "flex w-52 flex-col gap-1" : "grid grid-cols-3 gap-1"}`}>
+    <nav aria-label="Music" className={`shrink-0 rounded-2xl p-2 ${GLASS} ${tinyNav ? "flex w-52 items-start justify-around gap-1" : slimNav ? "flex flex-col gap-1" : sideNav ? "flex w-52 flex-col gap-1" : "grid grid-cols-3 gap-1"}`}>
       {SECTIONS.map(({ id, label, Icon }) => {
         const on = section === id && !picker;
         return (
-          <button key={id} type="button" onClick={() => goTo(id)} aria-current={on ? "page" : undefined} aria-label={tinyNav ? label : undefined}
-            className={`flex h-12 shrink-0 items-center gap-3 rounded-xl text-base font-semibold ${tinyNav ? "w-12 justify-center" : `min-w-0 px-3 ${sideNav ? "" : "justify-center"}`} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
+          <button key={id} type="button" onClick={() => goTo(id)} aria-current={on ? "page" : undefined} aria-label={iconNav ? label : undefined}
+            className={`flex h-12 shrink-0 items-center gap-3 rounded-xl text-base font-semibold ${iconNav ? "w-12 justify-center" : `min-w-0 px-3 ${sideNav ? "" : "justify-center"}`} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
             <Icon className="h-6 w-6 shrink-0" strokeWidth={on ? 2.5 : 2} />
-            {!tinyNav && <span className="whitespace-nowrap">{label}</span>}
+            {!iconNav && <span className="whitespace-nowrap">{label}</span>}
           </button>
         );
       })}
@@ -1840,7 +1880,7 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
 
   return (
     <div ref={tab.ref} className="relative flex h-full min-h-0 flex-col gap-3">
-      <div className={`flex min-h-0 flex-1 gap-3 ${sideNav ? "" : "flex-col"}`}>
+      <div className={`flex min-h-0 flex-1 gap-3 ${sideNav || slimNav ? "" : "flex-col"}`}>
         {nav}
         <section ref={mainArea.ref} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl p-3 ${GLASS}`} style={{ gap: GAP_PX }}>
           {main}
