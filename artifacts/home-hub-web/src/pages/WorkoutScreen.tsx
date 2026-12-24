@@ -6,6 +6,7 @@ import { playChime } from "@/lib/kioskAudio";
 import { memberAvatarsKey } from "@/lib/memberAvatars";
 import { isWallScreenApp, signedInToApp } from "@/lib/wallScreen";
 import { stillHereWhen, type GymLook, type GymToday, type GymWorkout } from "@/lib/gymScreen";
+import { afterTap, setAnswerOf, withAnswer, type GymKidWorkout, type GymKidsToday, type SetAnswer } from "@/lib/gymKids";
 import { KioskGymScreen, type GymScreenState } from "@/components/kiosk/KioskGymScreen";
 import { ExitContext } from "@/components/kiosk/KioskHoldToExit";
 import type { MusicSource } from "@/components/kiosk/KioskMusic";
@@ -15,7 +16,9 @@ import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
 // Wall screen → Screens; pages/KioskEntry.tsx opens this). Everything comes
 // from /api/kiosk/gym/* and /api/kiosk/workout/*, which only a workout screen
 // may use; components/kiosk/KioskGymScreen.tsx draws it. The server decides
-// whether the workouts are locked and for how long: this page only asks.
+// whether the workouts are locked and for how long: this page only asks. The
+// kids' workouts (/api/kiosk/gym/kids, lib/gymKids.ts) are open while locked:
+// kids use the screen on their own, and the PIN guards only the parents'.
 
 const GYM_MUSIC: MusicSource = { base: "/api/kiosk/gym/music", fixed: true };
 const REFRESH_MS = 60_000;
@@ -35,6 +38,7 @@ export default function WorkoutScreen() {
   const [lockProblem, setLockProblem] = useState<string | null>(null);
   const [today, setToday] = useState<GymToday | null>(null);
   const [todayProblem, setTodayProblem] = useState<string | null>(null);
+  const [kids, setKids] = useState<GymKidsToday | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const goFullscreen = useKioskFullscreen(!signedIn);
   const lastStillHere = useRef(0);
@@ -76,9 +80,30 @@ export default function WorkoutScreen() {
     }
   }, [markLocked]);
 
+  // The kids' workouts today, locked or not: whatever's in Kids → Routines for the gym screen, again every minute.
+  const loadKids = useCallback(async () => {
+    try {
+      const response = await fetch(`/api/kiosk/gym/kids?timezone=${encodeURIComponent(timezone())}`, { cache: "no-store", credentials: "include" });
+      if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); return; }
+      const body = await response.json().catch(() => null) as GymKidsToday | null;
+      if (!response.ok || !body || !Array.isArray(body.workouts)) throw new Error(String(response.status));
+      setKids(body);
+    } catch {
+      // Keep showing what we had; the next minute tries again.
+    }
+  }, []);
+
   useEffect(() => {
     void signedInToApp().then(value => setSignedIn(value === true && !isWallScreenApp()));
   }, []);
+
+  useEffect(() => {
+    void loadKids();
+    const timer = window.setInterval(() => void loadKids(), REFRESH_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") void loadKids(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, [loadKids]);
 
   useEffect(() => {
     void loadLock();
@@ -165,6 +190,33 @@ export default function WorkoutScreen() {
       return "Couldn't reach HomeHub. Try again.";
     }
   }, [loadToday, markLocked]);
+
+  // A kid's set: shown done (or not) at once, then as the server has it. Only the last set waits for the server,
+  // since it pays the stars; the card says "Great job!" once the server says it did (components/kiosk/KioskGymKidParts.tsx).
+  const onKidSet = useCallback(async (workout: GymKidWorkout, set: number, done: boolean): Promise<SetAnswer> => {
+    const replace = (next: (current: GymKidWorkout) => GymKidWorkout) => setKids(current => current && {
+      ...current, workouts: current.workouts.map(entry => (entry.id === workout.id ? next(entry) : entry)),
+    });
+    replace(current => afterTap(current, done));
+    try {
+      const response = await fetch(`/api/kiosk/gym/kids/${encodeURIComponent(workout.id)}/sets/${set}`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: timezone(), done }),
+      });
+      if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); replace(() => workout); return { ok: false, problem: "", reload: false }; }
+      const answer = setAnswerOf(response.status, await response.json().catch(() => null));
+      if (answer.ok) replace(current => withAnswer(current, answer));
+      else {
+        // Back as it was, then as the server has it (another tap, a parent's change, a new day).
+        replace(() => workout);
+        if (answer.reload) void loadKids();
+      }
+      return answer;
+    } catch {
+      replace(() => workout);
+      void loadKids();
+      return { ok: false, problem: "Couldn't reach HomeHub. Try again.", reload: false };
+    }
+  }, [loadKids]);
 
   const state: GymScreenState = {
     look: lock ?? DEFAULT_LOOK,
