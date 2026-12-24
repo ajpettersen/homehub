@@ -6,7 +6,9 @@ import {
   CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, chantedLately,
   readChantMemory, type ChantMemory,
 } from "@/lib/kioskGameChant";
-import { HYPE_LEAD_MS, arrivedLately, hypeArrived, hypeMemoryAfterArrival, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame } from "@/lib/kioskGameHype";
+import {
+  HYPE_LEAD_MS, arrivedLately, hypeArrived, hypeLostItsGame, hypeMemoryAfterArrival, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame,
+} from "@/lib/kioskGameHype";
 import { kioskCameraOpen } from "./KioskCameraView";
 import { gameHypePlaying, publishGameHype, readHypeMemoryNow, stopGameHype, useGameHype, writeHypeMemory } from "./kioskGameHypePlayer";
 
@@ -40,11 +42,13 @@ function writeMemory(memory: ChantMemory): void {
  * day), and waits for a quiet moment: never over Talk, a ringing timer,
  * cooking, a PIN pad, any `data-kiosk-overlay`, a camera or the screen's own
  * sound, never 10 PM–6 AM, only while the page shows. It stays until the
- * start (or while a hype it started still plays); closed, Home's pill brings
- * it back. Five minutes before the start the chant plays once (only when
- * sound works), unless a hype played for this game or in the last ten
- * minutes. Returns the pop-up to show and `stop` (the pop-up's X, and
- * anything that makes the screen busy): it stops the chant and the hype.
+ * start, or while a hype it started still plays, until the summary drops the
+ * game (the server sends only games still ahead), which stops the hype too;
+ * closed, Home's pill brings it back. Five minutes before the start the chant
+ * plays once (only when sound works), unless a hype played for this game or
+ * in the last ten minutes. Returns the pop-up to show and `stop` (the pop-up's
+ * X, and anything that makes the screen busy): it stops the chant and the
+ * hype.
  */
 export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean): { popup: PopupItem | null; stop: () => void } {
   const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown } | null | undefined;
@@ -72,13 +76,16 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
   // Talk, a ringing timer, cooking or a PIN pad starting mid-chant or mid-hype: it stops there (no closing claps).
   useEffect(() => { if (busy) stop(); }, [busy, stop]);
 
-  // Up from its arrival until the start; a hype started before the start keeps it up (with its Stop) until it ends.
-  // (useGameHype draws this again when the hype ends.)
+  // Up from its arrival until the start; a hype started before the start keeps it up (with its Stop) until it ends
+  // or the game leaves the summary (below). (useGameHype draws this again when the hype ends.)
   const playingHere = !!item && hype.playing === item.key;
   const upNow = !!(enabled && parsed && item && arrived === item.key && (Date.now() < parsed.at || playingHere));
   const shown = upNow && Date.now() < parsed!.at ? parsed : null;
   // The button and Home's pill read the game from here (kioskGameHypePlayer.ts).
   useEffect(() => { publishGameHype(shown, busy); }, [shown, busy]);
+  // Its game gone from the summary (started: the server sends only games ahead, read every minute; moved; the Sports
+  // switch off) takes the pop-up, its Stop and Home's pill with it, so the hype stops too (security review of #301).
+  useEffect(() => { if (hypeLostItsGame(hype.playing, item?.key ?? null, enabled)) stopGameHype(); }, [hype.playing, item?.key, enabled]);
   // Leaving the wall screen: nothing keeps playing, and no button is left behind.
   useEffect(() => () => { stop(); publishGameHype(null, false); }, [stop]);
 

@@ -2,8 +2,10 @@ import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
+import { hypeCardHidden } from "@/lib/kioskGameHype";
 import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskGameHypeButton } from "./KioskGameHype";
+import { stopGameHype, useGameHype } from "./kioskGameHypePlayer";
 import { KioskRadarButton } from "./KioskRadar";
 import { useScreenShape } from "./kioskLayout";
 
@@ -106,7 +108,8 @@ function iconFor(item: PopupItem): LucideIcon {
  * `onClose` hears every close by a tap (the X, or a tap on the pop-up itself),
  * so the game's chant and hype can stop. The game's pop-up isn't one button:
  * its "Hype us up!" button sits in it, so only the X closes it (a tap that
- * just misses the button mustn't).
+ * just misses the button mustn't). A hype whose card isn't among the ones
+ * shown stops (hypeCardHidden).
  */
 export function KioskPopups({ items, now, short = false, glass, onOpen, onClose }: {
   items: PopupItem[]; now: Date; short?: boolean; glass: string;
@@ -115,6 +118,13 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
 }) {
   const open = useOpenPopups(items, now);
   const shape = useScreenShape();
+  // At most two at once; the rest wait their turn (each closes itself in a few minutes). Two sit side by side on
+  // a landscape screen: stacked, each a full-width bar of mostly empty glass, they cost Home a chore row.
+  const shown = open.slice(0, 2);
+  // The hype's Stop is on its game's card: pushed out by two pop-ups ahead of it, the hype stops too.
+  const hype = useGameHype();
+  const hypeHidden = hypeCardHidden(hype.playing, shown.map(item => item.key));
+  useEffect(() => { if (hypeHidden) stopGameHype(); }, [hypeHidden]);
 
   // Chime and say each one once, together, outside quiet hours.
   const unsaid = open.filter(item => !memory[item.key]?.said).map(item => item.key).join("|");
@@ -134,9 +144,6 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
   }, [unsaid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (open.length === 0) return null;
-  // At most two at once; the rest wait their turn (each closes itself in a few minutes). Two sit side by side on
-  // a landscape screen: stacked, each a full-width bar of mostly empty glass, they cost Home a chore row.
-  const shown = open.slice(0, 2);
   return (
     <ul className={`mx-6 mb-3 grid ${shown.length === 2 && shape.wide ? "grid-cols-2" : ""} ${short ? "gap-2" : "gap-3"}`} aria-live="polite" aria-label="Heads up">
       {shown.map(item => {

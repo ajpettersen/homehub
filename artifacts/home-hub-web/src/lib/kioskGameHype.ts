@@ -1,5 +1,5 @@
 import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport } from "./kioskGameChant.ts";
-import type { HomePill, PopupItem } from "./kioskPopups.ts";
+import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The game hype (AJ, 2026-12-23) ──────────────────────────────────────────
 //
@@ -39,8 +39,9 @@ export const GAME_HYPE_KEY = "homehub.kiosk.gameHype";
 export const HYPE_LINE_MAX = 200;
 /**
  * The game pop-up's own time up: the window, plus room for a hype started
- * just before the start to finish with its Stop button showing (it leaves at
- * the start otherwise).
+ * just before the start to keep its Stop button past the start. (The summary
+ * drops a game once it starts, at most a minute later, and that stops the
+ * hype: hypeLostItsGame.)
  */
 export const HYPE_POPUP_SHOW_MS = HYPE_LEAD_MS + 3 * 60_000;
 
@@ -48,6 +49,40 @@ export const HYPE_POPUP_SHOW_MS = HYPE_LEAD_MS + 3 * 60_000;
 export function hypeWindow(game: ChantGame, now: number): "before" | "open" | "over" {
   if (now >= game.at) return "over";
   return now >= game.at - HYPE_LEAD_MS ? "open" : "before";
+}
+
+/**
+ * Whether a playing hype (`playing`: its game's key) has lost its game: the
+ * summary no longer has it, or has another. That happens when the game started
+ * (the server sends only games still ahead, and the screen reads the summary
+ * every minute), it moved, the Sports switch went off, or the summary went
+ * (`enabled` false). The pop-up, its Stop and Home's pill go with the game, so
+ * the hype stops then too: nothing talks on with no way to stop it (security
+ * review of #301).
+ */
+export function hypeLostItsGame(playing: string | null, gameKey: string | null, enabled: boolean): boolean {
+  return playing !== null && (!enabled || playing !== gameKey);
+}
+
+/**
+ * Whether a playing hype's card (its game's pop-up, which holds Stop) is
+ * missing from the pop-ups on screen (`shownKeys`). At most two show at once,
+ * and someone at the door, a thermostat alert and "leave by" come before the
+ * game, so two of those arriving mid-hype push its card out: the hype stops
+ * then, like any other time its Stop goes.
+ */
+export function hypeCardHidden(playing: string | null, shownKeys: readonly string[]): boolean {
+  return playing !== null && !shownKeys.includes(playing);
+}
+
+/**
+ * Whether something now covers a playing hype's Stop, so it stops at once: a
+ * full-screen overlay (`data-kiosk-overlay`: a ringing timer, the bus
+ * countdown, a PIN pad), a camera view, or the night clock, which takes the
+ * screen from 10 PM (quiet hours; a hype started at 9:59 stops at 10:00).
+ */
+export function hypeCovered(now: Date, overlay: boolean, camera: boolean): boolean {
+  return overlay || camera || isQuietHour(now);
 }
 
 // ── The scripts ─────────────────────────────────────────────────────────────

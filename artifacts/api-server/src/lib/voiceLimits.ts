@@ -204,10 +204,14 @@ export const SPEECH_LIMITS: LimitRule[] = [
 // worst case about $0.35 a day per household ($1.20 if every call hit the
 // cap) and $1.70 for the whole server ($6), all inside SPEECH_LIMITS' own
 // worst case.
+//
+// Each rule sits below SPEECH_LIMITS' matching one (40/200 per household,
+// 80/600 server-wide), since both are always checked: one above it would never
+// take effect (security review of #301: a server-wide 90 a minute never did).
 export const HYPE_SPEECH_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: true },
   { limiter: new SlidingWindowLimiter(60, DAY), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(90, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];
 

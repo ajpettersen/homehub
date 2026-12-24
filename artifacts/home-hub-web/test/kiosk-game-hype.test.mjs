@@ -17,10 +17,12 @@ const {
 } = await import("../src/lib/kioskGameChant.ts");
 const {
   GAME_HYPE_KEY, HYPE_LEAD_MS, HYPE_LINE_MAX, HYPE_PLAYS_PER_GAME, HYPE_POPUP_SHOW_MS, HYPE_QUIETS_CHANT_MS, HYPE_SCRIPTS,
-  arrivedLately, gamePill, hypeArrived, hypeLines, hypeMemoryAfterArrival, hypeMemoryAfterPlay, hypePlaysLeft, hypePopup,
-  hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately, hypedThisGame, readHypeMemory,
+  arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
+  hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
+  hypedThisGame, readHypeMemory,
 } = await import("../src/lib/kioskGameHype.ts");
-const { POPUP_SHOW_MS, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
+const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
+const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
 const { speechParts } = await import("../src/lib/kioskAudio.ts");
 
 const min = 60_000;
@@ -175,6 +177,51 @@ for (const sport of SPORTS) {
   assert.equal(popupMemoryReopened({}, item.key, at - 4 * min), null, "nor for one that never came");
 }
 
+// ── What stops a hype by itself: whenever its Stop would go (security review of #301) ──
+// Its game leaving the summary (the pop-up, Stop, the X and Home's pill go with it).
+{
+  const key = chantKey(wolves);
+  assert.equal(hypeLostItsGame(null, key, true), false, "nothing playing, nothing to stop");
+  assert.equal(hypeLostItsGame(key, key, true), false, "its game still in the summary: it plays on");
+  assert.equal(hypeLostItsGame(key, null, true), true, "no game in the summary (it started: the server sends only games ahead; or the Sports switch went off): it stops");
+  assert.equal(hypeLostItsGame(key, chantKey(gameOn("Wolves", "basketball", local(23, 19, 30))), true), true, "the game moved: it stops");
+  assert.equal(hypeLostItsGame(key, chantKey(gameOn("Wild", "hockey", local(23, 19))), true), true, "another game took its place: it stops");
+  assert.equal(hypeLostItsGame(key, key, false), true, "no summary at all: it stops");
+
+  // A tap 30 seconds before tip-off: the screen reads the summary every minute, and the server stops sending a game
+  // once it has started. The first summary after the start has no game, so the hype stops then, at most a minute in.
+  const summaryGame = now => (now < at ? key : null); // api-server lib/gameChant.ts: `game.at > nowMs`
+  const tapped = at - 30_000;
+  let stoppedAt = null;
+  for (let read = tapped + 20_000; read < tapped + 2 * min && stoppedAt === null; read += min) {
+    if (hypeLostItsGame(key, summaryGame(read), true)) stoppedAt = read;
+  }
+  assert.ok(stoppedAt !== null && stoppedAt >= at && stoppedAt - at <= min, `stopped ${(stoppedAt - at) / 1000} s after the start`);
+}
+// Its card pushed out: at most two pop-ups show, and someone at the door, a thermostat alert and "leave by" go first.
+{
+  const key = chantKey(wolves);
+  assert.equal(hypeCardHidden(null, []), false, "nothing playing");
+  assert.equal(hypeCardHidden(key, [key]), false);
+  assert.equal(hypeCardHidden(key, ["doorbell:1", key]), false, "second of two: Stop still shows");
+  assert.equal(hypeCardHidden(key, ["doorbell:1", "thermostat:1"]), true, "two ahead of it: no Stop, so it stops");
+  assert.equal(hypeCardHidden(key, []), true, "no pop-ups at all");
+}
+// Something over its Stop: an overlay, a camera, or the night clock from 10 PM.
+{
+  assert.equal(hypeCovered(local(23, 21, 59), false, false), false, "9:59 PM, nothing over it: it plays on");
+  assert.equal(hypeCovered(local(23, 22, 0), false, false), true, "10 PM: the night clock covers Stop, so it stops");
+  assert.equal(hypeCovered(local(24, 5, 59), false, false), true, "still night");
+  assert.equal(hypeCovered(local(24, 6, 0), false, false), false, "morning");
+  assert.equal(hypeCovered(local(23, 19), true, false), true, "a full-screen overlay (a ringing timer, the bus countdown, a PIN pad)");
+  assert.equal(hypeCovered(local(23, 19), false, true), true, "a camera view");
+  // The night clock's hours (lib/kioskFrame.ts) are all quiet hours, so the quiet-hours stop always comes with it.
+  assert.equal(NIGHT_CLOCK.startHour, 22);
+  for (let hour = 0; hour < 24; hour++) {
+    if (inNightClockHours(hour)) assert.ok(isQuietHour(local(23, hour)), `the night clock's ${hour}:00 is a quiet hour`);
+  }
+}
+
 // ── What the screen remembers ──
 {
   assert.equal(GAME_HYPE_KEY, "homehub.kiosk.gameHype");
@@ -321,8 +368,10 @@ for (const sport of SPORTS) {
   ].map(text => start.indexOf(text));
   assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `start order: ${order}`);
   assert.match(start, /const memory = hypeMemoryAfterPlay\(readHypeMemoryNow\(\), game, Date\.now\(\)\);/);
-  // A camera view or any data-kiosk-overlay (the bus countdown, a ringing timer's overlay) stops it.
-  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*else if \(overlayUp\(\) \|\| kioskCameraOpen\(\)\) stopGameHype\(\);/);
+  // A camera view, any data-kiosk-overlay (the bus countdown, a ringing timer's overlay) or the night clock (10 PM)
+  // stops it, looked at every half second while it plays.
+  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(hypeCovered\(new Date\(\), overlayUp\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
+  assert.match(player, /const WATCH_MS = 500;/);
   // Talk starting stops every line at once: that ends the hype too.
   assert.match(start, /const stopped = \(\) => run !== token \|\| kioskSpeechStoppedAll\(\) !== allStops;/);
   assert.match(player, /speak\(lines\[index\], HYPE_OWNER, \(\) => queue\(index \+ 1\), \{ prefetch: true, purpose: "hype", after \}\)/, "each line asked for ahead, marked as hype");
@@ -336,6 +385,18 @@ for (const sport of SPORTS) {
   assert.match(hook, /useEffect\(\(\) => \{ publishGameHype\(shown, busy\); \}, \[shown, busy\]\);/);
   assert.match(hook, /gameHypePlaying\(\)\)\s*\n?\s*\.finally/, "a hype started meanwhile stops the chant");
   assert.match(hook, /useEffect\(\(\) => \(\) => \{ stop\(\); publishGameHype\(null, false\); \}, \[stop\]\);/, "leaving the wall screen stops it");
+  // Its game leaving the summary (started, moved, Sports off, no summary) stops it, from the same item the pop-up is.
+  assert.match(
+    hook,
+    /useEffect\(\(\) => \{ if \(hypeLostItsGame\(hype\.playing, item\?\.key \?\? null, enabled\)\) stopGameHype\(\); \}, \[hype\.playing, item\?\.key, enabled\]\);/,
+    "its game leaving the summary stops it",
+  );
+  assert.match(hook, /const item = useMemo\(\(\) => \(parsed \? hypePopup\(parsed\) : null\), \[parsed\]\);/);
+  assert.match(hook, /return \{ popup: upNow \? item : null, stop \};/);
+  // Its card pushed out of the two pop-ups shown stops it, from the same `shown` the cards are drawn from.
+  assert.match(popups, /const shown = open\.slice\(0, 2\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*const hype = useGameHype\(\);\s*const hypeHidden = hypeCardHidden\(hype\.playing, shown\.map\(item => item\.key\)\);\s*useEffect\(\(\) => \{ if \(hypeHidden\) stopGameHype\(\); \}, \[hypeHidden\]\);/);
+  assert.ok(popups.indexOf("const hypeHidden") < popups.indexOf("if (open.length === 0) return null;"), "above the early return");
+  assert.match(popups, /\{shown\.map\(item => \{/);
 
   // Saying "stop": the wake listener ends the hype (after its PIN pad and cooldown checks), not only a ringing timer.
   const stopHandler = wake.slice(wake.indexOf('message.type === "stop"'), wake.indexOf('message.type === "stop"') + 900);

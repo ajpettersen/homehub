@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { HYPE_SPEECH_LIMITS, HYPE_SPEECH_RULES, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree } from "../src/lib/voiceLimits";
+import { HYPE_SPEECH_LIMITS, HYPE_SPEECH_RULES, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "../src/lib/voiceLimits";
 import { SPEECH_MAX_CHARS, speechParts } from "../src/lib/voiceSpeech";
 import { isOwnLine } from "../src/lib/voiceOwnLines";
 import { isCheerLine } from "../src/lib/voiceCheers";
@@ -46,6 +46,17 @@ assert.ok(mostParts <= 14, `${mostParts} parts at most in a script`);
 for (const rule of SPEECH_LIMITS) assert.ok(HYPE_SPEECH_RULES.includes(rule), "every usual speech cap still applies to hype");
 for (const rule of HYPE_SPEECH_LIMITS) assert.ok(HYPE_SPEECH_RULES.includes(rule));
 assert.equal(HYPE_SPEECH_RULES.length, SPEECH_LIMITS.length + HYPE_SPEECH_LIMITS.length);
+// Both sets are always checked, so a hype cap only takes effect below the usual cap with the same reach and window
+// (security review of #301: a server-wide 90 a minute, over the usual 80, never did).
+{
+  const size = (rule: LimitRule) => rule.limiter as unknown as { limit: number; windowMs: number };
+  for (const rule of HYPE_SPEECH_LIMITS) {
+    const { limit, windowMs } = size(rule);
+    const usual = SPEECH_LIMITS.find(other => other.perHousehold === rule.perHousehold && size(other).windowMs === windowMs);
+    assert.ok(usual, `a usual speech cap over the same ${windowMs} ms (${rule.perHousehold ? "per household" : "server-wide"})`);
+    assert.ok(limit < size(usual).limit, `hype's ${limit} sits under the usual ${size(usual).limit} (${rule.perHousehold ? "per household" : "server-wide"}, ${windowMs} ms)`);
+  }
+}
 // Room for what the screen allows: the pop-up comes for at most three games a day, each game's three plays say
 // the same script (from the cache after the first), so three fresh scripts a day always fit.
 assert.ok(3 * mostParts <= 60, "three scripts a day fit the household's daily cap");
@@ -86,6 +97,21 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   assert.equal(taken, 300, "three hundred fresh hype parts a day server-wide");
   assert.equal(takeVoiceSlot(HYPE_SPEECH_RULES, 20_000, start + 41 * MINUTE), false, "then none for anyone today");
   assert.equal(takeVoiceSlot(SPEECH_LIMITS, 20_000, start + 41 * MINUTE), true, "ordinary speech goes on");
+}
+{
+  // 60 a minute for the whole server, whichever households ask: three households in the same 25 seconds, each
+  // well under its own 30 a minute (a later day than the blocks above, so their counts are out of the window).
+  const start = Date.UTC(2026, 11, 31, 12, 0, 0);
+  let taken = 0;
+  for (let second = 0; second < 25; second++) {
+    for (let household = 1; household <= 3; household++) {
+      if (takeVoiceSlot(HYPE_SPEECH_RULES, 30_000 + household, start + second * 1_000 + household)) taken++;
+    }
+  }
+  assert.equal(taken, 60, "sixty fresh hype parts a minute server-wide");
+  assert.equal(takeVoiceSlot(HYPE_SPEECH_RULES, 30_009, start + 30_000), false, "the sixty-first in the minute waits, for a new household too");
+  assert.equal(takeVoiceSlot(SPEECH_LIMITS, 30_009, start + 30_000), true, "ordinary speech goes on (61 of its own 80 a minute)");
+  assert.equal(takeVoiceSlot(HYPE_SPEECH_RULES, 30_009, start + 2 * MINUTE), true, "a minute later, more");
 }
 
 // ---------------------------------------------------------------------------

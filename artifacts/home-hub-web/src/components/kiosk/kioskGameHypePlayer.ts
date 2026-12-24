@@ -4,7 +4,7 @@ import { overlayUp } from "@/lib/kioskCelebrate";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  GAME_HYPE_KEY, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeScript, hypeWindow, readHypeMemory, type HypeMemory,
+  GAME_HYPE_KEY, hypeCovered, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeScript, hypeWindow, readHypeMemory, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { kioskCameraOpen } from "./KioskCameraView";
@@ -18,13 +18,15 @@ import { kioskCameraOpen } from "./KioskCameraView";
 // counts as making sound (holdKioskSound): no cheer, chant or follow-up
 // listen starts in a gap between lines. It stops at once on Stop, the X, a
 // plain "stop" heard by the wake listener, Talk, a ringing timer, cooking, a
-// PIN pad (all through the hook's stop), a camera view or any
-// `data-kiosk-overlay` (the bus countdown, a ringing timer's overlay: the
-// watch below).
+// PIN pad (all through the hook's stop), its game leaving the summary (it
+// started, moved, or the Sports switch went off: the hook, hypeLostItsGame), a
+// camera view, any `data-kiosk-overlay` (the bus countdown, a ringing timer's
+// overlay) or 10 PM, when the night clock covers Stop (the watch below,
+// hypeCovered).
 
 /** Who the hype's lines belong to in the speech queue, so stopping it drops only them. */
 export const HYPE_OWNER = "hype";
-/** While it plays, a camera view or a full-screen overlay coming up stops it within this long. */
+/** While it plays, a camera view, a full-screen overlay or the night clock coming up stops it within this long. */
 const WATCH_MS = 500;
 
 export interface GameHypeState {
@@ -128,7 +130,8 @@ export async function startGameHype(): Promise<void> {
   const stopped = () => run !== token || kioskSpeechStoppedAll() !== allStops;
   const watch = window.setInterval(() => {
     if (stopped()) window.clearInterval(watch);
-    else if (overlayUp() || kioskCameraOpen()) stopGameHype();
+    // Anything that covers Stop (an overlay, a camera, the night clock from 10 PM) ends it at once.
+    else if (hypeCovered(new Date(), overlayUp(), kioskCameraOpen())) stopGameHype();
   }, WATCH_MS);
   try {
     await playHype(hypeLines(hypeScript(game)), stopped);
