@@ -85,6 +85,18 @@ export class RingError extends Error {
   }
 }
 
+/**
+ * Ring turned the push token down itself (a 4xx other than 429, or a 401 even
+ * with a fresh access token): not an outage, so lib/ringPushListener.ts waits
+ * hours before telling it again rather than refreshing the login every few minutes.
+ */
+export class RingPushRefused extends RingError {
+  constructor(public readonly status: number) {
+    super("unavailable", `Ring refused the push token (${status})`);
+    this.name = "RingPushRefused";
+  }
+}
+
 export function ringProblemMessage(problem: RingProblem): string {
   switch (problem) {
     case "wrong_login": return "Ring didn't accept that email and password.";
@@ -615,23 +627,38 @@ export async function fetchRingLiveTicket(householdId: number, store: RingTokenS
  */
 export async function tellRingPushToken(householdId: number, store: RingTokenStore, token: string, now: () => number = Date.now): Promise<void> {
   if (!/^[\w:-]{20,512}$/.test(token)) throw new RingError("unavailable", "not a push token");
-  await withSession(householdId, store, now, async session => {
-    const response = await fetch(`${apiBase()}/clients_api/device`, {
-      method: "PATCH",
-      headers: { ...apiHeaders(session.token, session.hardwareId), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        device: {
-          metadata: { api_version: RING_API_VERSION, device_model: RING_DEVICE_NAME, pn_dict_version: "2.0.0", pn_service: "fcm" },
-          os: "android",
-          push_notification_token: token,
-        },
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  let unauthorized = 0;
+  let status = 0;
+  try {
+    const result = await withSession(householdId, store, now, async session => {
+      const response = await fetch(`${apiBase()}/clients_api/device`, {
+        method: "PATCH",
+        headers: { ...apiHeaders(session.token, session.hardwareId), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          device: {
+            metadata: { api_version: RING_API_VERSION, device_model: RING_DEVICE_NAME, pn_dict_version: "2.0.0", pn_service: "fcm" },
+            os: "android",
+            push_notification_token: token,
+          },
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 401) unauthorized += 1;
+      // Only a 401 goes back to withSession (a fresh access token, once); every other answer is judged below.
+      return { status: response.status === 401 ? 401 : 200, value: response.status };
     });
-    await response.body?.cancel().catch(() => undefined);
-    return { status: response.status, value: null };
-  });
+    status = result.value;
+  } catch (error) {
+    // Refused again with the fresh token: Ring doesn't want this token, which a new login won't change.
+    if (unauthorized >= 2 && error instanceof RingError && error.problem === "unavailable") throw new RingPushRefused(401);
+    throw error;
+  }
+  if (status >= 200 && status < 300) return;
+  if (status === 429) throw new RingError("rate_limited", "Ring rate-limited");
+  if (status >= 400 && status < 500) throw new RingPushRefused(status);
+  throw new RingError("unavailable", `Ring said ${status}`);
 }
 
 export const RING_STILL_MAX_BYTES = 2 * 1024 * 1024;

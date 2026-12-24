@@ -177,7 +177,7 @@ export function RingCameraSettings() {
         Watch a camera here any time. To see one on the wall screen, allow it below, then say
         “show me the {label(list.cameras.find(camera => camera.onWallScreen) ?? list.cameras[0]).toLowerCase()}”.
         The wall screen shows video only, for about {Math.round(list.viewSeconds / 15) * 15} seconds at a time, and every look is listed in Activity for parents.
-        {list.motionReady && " An allowed camera can also pop up there when it sees motion: a quiet note, at most every 2 minutes, never at night."}
+        {list.motionReady && " An allowed camera can also pop up there when it sees motion: a quiet note, at most every 2 minutes, with no sound at night."}
       </p>
       {list.stale && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Ring isn't answering right now, so this list may be out of date.</p>}
       {error && <p className="text-sm font-semibold text-destructive" role="alert">{error}</p>}

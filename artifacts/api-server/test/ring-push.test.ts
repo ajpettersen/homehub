@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { RingError, rememberRingSession, ringHardwareId, ringSignIn, tellRingPushToken, type RingTokenStore } from "../src/lib/ringClient";
+import { RingError, RingPushRefused, rememberRingSession, ringHardwareId, ringSignIn, tellRingPushToken, type RingTokenStore } from "../src/lib/ringClient";
 import { McsConnection, PushError, checkinRequest, decryptPushMessage, makePushKeys, pushHosts, registerForPush, type PushCredentials } from "../src/lib/ringPushClient";
 import { PUSH_MAX_AGE_MS, parseRingPush } from "../src/lib/ringPushEvents";
 import { KEEP_MS, MAX_PER_HOUSEHOLD, MOTION_BURST_MS, doorEvents, doorVersion, forgetDoorEvents, noteDoorEvent, resetDoorEvents, waitForDoorChange, type DoorEvent } from "../src/lib/ringDoorEvents";
 import {
-  noteRingPushMissed, ringPushCoversDings, ringPushEnabled, ringPushHeard, ringPushLive, ringPushTickForTests, startRingPush, stopRingPush,
-  stopRingPushForTests, type PushDeps, type PushLock,
+  REGISTER_PER_HOUR, noteRingPushMissed, registerCapWait, ringPushCoversDings, ringPushEnabled, ringPushHeard, ringPushHouseholds, ringPushLive,
+  ringPushTickForTests, startRingPush, stopRingPush, stopRingPushForTests, type PushDeps, type PushHousehold, type PushLock,
 } from "../src/lib/ringPushListener";
 import { deviceKey } from "../src/lib/ringDeviceKey";
 import { DOORBELL_POPUP_MS, MAX_SCREEN_MOTION, MOTION_POPUP_MS, doorEventsForScreen, doorTag, type WallCamera } from "../src/lib/kioskDoorbell";
@@ -67,6 +67,34 @@ async function until(check: () => boolean, ms = 5_000): Promise<void> {
     assert.ok(!/message|token|credential|keys|name|androidId|security/i.test(body), body);
   }
 
+  // The listener, its starter and the door memory call nothing outside: only the push client talks to Google,
+  // and only ringClient talks to Ring.
+  const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/ .*$/gm, "");
+  for (const file of ["lib/ringPushListener.ts", "lib/ringPushStart.ts", "lib/ringDoorEvents.ts", "lib/kioskDoorWait.ts", "lib/kioskDoorCameras.ts", "lib/kioskDoorbell.ts", "lib/ringDeviceKey.ts"]) {
+    assert.ok(!/\bfetch\(|https?:|node:(net|tls|https?|dgram)|WebSocket|ringGet|ringPost|ringPatch/.test(strip(read(file))), `${file} calls nothing outside`);
+  }
+  // Push runs only for households with a working Ring login and at least one camera allowed on the wall
+  // screen; a token that no longer opens (a changed SESSION_SECRET) counts as no login.
+  const start = read("lib/ringPushStart.ts");
+  const chooser = start.slice(start.indexOf("export async function pushHouseholds"), start.indexOf("export function defaultPushDeps"));
+  assert.ok(/where\(eq\(ringConnectionsTable\.needsReconnect, false\)\)/.test(chooser));
+  assert.ok(/where\(eq\(ringCamerasTable\.onWallScreen, true\)\)/.test(chooser));
+  assert.ok(/withCamera\.has\(row\.householdId\) && !!decryptSecret\(row\.sealed, secret, RING_TOKEN_PURPOSE\)/.test(chooser));
+  // The lock has a connection of its own, never one of the pool's, and every query on it has a time limit.
+  assert.ok(!/\bpool\b/.test(strip(start)) && /newDatabaseClient\(LOCK_CLIENT\)/.test(start) && /query_timeout: 10_000/.test(start));
+  // Settings: a camera allowed or taken off starts or stops push at once, and the door pop-ups read it at once.
+  const settings = read("routes/ring.ts");
+  const cameraRoute = settings.slice(settings.indexOf('router.put("/ring/cameras/:key"'), settings.indexOf('router.put("/ring/wall-settings"'));
+  assert.ok(/forgetDoorCameras\(scope\.householdId\);\s*if \(change\.onWallScreen !== undefined\) ringPushCamerasChanged\(scope\.householdId\);/.test(cameraRoute));
+  assert.ok(/if \(change\.onWallScreen === false\) await clearMotionPopups\(scope\.householdId, \[key\]\);/.test(cameraRoute), "motion goes before the camera");
+  assert.equal((settings.match(/forgetDoorCameras\(scope\.householdId\)/g) ?? []).length, 3, "camera change, connect, disconnect");
+  // A motion switch only lands on a camera still allowed on the wall screen, in the same statement.
+  assert.ok(/INSERT INTO ring_motion_popups \(household_id, camera_key\)\s*SELECT household_id, camera_key FROM ring_cameras\s*WHERE household_id = \$\{householdId\} AND camera_key = \$\{key\} AND on_wall_screen/.test(read("lib/ringCameras.ts")));
+  // The door wait reads the allowed cameras on every ask, events or not (so its timing says nothing).
+  const wait = read("lib/kioskDoorWait.ts");
+  const shown = wait.slice(wait.indexOf("async function shown"), wait.indexOf("export async function answerDoor"));
+  assert.ok(shown.indexOf("await allowed(") < shown.indexOf("doorEvents(") && !/return \{ doorbell: null/.test(shown));
+
   // Ring hears exactly one new thing: the push token, by one PATCH.
   const ringClient = read("lib/ringClient.ts");
   const patch = ringClient.slice(ringClient.indexOf("export async function tellRingPushToken"), ringClient.indexOf("const RING_STILL_MAX_BYTES"));
@@ -98,6 +126,10 @@ assert.equal(ringPushEnabled({ NODE_ENV: "production" }), true, "on in productio
 assert.equal(ringPushEnabled({ NODE_ENV: "production", RING_PUSH: "off" }), false, "unless switched off");
 assert.equal(ringPushEnabled({ NODE_ENV: "development" }), false, "off on a dev server, so it never registers against a real account");
 assert.equal(ringPushEnabled({ NODE_ENV: "development", RING_PUSH: "on" }), true);
+for (const off of ["off", "OFF", "false", "0", "no", " no "]) assert.equal(ringPushEnabled({ NODE_ENV: "production", RING_PUSH: off }), false, `RING_PUSH=${off} turns it off`);
+for (const on of ["on", "true", "1", "yes"]) assert.equal(ringPushEnabled({ NODE_ENV: "development", RING_PUSH: on }), true, `RING_PUSH=${on} turns it on outside production`);
+assert.equal(ringPushEnabled({ NODE_ENV: "development", RING_PUSH: "off" }), false);
+assert.equal(ringPushEnabled({ NODE_ENV: "production", RING_PUSH: "whatever" }), true, "only a clear off turns it off");
 
 // ── Ring's messages ──────────────────────────────────────────────────────────
 {
@@ -331,7 +363,12 @@ try {
   assert.equal(ring.state.pushHardwareIds.at(-1), hardwareId, "as the same HomeHub client Ring already lists");
   await assert.rejects(tellRingPushToken(HOUSEHOLD, store, "not a token"), (error: unknown) => error instanceof RingError);
   ringMode = "push_refused";
-  await assert.rejects(tellRingPushToken(HOUSEHOLD, store, credentials.token), (error: unknown) => error instanceof RingError && error.problem === "unavailable");
+  await assert.rejects(tellRingPushToken(HOUSEHOLD, store, credentials.token), (error: unknown) => error instanceof RingPushRefused && error.status === 422 && error.problem === "unavailable");
+  // Refused even on a fresh access token: one refresh, then a refusal the listener waits hours on (not a refresh every few minutes).
+  ringMode = "push_unauthorized";
+  const refreshesBefore = ring.state.calls.filter((call: { grant?: string }) => call.grant === "refresh_token").length;
+  await assert.rejects(tellRingPushToken(HOUSEHOLD, store, credentials.token), (error: unknown) => error instanceof RingPushRefused && error.status === 401);
+  assert.equal(ring.state.calls.filter((call: { grant?: string }) => call.grant === "refresh_token").length, refreshesBefore + 1, "one refresh, no more");
   ringMode = "ok";
   await assert.rejects(tellRingPushToken(99, store, credentials.token), (error: unknown) => error instanceof RingError && error.problem === "not_connected");
   const ringCallsBefore = ring.state.calls.length;
@@ -346,7 +383,8 @@ try {
   };
   const lines: Array<[object, string]> = [];
   const logs = { info: (data: object, message: string) => { lines.push([data, message]); }, warn: (data: object, message: string) => { lines.push([data, message]); } };
-  let households = [HOUSEHOLD];
+  const listed = (...ids: number[]): PushHousehold[] => ids.map(householdId => ({ householdId, stamp: "1" }));
+  let households = listed(HOUSEHOLD);
   const deps: PushDeps = {
     households: async () => households,
     register: () => registerForPush({ env, wait: noWait }),
@@ -414,7 +452,20 @@ try {
   stopRingPush(HOUSEHOLD);
   assert.equal(ringPushLive(HOUSEHOLD), false);
   await until(() => push.state.connections.size === 0);
-  households = [HOUSEHOLD];
+  households = listed(HOUSEHOLD);
+  await ringPushTickForTests();
+  await until(() => ringPushLive(HOUSEHOLD));
+  // The last camera taken off the wall screen: the household leaves the list, and push stops and drops its credentials.
+  households = [];
+  await ringPushTickForTests();
+  assert.equal(ringPushLive(HOUSEHOLD), false);
+  assert.deepEqual(ringPushHouseholds(), []);
+  assert.equal(lock.held, false, "with nobody using it, the lock's connection goes back too");
+  await until(() => push.state.connections.size === 0);
+  const tokensWhileOff = ring.state.pushTokens.length;
+  await ringPushTickForTests();
+  assert.equal(ring.state.pushTokens.length, tokensWhileOff, "nothing told while no camera is allowed");
+  households = listed(HOUSEHOLD);
   await ringPushTickForTests();
   await until(() => ringPushLive(HOUSEHOLD));
   lock.healthyNow = false;
@@ -429,6 +480,94 @@ try {
   }
   assert.ok(lines.some(([data]) => (data as { event?: string }).event === "lock_lost"));
   stopRingPushForTests();
+
+  // ── whatever goes wrong, it stays bounded (fake time, fake Google and Ring) ──
+  {
+    const T0 = Date.UTC(2026, 11, 23, 12);
+    let fakeNow = T0;
+    let registers = 0;
+    let tells = 0;
+    let connects = 0;
+    let stops = 0;
+    let registerFails = true;
+    let tellFails: unknown = null;
+    let list: PushHousehold[] = [{ householdId: 8, stamp: "a" }];
+    const fakeCredentials = { androidId: "1", securityToken: "2", token: `fakefcm1:APA91b${"x".repeat(30)}`, keys: makePushKeys() } as PushCredentials;
+    const steadyLock: PushLock = { async acquire() { return true; }, async healthy() { return true; }, release() { /* nothing held */ }, onLost() { /* never lost */ } };
+    const seen: Array<Record<string, unknown>> = [];
+    const keep = (data: object) => { seen.push(data as Record<string, unknown>); };
+    const bounded: PushDeps = {
+      households: async () => list,
+      register: async () => {
+        registers += 1;
+        if (registerFails) throw new PushError("checkin", "http_500");
+        return fakeCredentials;
+      },
+      connect: (_credentials, handlers) => ({ start() { connects += 1; setImmediate(() => handlers.onReady()); }, stop() { stops += 1; } }),
+      tellRing: async () => {
+        tells += 1;
+        if (tellFails) throw tellFails;
+      },
+      lock: steadyLock,
+      now: () => fakeNow,
+    };
+    const settle = () => sleep(10);
+    const minute = async (ms: number) => {
+      fakeNow += ms;
+      await ringPushTickForTests();
+      await settle();
+    };
+    startRingPush({ info: keep, warn: keep }, bounded);
+    await until(() => registers === 1);
+    await settle();
+    // Google refusing: 2, 4, 8 minutes apart, then the hour's cap holds the fifth however the back-off falls.
+    for (const waitMin of [2, 4, 8]) await minute(waitMin * 60_000 + 1_000);
+    assert.equal(registers, REGISTER_PER_HOUR);
+    await minute(16 * 60_000 + 1_000);
+    assert.equal(registers, REGISTER_PER_HOUR, "capped: no fifth registration inside the hour");
+    assert.ok(seen.some(data => data.event === "register_capped"));
+    assert.ok(registerCapWait(8, fakeNow) > 25 * 60_000);
+    await minute(30 * 60_000);
+    assert.equal(registers, REGISTER_PER_HOUR + 1, "the next one once the hour has passed");
+
+    // Ring refuses the login (a stored token that won't open, or one Ring turned down): left alone.
+    registerFails = false;
+    tellFails = new RingError("reconnect", "needs reconnecting");
+    await minute(REGISTER_PER_HOUR * 60 * 60_000);
+    await until(() => tells === 1);
+    await settle();
+    assert.equal(ringPushLive(8), false);
+    const registersParked = registers;
+    for (let i = 0; i < 5; i++) await minute(60_000);
+    assert.equal(registers, registersParked, "no new Google registration every minute");
+    assert.equal(tells, 1, "and nothing more sent to Ring");
+    assert.ok(stops >= 1, "its connection closed");
+    // A parent reconnects (the login row changes, from any server): it starts again.
+    tellFails = null;
+    list = [{ householdId: 8, stamp: "b" }];
+    await minute(60_000);
+    await until(() => ringPushLive(8));
+    assert.equal(registers, registersParked + 1);
+
+    // Ring turns the token itself down: told again only hours later.
+    tellFails = new RingPushRefused(422);
+    stopRingPush(8);
+    list = [{ householdId: 8, stamp: "c" }];
+    const tellsBefore = tells;
+    await minute(60_000);
+    await until(() => tells === tellsBefore + 1);
+    await settle();
+    for (let i = 0; i < 5; i++) await minute(60 * 60_000);
+    assert.equal(tells, tellsBefore + 1, "not asked again for six hours");
+    await minute(60 * 60_000 + 1_000);
+    await until(() => tells === tellsBefore + 2);
+    assert.ok(seen.some(data => data.event === "tell_refused" && data.reason === "http_422"));
+    assert.ok(connects >= 2);
+    for (const data of seen) {
+      for (const value of Object.values(data)) assert.ok(typeof value === "number" || typeof value === "boolean" || (typeof value === "string" && /^[a-z0-9_]{1,40}$/i.test(value)), JSON.stringify(data));
+    }
+    stopRingPushForTests();
+  }
 
   // ── the parents' doorbell watch with push ──────────────────────────────────
   resetRingWatch();
@@ -478,6 +617,7 @@ if (process.env.DATABASE_URL) {
   assert.equal(await second.acquire(), false, "a second server waits");
   assert.equal(await first.healthy(), true);
   first.release();
+  assert.equal(await first.healthy(), false, "let go: no longer held");
   await sleep(50);
   assert.equal(await second.acquire(), true, "and takes over once the first lets go");
   second.release();

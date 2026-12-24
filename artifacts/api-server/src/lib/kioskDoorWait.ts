@@ -37,11 +37,11 @@ let waitingTotal = 0;
 const waiting = new Map<number, number>();
 
 async function shown(householdId: number, allowed: (householdId: number, now: number) => Promise<DoorAllowed>) {
+  // The allowed cameras first, every time (cached, lib/kioskDoorCameras.ts): an answer takes as long whether
+  // or not anything happened anywhere, so its timing says nothing about cameras the screen may not show.
+  const { cameras, motionKeys } = await allowed(householdId, Date.now());
   const now = Date.now();
-  const recent = doorEvents(householdId, DOORBELL_POPUP_MS + 60_000, now);
-  if (recent.length === 0) return { doorbell: null, events: [] as KioskDoorEvent[], nextChangeAt: null as number | null };
-  const { cameras, motionKeys } = await allowed(householdId, now);
-  return doorEventsForScreen(recent, cameras, motionKeys, now);
+  return doorEventsForScreen(doorEvents(householdId, DOORBELL_POPUP_MS + 60_000, now), cameras, motionKeys, now);
 }
 
 /**

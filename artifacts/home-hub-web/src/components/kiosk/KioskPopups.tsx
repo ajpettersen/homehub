@@ -2,7 +2,7 @@ import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
-import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
+import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupOrder, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskRadarButton } from "./KioskRadar";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
@@ -58,10 +58,11 @@ export function useOpenPopups(items: PopupItem[], now: Date): PopupItem[] {
   const time = now.getTime();
   const signature = items.map(item => item.key).join("|");
   useEffect(() => { sync(items, time); }, [signature, time]); // eslint-disable-line react-hooks/exhaustive-deps
-  return useMemo(() => items.filter(item => {
+  // Someone at the door, then thermostat alerts, then motion, then the rest (lib/kioskPopups.ts popupOrder).
+  return useMemo(() => popupOrder(items.filter(item => {
     const entry = snapshot[item.key];
     return !entry ? true : !entry.closed && time - entry.seen <= POPUP_SHOW_MS;
-  }), [items, snapshot, time]);
+  })), [items, snapshot, time]);
 }
 
 /** Whether the pop-up with this key is showing (Home's pill waits while it is). */

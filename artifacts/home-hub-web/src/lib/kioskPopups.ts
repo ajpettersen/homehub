@@ -42,6 +42,19 @@ export interface HomePill {
   popupKey?: string;
 }
 
+/**
+ * Which pop-ups come first when more are up than fit (two show): someone at
+ * the door, then a thermostat alert, then motion at a camera, then the rest
+ * (leaving, a routine, rain) in the order given. Stable within each.
+ */
+export function popupOrder(items: PopupItem[]): PopupItem[] {
+  const rank = (item: PopupItem) => (item.kind === "doorbell" ? (item.soft ? 2 : 0) : item.kind === "thermostat" ? 1 : 3);
+  return items
+    .map((item, index) => ({ item, index, rank: rank(item) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(entry => entry.item);
+}
+
 /** No chimes or speech from 10 pm to 6 am (the night clock is up then anyway). */
 export function isQuietHour(now: Date): boolean {
   const hour = now.getHours();

@@ -169,7 +169,8 @@ ws.onclose = () => { status.textContent = "Lost the fake Ring. Reload this page.
  *   "too_many" (no more codes), "no_refresh" (a token answer without a refresh token),
  *   "revoked" (refresh tokens are refused), "history_down" (camera 2001's history fails),
  *   "camera_asleep" (a live view is never answered), "camera_refuses" (Ring closes the live view),
- *   "no_still" (no still picture), "push_refused" (Ring won't take a push token).
+ *   "no_still" (no still picture), "push_refused" (Ring won't take a push token),
+ *   "push_unauthorized" (Ring answers the push token with 401, even on a fresh access token).
  */
 export async function startFakeRing(options = {}) {
   const mode = options.mode ?? (() => "ok");
@@ -288,6 +289,7 @@ export async function startFakeRing(options = {}) {
           return json(400, { error: "bad device" });
         }
         if (current === "push_refused") return json(422, { error: "push token refused" });
+        if (current === "push_unauthorized") return json(401, { error: "unauthorized" });
         state.pushTokens.push(token);
         state.pushHardwareIds.push(String(req.headers.hardware_id ?? ""));
         res.writeHead(204);

@@ -7,7 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import { db, ringCamerasTable, ringMotionPopupsTable, ringWallSettingsTable } from "@workspace/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { cameraLabel, kioskCameraList, type KioskCamera } from "./ringCameraNames";
 import { fetchRingCameraRefs, type RingCameraRef, type RingTokenStore } from "./ringClient";
 
@@ -148,10 +148,19 @@ export async function motionPopupState(householdId: number): Promise<{ ready: bo
   }
 }
 
-/** Turns a camera's motion pop-ups on or off. Throws before migration 0150 (isMissingRingCameras). */
+/**
+ * Turns a camera's motion pop-ups on or off. On only for a camera allowed on
+ * the wall screen, checked in the same statement, so a camera switched off
+ * meanwhile can't be left popping up. Throws before migration 0150
+ * (isMissingRingCameras).
+ */
 export async function setMotionPopup(householdId: number, key: string, on: boolean): Promise<void> {
   if (on) {
-    await db.insert(ringMotionPopupsTable).values({ householdId, cameraKey: key }).onConflictDoNothing();
+    await db.execute(sql`
+      INSERT INTO ring_motion_popups (household_id, camera_key)
+      SELECT household_id, camera_key FROM ring_cameras
+      WHERE household_id = ${householdId} AND camera_key = ${key} AND on_wall_screen
+      ON CONFLICT DO NOTHING`);
   } else {
     await db.delete(ringMotionPopupsTable).where(and(eq(ringMotionPopupsTable.householdId, householdId), eq(ringMotionPopupsTable.cameraKey, key)));
   }

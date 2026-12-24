@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {
   POPUP_FORGET_MS, POPUP_SHOW_MS, isQuietHour, leavePill, popupMemoryAfter, leavePopups, openRoutineGroups, rainArriving, rainPopups,
-  doorbellPopups, routinePill, routinePopups, thermostatPill, thermostatPopups,
+  doorbellPopups, popupOrder, routinePill, routinePopups, thermostatPill, thermostatPopups,
 } from "../src/lib/kioskPopups.ts";
 
 const today = "2026-12-14";
@@ -134,6 +134,21 @@ assert.equal(doorbellPopups({ events: [{ id: "m3", kind: "motion", at: "", camer
 assert.deepEqual(doorbellPopups({ events: [{ id: "m4", kind: "motion", at: "", cameraKey: null, name: "Yard" }] }), [], "motion without an allowed camera never shows");
 assert.deepEqual(doorbellPopups({ events: [{ id: "x", kind: "siren", at: "", cameraKey: "k", name: "Yard" }] }), [], "nothing but rings and motion");
 assert.deepEqual(doorbellPopups({ events: [] }), []);
+// When more are up than fit: someone at the door, then a thermostat alert, then motion, then the rest as given.
+{
+  const ordered = popupOrder([
+    ...doorbellPopups({ events: [
+      { id: "m9", kind: "motion", at: "", cameraKey: "driveKey", name: "Driveway" },
+      { id: "r9", kind: "ring", at: "", cameraKey: "frontKey", name: "Front Door" },
+    ] }),
+    thermo[0],
+    { key: "rain:x", kind: "rain", tone: "sky", title: "Rain" },
+    { key: "leave:x", kind: "leave", tone: "primary", title: "Leave" },
+  ]);
+  assert.deepEqual(ordered.map(item => item.key), ["doorbell:r9", thermo[0].key, "motion:m9", "rain:x", "leave:x"]);
+  assert.deepEqual(popupOrder([]), []);
+}
+
 // The same ring keeps its key across the old and new answers, so a deploy doesn't chime it twice.
 assert.equal(doorbellPopups({ events: [{ id: "abc", kind: "ring", at: "2026-12-14T18:00:00Z", cameraKey: "key12345", name: "Front Door" }] })[0].key, door.key);
 

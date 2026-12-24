@@ -69,6 +69,14 @@ for (const dir of ["routes", "lib"]) {
       assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits|Push\w*)\b|recentRings\(|fetch\(/.test(text));
       continue;
     }
+    if (file === "kioskDoorCameras.ts") {
+      // Which cameras the door pop-ups may show: HomeHub's own table of allowed cameras and motion switches, never Ring.
+      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["kioskDoorWait", "ringCameras"]);
+      assert.ok(/import type \{ DoorAllowed \} from "\.\/kioskDoorWait"/.test(text));
+      assert.ok(/import \{ motionPopupState, wallScreenCameras \} from "\.\/ringCameras"/.test(text));
+      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits|Push\w*)\b|recentRings\(|fetch\(/.test(text));
+      continue;
+    }
     if (file === "kioskVoice.ts") {
       assert.ok(!/ring(Client|Status|Connection|LiveView)\b/.test(text), "voice only reads which cameras are allowed");
       assert.deepEqual([...text.matchAll(/from "\.\.\/lib\/(ring\w+)"/g)].map(match => match[1]), ["ringCameras"]);

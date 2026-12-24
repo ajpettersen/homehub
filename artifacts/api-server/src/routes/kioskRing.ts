@@ -2,12 +2,13 @@ import { Router, type Response } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import { RingError, fetchRingStill } from "../lib/ringClient";
-import { cameraLabel, findRingCamera, getDailyViews, isMissingRingCameras, kioskCameraList, motionPopupState, wallScreenCameras, type RingCameraTarget } from "../lib/ringCameras";
+import { cameraLabel, findRingCamera, getDailyViews, isMissingRingCameras, kioskCameraList, wallScreenCameras, type RingCameraTarget } from "../lib/ringCameras";
 import { ringTokenStore } from "../lib/ringConnection";
 import { RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopRingView } from "../lib/ringLiveView";
 import { noteCameraShown } from "../lib/voiceCameraMemory";
 import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
-import { DOOR_POLL_MS, answerDoor, type DoorAllowed } from "../lib/kioskDoorWait";
+import { DOOR_POLL_MS, answerDoor } from "../lib/kioskDoorWait";
+import { allowedDoorCameras } from "../lib/kioskDoorCameras";
 
 // The wall screen looking at a Ring camera. The screen has no sign-in and
 // kids use it, so this is as narrow as it can be:
@@ -76,22 +77,6 @@ router.get("/kiosk/ring/cameras", requireKioskPairing, async (req, res) => {
 
 // ── someone at the door, and motion ──────────────────────────────────────────
 
-/** The allowed cameras and motion switches are read again at most this often per household. */
-const ALLOWED_TTL_MS = 10_000;
-const allowedForDoor = new Map<number, { at: number; allowed: DoorAllowed }>();
-
-/** Cameras allowed on the wall screen and which pop up on motion: HomeHub's own tables, never Ring. */
-async function allowedCameras(householdId: number, now: number): Promise<DoorAllowed> {
-  const cached = allowedForDoor.get(householdId);
-  if (cached && now - cached.at < ALLOWED_TTL_MS) return cached.allowed;
-  const [cameras, motion] = await Promise.all([wallScreenCameras(householdId), motionPopupState(householdId)]);
-  const allowed = { cameras, motionKeys: motion.keys };
-  allowedForDoor.delete(householdId);
-  allowedForDoor.set(householdId, { at: now, allowed });
-  if (allowedForDoor.size > 500) allowedForDoor.delete(allowedForDoor.keys().next().value!);
-  return allowed;
-}
-
 /**
  * GET /api/kiosk/ring/doorbell?v=<tag> — what the door pop-ups show
  * (lib/kioskDoorbell.ts): a ring at a doorbell allowed on the wall screen,
@@ -111,7 +96,7 @@ router.get("/kiosk/ring/doorbell", requireKioskPairing, async (req, res) => {
   const onClose = () => gone.abort();
   res.on("close", onClose);
   try {
-    const answer = await answerDoor(householdId, seen, allowedCameras, gone.signal);
+    const answer = await answerDoor(householdId, seen, allowedDoorCameras, gone.signal);
     if (answer) res.json(answer);
   } catch (err) {
     // The table couldn't be read: no pop-up (only allowed cameras may show one).

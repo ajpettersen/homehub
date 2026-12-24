@@ -13,7 +13,8 @@ import { deleteRingConnection, getRingConnectionInfo, ringHardwareIdFor, ringTok
 import { forgetRingCache, getRingSnapshot } from "../lib/ringStatus";
 import { clearRingBatteries } from "../lib/ringBatteryWatch";
 import { forgetDoorEvents } from "../lib/ringDoorEvents";
-import { restartRingPush, ringPushLive, stopRingPush } from "../lib/ringPushListener";
+import { restartRingPush, ringPushCamerasChanged, ringPushLive, stopRingPush } from "../lib/ringPushListener";
+import { forgetDoorCameras } from "../lib/kioskDoorCameras";
 
 // The household's Ring doorbells and cameras in the signed-in app: connect
 // with the Ring email, password and two-step code, then read the device list
@@ -162,6 +163,7 @@ router.post("/ring/connection", async (req, res) => {
     forgetRingCameraList(scope.householdId);
     // Ring's push starts over for this login (another account's events are forgotten).
     forgetDoorEvents(scope.householdId);
+    forgetDoorCameras(scope.householdId);
     restartRingPush(scope.householdId);
     // A different Ring account may have been connected: bring the cameras in line now, so none of the old ones stays allowed on the wall screen.
     stopAllRingViews(scope.householdId);
@@ -180,8 +182,10 @@ router.delete("/ring/connection", async (req, res) => {
   if (!scope) return;
   try {
     stopAllRingViews(scope.householdId);
+    // Push stops now and its credentials are dropped; nothing more is registered or told for this household.
     stopRingPush(scope.householdId);
     forgetDoorEvents(scope.householdId);
+    forgetDoorCameras(scope.householdId);
     await deleteRingConnection(scope.householdId);
     await deleteRingCameras(scope.householdId);
     // No camera is low once Ring is gone: Home's "Needs a look" rows go too.
@@ -290,6 +294,9 @@ router.put("/ring/cameras/:key", async (req, res) => {
       res.status(503).json({ notReady: true, error: "Motion pop-ups aren't switched on yet. Ask the person who runs HomeHub to finish the update." });
       return;
     }
+    // Taken off the wall screen: its motion switch goes first, then again after (a motion switch saved in
+    // between can only land on a camera still allowed: setMotionPopup checks), so turning it back on starts quiet.
+    if (change.onWallScreen === false) await clearMotionPopups(scope.householdId, [key]);
     const camera = Object.keys(change).length > 0
       ? await updateRingCamera(scope.householdId, key, change)
       : await findRingCamera(scope.householdId, key, false);
@@ -298,12 +305,16 @@ router.put("/ring/cameras/:key", async (req, res) => {
       return;
     }
     if (change.onWallScreen === false) {
-      // Taken off the wall screen: whatever it is showing ends now, and its motion no longer pops up there.
+      // Whatever it is showing ends now, and its motion no longer pops up there.
       stopRingView(scope.householdId, "wall");
       await clearMotionPopups(scope.householdId, [camera.key]);
     } else if (motionPopups !== undefined) {
       await setMotionPopup(scope.householdId, camera.key, motionPopups);
     }
+    // The wall screen's door pop-ups read the change at once, and Ring's push starts (a first camera allowed)
+    // or stops (the last one switched off) without waiting for its next minute.
+    forgetDoorCameras(scope.householdId);
+    if (change.onWallScreen !== undefined) ringPushCamerasChanged(scope.householdId);
     res.json({ camera: withMotion(camera, (await motionPopupState(scope.householdId)).keys) });
   } catch (err) {
     if (motionPopups !== undefined && isMissingRingCameras(err)) {
