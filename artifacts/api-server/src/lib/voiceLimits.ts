@@ -190,6 +190,34 @@ export const SPEECH_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(600, DAY), perHousehold: false },
 ];
 
+// The game hype (the wall screen's "Hype us up!" button; lib/kioskGameHype.ts
+// on the web): about a minute of speech in 10 or 11 parts of at most about 180
+// characters, each sent to /kiosk/voice/speak-stream with `hype: true` and
+// moderated like any line the server didn't write. A part made fresh counts
+// against these on top of SPEECH_LIMITS (so hype alone can use at most 60 of
+// a household's 200 a day); a part from the cache is free, and every play of
+// a game says the same script, so playing it again costs nothing. The screen
+// allows 3 plays a game and the pop-up comes up for at most 3 games a day, so
+// a household normally pays for at most 3 scripts a day (about 30 parts, 8
+// cents). A part is about 12 seconds of audio at most (about 280 output
+// tokens, half a cent; 1,000 tokens, 2 cents, is the hard cap per call):
+// worst case about $0.35 a day per household ($1.20 if every call hit the
+// cap) and $1.70 for the whole server ($6), all inside SPEECH_LIMITS' own
+// worst case.
+//
+// Each rule sits below SPEECH_LIMITS' matching one (40/200 per household,
+// 80/600 server-wide), since both are always checked: one above it would never
+// take effect (security review of #301: a server-wide 90 a minute never did).
+export const HYPE_SPEECH_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(60, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];
+
+/** What a hype part made fresh is counted against: the usual speech limits and the hype's own. */
+export const HYPE_SPEECH_RULES: LimitRule[] = [...SPEECH_LIMITS, ...HYPE_SPEECH_LIMITS];
+
 // "Tablet's own voice" (Settings → Voice): the tablet speaks, and a line the
 // server didn't write is only moderated first (/kiosk/voice/speak-check). A
 // moderation call is free, so these only stop a paired screen from hammering

@@ -11,7 +11,7 @@ const SHOW_MS = 5_000;
  * clock (useLongPress in Kiosk.tsx), which keeps Exit away from small fingers
  * and from the buttons under the label.
  */
-export function KioskModeBar({ exitHint, inHero = false }: {
+export function KioskModeBar({ exitHint, inHero = false, oneLine = false }: {
   exitHint: boolean;
   /**
    * Landscape Home: the top centre is where the right column's first card
@@ -22,6 +22,8 @@ export function KioskModeBar({ exitHint, inHero = false }: {
    * button is beside the temperature, at the top of the weather).
    */
   inHero?: false | "top" | "bottom" | "inline";
+  /** "inline" in a short bar with pills: one line ("Kiosk mode · hold the clock to exit"), so it fits under them. */
+  oneLine?: boolean;
 }) {
   const [shown, setShown] = useState(true);
   const hideTimer = useRef<number | undefined>(undefined);
@@ -47,10 +49,18 @@ export function KioskModeBar({ exitHint, inHero = false }: {
     return (
       // data-wall-corner-avoid: the wall app's Update button keeps clear of it (lib/wallAppCorner.ts).
       <div className={`${place} ${fade}`} aria-hidden={!shown} data-wall-corner-avoid="">
-        <span className="flex flex-col items-end gap-0.5 rounded-2xl bg-black/45 px-3 py-1.5 text-right text-xs font-medium text-white/85 backdrop-blur-md">
-          <span className="flex items-center gap-2 uppercase tracking-[0.14em]"><span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />Kiosk mode</span>
-          {exitHint && <span className="text-white/75">Hold the clock to exit</span>}
-        </span>
+        {oneLine ? (
+          <span className="flex items-center gap-2 whitespace-nowrap rounded-full bg-black/45 px-3 py-1 text-xs font-medium uppercase tracking-[0.14em] text-white/85 backdrop-blur-md">
+            <span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />
+            Kiosk mode
+            {exitHint && <span className="normal-case tracking-normal text-white/75">· hold the clock to exit</span>}
+          </span>
+        ) : (
+          <span className="flex flex-col items-end gap-0.5 rounded-2xl bg-black/45 px-3 py-1.5 text-right text-xs font-medium text-white/85 backdrop-blur-md">
+            <span className="flex items-center gap-2 uppercase tracking-[0.14em]"><span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />Kiosk mode</span>
+            {exitHint && <span className="text-white/75">Hold the clock to exit</span>}
+          </span>
+        )}
       </div>
     );
   }

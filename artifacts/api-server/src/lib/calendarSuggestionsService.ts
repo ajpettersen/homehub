@@ -22,7 +22,7 @@ import { choreKids, createSuggester, eventKey, undoOutcome, storedIdeas, type Id
 import type { SortingClient } from "./calendarSorting";
 import { getWallScreenCalendar, type ScreenCalendarEvent } from "./calendarSortingService";
 import { householdPeople } from "./calendarPeopleService";
-import { getKioskFeedConfig } from "./kioskFeedSettings";
+import { calendarsToShow, getKioskFeedConfig } from "./kioskFeedSettings";
 import { resolveKioskHousehold } from "./kioskAccess";
 import { householdZones } from "./parentAlerts";
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
@@ -135,9 +135,10 @@ function fakeCalendar(householdId?: number): { householdId: number; events: Scre
 async function calendarFor(householdId: number): Promise<ScreenCalendarEvent[] | null> {
   const fake = fakeCalendar(householdId);
   if (fake) return fake.events;
-  const feeds = await getKioskFeedConfig(householdId);
-  if (feeds.calendars.length === 0) return null;
-  return (await getWallScreenCalendar(householdId, feeds.calendars)).events;
+  // Never a game schedule's games (Settings → "Game schedule"): no get-ready ideas from them.
+  const calendars = calendarsToShow((await getKioskFeedConfig(householdId)).calendars);
+  if (calendars.length === 0) return null;
+  return (await getWallScreenCalendar(householdId, calendars)).events;
 }
 
 /** One household's run. Never throws. */

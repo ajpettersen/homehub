@@ -218,6 +218,18 @@ router.put("/family-members/:id", async (req, res) => {
       if (role !== undefined && role !== "parent" && links.length > 0) {
         throw Object.assign(new Error("A linked adult cannot be changed to a child or pet"), { status: 409 });
       }
+      // Only parents take part in workouts (validateAdultIds in
+      // routes/workouts.ts), so a parent in one, login or not, stays a parent
+      // until they're taken off it. The same two tables the delete checks.
+      if (role !== undefined && role !== "parent" && current.role === "parent") {
+        const takesPart = (await tx.select({ memberId: workoutParticipantsTable.memberId }).from(workoutParticipantsTable)
+            .where(eq(workoutParticipantsTable.memberId, id)).limit(1)).length > 0
+          || (await tx.select({ id: workoutsTable.id }).from(workoutsTable)
+            .where(eq(workoutsTable.memberId, id)).limit(1)).length > 0;
+        if (takesPart) {
+          throw Object.assign(new Error("Remove them from their workouts first"), { status: 409 });
+        }
+      }
       if (current.role !== "parent" && role === "parent") {
         throw Object.assign(new Error("Adult profiles must be created through account approval or an invite"), { status: 400 });
       }

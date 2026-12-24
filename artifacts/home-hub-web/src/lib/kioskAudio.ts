@@ -36,6 +36,21 @@ export function unlockKioskAudio(): void {
   }
 }
 
+/**
+ * Lets sound play if it can: call it inside a tap (the game hype's button),
+ * so the browser counts the touch. Resolves true once sound plays, false if
+ * it's still held back after `waitMs`.
+ */
+export async function kioskAudioReady(waitMs = 1_500): Promise<boolean> {
+  unlockKioskAudio();
+  const ctx = audioContext();
+  if (!ctx) return false;
+  if (ctx.state !== "running") {
+    await Promise.race([ctx.resume().catch(() => undefined), new Promise(resolve => window.setTimeout(resolve, waitMs))]);
+  }
+  return !kioskAudioLocked();
+}
+
 const NOTES = {
   // A gentle rising three-note chime for reminders, a brighter pair for timers.
   reminder: [523.25, 659.25, 783.99],
@@ -53,10 +68,30 @@ function soundFor(ms: number) {
   soundUntil = Math.max(soundUntil, Date.now() + ms);
 }
 
+/** Held while something longer than one line plays (the game hype: claps, lines, claps). */
+let soundHolds = 0;
+
+/**
+ * The screen counts as making sound (kioskMakingSound) until the returned
+ * release is called, gaps between lines included, so nothing else (a cheer,
+ * the chant, a follow-up listen) starts in one. Not a chime: the wake
+ * listener keeps hearing through it, so its name and "stop" still work.
+ */
+export function holdKioskSound(): () => void {
+  soundHolds += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    soundHolds -= 1;
+    soundFor(700);
+  };
+}
+
 /** True while (or just after) the screen chimes, rings or talks. */
 export function kioskMakingSound(): boolean {
   const speaking = current !== null || ("speechSynthesis" in window && window.speechSynthesis.speaking);
-  return speaking || alarmTimer !== null || Date.now() < soundUntil;
+  return speaking || soundHolds > 0 || alarmTimer !== null || Date.now() < soundUntil;
 }
 
 /**
@@ -169,6 +204,75 @@ export function playFanfare(): void {
 }
 /** Audio-clock time the "got it" note has faded out; a reply starts no sooner. */
 let heardCueEndsAt = 0;
+
+/** The beats of the game-time chant's claps, in seconds: two slow, three quick ("clap, clap, clap-clap-clap"). */
+export const CLAP_BEATS = [0, 0.42, 0.84, 1.05, 1.26];
+const clapNodes = new Set<AudioBufferSourceNode>();
+let clapNoise: AudioBuffer | null = null;
+
+/**
+ * The game-time chant's handclaps (components/kiosk/useKioskGameChant.ts),
+ * synthesized here (no files): each clap is a few very quick bursts of
+ * filtered noise, like several hands, and a short tail, on CLAP_BEATS (about
+ * 1.5 s). The caller keeps it out of quiet hours (10 PM–6 AM); it counts as
+ * the screen's own sound, so the wake listener ignores it. Silent while sound
+ * is locked. Resolves when the last clap has faded.
+ */
+export function playClaps(): Promise<void> {
+  const ctx = audioContext();
+  if (!ctx || ctx.state !== "running") return Promise.resolve();
+  if (!clapNoise || clapNoise.sampleRate !== ctx.sampleRate) {
+    const length = Math.floor(ctx.sampleRate * 0.25);
+    clapNoise = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = clapNoise.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const start = ctx.currentTime + 0.03;
+  const out = ctx.createGain();
+  out.gain.value = 0.55;
+  out.connect(ctx.destination);
+  CLAP_BEATS.forEach((beat, index) => {
+    const source = ctx.createBufferSource();
+    source.buffer = clapNoise;
+    const low = ctx.createBiquadFilter();
+    low.type = "highpass";
+    low.frequency.value = 700;
+    const band = ctx.createBiquadFilter();
+    band.type = "bandpass";
+    // A little different each time, so it sounds like hands, not a drum machine.
+    band.frequency.value = 1150 + ((index * 137) % 300);
+    band.Q.value = 0.8;
+    const gain = ctx.createGain();
+    const at = start + beat;
+    gain.gain.setValueAtTime(0.0001, start);
+    for (const [offset, level] of [[0, 1], [0.011, 0.75], [0.021, 0.85]] as const) {
+      gain.gain.setValueAtTime(level, at + offset);
+      gain.gain.exponentialRampToValueAtTime(0.06, at + offset + 0.009);
+    }
+    gain.gain.setValueAtTime(0.7, at + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.03 + 0.16);
+    source.connect(low).connect(band).connect(gain).connect(out);
+    source.addEventListener("ended", () => { clapNodes.delete(source); }, { once: true });
+    clapNodes.add(source);
+    source.start(at);
+    source.stop(at + 0.24);
+  });
+  const lengthMs = (CLAP_BEATS[CLAP_BEATS.length - 1] + 0.27) * 1000;
+  soundFor(lengthMs + 300);
+  return new Promise(resolve => window.setTimeout(resolve, lengthMs));
+}
+
+/** Stops any claps still to come (the chant's pop-up was closed). */
+export function stopClaps(): void {
+  for (const source of clapNodes) {
+    try {
+      source.stop();
+    } catch {
+      // Already stopped.
+    }
+  }
+  clapNodes.clear();
+}
 
 // The timer alarm: a repeating sound (Settings → Wall screen → Timer alarm;
 // the default is loud beeps, like an alarm clock) until stopAlarm(), and
@@ -330,6 +434,10 @@ type Line = {
   text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void;
   /** Asked for when the line was queued (speak's `prefetch`), so it's ready the moment the line before it ends. */
   streams?: StreamedPart[];
+  /** Those asks, so dropping the line before its turn stops paying for them too. */
+  fetches?: AbortController[];
+  /** A part of the game hype (speak's `purpose`): the server also counts it against the hype's own cap. */
+  hype?: boolean;
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -515,7 +623,7 @@ interface StreamedPart {
   wake: () => void;
 }
 
-function streamPart(text: string): StreamedPart {
+function streamPart(text: string, line?: Line): StreamedPart {
   // Said before in this voice (lib/kioskSpeechMemory.ts): play it at once.
   const kept = rememberedSpeech(text);
   if (kept) {
@@ -525,6 +633,7 @@ function streamPart(text: string): StreamedPart {
   const part: StreamedPart = { pieces: [], finished: false, ok: true, wake: () => undefined };
   const controller = new AbortController();
   currentFetches.add(controller);
+  line?.fetches?.push(controller);
   const timer = window.setTimeout(() => controller.abort(), SERVER_SPEECH_TIMEOUT_MS);
   const done = (ok: boolean) => {
     part.ok = part.ok && (ok || part.pieces.length > 0);
@@ -538,7 +647,7 @@ function streamPart(text: string): StreamedPart {
       const response = await fetch("/api/kiosk/voice/speak-stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(line?.hype ? { text, hype: true } : { text }),
         cache: "no-store",
         signal: controller.signal,
       });
@@ -652,7 +761,7 @@ async function speakNow(line: Line): Promise<void> {
     }
     // Ask for every part at once (the server makes them side by side); play
     // each as it streams in, once the ones before it have been said.
-    const streams = line.streams ?? line.parts.map(part => streamPart(part));
+    const streams = line.streams ?? line.parts.map(part => streamPart(part, line));
     for (let i = 0; i < line.parts.length; i++) {
       if (line.cancelled) return;
       const outcome = await playStreamed(line, streams[i], ctx);
@@ -673,20 +782,29 @@ async function speakNow(line: Line): Promise<void> {
 /**
  * Says it after anything already being said. Resolves when it has been said
  * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
+ * `after`: it waits for that too (the game-time chant's claps), while its
+ * audio is already being asked for (use with `prefetch`).
  */
-export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void, options: { prefetch?: boolean } = {}): Promise<void> {
+export function speak(
+  text: string,
+  owner: string | null = null,
+  onFirstSound?: (at: number) => void,
+  options: { prefetch?: boolean; after?: Promise<unknown>; purpose?: "hype" } = {},
+): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound };
+  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound, ...(options.purpose === "hype" ? { hype: true } : {}) };
   if (tabletVoiceInUse()) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.
     void clearedForDevice(line);
   } else if (options.prefetch && audioContext()?.state === "running") {
     // The rest of an answer whose first sentence is being said: fetch it now, so it follows on without a gap.
-    line.streams = line.parts.map(part => streamPart(part));
+    line.fetches = [];
+    line.streams = line.parts.map(part => streamPart(part, line));
   }
   pending.add(line);
-  const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
+  const after = options.after;
+  const next = speechQueue.then(() => after?.catch(() => undefined)).then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;
   return next;
 }
@@ -715,13 +833,27 @@ function queueOnDevice(text: string, owner: string | null, fixed: boolean): Prom
   return next;
 }
 
+/** Times everything was stopped at once (stopSpeaking() with no owner: Talk starting). */
+let stoppedAll = 0;
+
+/** So a run of lines (the game hype) can tell that everything was stopped while it waited between lines. */
+export function kioskSpeechStoppedAll(): number {
+  return stoppedAll;
+}
+
 /**
  * Stops speech. With an owner, only that owner's lines (said now or waiting);
  * without one, everything, e.g. when someone taps Talk.
  */
 export function stopSpeaking(owner?: string): void {
+  if (owner === undefined) stoppedAll++;
   const matches = (line: Line) => owner === undefined || line.owner === owner;
-  for (const line of pending) if (matches(line)) line.cancelled = true;
+  for (const line of pending) {
+    if (!matches(line)) continue;
+    line.cancelled = true;
+    // Asked for ahead (prefetch) and now never said: stop paying for it.
+    for (const controller of line.fetches ?? []) controller.abort();
+  }
   if (!current || !matches(current)) return;
   current.cancelled = true;
   for (const controller of currentFetches) controller.abort();

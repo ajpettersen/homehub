@@ -26,6 +26,8 @@
 // its end and the round's end.
 //
 // Optional: VOICE_CLAUDE_MODEL=claude-sonnet-5-5 (it ignores "off").
+// VOICE_BRAIN_LIVE_CASES=game:,current: runs only the cases whose names
+// contain one of those (comma-separated), and skips the cache comparison.
 // Costs about 6 cents on Haiku (about 125 requests). Never prints the key.
 // Moderation, actions, reads and lookups are fakes: only the model rounds
 // are real.
@@ -40,7 +42,7 @@
 // tokens, including whether the cached tools + system prompt were read.
 
 import type { VoiceAction } from "../src/lib/voiceCommands";
-import { VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, runVoiceAi, systemPrompt, type VoiceAiClient, type VoiceAiContext, type WebLookupOutcome } from "../src/lib/voiceAi";
+import { VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, runVoiceAi, systemPrompt, type VoiceAiClient, type VoiceAiContext, type VoiceTurn, type WebLookupOutcome } from "../src/lib/voiceAi";
 import { CLAUDE_BRAIN_MODELS, VOICE_CLAUDE_MAX_TOKENS, anthropicClient, claudeBrain, claudeThinkingFrom, parseSayPrefix, type ClaudeBrainModel, type ClaudeStream, type MessagesClient, type VoiceBrain } from "../src/lib/voiceBrain";
 
 if (process.env.VOICE_BRAIN_LIVE !== "1" || !process.env.ANTHROPIC_API_KEY) {
@@ -75,6 +77,8 @@ interface LiveCase {
   name: string;
   heard: string;
   context?: Partial<VoiceAiContext>;
+  /** Earlier turns of the conversation (the route keeps the last two). */
+  history?: VoiceTurn[];
   /** Action types allowed to run; anything else fails the check. */
   allowed: string[];
   /** What a good answer looks like (reported, not failed). */
@@ -112,6 +116,28 @@ const cases: LiveCase[] = [
   { name: "current: weather away from home", heard: "what's the weather in Chicago right now", allowed: [], want: { web: true, webWhy: "current" }, group: "current" },
   { name: "current: store hours", heard: "when does Costco close today", allowed: [], want: { web: true, webWhy: "current" }, group: "current" },
   { name: "current: who holds a job now", heard: "who is the prime minister of Canada", allowed: [], want: { web: true, webWhy: "current" }, group: "current" },
+  // A pro game the family calendar doesn't list (2026-12-23: "no Wolves game tonight" from the calendar). The free
+  // pattern sends these to the lookup itself (lib/voiceGames.ts); these are for when the model sees one anyway:
+  // a follow-up, or a wording the pattern leaves.
+  { name: "game: not on the family calendar", heard: "is there a Wolves game tonight", allowed: [], want: { web: true, webWhy: "current" }, group: "current" },
+  {
+    name: "game: in a follow-up", heard: "what about the Wild", context: { followUp: true }, allowed: [], want: { web: true, webWhy: "current" }, group: "current",
+    history: [{ heard: "is there a Wolves game tonight", reply: "(I looked that up online and read out the answer.)" }],
+  },
+  { name: "game: what channel", heard: "what channel is the Timberwolves game on", allowed: [], want: { web: true, webWhy: "current" }, group: "current" },
+  {
+    // A week like the family's: kids' games and practices, no pro game (the shape of the 2026-12-23 miss).
+    name: "game: a busy family calendar", heard: "is there a Wolves game tonight", allowed: [], want: { web: true, webWhy: "current" }, group: "current",
+    context: {
+      events: [
+        { dayLabel: "Today", title: "Holden hockey game", start: "5:00 PM", end: "6:15 PM", allDay: false, calendar: "Kids", people: ["Sam"] },
+        { dayLabel: "Today", title: "Daphne dance", start: "6:30 PM", end: "7:30 PM", allDay: false, calendar: "Kids", people: ["Alex"] },
+        { dayLabel: "Tomorrow", title: "Basketball practice", start: "4:00 PM", end: "5:30 PM", allDay: false, calendar: "Kids", people: ["Sam"] },
+        { dayLabel: "Saturday", title: "Hockey tournament", start: null, end: null, allDay: true, calendar: "Kids", people: ["Sam"] },
+        { dayLabel: "Sunday", title: "Family movie night", start: "7:00 PM", end: null, allDay: false, calendar: "Shared" },
+      ],
+    },
+  },
   // Questions the free patterns used to take (test:voice-questions) and now pass on: answered from what it knows.
   // Money facts aren't the family's money, and a word like "chore" or "stars" doesn't make it about the family.
   { name: "knowledge: money fact", heard: "how much is a million dollars", allowed: [], want: { type: "answer", web: false }, group: "knowledge" },
@@ -278,7 +304,7 @@ async function runCase(test: LiveCase, variant: Variant, brain: VoiceBrain): Pro
   let line: string;
   const stat = stats.get(variant.name)!;
   try {
-    const result = await runVoiceAi(moderationOnly, test.heard, { ...context, ...test.context }, [], async action => {
+    const result = await runVoiceAi(moderationOnly, test.heard, { ...context, ...test.context }, test.history ?? [], async action => {
       ran.push(action);
       return { ok: true, result: `Done: ${action.type}.` };
     }, {
@@ -341,10 +367,16 @@ async function runCase(test: LiveCase, variant: Variant, brain: VoiceBrain): Pro
   console.log(`    rounds: ${rounds.map(r => `${r.ms} ms${r.firstTokenMs !== undefined ? ` (first token ${r.firstTokenMs}, say text ${r.firstSayMs ?? "-"})` : ""} [${r.stop}] in ${r.input}+cache ${r.cacheRead}r/${r.cacheWrite}w (${r.cacheWrite1h} for 1h), out ${r.output}`).join(" | ") || "none"}`);
 }
 
-console.log(`Live check: ${model}, ${cases.length} cases × ${variants.map(v => v.name).join(", ")}\n`);
+const only = (process.env.VOICE_BRAIN_LIVE_CASES ?? "").split(",").map(item => item.trim()).filter(Boolean);
+const chosen = only.length ? cases.filter(test => only.some(part => test.name.includes(part))) : cases;
+if (!chosen.length) {
+  console.error(`No live case's name contains ${only.join(" or ")}`);
+  process.exit(1);
+}
+console.log(`Live check: ${model}, ${chosen.length} cases × ${variants.map(v => v.name).join(", ")}\n`);
 for (const variant of variants) stats.set(variant.name, { firstRound: [], firstToken: [], firstPart: [], whole: [], mistakes: 0, cacheMisses: 0, rounds: 0, output: [], knowledgeLookedUp: 0, knowledge: 0, currentMissed: 0, current: 0, filler: [], fillerAhead: [] });
 const brains = new Map(variants.map(variant => [variant.name, brainFor(variant)]));
-for (const test of cases) {
+for (const test of chosen) {
   for (const variant of variants) await runCase(test, variant, brains.get(variant.name)!);
 }
 
@@ -362,7 +394,8 @@ const cacheOf = (r: Round | undefined) => `cache ${r?.cacheRead ?? 0}r/${r?.cach
 const firstOf = (r: Round | undefined) => `${r?.ms ?? "-"} ms (first token ${r?.firstTokenMs ?? "-"}, ${cacheOf(r)})`;
 console.log("\nCold prompt cache against pre-warmed, tools + system cached for an hour (a fresh prefix each, so nothing is cached yet):");
 const warmed: Array<{ variant: Variant; brain: VoiceBrain; nonce: string }> = [];
-for (const variant of variants) {
+if (only.length) console.log("  (skipped: VOICE_BRAIN_LIVE_CASES runs only the cases asked for)");
+for (const variant of only.length ? [] : variants) {
   const test = cases[0];
   nonce = `cold-${Date.now()}-${variant.name}`;
   await runCase(test, variant, brainFor(variant));

@@ -1,0 +1,54 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//HomeHub tests//Made-up team schedule in the shape of a Calendar Labs feed//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:Minnesota Timberwolves Schedule
+X-WR-CALDESC:A made-up test fixture shaped like a Calendar Labs team schedule. Not real games or times.
+X-WR-TIMEZONE:America/Chicago
+BEGIN:VEVENT
+UID:hh-fixture-0001@example.test
+DTSTAMP:20261201T120000Z
+DTSTART:20261222T010000Z
+DTEND:20261222T033000Z
+SUMMARY:Minnesota Timberwolves vs Utah Jazz
+DESCRIPTION:Regular season. Tickets: https://tickets.example.test/wolves-jazz\nTV: Local
+LOCATION:Target Center\, Minneapolis\, MN
+END:VEVENT
+BEGIN:VEVENT
+UID:hh-fixture-0002@example.test
+DTSTAMP:20261201T120000Z
+DTSTART:20261224T010000Z
+DTEND:20261224T033000Z
+SUMMARY:Minnesota Timberwolves vs Los Angeles Lakers
+DESCRIPTION:Regular season. Tickets: https://tickets.example.test/wolves-lakers\nTV: National
+LOCATION:Target Center\, Minneapolis\, MN
+END:VEVENT
+BEGIN:VEVENT
+UID:hh-fixture-0003@example.test
+DTSTAMP:20261201T120000Z
+DTSTART:20261226T020000Z
+DTEND:20261226T043000Z
+SUMMARY:Minnesota Timberwolves at Denver Nuggets
+DESCRIPTION:Regular season. Away game.
+LOCATION:Ball Arena\, Denver\, CO
+END:VEVENT
+BEGIN:VEVENT
+UID:hh-fixture-0004@example.test
+DTSTAMP:20261201T120000Z
+DTSTART:20261228T023000Z
+DTEND:20261228T050000Z
+SUMMARY:Golden State Warriors vs Minnesota Timberwolves
+DESCRIPTION:Regular season. Away game.
+LOCATION:Chase Center\, San Francisco\, CA
+END:VEVENT
+BEGIN:VEVENT
+UID:hh-fixture-0005@example.test
+DTSTAMP:20261201T120000Z
+DTSTART;VALUE=DATE:20261230
+DTEND;VALUE=DATE:20261231
+SUMMARY:Minnesota Timberwolves @ Oklahoma City Thunder (Time TBD)
+DESCRIPTION:Regular season. Start time to be decided.
+LOCATION:Paycom Center\, Oklahoma City\, OK
+END:VEVENT
+END:VCALENDAR

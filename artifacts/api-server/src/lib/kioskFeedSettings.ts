@@ -3,14 +3,25 @@ import { eq, sql } from "drizzle-orm";
 import { KIOSK_CALENDARS_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import { parseCalendarSources } from "./kioskFeeds";
 import { resolveKioskHousehold } from "./kioskAccess";
-import type { CalendarKind } from "./calendarSorting";
+import { isGameSchedule, type CalendarKind } from "./calendarSorting";
 
 /**
  * `kind` (Settings' label): a Family calendar always shows, a Work calendar is
  * hidden when the wall screen shows family events only, and a Mixed one is
- * sorted event by event (lib/calendarSorting.ts). Missing means mixed.
+ * sorted event by event (lib/calendarSorting.ts). Missing means mixed. A Game
+ * schedule ("games") is never shown anywhere: only the game-time chant reads it.
  */
 export interface CalendarSource { label: string; url: string; kind?: CalendarKind }
+
+/** The calendars the family sees (wall screen, app, Homie, get-ready ideas): every one but a game schedule. */
+export function calendarsToShow<S extends { kind?: unknown }>(calendars: S[]): S[] {
+  return calendars.filter(source => !isGameSchedule(source));
+}
+
+/** The game schedules (Settings → "Game schedule"), read only to find today's game for the chant. */
+export function gameSchedules<S extends { kind?: unknown }>(calendars: S[]): S[] {
+  return calendars.filter(isGameSchedule);
+}
 export interface KioskLocation { name: string; latitude: number; longitude: number }
 
 export const MAX_CALENDARS = 10;

@@ -189,11 +189,18 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
 
       {/* The pills and the fading "Kiosk mode" label, in a column at the right end. With no pills the label floats in
           the corner instead, so an empty column doesn't take the forecast's room; not in a short bar, where the
-          corner is where the forecast's labels are. */}
+          corner is where the forecast's labels are. A narrow landscape bar (about 1000-1200 px) gives a long pill
+          ("Leave 3:45 · Hockey practice", a long team's game) less width, so it takes two lines sooner: at the full
+          16rem it left the date and countdown a sliver, and the countdown went down one letter a line.
+          A short bar has room for one row of pills: two go side by side and share the width (their words wrap and
+          shrink to fit), and the label under them takes one line; stacked, a pill or the label's second line was cut
+          off at the bar's edge. */}
       {pills || compact ? (
-        <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : "max-w-[16rem]"}`}>
-          {pills}
-          <KioskModeBar exitHint={canExit} inHero="inline" />
+        <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : compact ? "max-w-[min(32rem,34cqw)]" : "max-w-[min(16rem,21cqw)]"}`}>
+          {compact && pills ? (
+            <div className="flex max-w-full items-center justify-end gap-2 [&>button]:min-w-0 [&>button]:max-w-[min(16rem,21cqw)] [&>button]:shrink">{pills}</div>
+          ) : pills}
+          <KioskModeBar exitHint={canExit} inHero="inline" oneLine={compact && !!pills} />
         </div>
       ) : <KioskModeBar exitHint={canExit} inHero="top" />}
     </section>
