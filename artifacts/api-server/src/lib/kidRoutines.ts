@@ -7,19 +7,26 @@
  * if the parent set points, credits them through the points ledger at most
  * once per routine per day (row lock plus a unique index).
  *
+ * A routine a parent marks for the gym (migration 0151) is a kid's workout on
+ * the gym screen instead (AJ, 2026-12-24): its steps are the exercises, done
+ * in sets (Set 1, Set 2…), and finishing the last set pays the same way, once
+ * a day. The kitchen never sees one: every kitchen read and tick here names
+ * `shows_on = 'kitchen'`, and the gym's names 'gym'.
+ *
  * Kept free of the logger so tests can bundle it.
  */
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import { integer, pgTable, serial, text } from "drizzle-orm/pg-core";
 import {
   db,
   familyMembersTable,
   kidRoutineDaysTable,
+  kidRoutineSetsTable,
   kidRoutineStartsTable,
   kidRoutineStepMarksTable,
   kidRoutineStepsTable,
   kidRoutinesTable,
   pointTransactionsTable,
-  type KidRoutine,
 } from "@workspace/db";
 import { isMissingTable } from "./dbErrors";
 import { addMaintenanceDays } from "./maintenanceDates";
@@ -36,6 +43,8 @@ export const ROUTINE_ICONS = [
   "music", "practice", "tidy", "laundry", "dishes", "pet", "plant", "outside", "screen-off", "hug", "star",
   // Added for chores and rewards (lib/kidPictures.ts); routines may use them too.
   "trash", "movie", "game", "treat", "gift",
+  // Added for kids' workouts on the gym screen (migration 0151).
+  "dumbbell", "run", "jump", "bike", "stretch", "timer", "heart", "ball", "trophy",
 ] as const;
 export type RoutineIcon = typeof ROUTINE_ICONS[number];
 
@@ -48,13 +57,31 @@ export const ROUTINES_MAX = 40;
 /** How far back a streak is counted. */
 const STREAK_LOOKBACK_DAYS = 400;
 
+/** Where a routine shows (migration 0151): the kitchen's wall screen, or the gym screen as a kid's workout. */
+export const ROUTINE_PLACES = ["kitchen", "gym"] as const;
+export type RoutinePlace = typeof ROUTINE_PLACES[number];
+/** A gym workout's sets: 1 to 5, 3 unless a parent picks (AJ, 2026-12-24). Kitchen routines ignore it. */
+export const ROUTINE_SETS_MAX = 5;
+export const ROUTINE_SETS_DEFAULT = 3;
+/** A gym workout's stars unless a parent says (AJ, 2026-12-24); a kitchen routine's stay 0. */
+export const GYM_POINTS_DEFAULT = 1;
+/** A gym workout has no time window (it's on all day): its stored times when none are sent. */
+export const GYM_ALL_DAY = { startsAt: "00:00", endsAt: "23:59" } as const;
+/** Kids one new routine, or one copy, may be made for at once: one routine each. */
+export const ROUTINE_KIDS_MAX = 8;
+
 export interface RoutineInput {
+  /** The kid it's for: `memberIds[0]`. */
   memberId: number;
+  /** A new routine may be for several kids (one routine each, alike); a change is for one. */
+  memberIds: number[];
   name: string;
   days: number;
   startsAt: string;
   endsAt: string;
   points: number;
+  showsOn: RoutinePlace;
+  sets: number;
   steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null }[];
 }
 
@@ -73,18 +100,29 @@ const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInput } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Missing routine" };
   const input = body as Record<string, unknown>;
-  const memberId = Number(input.memberId);
-  if (!Number.isInteger(memberId) || memberId <= 0) return { ok: false, error: "Pick a kid" };
+  const wanted = Array.isArray(input.memberIds) ? input.memberIds : [input.memberId];
+  const memberIds = [...new Set(wanted.map(Number))];
+  if (!memberIds.length || !memberIds.every(id => Number.isInteger(id) && id > 0 && id <= 2_147_483_647)) return { ok: false, error: "Pick a kid" };
+  if (memberIds.length > ROUTINE_KIDS_MAX) return { ok: false, error: `Pick up to ${ROUTINE_KIDS_MAX} kids` };
+  const memberId = memberIds[0];
   const name = typeof input.name === "string" ? input.name.replace(/\s+/g, " ").trim() : "";
   if (!name || name.length > ROUTINE_NAME_MAX) return { ok: false, error: `Name it (up to ${ROUTINE_NAME_MAX} characters)` };
   const days = Number(input.days);
   if (!Number.isInteger(days) || days < 1 || days > 127) return { ok: false, error: "Pick at least one day" };
-  const startsAt = typeof input.startsAt === "string" ? input.startsAt : "";
-  const endsAt = typeof input.endsAt === "string" ? input.endsAt : "";
+  const absent = (value: unknown) => value === undefined || value === null || value === "";
+  const showsOn = absent(input.showsOn) ? "kitchen"
+    : (ROUTINE_PLACES as readonly string[]).includes(input.showsOn as string) ? input.showsOn as RoutinePlace : null;
+  if (!showsOn) return { ok: false, error: "Pick where it shows: the kitchen's wall screen or the gym screen" };
+  const gym = showsOn === "gym";
+  // A gym workout is on all day, so it needs no times; ones sent are still checked (they're kept for the kitchen).
+  const startsAt = gym && absent(input.startsAt) ? GYM_ALL_DAY.startsAt : typeof input.startsAt === "string" ? input.startsAt : "";
+  const endsAt = gym && absent(input.endsAt) ? GYM_ALL_DAY.endsAt : typeof input.endsAt === "string" ? input.endsAt : "";
   if (!TIME.test(startsAt) || !TIME.test(endsAt)) return { ok: false, error: "Times look like 06:45" };
   if (startsAt >= endsAt) return { ok: false, error: "It has to end after it starts (on the same day)" };
-  const points = input.points === undefined || input.points === null || input.points === "" ? 0 : Number(input.points);
+  const points = absent(input.points) ? (gym ? GYM_POINTS_DEFAULT : 0) : Number(input.points);
   if (!Number.isInteger(points) || points < 0 || points > ROUTINE_POINTS_MAX) return { ok: false, error: `Stars are a whole number from 0 to ${ROUTINE_POINTS_MAX}` };
+  const sets = absent(input.sets) ? ROUTINE_SETS_DEFAULT : Number(input.sets);
+  if (!Number.isInteger(sets) || sets < 1 || sets > ROUTINE_SETS_MAX) return { ok: false, error: `Sets are 1 to ${ROUTINE_SETS_MAX}` };
   if (!Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > STEPS_MAX) return { ok: false, error: `Give it 1 to ${STEPS_MAX} steps` };
   const steps: RoutineInput["steps"] = [];
   for (const raw of input.steps) {
@@ -98,7 +136,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
     if (onlyWhen === undefined) return { ok: false, error: "That step option isn't one HomeHub knows" };
     steps.push({ text, icon, onlyWhen });
   }
-  return { ok: true, value: { memberId, name, days, startsAt, endsAt, points, steps } };
+  return { ok: true, value: { memberId, memberIds, name, days, startsAt, endsAt, points, showsOn, sets, steps } };
 }
 
 /** Whether a routine with this day mask (Sunday = 1) runs on a "YYYY-MM-DD". */
@@ -147,7 +185,69 @@ async function stepsFor(ex: Executor, routineIds: number[]) {
   return by;
 }
 
-function routineJson(routine: KidRoutine, steps: StepRow[]) {
+// Where a routine shows and its sets (migration 0151), read out of the row as JSON: before the
+// migration a row has no such keys, so every routine reads as the kitchen's, with 3 sets, instead
+// of the read failing (the same trick as lib/kioskVoiceSettings.ts; one query either way). Never
+// select kid_routines whole (`select().from(kidRoutinesTable)`): name ROUTINE's columns instead.
+const SHOWS_ON = sql<RoutinePlace>`coalesce(to_jsonb(${kidRoutinesTable}) ->> 'shows_on', 'kitchen')`;
+// 3 is ROUTINE_SETS_DEFAULT, written out so it isn't a bound parameter.
+const SETS = sql<number>`coalesce((to_jsonb(${kidRoutinesTable}) ->> 'sets')::int, 3)`;
+const ON_KITCHEN = sql`${SHOWS_ON} = 'kitchen'`;
+const ON_GYM = sql`${SHOWS_ON} = 'gym'`;
+
+/** A routine's columns as every database can read them (0151's from the row's JSON). */
+const ROUTINE = {
+  id: kidRoutinesTable.id,
+  memberId: kidRoutinesTable.memberId,
+  name: kidRoutinesTable.name,
+  days: kidRoutinesTable.days,
+  startsAt: kidRoutinesTable.startsAt,
+  endsAt: kidRoutinesTable.endsAt,
+  points: kidRoutinesTable.points,
+  showsOn: SHOWS_ON,
+  sets: SETS,
+};
+/** The same without 0151's: what an insert or update hands back. */
+const ROUTINE_BASE = {
+  id: kidRoutinesTable.id,
+  memberId: kidRoutinesTable.memberId,
+  name: kidRoutinesTable.name,
+  days: kidRoutinesTable.days,
+  startsAt: kidRoutinesTable.startsAt,
+  endsAt: kidRoutinesTable.endsAt,
+  points: kidRoutinesTable.points,
+};
+interface RoutineRow { id: number; memberId: number; name: string; days: number; startsAt: string; endsAt: string; points: number; showsOn: RoutinePlace; sets: number }
+
+/**
+ * kid_routines without migration 0151's columns, for adding a kitchen routine on a database that
+ * doesn't have them yet (Drizzle names every column a table declares in an insert). The same
+ * table; drizzle-kit never sees this (it reads lib/db's schema only).
+ */
+const kidRoutinesBefore0151 = pgTable("kid_routines", {
+  id: serial("id").primaryKey(),
+  householdId: integer("household_id").notNull(),
+  memberId: integer("member_id").notNull(),
+  name: text("name").notNull(),
+  days: integer("days").notNull(),
+  startsAt: text("starts_at").notNull(),
+  endsAt: text("ends_at").notNull(),
+  points: integer("points").notNull(),
+  createdBy: text("created_by").notNull(),
+});
+
+/**
+ * Whether migration 0151's columns are there to write. A read that can't fail; asked on every save
+ * (saves are a parent's, and rare) rather than remembered, so a database migrated while the server
+ * runs is seen at once.
+ */
+async function canWritePlace(ex: Executor): Promise<boolean> {
+  const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'kid_routines' AND column_name = 'shows_on' LIMIT 1`);
+  return result.rows.length > 0;
+}
+
+function routineJson(routine: RoutineRow, steps: StepRow[]) {
   return {
     id: String(routine.id),
     memberId: String(routine.memberId),
@@ -156,70 +256,173 @@ function routineJson(routine: KidRoutine, steps: StepRow[]) {
     startsAt: routine.startsAt,
     endsAt: routine.endsAt,
     points: routine.points,
+    showsOn: routine.showsOn,
+    sets: routine.sets,
     steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen })),
   };
 }
+export type RoutineJson = ReturnType<typeof routineJson>;
 
-/** Every routine in the household, for the app's editor. */
+/** Every routine in the household, the kitchen's and the gym's, for the app's editor. */
 export async function listRoutines(ex: Executor, householdId: number) {
-  const routines = await ex.select().from(kidRoutinesTable)
+  const routines = await ex.select(ROUTINE).from(kidRoutinesTable)
     .where(eq(kidRoutinesTable.householdId, householdId))
     .orderBy(asc(kidRoutinesTable.startsAt), asc(kidRoutinesTable.id));
   const steps = await stepsFor(ex, routines.map(routine => routine.id));
   return routines.map(routine => routineJson(routine, steps.get(routine.id) ?? []));
 }
 
-export type SaveResult = { kind: "ok"; routine: ReturnType<typeof routineJson> } | { kind: "missing" } | { kind: "noKid" } | { kind: "tooMany" };
+export type SaveResult =
+  /** `copies`: the same routine made for the other kids a new one was for (none for a change). */
+  | { kind: "ok"; routine: RoutineJson; copies: RoutineJson[] }
+  | { kind: "missing" } | { kind: "noKid" } | { kind: "tooMany" }
+  /** A gym workout before migration 0151. */
+  | { kind: "needsMigration" };
 
-/** Creates a routine, or replaces one (`id`) with new fields and steps. Changing the steps starts today's progress over. */
+type RoutineFields = Omit<RoutineInput, "memberIds" | "steps">;
+
+/** One new routine and its steps, inside the caller's transaction (the household's routines locked and counted). */
+async function insertRoutine(tx: Tx, householdId: number, fields: RoutineFields, steps: RoutineInput["steps"], by: string, withPlace: boolean): Promise<RoutineJson> {
+  const place = placeOf(fields, withPlace);
+  const row = {
+    householdId, memberId: fields.memberId, name: fields.name, days: fields.days, startsAt: fields.startsAt,
+    endsAt: fields.endsAt, points: fields.points, createdBy: by,
+  };
+  const [routine] = withPlace
+    ? await tx.insert(kidRoutinesTable).values({ ...row, ...place }).returning(ROUTINE_BASE)
+    : await tx.insert(kidRoutinesBefore0151).values(row).returning({
+      id: kidRoutinesBefore0151.id, memberId: kidRoutinesBefore0151.memberId, name: kidRoutinesBefore0151.name,
+      days: kidRoutinesBefore0151.days, startsAt: kidRoutinesBefore0151.startsAt, endsAt: kidRoutinesBefore0151.endsAt,
+      points: kidRoutinesBefore0151.points,
+    });
+  const saved = await tx.insert(kidRoutineStepsTable).values(steps.map((step, position) => ({
+    routineId: routine.id, position, text: step.text, icon: step.icon, onlyWhen: step.onlyWhen,
+  }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen });
+  return routineJson({ ...routine, ...place }, saved);
+}
+
+/** Where it shows and its sets as stored: before 0151, the kitchen's with the default sets whatever was asked. */
+function placeOf(fields: Pick<RoutineFields, "showsOn" | "sets">, withPlace: boolean): { showsOn: RoutinePlace; sets: number } {
+  return withPlace ? { showsOn: fields.showsOn, sets: fields.sets } : { showsOn: "kitchen", sets: ROUTINE_SETS_DEFAULT };
+}
+
+/** Holds the household's routines while one is added, so two saves can't both squeeze past the cap. */
+async function lockHouseholdRoutines(tx: Tx, householdId: number) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('homehub-kid-routines'), ${householdId})`);
+}
+
+/**
+ * Creates a routine, or replaces one (`id`) with new fields and steps. Changing the steps starts
+ * today's progress over. A new one may be for several kids (`memberIds`): one routine each, alike,
+ * all or none; after that each is its own routine, changed one at a time. A gym workout before
+ * migration 0151 saves nothing.
+ */
 export async function saveRoutine(
   ex: Executor,
   args: { householdId: number; id?: number; input: RoutineInput; by: string },
 ): Promise<SaveResult> {
   return ex.transaction(async tx => {
-    if (!(await childOf(tx, args.householdId, args.input.memberId))) return { kind: "noKid" };
-    const fields = {
+    const kids = args.id === undefined ? args.input.memberIds : [args.input.memberId];
+    for (const memberId of kids) if (!(await childOf(tx, args.householdId, memberId))) return { kind: "noKid" };
+    const withPlace = await canWritePlace(tx);
+    if (!withPlace && args.input.showsOn !== "kitchen") return { kind: "needsMigration" };
+    const fields: RoutineFields = {
       memberId: args.input.memberId,
       name: args.input.name,
       days: args.input.days,
       startsAt: args.input.startsAt,
       endsAt: args.input.endsAt,
       points: args.input.points,
+      showsOn: args.input.showsOn,
+      sets: args.input.sets,
     };
-    let routine: KidRoutine | undefined;
     if (args.id === undefined) {
-      // Counted with the household's routines locked, so two saves can't both squeeze past the cap.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('homehub-kid-routines'), ${args.householdId})`);
+      await lockHouseholdRoutines(tx, args.householdId);
       const count = await tx.$count(kidRoutinesTable, eq(kidRoutinesTable.householdId, args.householdId));
-      if (count >= ROUTINES_MAX) return { kind: "tooMany" };
-      [routine] = await tx.insert(kidRoutinesTable).values({ ...fields, householdId: args.householdId, createdBy: args.by }).returning();
-    } else {
-      [routine] = await tx.update(kidRoutinesTable).set({ ...fields, updatedAt: new Date() })
-        .where(and(eq(kidRoutinesTable.id, args.id), eq(kidRoutinesTable.householdId, args.householdId)))
-        .returning();
-      if (!routine) return { kind: "missing" };
-      const old = await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen })
-        .from(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id))
-        .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
-      // Same steps (only the name, days, window or points changed): keep them, and today's ticks.
-      const same = old.length === args.input.steps.length && old.every((step, i) => step.text === args.input.steps[i].text && step.icon === args.input.steps[i].icon);
-      if (same) {
-        // Only a step's "snowy or cold days" option changed: update it in place, keeping today's ticks.
-        for (const [i, step] of old.entries()) {
-          const onlyWhen = args.input.steps[i].onlyWhen;
-          if ((step.onlyWhen ?? null) !== onlyWhen) {
-            await tx.update(kidRoutineStepsTable).set({ onlyWhen }).where(eq(kidRoutineStepsTable.id, step.id));
-            step.onlyWhen = onlyWhen;
-          }
+      if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
+      const made: RoutineJson[] = [];
+      for (const memberId of kids) made.push(await insertRoutine(tx, args.householdId, { ...fields, memberId }, args.input.steps, args.by, withPlace));
+      return { kind: "ok", routine: made[0], copies: made.slice(1) };
+    }
+    const place = placeOf(fields, withPlace);
+    const [routine] = await tx.update(kidRoutinesTable).set({
+      memberId: fields.memberId, name: fields.name, days: fields.days, startsAt: fields.startsAt, endsAt: fields.endsAt,
+      points: fields.points, ...(withPlace ? place : {}), updatedAt: new Date(),
+    })
+      .where(and(eq(kidRoutinesTable.id, args.id), eq(kidRoutinesTable.householdId, args.householdId)))
+      .returning(ROUTINE_BASE);
+    if (!routine) return { kind: "missing" };
+    const old = await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen })
+      .from(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id))
+      .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
+    // Same steps (only the name, days, window, points, place or sets changed): keep them, and today's ticks.
+    const same = old.length === args.input.steps.length && old.every((step, i) => step.text === args.input.steps[i].text && step.icon === args.input.steps[i].icon);
+    if (same) {
+      // Only a step's "snowy or cold days" option changed: update it in place, keeping today's ticks.
+      for (const [i, step] of old.entries()) {
+        const onlyWhen = args.input.steps[i].onlyWhen;
+        if ((step.onlyWhen ?? null) !== onlyWhen) {
+          await tx.update(kidRoutineStepsTable).set({ onlyWhen }).where(eq(kidRoutineStepsTable.id, step.id));
+          step.onlyWhen = onlyWhen;
         }
       }
-      if (same) return { kind: "ok", routine: routineJson(routine, old) };
-      await tx.delete(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id));
+      return { kind: "ok", routine: routineJson({ ...routine, ...place }, old), copies: [] };
     }
+    await tx.delete(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id));
     const steps = await tx.insert(kidRoutineStepsTable).values(args.input.steps.map((step, position) => ({
-      routineId: routine!.id, position, text: step.text, icon: step.icon, onlyWhen: step.onlyWhen,
+      routineId: routine.id, position, text: step.text, icon: step.icon, onlyWhen: step.onlyWhen,
     }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen });
-    return { kind: "ok", routine: routineJson(routine, steps) };
+    return { kind: "ok", routine: routineJson({ ...routine, ...place }, steps), copies: [] };
+  });
+}
+
+export type CopyResult =
+  | { kind: "ok"; made: RoutineJson[]; skipped: Array<{ memberId: string; why: "own" | "has" }> }
+  | { kind: "missing" } | { kind: "noKid" } | { kind: "tooMany" };
+
+/**
+ * "Copy to…" (Kids → Routines): the same routine (name, days, times, stars, place, sets and steps)
+ * made for other kids, one routine each, all or none. Skipped: the routine's own kid, and a kid who
+ * already has a routine with the same name (any case) in the same place. Each copy is then its own
+ * routine; nothing ties them together.
+ */
+export async function copyRoutine(
+  ex: Executor,
+  args: { householdId: number; id: number; memberIds: number[]; by: string },
+): Promise<CopyResult> {
+  return ex.transaction(async tx => {
+    await lockHouseholdRoutines(tx, args.householdId);
+    const [routine] = await tx.select(ROUTINE).from(kidRoutinesTable)
+      .where(and(eq(kidRoutinesTable.id, args.id), eq(kidRoutinesTable.householdId, args.householdId))).limit(1);
+    if (!routine) return { kind: "missing" };
+    for (const memberId of args.memberIds) if (!(await childOf(tx, args.householdId, memberId))) return { kind: "noKid" };
+    const wanted = args.memberIds.filter(memberId => memberId !== routine.memberId);
+    const has = wanted.length ? new Set((await tx.select({ memberId: kidRoutinesTable.memberId }).from(kidRoutinesTable).where(and(
+      eq(kidRoutinesTable.householdId, args.householdId),
+      inArray(kidRoutinesTable.memberId, wanted),
+      sql`lower(${kidRoutinesTable.name}) = lower(${routine.name})`,
+      sql`${SHOWS_ON} = ${routine.showsOn}`,
+    ))).map(row => row.memberId)) : new Set<number>();
+    const skipped: Array<{ memberId: string; why: "own" | "has" }> = args.memberIds
+      .filter(memberId => memberId === routine.memberId || has.has(memberId))
+      .map(memberId => ({ memberId: String(memberId), why: memberId === routine.memberId ? "own" as const : "has" as const }));
+    const kids = wanted.filter(memberId => !has.has(memberId));
+    if (!kids.length) return { kind: "ok", made: [], skipped };
+    const count = await tx.$count(kidRoutinesTable, eq(kidRoutinesTable.householdId, args.householdId));
+    if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
+    const steps = ((await stepsFor(tx, [routine.id])).get(routine.id) ?? []).map(step => ({
+      text: step.text, icon: step.icon as RoutineIcon, onlyWhen: step.onlyWhen === "snow_or_cold" ? "snow_or_cold" as const : null,
+    }));
+    // A gym copy needs 0151's columns, which a gym routine to copy from already shows are there.
+    const withPlace = routine.showsOn !== "kitchen" || await canWritePlace(tx);
+    const made: RoutineJson[] = [];
+    for (const memberId of kids) {
+      made.push(await insertRoutine(tx, args.householdId, {
+        memberId, name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
+        points: routine.points, showsOn: routine.showsOn, sets: routine.sets,
+      }, steps, args.by, withPlace));
+    }
+    return { kind: "ok", made, skipped };
   });
 }
 
@@ -268,16 +471,18 @@ export async function routineStarts(ex: Executor, routineIds: number[], day: str
 /**
  * The wall screen's routines for `today` (the screen's local day): those that
  * run today, with each step's done state, whether it's finished, and the
- * streak. The screen decides which windows are open by its own clock.
+ * streak. The screen decides which windows are open by its own clock. The
+ * kitchen's only, never a gym workout: this is what the summary, Kids →
+ * Routines, the school morning, pop-ups, cheers and Homie all read.
  */
 export async function kioskRoutines(ex: Executor, householdId: number, today: string, snowOrCold: boolean | null = null): Promise<KioskRoutine[]> {
   const rows = await ex.select({
-    routine: kidRoutinesTable,
+    routine: ROUTINE,
     kidName: familyMembersTable.name,
     kidColor: familyMembersTable.color,
   }).from(kidRoutinesTable)
     .innerJoin(familyMembersTable, eq(familyMembersTable.id, kidRoutinesTable.memberId))
-    .where(eq(kidRoutinesTable.householdId, householdId))
+    .where(and(eq(kidRoutinesTable.householdId, householdId), ON_KITCHEN))
     .orderBy(asc(kidRoutinesTable.startsAt), asc(familyMembersTable.name), asc(kidRoutinesTable.id));
   const todays = rows.filter(row => runsOn(row.routine.days, today));
   if (!todays.length) return [];
@@ -335,12 +540,40 @@ export type MarkResult =
 export interface RoutineMoment extends RoutineDay { minute: number }
 
 /**
+ * A routine finished on the screen's local `day`, inside the caller's
+ * transaction with the routine's row locked: records the day (streaks count
+ * it) and pays its stars once, through the ledger's unique routine + day
+ * index. The one payout for routines: the kitchen's last step and the gym's
+ * last set both end here, at once and with no parent's approval (the owner's
+ * choice for routines; AJ's again for gym workouts, 2026-12-24). Returns the
+ * stars paid now: 0 when it has none, it was already paid, or the kid isn't a
+ * child of the household any more.
+ */
+async function finishRoutineDay(tx: Tx, householdId: number, routine: Pick<RoutineRow, "id" | "memberId" | "name" | "points" | "showsOn">, day: string): Promise<number> {
+  await tx.insert(kidRoutineDaysTable).values({ routineId: routine.id, day }).onConflictDoNothing();
+  if (!(routine.points > 0) || !(await childOf(tx, householdId, routine.memberId))) return 0;
+  const inserted = await tx.insert(pointTransactionsTable).values({
+    householdId,
+    memberId: routine.memberId,
+    points: routine.points,
+    type: "routine",
+    // What the kid's stars history in the app says.
+    description: `${routine.showsOn === "gym" ? "Gym workout" : "Routine"}: ${routine.name}`,
+    routineId: routine.id,
+    occurrenceKey: day,
+    createdBy: "wall-screen",
+  }).onConflictDoNothing().returning({ id: pointTransactionsTable.id });
+  return inserted.length ? routine.points : 0;
+}
+
+/**
  * A kid marks one step done (or not done) at the wall screen, for the
  * screen's local `day`. The routine row is locked for the change, so a double
  * tap can't finish it twice; finishing records the day and credits the
  * routine's points once (the ledger's unique routine + day index backs that
  * up). Once finished, the day's steps stay done: that's what earned the
- * streak and the points.
+ * streak and the points. The kitchen's routines only: a gym workout is
+ * "missing" here (it's done in sets, markGymSet).
  */
 export async function markRoutineStep(
   ex: Executor,
@@ -351,11 +584,11 @@ export async function markRoutineStep(
   },
 ): Promise<MarkResult> {
   return ex.transaction(async tx => {
-    const [routine] = await tx.select().from(kidRoutinesTable).where(and(
+    const [routine] = await tx.select(ROUTINE).from(kidRoutinesTable).where(and(
       eq(kidRoutinesTable.id, args.routineId),
       eq(kidRoutinesTable.householdId, args.householdId),
     )).for("update").limit(1);
-    if (!routine) return { kind: "missing" };
+    if (!routine || routine.showsOn !== "kitchen") return { kind: "missing" };
     if (!runsOn(routine.days, args.day)) return { kind: "notToday" };
     if (args.at) {
       const startedAt = (await routineStarts(tx, [routine.id], args.day)).get(routine.id) ?? null;
@@ -385,30 +618,18 @@ export async function markRoutineStep(
       inArray(kidRoutineStepMarksTable.stepId, steps.map(step => step.id)),
     ));
     if (marked < steps.length) return { kind: "ok", finished: false, justFinished: false, pointsEarned: 0 };
-
-    await tx.insert(kidRoutineDaysTable).values({ routineId: routine.id, day: args.day }).onConflictDoNothing();
-    let pointsEarned = 0;
-    if (routine.points > 0 && await childOf(tx, args.householdId, routine.memberId)) {
-      const inserted = await tx.insert(pointTransactionsTable).values({
-        householdId: args.householdId,
-        memberId: routine.memberId,
-        points: routine.points,
-        type: "routine",
-        description: `Routine: ${routine.name}`,
-        routineId: routine.id,
-        occurrenceKey: args.day,
-        createdBy: "wall-screen",
-      }).onConflictDoNothing().returning({ id: pointTransactionsTable.id });
-      pointsEarned = inserted.length ? routine.points : 0;
-    }
+    const pointsEarned = await finishRoutineDay(tx, args.householdId, routine, args.day);
     return { kind: "ok", finished: true, justFinished: true, pointsEarned };
   });
 }
 
-/** A routine's set start ("HH:MM") if it's this household's, else null: whether a tick needs today's school day and Hatch. */
+/**
+ * A kitchen routine's set start ("HH:MM") if it's this household's, else null (a gym workout
+ * too): whether a tick needs today's school day and Hatch.
+ */
 export async function routineSetStart(ex: Executor, householdId: number, routineId: number): Promise<string | null> {
   const [row] = await ex.select({ startsAt: kidRoutinesTable.startsAt }).from(kidRoutinesTable)
-    .where(and(eq(kidRoutinesTable.id, routineId), eq(kidRoutinesTable.householdId, householdId))).limit(1);
+    .where(and(eq(kidRoutinesTable.id, routineId), eq(kidRoutinesTable.householdId, householdId), ON_KITCHEN)).limit(1);
   return row?.startsAt ?? null;
 }
 
@@ -441,11 +662,11 @@ export async function startRoutine(
 ): Promise<StartResult> {
   try {
     return await ex.transaction(async tx => {
-      const [routine] = await tx.select().from(kidRoutinesTable).where(and(
+      const [routine] = await tx.select(ROUTINE).from(kidRoutinesTable).where(and(
         eq(kidRoutinesTable.id, args.routineId),
         eq(kidRoutinesTable.householdId, args.householdId),
       )).limit(1);
-      if (!routine) return { kind: "missing" };
+      if (!routine || routine.showsOn !== "kitchen") return { kind: "missing" };
       if (!runsOn(routine.days, args.day)) return { kind: "notToday" };
       if (!isMorningRoutine(routine.startsAt)) return { kind: "notMorning" };
       if (args.at.schoolDay) return { kind: "schoolDay" };
@@ -460,10 +681,10 @@ export async function startRoutine(
         if (open) return { kind: "open" };
         return args.at.minute < (window.startFrom ?? 0) ? { kind: "tooEarly" } : { kind: "tooLate" };
       }
-      // Every kid in it: today's morning routines with the same name.
+      // Every kid in it: today's morning routines with the same name (the kitchen's, never a gym workout).
       const group = (await tx.select({ id: kidRoutinesTable.id, days: kidRoutinesTable.days, startsAt: kidRoutinesTable.startsAt })
         .from(kidRoutinesTable)
-        .where(and(eq(kidRoutinesTable.householdId, args.householdId), eq(kidRoutinesTable.name, routine.name))))
+        .where(and(eq(kidRoutinesTable.householdId, args.householdId), eq(kidRoutinesTable.name, routine.name), ON_KITCHEN)))
         .filter(row => runsOn(row.days, args.day) && isMorningRoutine(row.startsAt));
       const at = routineClock(args.at.minute);
       // One row per routine a day, holding the latest Start.
@@ -477,6 +698,119 @@ export async function startRoutine(
     if (isMissingTable(err)) return { kind: "needsMigration" };
     throw err;
   }
+}
+
+// ── Kids' workouts on the gym screen (migration 0151) ─────────────────────────
+
+/** A kid's workout on the gym screen today: one of their routines marked for the gym. */
+export interface GymKidWorkout {
+  id: string;
+  /** The kid's first name only. */
+  kidName: string;
+  kidColor: string | null;
+  name: string;
+  points: number;
+  sets: number;
+  /** Sets done today, 0 up to `sets` (all of them once it's finished). */
+  setsDone: number;
+  finished: boolean;
+  /** Today's exercises in order, as a kitchen routine's steps (a snowy-or-cold-days one only on such a day). Never ticked one by one. */
+  exercises: { id: string; text: string; icon: string }[];
+}
+
+/** Sets done as the screen sees them: all once finished, else at most one short (a parent may have lowered the count since). */
+function setsShown(stored: number, sets: number, finished: boolean): number {
+  return finished ? sets : Math.max(0, Math.min(stored, sets - 1));
+}
+
+/**
+ * The gym screen's kids' workouts for `today` (the screen's local day): every
+ * kid's gym routines that run today, oldest kid first, with today's sets done
+ * and whether it's finished. Same day and weather rules as the kitchen's
+ * routines; no time window (they're on all day). Never a kitchen routine.
+ */
+export async function gymKidWorkouts(ex: Executor, householdId: number, today: string, snowOrCold: boolean | null = null): Promise<GymKidWorkout[]> {
+  const rows = await ex.select({ routine: ROUTINE, kidName: familyMembersTable.name, kidColor: familyMembersTable.color })
+    .from(kidRoutinesTable)
+    .innerJoin(familyMembersTable, eq(familyMembersTable.id, kidRoutinesTable.memberId))
+    .where(and(eq(kidRoutinesTable.householdId, householdId), eq(familyMembersTable.role, "child"), ON_GYM))
+    // Kids oldest first, as everywhere (KIDS_BY_AGE in lib/chorePoints.ts), then each kid's workouts as made.
+    .orderBy(sql`${familyMembersTable.birthDate} ASC NULLS LAST`, asc(familyMembersTable.name), asc(familyMembersTable.id), asc(kidRoutinesTable.id));
+  const todays = rows.filter(row => runsOn(row.routine.days, today));
+  if (!todays.length) return [];
+  const ids = todays.map(row => row.routine.id);
+  const [steps, setRows, finishedRows] = await Promise.all([
+    stepsFor(ex, ids),
+    ex.select({ routineId: kidRoutineSetsTable.routineId, done: kidRoutineSetsTable.done }).from(kidRoutineSetsTable)
+      .where(and(inArray(kidRoutineSetsTable.routineId, ids), eq(kidRoutineSetsTable.day, today))),
+    ex.select({ routineId: kidRoutineDaysTable.routineId }).from(kidRoutineDaysTable)
+      .where(and(inArray(kidRoutineDaysTable.routineId, ids), eq(kidRoutineDaysTable.day, today))),
+  ]);
+  const done = new Map(setRows.map(row => [row.routineId, row.done]));
+  const finished = new Set(finishedRows.map(row => row.routineId));
+  return todays.map(({ routine, kidName, kidColor }) => ({
+    id: String(routine.id),
+    kidName: kidName.trim().split(/\s+/)[0] ?? "",
+    kidColor: kidColor ?? null,
+    name: routine.name,
+    points: routine.points,
+    sets: routine.sets,
+    setsDone: setsShown(done.get(routine.id) ?? 0, routine.sets, finished.has(routine.id)),
+    finished: finished.has(routine.id),
+    exercises: (steps.get(routine.id) ?? []).filter(step => stepShowsToday(step.onlyWhen, snowOrCold))
+      .map(step => ({ id: String(step.id), text: step.text, icon: step.icon })),
+  }));
+}
+
+export type SetResult =
+  /** `memberId` and `name` are for the Activity item only; never sent to the screen. */
+  | { kind: "ok"; sets: number; setsDone: number; finished: boolean; justFinished: boolean; pointsEarned: number; memberId: number; name: string }
+  /** Not this household's gym workout, or not on today. */
+  | { kind: "missing" }
+  /** Not the next set (or, to take one back, not the last one done): the screen is out of date. */
+  | { kind: "order" }
+  /** Taking a set back after it's finished: the stars are paid. */
+  | { kind: "finished" };
+
+/**
+ * A kid taps a set on the gym screen, for the screen's local `day`: done marks
+ * the next set, not done takes back the last one done. Sets go in order, so
+ * any other set is "order"; tapping one that's already so (a double tap)
+ * changes nothing. The routine row is locked for the change, so a double tap
+ * can't finish it twice. The last set finishes the workout and pays its stars
+ * at once, once a day, through the kitchen routines' own payout
+ * (finishRoutineDay); after that its sets stay done.
+ */
+export async function markGymSet(
+  ex: Executor,
+  args: { householdId: number; routineId: number; set: number; day: string; done: boolean },
+): Promise<SetResult> {
+  return ex.transaction(async tx => {
+    const [routine] = await tx.select(ROUTINE).from(kidRoutinesTable).where(and(
+      eq(kidRoutinesTable.id, args.routineId),
+      eq(kidRoutinesTable.householdId, args.householdId),
+    )).for("update").limit(1);
+    if (!routine || routine.showsOn !== "gym" || !runsOn(routine.days, args.day)) return { kind: "missing" };
+    const about = { sets: routine.sets, memberId: routine.memberId, name: routine.name };
+    const [already] = await tx.select({ day: kidRoutineDaysTable.day }).from(kidRoutineDaysTable)
+      .where(and(eq(kidRoutineDaysTable.routineId, routine.id), eq(kidRoutineDaysTable.day, args.day))).limit(1);
+    if (already) {
+      return args.done ? { kind: "ok", ...about, setsDone: routine.sets, finished: true, justFinished: false, pointsEarned: 0 } : { kind: "finished" };
+    }
+    if (args.set < 1 || args.set > routine.sets) return { kind: "order" };
+    const [row] = await tx.select({ done: kidRoutineSetsTable.done }).from(kidRoutineSetsTable)
+      .where(and(eq(kidRoutineSetsTable.routineId, routine.id), eq(kidRoutineSetsTable.day, args.day))).limit(1);
+    const done = setsShown(row?.done ?? 0, routine.sets, false);
+    const unchanged = { kind: "ok" as const, ...about, setsDone: done, finished: false, justFinished: false, pointsEarned: 0 };
+    if (args.done ? args.set <= done : args.set > done) return unchanged;
+    if (args.set !== (args.done ? done + 1 : done)) return { kind: "order" };
+    const next = args.done ? done + 1 : done - 1;
+    await tx.insert(kidRoutineSetsTable).values({ routineId: routine.id, day: args.day, done: next })
+      .onConflictDoUpdate({ target: [kidRoutineSetsTable.routineId, kidRoutineSetsTable.day], set: { done: next, updatedAt: new Date() } });
+    if (next < routine.sets) return { ...unchanged, setsDone: next };
+    const pointsEarned = await finishRoutineDay(tx, args.householdId, routine, args.day);
+    return { kind: "ok", ...about, setsDone: routine.sets, finished: true, justFinished: true, pointsEarned };
+  });
 }
 
 /** Starts one household's screen may make: a few a minute, and a day's worth (one routine a day is the use). */
@@ -499,7 +833,10 @@ export function allowRoutineStart(householdId: number, now = Date.now()): boolea
   return true;
 }
 
-/** Step changes one household's screen may make per hour (a busy morning with three kids is ~50). */
+/**
+ * Step changes one household's screens may make per hour (a busy morning with three kids is ~50).
+ * The gym screen's set taps count toward the same allowance.
+ */
 export const STEP_MARKS_PER_HOUR = 300;
 const markTimes = new Map<number, number[]>();
 

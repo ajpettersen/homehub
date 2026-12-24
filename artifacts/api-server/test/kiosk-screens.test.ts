@@ -65,11 +65,16 @@ const OTHER_GATES: Record<string, string> = {
   "GET /kiosk/gym/music": "requireWorkoutScreen",
   "GET /kiosk/gym/music/search": "requireWorkoutScreen",
   "POST /kiosk/gym/music/:action": "requireWorkoutScreen",
+  // Kids' workouts on the gym screen (routes/kioskGymKids.ts): kitchen routines never answer here.
+  "GET /kiosk/gym/kids": "requireWorkoutScreen",
+  "POST /kiosk/gym/kids/:id/sets/:set": "requireWorkoutScreen",
 };
 // The gym screen's PIN guards its workouts (lib/gymScreen.ts): every
 // workout-screen route needs the screen unlocked, except these, which are
-// open to anyone at the screen: the lock itself, the wall background photo
-// and the music (AJ, 2026-12-23: "Music should be fully open"). A new gym
+// open to anyone at the screen: the lock itself, the wall background photo,
+// the music (AJ, 2026-12-23: "Music should be fully open") and the kids'
+// workouts (AJ, 2026-12-24: kids use the screen on their own; they read and
+// mark only kids' gym routines, never a parent's workout or photo). A new gym
 // route is behind the lock unless it's added here.
 const OPEN_GYM_ROUTES: Record<string, string | null> = {
   "GET /kiosk/gym/lock": null,
@@ -80,6 +85,8 @@ const OPEN_GYM_ROUTES: Record<string, string | null> = {
   "GET /kiosk/gym/music": "withGymSettings",
   "GET /kiosk/gym/music/search": null,
   "POST /kiosk/gym/music/:action": "withGymSettings",
+  "GET /kiosk/gym/kids": null,
+  "POST /kiosk/gym/kids/:id/sets/:set": null,
 };
 const UNGATED = new Set(["POST /kiosk/pair"]);
 let seen = 0;
