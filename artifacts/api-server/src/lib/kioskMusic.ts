@@ -39,8 +39,8 @@ export type MusicCommand =
   | { kind: "previous"; onDevice?: string }
   | { kind: "volume"; percent: number; onDevice?: string }
   // Spotify's shuffle and repeat for what's playing. Playback state, not the account.
-  | { kind: "shuffle"; on: boolean }
-  | { kind: "repeat"; mode: "off" | "all" | "one" }
+  | { kind: "shuffle"; on: boolean; onDevice?: string }
+  | { kind: "repeat"; mode: "off" | "all" | "one"; onDevice?: string }
   | { kind: "transfer"; deviceId: string };
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -390,10 +390,10 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       await session.request("PUT", "/me/player", { device_ids: [command.deviceId], play: true });
       break;
     case "shuffle":
-      await session.request("PUT", `/me/player/shuffle?state=${command.on ? "true" : "false"}`);
+      await session.request("PUT", `/me/player/shuffle?state=${command.on ? "true" : "false"}${onDevice(command.onDevice, "&")}`);
       break;
     case "repeat":
-      await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}`);
+      await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}${onDevice(command.onDevice, "&")}`);
       break;
   }
   // It worked: show that for a few seconds even if Spotify's next answer is from before it (lib/playbackHold.ts).

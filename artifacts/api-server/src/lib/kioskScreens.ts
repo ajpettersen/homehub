@@ -146,9 +146,11 @@ export async function listKioskScreens(householdId: number): Promise<KioskScreen
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
- * A gym screen's own settings (its unlock PIN and music room, migration 0148,
- * lib/gymScreen.ts) go with it: when it's removed, and when it's switched back
- * to Home. In a savepoint, so before 0148 (no table) the rest still happens.
+ * A gym screen's own settings (its unlock PIN and music rooms, migration 0148,
+ * lib/gymScreen.ts) go with it when it's removed. Switched to Home they stay,
+ * unused (every gym route is a workout screen's), so switching back never
+ * leaves the workouts without their PIN. In a savepoint, so before 0148 (no
+ * table) the rest still happens.
  */
 async function dropGymSettings(tx: Tx, screenId: string): Promise<void> {
   await tx.transaction(async savepoint => {
@@ -158,6 +160,7 @@ async function dropGymSettings(tx: Tx, screenId: string): Promise<void> {
   });
 }
 
+/** Renames a screen, changes its role or its people. A gym screen's PIN and music rooms are kept through a role change. */
 export async function updateKioskScreen(
   householdId: number,
   screenId: string,
@@ -168,7 +171,6 @@ export async function updateKioskScreen(
       const rows = await tx.update(kioskScreensTable).set(changes)
         .where(and(eq(kioskScreensTable.id, screenId), eq(kioskScreensTable.householdId, householdId), isNull(kioskScreensTable.removedAt)))
         .returning({ id: kioskScreensTable.id });
-      if (rows.length > 0 && changes.role === "home") await dropGymSettings(tx, screenId);
       return rows.length > 0;
     });
   } catch (err) {
@@ -181,7 +183,7 @@ export async function updateKioskScreen(
  * Removing a screen un-pairs it for good: the row is marked removed (not
  * deleted), so neither its cookie nor an old cookie's derived id can bring it
  * back. Pairing again with the key makes a new screen. A gym screen's PIN and
- * music room are deleted with it.
+ * music rooms are deleted with it.
  */
 export async function deleteKioskScreen(householdId: number, screenId: string): Promise<boolean> {
   try {

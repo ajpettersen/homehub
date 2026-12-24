@@ -636,6 +636,9 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
  * Gets Sonos rooms ready to play the household's Spotify: exactly these rooms
  * play together, led by one Spotify can see, and that room's Spotify Connect
  * id comes back for the play command. Counts as one speaker command.
+ * `wake: false`: a room Spotify can't see answers spotify_not_found at once,
+ * without waking it (wakeForSpotify below: no transfer, no favorite), so
+ * nothing is added to what the household remembers about failed wakes.
  */
 export async function readyRoomsForSpotify(
   householdId: number,
@@ -644,6 +647,7 @@ export async function readyRoomsForSpotify(
   store: SonosTokenStore,
   spotify: SpotifyLink | null,
   beforeChange: BeforeChange = Promise.resolve(),
+  options: { wake?: boolean } = {},
 ): Promise<ReadyRooms> {
   if (!spotify) throw new SonosError("spotify_problem", "Spotify isn't connected");
   const ids = [...new Set(roomIds)].slice(0, MAX_PLACE_ROOMS);
@@ -667,6 +671,7 @@ export async function readyRoomsForSpotify(
       return await ready();
     } catch (error) {
       if (!(error instanceof SonosError) || error.problem !== "spotify_not_found") throw error;
+      if (options.wake === false) throw error;
       // Nothing is changed to reach the room unless the play itself is allowed.
       await beforeChange;
       return await wakeForSpotify(householdId, ids, session, ready, config, store, error, spotify);
