@@ -417,7 +417,7 @@ try {
   await admin.query(m0151);
   await admin.query(`DROP INDEX IF EXISTS kid_routines_external_id_member; ALTER TABLE kid_routines DROP COLUMN IF EXISTS on_date;
     ALTER TABLE kid_routines DROP COLUMN IF EXISTS external_id; DROP TABLE IF EXISTS kid_routine_external_days;`);
-  await admin.query(`INSERT INTO family_members (id, household_id, name, role, avatar_initials) VALUES (4, 1, 'Brody', 'child', 'B'), (5, 1, 'Daphne', 'child', 'D')`);
+  await admin.query(`INSERT INTO family_members (id, household_id, name, role, avatar_initials) VALUES (4, 1, 'Ben', 'child', 'B'), (5, 1, 'Cleo', 'child', 'C')`);
   ok(await call("GET", "/routines"), 200, "routines before 0154");
   ok(await call("GET", "/gym-kid-workouts"), 503, "kids' gym workouts before 0154");
   await admin.query(m0154);

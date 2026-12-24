@@ -3,7 +3,7 @@ import { Star } from "lucide-react";
 import { tabletWarm } from "@/lib/tabletWarm";
 import { celebrateStars, confettiCount, overlayUp, seeded, starsChipName } from "@/lib/kioskCelebrate";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
-import { CONGRATS_MS, CONGRATS_WAIT_MS, congratsLine, onKidFinished, starsLine, type KidFinished } from "@/lib/gymKids";
+import { CONGRATS_MS, CONGRATS_WAIT_MS, congratsLine, onKidBest, onKidFinished, starsLine, type KidBest, type KidFinished } from "@/lib/gymKids";
 import { KioskAvatar } from "./KioskAvatar";
 import { KioskStarBurst } from "./KioskStarBurst";
 
@@ -15,6 +15,9 @@ import { KioskStarBurst } from "./KioskStarBurst";
 // up (and gives way to one that comes up; one kept waiting too long just sends the stars to the kid's card),
 // takes no tap but its own close, moves only with transforms and opacity, and keeps still with reduced
 // motion. No sound here: a spoken line can listen to the same moment.
+//
+// A kid's new personal best (lib/gymKids.ts onKidBest, after a score beats their best) gets the same card, saying
+// "New best!" with the exercise and the score: no stars (scores never pay any) and no sound.
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -25,7 +28,8 @@ function somethingUp(): boolean {
   return overlayUp() || kioskPinPadOpen();
 }
 
-interface Waiting extends KidFinished { id: number; askedAt: number }
+/** A finished workout (its stars fly), or a new best (nothing flies: scores pay no stars). */
+type Waiting = ({ kind: "finish" } & KidFinished | { kind: "best" } & KidBest) & { id: number; askedAt: number };
 
 export function KioskGymCelebrations() {
   const [queue, setQueue] = useState<Waiting[]>([]);
@@ -34,7 +38,11 @@ export function KioskGymCelebrations() {
 
   useEffect(() => onKidFinished(finish => {
     const id = nextId.current++;
-    setQueue(list => [...list.slice(-3), { ...finish, id, askedAt: Date.now() }]);
+    setQueue(list => [...list.slice(-3), { kind: "finish" as const, ...finish, id, askedAt: Date.now() }]);
+  }), []);
+  useEffect(() => onKidBest(best => {
+    const id = nextId.current++;
+    setQueue(list => [...list.slice(-3), { kind: "best" as const, ...best, id, askedAt: Date.now() }]);
   }), []);
 
   // The next one in line, once nothing important is up; a congratulations kept waiting too long is dropped.
@@ -44,7 +52,7 @@ export function KioskGymCelebrations() {
       const fresh = queue.filter(entry => Date.now() - entry.askedAt < CONGRATS_WAIT_MS);
       if (fresh.length !== queue.length) {
         // Kept waiting too long: no congratulations, but the stars still fly, to the kid's card.
-        for (const entry of queue) if (!fresh.includes(entry)) celebrateStars({ kidName: entry.name, stars: entry.stars, from: entry.from });
+        for (const entry of queue) if (!fresh.includes(entry) && entry.kind === "finish") celebrateStars({ kidName: entry.name, stars: entry.stars, from: entry.from });
         setQueue(fresh);
         return true;
       }
@@ -74,7 +82,7 @@ export function KioskGymCelebrations() {
   );
 }
 
-function CongratsView({ finish, onClose }: { finish: KidFinished; onClose: () => void }) {
+function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [calm] = useState(() => ({ reduced: reducedMotion(), warm: tabletWarm() }));
   // Only stars fall here (no paper confetti), about half as many as "Everyone's ready!": it's one kid's moment.
@@ -85,11 +93,11 @@ function CongratsView({ finish, onClose }: { finish: KidFinished; onClose: () =>
       drift: Math.round((random() - 0.5) * 140), spin: Math.round((random() - 0.5) * 540), size: 18 + Math.round(random() * 18),
     }));
   });
-  const stars = starsLine(finish.stars);
+  const stars = finish.kind === "finish" ? starsLine(finish.stars) : null;
 
   // The stars fly from the last set's button into the "+1 star" below (KioskStarBurst finds it by first name).
   useEffect(() => {
-    celebrateStars({ kidName: finish.name, stars: finish.stars, from: finish.from });
+    if (finish.kind === "finish") celebrateStars({ kidName: finish.name, stars: finish.stars, from: finish.from });
   }, [finish]);
 
   useEffect(() => {
@@ -131,9 +139,14 @@ function CongratsView({ finish, onClose }: { finish: KidFinished; onClose: () =>
       </span>
       {/* First names are short; a long one wraps between words, never "…". */}
       <p data-congrats-title className="relative max-w-full break-words text-6xl font-bold leading-tight tracking-tight text-foreground [text-shadow:0_2px_12px_hsl(var(--background))]">
-        {congratsLine(finish.name)}
+        {finish.kind === "best" ? "New best!" : congratsLine(finish.name)}
       </p>
-      {finish.workout && <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground">{finish.workout} · all done</p>}
+      {finish.kind === "finish" && finish.workout && <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground">{finish.workout} · all done</p>}
+      {finish.kind === "best" && (
+        <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground" data-testid="gym-congrats-best">
+          {finish.name} · {finish.exercise} · <span className="font-bold tabular-nums text-foreground">{finish.value}</span>
+        </p>
+      )}
       {stars && (
         <p data-kid-stars-name={starsChipName(finish.name)}
           className="relative flex items-center gap-2 rounded-full bg-amber-100 px-6 py-2 text-3xl font-bold tabular-nums text-amber-900 shadow-md dark:bg-amber-400 dark:text-amber-950">

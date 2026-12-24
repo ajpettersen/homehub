@@ -1,6 +1,7 @@
 import { Link } from "wouter";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, Dumbbell, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { KidBestsList } from "./KidBestsList";
+import { ArrowDown, ArrowUp, Check, Copy, Dumbbell, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, Trophy, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -35,7 +36,7 @@ interface Routine {
   sets?: number;
   /** A gym workout for this one day only (migration 0154; the owner's assistant makes these). */
   date?: string | null;
-  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null }[];
+  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null }[];
 }
 /** "snow_or_cold": the wall screen shows the step only on a snowy or cold day (snow, snow on the ground, or a low under 32°F). */
 type OnlyWhen = "snow_or_cold";
@@ -76,8 +77,14 @@ const STARTERS: Starter[] = [
   ] },
 ];
 
+/** Personal bests on the gym screen (migration 0155): an exercise keeps no score, the highest number, the fastest time
+ * or the longest time. */
+type KeepScore = "highest" | "fastest" | "longest";
+const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
+  { value: null, label: "No score" }, { value: "highest", label: "Highest score" }, { value: "fastest", label: "Fastest time" }, { value: "longest", label: "Longest time" },
+];
 /** `auto`: the picture still follows the words (nobody picked one). */
-type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; auto?: boolean };
+type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null; auto?: boolean };
 type Draft = {
   memberId: string;
   /** Who a new routine is for: one routine each. A change is for `memberId` alone. */
@@ -121,6 +128,29 @@ function daysLabel(days: number): string {
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
   return body?.error ?? fallback;
+}
+
+/**
+ * A step's words in a box that grows onto a second (or third) line rather than hiding the end of a long one on a phone.
+ * One line of text, like the inputs around it; Enter adds no line break.
+ */
+function StepText({ value, placeholder, label, onChange }: { value: string; placeholder: string; label: string; onChange: (text: string) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight + 2}px`; };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [value]);
+  return (
+    <textarea ref={ref} rows={1} value={value} maxLength={60} placeholder={placeholder} aria-label={label}
+      className="block min-h-10 w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] resize-none overflow-hidden rounded-xl border border-input bg-background px-3 py-2 text-sm leading-6 shadow-sm ring-offset-background transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:flex-1"
+      onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
+      onChange={event => onChange(event.target.value.replace(/[\r\n]+/g, " "))} />
+  );
 }
 
 export function KidRoutinesSection({ members, canEdit }: { members: Member[]; canEdit: boolean }) {
@@ -210,7 +240,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setDraft({
       memberId: routine.memberId, memberIds: [routine.memberId], name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
       points: String(routine.points), pointsSet: true, showsOn: placeOf(routine), sets: routine.sets ?? SETS_DEFAULT, date: routine.date ?? null,
-      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, auto: followsWords(step) })),
+      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, keepScore: step.keepScore ?? null, auto: followsWords(step) })),
     });
   };
   /** Kitchen or gym: the stars follow the place's default until the parent types some; a gym workout is on all day. */
@@ -242,7 +272,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       name: draft.name, days: draft.days,
       ...(gym ? ALL_DAY : { startsAt: draft.startsAt, endsAt: draft.endsAt }),
       points: Number(draft.points || 0), showsOn: draft.showsOn, sets: draft.sets,
-      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null })),
+      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null, keepScore: gym ? step.keepScore ?? null : null })),
     };
     const reply = editingId
       ? await send(`/api/routines/${encodeURIComponent(editingId)}`, "PUT", body)
@@ -422,6 +452,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
 
       <div className="space-y-2">
         <p className="flex items-center gap-2 text-sm font-semibold"><ListOrdered className="h-4 w-4" /> {gymDraft ? "Exercises, in order" : "Steps, in order"}</p>
+        {gymDraft && <p className="flex items-start gap-1.5 text-sm text-muted-foreground"><Trophy className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> Kids type their score on the gym screen and try to beat it.</p>}
         <ol className="space-y-2">
           {draft.steps.map((step, index) => {
             const Icon = routineIcon(step.icon);
@@ -433,8 +464,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40">
                     <Icon className="h-5 w-5" />
                   </button>
-                  <Input value={step.text} maxLength={60} className="w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] lg:flex-1" placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
-                  <div className="order-last flex shrink-0 items-center lg:order-none lg:gap-2">
+                  <StepText value={step.text} placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={text => setStep(index, { text })} />
+                  <div className="order-last -mr-2 flex shrink-0 items-center lg:mr-0">
                     <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
                     <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
                     <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label={gymDraft ? "Remove exercise" : "Remove step"} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
@@ -446,6 +477,12 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     Only on snowy or cold days
                     <span className="hidden text-xs lg:inline">(snow, snow on the ground, or a low under 32°F)</span>
                   </label>}
+                  {gymDraft && (
+                    <NativeSelect size="sm" aria-label={`Keep score for exercise ${index + 1}`} value={step.keepScore ?? ""} className="flex-[1_1_8.25rem] lg:w-40 lg:flex-none"
+                      onChange={event => setStep(index, { keepScore: KEEP_SCORE_CHOICES.find(choice => choice.value === event.target.value)?.value ?? null })}>
+                      {KEEP_SCORE_CHOICES.map(choice => <option key={choice.label} value={choice.value ?? ""}>{choice.label}</option>)}
+                    </NativeSelect>
+                  )}
                 </div>
                 {iconFor === index && (
                   <div className="grid grid-cols-7 gap-1 sm:grid-cols-10" role="group" aria-label="Pictures">
@@ -594,6 +631,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
           <ul className="divide-y divide-border rounded-xl border border-border">{gymRoutines.map(row)}</ul>
         </div>
       )}
+
+      {canEdit && gymRoutines.length > 0 && <KidBestsList colors={new Map(kids.map(kid => [String(kid.id), kid.color]))} refreshKey={routines} />}
 
       {draft && !editingId && form(draft)}
 

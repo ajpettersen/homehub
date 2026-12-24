@@ -5,6 +5,9 @@ import {
   CONGRATS_MS, KID_CARD_ACROSS_PX, STACK_ROW_MIN_PX, afterTap, announceKidFinished, answerHere, cardGroupSizes, congratsLine, kidsRowAt, kindsWithKids,
   onKidFinished, setAnswerOf, setLooks, setTap, setsDoneOf, shownKindWithKids, starsLine, withAnswer,
 } from "../src/lib/gymKids.ts";
+import {
+  announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreRowMinPx, scoreSavedLine, scoreText, withBest,
+} from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
 const workout = (setsDone, extra = {}) => ({
@@ -163,6 +166,77 @@ assert.ok(CONGRATS_MS >= 2_000 && CONGRATS_MS <= 5_000, "short");
   assert.equal(kidsRowAt([false, false, true, true, true], 930, 750), null, "all fit across: one row");
   assert.equal(kidsRowAt([true, true, true, true, true, true], 569, 750), null, "only kids: no parents' row to go under");
   assert.equal(kidsRowAt([false, false, false, false, false, true], 569, 750), null, "the parents' row itself doesn't fit across: the pager");
+}
+
+// ── personal bests: the chip, the pad, the answer, the line ──
+assert.equal(scoreText("highest", 42), "42");
+assert.equal(scoreText("fastest", 38), "0:38");
+assert.equal(scoreText("fastest", 725), "12:05");
+assert.equal(scoreChipText({ kind: "highest", best: null }), "Score");
+assert.equal(scoreChipText({ kind: "fastest", best: 38 }), "0:38");
+// Rows that keep score share the spare height, up to a finger's, and never past the room.
+assert.equal(scoreRowMinPx([30, 30, 50], [true, true, true], 200), 44);
+assert.equal(scoreRowMinPx([30, 30, 50], [true, true, true], 126), 38);
+assert.equal(scoreRowMinPx([30, 30, 50], [true, false, true], 114), 34, "only the ones that keep score grow");
+assert.equal(scoreRowMinPx([30, 30], [true, true], 60), null, "no room: as measured");
+assert.equal(scoreRowMinPx([50, 30], [true, false], 200), null, "nothing to grow");
+assert.equal(padValue("highest", "42"), 42);
+assert.equal(padValue("highest", "0"), 0, "zero is a score");
+assert.equal(padValue("highest", ""), null);
+assert.equal(padValue("highest", "99999"), null, "five digits: too many");
+assert.equal(padValue("fastest", "38"), 38, "a time fills from the right: 38 is 0:38");
+assert.equal(padValue("fastest", "138"), 98, "138 is 1:38");
+assert.equal(padValue("fastest", "5959"), 3599, "59:59 is the longest");
+assert.equal(padValue("fastest", "170"), null, "70 seconds isn't a time");
+assert.equal(padValue("fastest", "0"), null, "0:00 isn't a time");
+assert.equal(padDisplay("fastest", ""), "0:00");
+assert.equal(padDisplay("fastest", "138"), "1:38");
+assert.equal(padDisplay("fastest", "1205"), "12:05");
+assert.equal(padDisplay("highest", ""), "0");
+assert.equal(beatsBest("highest", 5, null), true, "a first score is the best");
+assert.equal(beatsBest("highest", 5, 5), false, "a tie isn't a new best");
+assert.equal(beatsBest("fastest", 37, 38), true, "faster is better");
+assert.equal(beatsBest("fastest", 39, 38), false);
+assert.equal(beatsBest("longest", 66, 65), true, "longest: more is better");
+assert.equal(beatsBest("longest", 64, 65), false);
+assert.equal(beatsBest("longest", 65, 65), false, "a tie isn't a new best");
+assert.equal(scoreText("longest", 65), "1:05", "a longest time reads as a time");
+assert.equal(scoreChipText({ kind: "longest", best: 65 }), "1:05");
+assert.equal(bestToBeatLine("highest", 6), "Best to beat: 6");
+assert.equal(bestToBeatLine("fastest", 38), "Time to beat: 0:38 (faster wins)");
+assert.equal(bestToBeatLine("longest", 65), "Time to beat: 1:05 (longer wins)");
+assert.equal(scoreAnswerOf(200, { ok: true, scoreId: "1", kind: "longest", value: 70, previousBest: 65, best: 70, newBest: true }).ok, true);
+{
+  const answer = scoreAnswerOf(200, { ok: true, scoreId: "9", kind: "highest", value: 8, previousBest: 6, best: 8, newBest: true });
+  assert.deepEqual(answer, { ok: true, scoreId: "9", kind: "highest", value: 8, previousBest: 6, best: 8, newBest: true });
+  assert.equal(scoreSavedLine(answer, "Holden Pettersen"), "New best: 8!");
+  const lower = scoreAnswerHere("highest", 4, 8, "x");
+  assert.deepEqual([lower.newBest, lower.best], [false, 8]);
+  assert.equal(scoreSavedLine(lower, "Holden"), "Saved 4. Nice try! The best to beat is 8.");
+  assert.equal(scoreSavedLine(scoreAnswerHere("fastest", 40, null, "x"), "Holden"), "Holden's first score: 0:40. Now beat it!");
+  for (const [status, reload] of [[404, true], [429, false], [400, false], [503, false], [500, false]]) {
+    const failed = scoreAnswerOf(status, { error: "x" });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.reload, reload, `status ${status}`);
+  }
+  assert.equal(scoreAnswerOf(200, { ok: true }).ok, false, "a reply without its numbers isn't an answer");
+  const scored = workout(0, { exercises: [{ id: "1", text: "Free throws", icon: "ball", score: { kind: "highest", best: 6 } }, { id: "2", text: "Squats", icon: "stretch" }] });
+  const after = withBest([scored], "7", "1", 9);
+  assert.equal(after[0].exercises[0].score.best, 9);
+  assert.equal(after[0].exercises[1].score, undefined, "an exercise without a score stays without");
+  assert.equal(withBest([scored], "7", "1", null)[0].exercises[0].score.best, null, "Undo of a first score: back to + Score");
+  const heard = [];
+  const stop = onKidBest(best => heard.push(best));
+  announceKidBest({ name: "Holden", kidColor: null, exercise: "Free throws", value: "9" });
+  stop();
+  announceKidBest({ name: "Brody", kidColor: null, exercise: "x", value: "1" });
+  assert.deepEqual(heard.map(best => best.name), ["Holden"]);
+}
+{
+  const made = kidWorkoutsFromApp([{ id: 1, memberId: 3, name: "Hoops", days: 127, points: 1, showsOn: "gym", sets: 2, steps: [
+    { id: 10, text: "Free throws", icon: "ball", keepScore: "highest" }, { id: 11, text: "Sprint", icon: "run", keepScore: "fastest" }, { id: 12, text: "Squats", icon: "stretch" },
+  ] }], [{ id: 3, name: "Holden", role: "child", color: "#2D6A4F" }], "2026-12-24");
+  assert.deepEqual(made[0].exercises.map(exercise => exercise.score ?? null), [{ kind: "highest", best: null }, { kind: "fastest", best: null }, null], "the preview shows + Score");
 }
 
 console.log("kiosk-gym-kids: ok");

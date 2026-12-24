@@ -3,7 +3,7 @@ import { applyTheme } from "@/lib/themes";
 import { applyClockFont } from "@/lib/kioskClockFonts";
 import { GymPreviewNotAdmin, loadGymPreview, type GymPreviewData } from "@/lib/gymPreview";
 import type { GymToday, GymWeather, GymWorkout } from "@/lib/gymScreen";
-import { answerHere, withAnswer, type GymKidWorkout } from "@/lib/gymKids";
+import { answerHere, scoreAnswerHere, withAnswer, withBest, type GymKidExercise, type GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymScreen } from "@/components/kiosk/KioskGymScreen";
 import type { MusicSource, MusicSpeaker } from "@/components/kiosk/KioskMusic";
 
@@ -91,6 +91,15 @@ export default function GymPreviewFrame() {
     if (answer.ok) setKidSets(current => ({ ...current, [workout.id]: withAnswer(workout, answer) }));
     return answer;
   }, []);
+  // A kid's score, answered here as the server would (a first score is the best; a tie isn't a new one); nothing is saved.
+  const [bests, setBests] = useState<Record<string, number>>({});
+  const onKidScore = useCallback(async (workout: GymKidWorkout, exercise: GymKidExercise, value: number) => {
+    const kind = exercise.score?.kind ?? "highest";
+    const answer = scoreAnswerHere(kind, value, exercise.score?.best ?? null, `preview-${Date.now()}`);
+    if (answer.ok) setBests(current => ({ ...current, [`${workout.id}|${exercise.id}`]: answer.best }));
+    return answer;
+  }, []);
+  const onUndoScore = useCallback(async () => "In this preview, scores aren't saved.", []);
   const nothing = useCallback(() => undefined, []);
   const lockNow = useCallback(() => setLocked(true), []);
 
@@ -101,7 +110,10 @@ export default function GymPreviewFrame() {
     return <div role="alert" className="flex h-[100dvh] items-center justify-center bg-background px-8 text-center text-lg text-foreground">{data.problem}</div>;
   }
   const today: GymToday = { ...data.today, workouts: data.today.workouts.map(workout => (workout.id in done ? { ...workout, done: done[workout.id] } : workout)) };
-  const kids = data.kids.map(workout => kidSets[workout.id] ?? workout);
+  const kids = Object.entries(bests).reduce((list, [at, best]) => {
+    const [workoutId, exerciseId] = at.split("|");
+    return withBest(list, workoutId, exerciseId, best);
+  }, data.kids.map(workout => kidSets[workout.id] ?? workout));
   return (
     <KioskGymScreen
       state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, kids, problem: null, weather: sampleWeather(night) }}
@@ -113,6 +125,8 @@ export default function GymPreviewFrame() {
       onLock={lockNow}
       onToggle={onToggle}
       onKidSet={onKidSet}
+      onKidScore={onKidScore}
+      onUndoScore={onUndoScore}
       onTouch={nothing}
       onRest={nothing}
     />

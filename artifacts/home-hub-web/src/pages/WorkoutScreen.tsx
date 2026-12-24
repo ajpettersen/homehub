@@ -6,7 +6,10 @@ import { playChime } from "@/lib/kioskAudio";
 import { memberAvatarsKey } from "@/lib/memberAvatars";
 import { isWallScreenApp, signedInToApp } from "@/lib/wallScreen";
 import { gymWeatherOf, stillHereWhen, type GymLook, type GymToday, type GymWeather, type GymWorkout } from "@/lib/gymScreen";
-import { afterTap, setAnswerOf, withAnswer, type GymKidWorkout, type GymKidsToday, type SetAnswer } from "@/lib/gymKids";
+import {
+  afterTap, scoreAnswerOf, setAnswerOf, withAnswer, withBest,
+  type GymKidExercise, type GymKidWorkout, type GymKidsToday, type ScoreAnswer, type SetAnswer,
+} from "@/lib/gymKids";
 import { KioskGymScreen, type GymScreenState } from "@/components/kiosk/KioskGymScreen";
 import { ExitContext } from "@/components/kiosk/KioskHoldToExit";
 import type { MusicSource } from "@/components/kiosk/KioskMusic";
@@ -242,6 +245,34 @@ export default function WorkoutScreen() {
     }
   }, [loadKids]);
 
+  // A kid's score (personal bests): the card's best changes once the server answers. Never logged.
+  const onKidScore = useCallback(async (workout: GymKidWorkout, exercise: GymKidExercise, value: number): Promise<ScoreAnswer> => {
+    try {
+      const response = await fetch(`/api/kiosk/gym/kids/${encodeURIComponent(workout.id)}/exercises/${encodeURIComponent(exercise.id)}/score`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: timezone(), value }),
+      });
+      if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); return { ok: false, problem: "Couldn't save that. Try again.", reload: false }; }
+      const answer = scoreAnswerOf(response.status, await response.json().catch(() => null));
+      if (answer.ok) setKids(current => current && { ...current, workouts: withBest(current.workouts, workout.id, exercise.id, answer.best) });
+      else if (answer.reload) void loadKids();
+      return answer;
+    } catch {
+      return { ok: false, problem: "Couldn't reach HomeHub. Try again.", reload: false };
+    }
+  }, [loadKids]);
+  const onUndoScore = useCallback(async (workout: GymKidWorkout, exercise: GymKidExercise, scoreId: string): Promise<string | null> => {
+    try {
+      const response = await fetch(`/api/kiosk/gym/kids/scores/${encodeURIComponent(scoreId)}/undo`, { method: "POST", credentials: "include" });
+      const body = await response.json().catch(() => null) as { best?: unknown; error?: unknown } | null;
+      if (!response.ok) return response.status === 409 ? "Too late to undo. A parent can fix it in the app." : "Couldn't undo that. Try again.";
+      const best = typeof body?.best === "number" ? body.best : null;
+      setKids(current => current && { ...current, workouts: withBest(current.workouts, workout.id, exercise.id, best) });
+      return null;
+    } catch {
+      return "Couldn't reach HomeHub. Try again.";
+    }
+  }, []);
+
   const state: GymScreenState = {
     look: lock ?? DEFAULT_LOOK,
     pinSet,
@@ -257,7 +288,7 @@ export default function WorkoutScreen() {
       {/* Full screen on the first tap when the browser didn't open that way (never on a parent's computer). */}
       <div className="contents" onPointerDown={goFullscreen}>
         <KioskGymScreen state={state} music={GYM_MUSIC} photoPath="/api/kiosk/gym/photo"
-          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onKidSet={onKidSet} onTouch={onTouch} onRest={onRest} />
+          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onKidSet={onKidSet} onKidScore={onKidScore} onUndoScore={onUndoScore} onTouch={onTouch} onRest={onRest} />
       </div>
     </ExitContext.Provider>
   );

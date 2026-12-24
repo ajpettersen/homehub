@@ -13,6 +13,10 @@
  * a day. The kitchen never sees one: every kitchen read and tick here names
  * `shows_on = 'kitchen'`, and the gym's names 'gym'.
  *
+ * A gym exercise may keep score (migration 0155, `keeps_score`): its highest
+ * number, fastest time or longest time, for the kid's personal best (lib/kidExerciseScores.ts).
+ * Kitchen steps never do.
+ *
  * Kept free of the logger so tests can bundle it.
  */
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
@@ -29,6 +33,7 @@ import {
   pointTransactionsTable,
 } from "@workspace/db";
 import { isMissingTable } from "./dbErrors";
+import { bestKey, bestsFor, exerciseKey, rememberKeepScore, settleKeepScore } from "./kidExerciseScores";
 import { addMaintenanceDays } from "./maintenanceDates";
 import { canStartAt, isMorningRoutine, openSpanAt, routineClock, routineWindow, tickAllowedAt, type RoutineDay } from "./routineWindowRules";
 
@@ -73,8 +78,22 @@ export interface RoutineInput {
   points: number;
   showsOn: RoutinePlace;
   sets: number;
-  steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null }[];
+  /** keepScore undefined: not said (a replace that leaves it out keeps the kid's setting for those words). */
+  steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null; keepScore?: ScoreKind | null }[];
 }
+
+/** What a gym exercise keeps score of (migration 0155): the highest number, the fastest time or the longest time. */
+/**
+ * A routine's name or a step's words as stored: control and format characters (NUL breaks Postgres text; zero-width
+ * ones hide words) become spaces, then runs of space are one.
+ */
+export function cleanRoutineText(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+export const SCORE_KINDS = ["highest", "fastest", "longest"] as const;
+export type ScoreKind = typeof SCORE_KINDS[number];
+export const isScoreKind = (value: unknown): value is ScoreKind => (SCORE_KINDS as readonly unknown[]).includes(value);
 
 /** A step shown only on some days: "snow_or_cold" = only when lib/weatherWear.ts snowOrColdDay says so. */
 export const STEP_CONDITIONS = ["snow_or_cold"] as const;
@@ -96,7 +115,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
   if (!memberIds.length || !memberIds.every(id => Number.isInteger(id) && id > 0 && id <= 2_147_483_647)) return { ok: false, error: "Pick a kid" };
   if (memberIds.length > ROUTINE_KIDS_MAX) return { ok: false, error: `Pick up to ${ROUTINE_KIDS_MAX} kids` };
   const memberId = memberIds[0];
-  const name = typeof input.name === "string" ? input.name.replace(/\s+/g, " ").trim() : "";
+  const name = typeof input.name === "string" ? cleanRoutineText(input.name) : "";
   if (!name || name.length > ROUTINE_NAME_MAX) return { ok: false, error: `Name it (up to ${ROUTINE_NAME_MAX} characters)` };
   const days = Number(input.days);
   if (!Number.isInteger(days) || days < 1 || days > 127) return { ok: false, error: "Pick at least one day" };
@@ -118,15 +137,18 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
   const steps: RoutineInput["steps"] = [];
   for (const raw of input.steps) {
     const step = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-    const text = typeof step.text === "string" ? step.text.replace(/\s+/g, " ").trim() : "";
+    const text = typeof step.text === "string" ? cleanRoutineText(step.text) : "";
     if (!text || text.length > STEP_TEXT_MAX) return { ok: false, error: `Each step needs words (up to ${STEP_TEXT_MAX} characters)` };
     const icon = typeof step.icon === "string" && (ROUTINE_ICONS as readonly string[]).includes(step.icon) ? step.icon as RoutineIcon : null;
     if (!icon) return { ok: false, error: "Pick a picture for each step" };
     const onlyWhen = step.onlyWhen === undefined || step.onlyWhen === null || step.onlyWhen === "" ? null
       : (STEP_CONDITIONS as readonly string[]).includes(step.onlyWhen as string) ? step.onlyWhen as StepCondition : undefined;
     if (onlyWhen === undefined) return { ok: false, error: "That step option isn't one HomeHub knows" };
-    // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it.
-    steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen });
+    const keepScore = !("keepScore" in step) || step.keepScore === undefined ? undefined
+      : absent(step.keepScore) ? null : isScoreKind(step.keepScore) ? step.keepScore : "bad";
+    if (keepScore === "bad") return { ok: false, error: "Keep score is off, highest score, fastest time or longest time" };
+    // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it. Only gym exercises keep score.
+    steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen, keepScore: gym ? keepScore : null });
   }
   return { ok: true, value: { memberId, memberIds, name, days, startsAt, endsAt, points, showsOn, sets, steps } };
 }
@@ -161,17 +183,28 @@ export async function childOf(ex: Executor, householdId: number, memberId: numbe
   return child ?? null;
 }
 
-interface StepRow { id: number; text: string; icon: string; onlyWhen: string | null }
+interface StepRow { id: number; text: string; icon: string; onlyWhen: string | null; keepScore: ScoreKind | null }
+
+/**
+ * A step's keeps_score (migration 0155), read out of the row as JSON like 0151's columns: null before the
+ * migration, so reads (the kitchen's summary reads steps too) never fail. Never declared on the Drizzle table,
+ * whose inserts would then name it.
+ */
+const KEEPS_SCORE = sql<string | null>`to_jsonb(${kidRoutineStepsTable}) ->> 'keeps_score'`;
+const scoreKindOf = (value: unknown): ScoreKind | null => isScoreKind(value) ? value : null;
 
 async function stepsFor(ex: Executor, routineIds: number[]) {
   if (!routineIds.length) return new Map<number, StepRow[]>();
-  const rows = await ex.select().from(kidRoutineStepsTable)
+  const rows = await ex.select({
+    id: kidRoutineStepsTable.id, routineId: kidRoutineStepsTable.routineId, text: kidRoutineStepsTable.text,
+    icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE,
+  }).from(kidRoutineStepsTable)
     .where(inArray(kidRoutineStepsTable.routineId, routineIds))
     .orderBy(asc(kidRoutineStepsTable.routineId), asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
   const by = new Map<number, StepRow[]>();
   for (const row of rows) {
     const list = by.get(row.routineId) ?? [];
-    list.push({ id: row.id, text: row.text, icon: row.icon, onlyWhen: row.onlyWhen ?? null });
+    list.push({ id: row.id, text: row.text, icon: row.icon, onlyWhen: row.onlyWhen ?? null, keepScore: scoreKindOf(row.keepScore) });
     by.set(row.routineId, list);
   }
   return by;
@@ -260,10 +293,32 @@ const kidRoutinesBefore0151 = pgTable("kid_routines", {
  * (saves are a parent's, and rare) rather than remembered, so a database migrated while the server
  * runs is seen at once.
  */
+/** Whether migration 0154's external_id and on_date are there. */
+async function hasApiColumns(ex: Executor): Promise<boolean> {
+  const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'kid_routines' AND column_name = 'external_id' LIMIT 1`);
+  return result.rows.length > 0;
+}
+
 async function canWritePlace(ex: Executor): Promise<boolean> {
   const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'kid_routines' AND column_name = 'shows_on' LIMIT 1`);
   return result.rows.length > 0;
+}
+
+/** Whether migration 0155's keeps_score is there to write (asked only when a save has a step that keeps score). */
+async function canWriteScore(ex: Executor): Promise<boolean> {
+  const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'kid_routine_steps' AND column_name = 'keeps_score' LIMIT 1`);
+  return result.rows.length > 0;
+}
+
+/** Writes saved steps' keeps_score (only those that keep score: the column's default is null). */
+async function writeScores(tx: Tx, saved: Array<{ id: number }>, steps: Array<{ keepScore: ScoreKind | null }>): Promise<void> {
+  for (const [i, step] of saved.entries()) {
+    const kind = steps[i]?.keepScore ?? null;
+    if (kind) await tx.execute(sql`UPDATE kid_routine_steps SET keeps_score = ${kind} WHERE id = ${step.id}`);
+  }
 }
 
 function routineJson(routine: RoutineRow, steps: StepRow[]) {
@@ -278,7 +333,7 @@ function routineJson(routine: RoutineRow, steps: StepRow[]) {
     showsOn: routine.showsOn,
     sets: routine.sets,
     date: routine.onDate ?? null,
-    steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen })),
+    steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen, keepScore: step.keepScore })),
   };
 }
 export type RoutineJson = ReturnType<typeof routineJson>;
@@ -296,7 +351,7 @@ export type SaveResult =
   /** `copies`: the same routine made for the other kids a new one was for (none for a change). */
   | { kind: "ok"; routine: RoutineJson; copies: RoutineJson[] }
   | { kind: "missing" } | { kind: "noKid" } | { kind: "tooMany" }
-  /** A gym workout before migration 0151. */
+  /** A gym workout before migration 0151, or an exercise that keeps score before 0155. */
   | { kind: "needsMigration" };
 
 type RoutineFields = Omit<RoutineInput, "memberIds" | "steps">;
@@ -318,7 +373,9 @@ async function insertRoutine(tx: Tx, householdId: number, fields: RoutineFields,
   const saved = await tx.insert(kidRoutineStepsTable).values(steps.map((step, position) => ({
     routineId: routine.id, position, text: step.text, icon: step.icon, onlyWhen: step.onlyWhen,
   }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen });
-  return routineJson({ ...routine, ...place }, saved);
+  const scored = place.showsOn === "gym" ? steps.map(step => ({ keepScore: step.keepScore ?? null })) : steps.map(() => ({ keepScore: null }));
+  await writeScores(tx, saved, scored);
+  return routineJson({ ...routine, ...place }, saved.map((step, i) => ({ ...step, keepScore: scored[i].keepScore })));
 }
 
 /** Where it shows and its sets as stored: before 0151, the kitchen's with the default sets whatever was asked. */
@@ -346,6 +403,14 @@ export async function saveRoutine(
     for (const memberId of kids) if (!(await childOf(tx, args.householdId, memberId))) return { kind: "noKid" };
     const withPlace = await canWritePlace(tx);
     if (!withPlace && args.input.showsOn !== "kitchen") return { kind: "needsMigration" };
+    if (args.input.steps.some(step => step.keepScore) && !(await canWriteScore(tx))) return { kind: "needsMigration" };
+    // Not said: each kid's setting for those words stays (settleKeepScore), read before anything here changes.
+    const settled = new Map<number, Array<ScoreKind | null>>();
+    for (const memberId of kids) {
+      const kinds = args.input.showsOn === "gym" ? await settleKeepScore(tx, args.householdId, memberId, args.input.steps) : args.input.steps.map(() => null);
+      settled.set(memberId, kinds);
+      if (args.input.showsOn === "gym") await rememberKeepScore(tx, args.householdId, memberId, args.input.steps);
+    }
     const fields: RoutineFields = {
       memberId: args.input.memberId,
       name: args.input.name,
@@ -361,7 +426,10 @@ export async function saveRoutine(
       const count = await countRoutines(tx, args.householdId);
       if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
       const made: RoutineJson[] = [];
-      for (const memberId of kids) made.push(await insertRoutine(tx, args.householdId, { ...fields, memberId }, args.input.steps, args.by, withPlace));
+      for (const memberId of kids) {
+        const kinds = settled.get(memberId)!;
+        made.push(await insertRoutine(tx, args.householdId, { ...fields, memberId }, args.input.steps.map((step, i) => ({ ...step, keepScore: kinds[i] })), args.by, withPlace));
+      }
       return { kind: "ok", routine: made[0], copies: made.slice(1) };
     }
     const place = placeOf(fields, withPlace);
@@ -372,9 +440,19 @@ export async function saveRoutine(
       .where(and(eq(kidRoutinesTable.id, args.id), eq(kidRoutinesTable.householdId, args.householdId)))
       .returning(ROUTINE_BASE);
     if (!routine) return { kind: "missing" };
-    const old = await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen })
+    // Moved to the kitchen: it stops being a one-day gym workout and the assistant's (migration 0154), so the
+    // assistant's PUT by that id makes a new one instead of answering "taken" forever (security review, 2026-12-24).
+    if (place.showsOn === "kitchen" && (await hasApiColumns(tx))) {
+      await tx.execute(sql`UPDATE kid_routines SET external_id = NULL, on_date = NULL WHERE id = ${routine.id}`);
+    }
+    const onDate = place.showsOn === "gym"
+      ? (await tx.select({ onDate: ON_DATE }).from(kidRoutinesTable).where(eq(kidRoutinesTable.id, routine.id)))[0]?.onDate ?? null : null;
+    const old = (await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE })
       .from(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id))
-      .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
+      .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id))).map(step => ({ ...step, keepScore: scoreKindOf(step.keepScore) }));
+    // What each step keeps score of as stored: none for the kitchen's (a workout moved to the kitchen loses it).
+    const kinds = settled.get(args.input.memberId)!;
+    const wantScore = (i: number): ScoreKind | null => place.showsOn === "gym" ? kinds[i] ?? null : null;
     // Same steps (only the name, days, window, points, place or sets changed): keep them, and today's ticks.
     const same = old.length === args.input.steps.length && old.every((step, i) => step.text === args.input.steps[i].text && step.icon === args.input.steps[i].icon);
     if (same) {
@@ -385,14 +463,23 @@ export async function saveRoutine(
           await tx.update(kidRoutineStepsTable).set({ onlyWhen }).where(eq(kidRoutineStepsTable.id, step.id));
           step.onlyWhen = onlyWhen;
         }
+        // Keep score switched on, off or changed: in place, so the kid's scores and today's sets stay.
+        const keepScore = wantScore(i);
+        if (step.keepScore !== keepScore) {
+          await tx.execute(sql`UPDATE kid_routine_steps SET keeps_score = ${keepScore} WHERE id = ${step.id}`);
+          step.keepScore = keepScore;
+        }
       }
-      return { kind: "ok", routine: routineJson({ ...routine, ...place }, old), copies: [] };
+      return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, old), copies: [] };
     }
     await tx.delete(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id));
     const steps = await tx.insert(kidRoutineStepsTable).values(args.input.steps.map((step, position) => ({
       routineId: routine.id, position, text: step.text, icon: step.icon, onlyWhen: step.onlyWhen,
     }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen });
-    return { kind: "ok", routine: routineJson({ ...routine, ...place }, steps), copies: [] };
+    // Scores are kept by the exercise's words, not these rows: rewriting the steps keeps every best.
+    const scored = steps.map((_, i) => ({ keepScore: wantScore(i) }));
+    await writeScores(tx, steps, scored);
+    return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, steps.map((step, i) => ({ ...step, keepScore: scored[i].keepScore }))), copies: [] };
   });
 }
 
@@ -432,6 +519,7 @@ export async function copyRoutine(
     if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
     const steps = ((await stepsFor(tx, [routine.id])).get(routine.id) ?? []).map(step => ({
       text: step.text, icon: step.icon as RoutineIcon, onlyWhen: step.onlyWhen === "snow_or_cold" ? "snow_or_cold" as const : null,
+      keepScore: step.keepScore,
     }));
     // A gym copy needs 0151's columns, which a gym routine to copy from already shows are there.
     const withPlace = routine.showsOn !== "kitchen" || await canWritePlace(tx);
@@ -737,6 +825,12 @@ export async function startRoutine(
 
 // ── Kids' workouts on the gym screen (migration 0151) ─────────────────────────
 
+/**
+ * One exercise on a kid's gym card. `score` only on one that keeps score (migration 0155): its kind and the kid's
+ * best so far (null before the first), never the history or another kid's.
+ */
+export interface GymKidExercise { id: string; text: string; icon: string; score?: { kind: ScoreKind; best: number | null } }
+
 /** A kid's workout on the gym screen today: one of their routines marked for the gym. */
 export interface GymKidWorkout {
   id: string;
@@ -750,7 +844,7 @@ export interface GymKidWorkout {
   setsDone: number;
   finished: boolean;
   /** Today's exercises in order, as a kitchen routine's steps (a snowy-or-cold-days one only on such a day). Never ticked one by one. */
-  exercises: { id: string; text: string; icon: string }[];
+  exercises: GymKidExercise[];
 }
 
 /** Sets done as the screen sees them: all once finished, else at most one short (a parent may have lowered the count since). */
@@ -783,6 +877,10 @@ export async function gymKidWorkouts(ex: Executor, householdId: number, today: s
   ]);
   const done = new Map(setRows.map(row => [row.routineId, row.done]));
   const finished = new Set(finishedRows.map(row => row.routineId));
+  // Bests only when some exercise keeps score (then 0155, and its table, are there).
+  const wanted = todays.flatMap(({ routine }) => (steps.get(routine.id) ?? []).filter(step => step.keepScore)
+    .map(step => ({ memberId: routine.memberId, key: exerciseKey(step.text), kind: step.keepScore! })));
+  const bests = wanted.length ? await bestsFor(ex, householdId, wanted) : new Map<string, number>();
   return todays.map(({ routine, kidName, kidColor }) => ({
     id: String(routine.id),
     kidName: kidName.trim().split(/\s+/)[0] ?? "",
@@ -793,7 +891,10 @@ export async function gymKidWorkouts(ex: Executor, householdId: number, today: s
     setsDone: setsShown(done.get(routine.id) ?? 0, routine.sets, finished.has(routine.id)),
     finished: finished.has(routine.id),
     exercises: (steps.get(routine.id) ?? []).filter(step => stepShowsToday(step.onlyWhen, snowOrCold))
-      .map(step => ({ id: String(step.id), text: step.text, icon: step.icon })),
+      .map(step => ({
+        id: String(step.id), text: step.text, icon: step.icon,
+        ...(step.keepScore ? { score: { kind: step.keepScore, best: bests.get(bestKey(routine.memberId, exerciseKey(step.text), step.keepScore)) ?? null } } : {}),
+      })),
   }));
 }
 

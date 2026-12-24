@@ -81,7 +81,7 @@ const GYM_KID_EXERCISES = [
   { text: "10 bodyweight squats", icon: "squat" },
   { text: "8 reverse lunges (each side)", icon: "lunge" },
   { text: "10-sec bear crawl", icon: "crawl" },
-  { text: "15-sec plank" },
+  { text: "15-sec plank", keepScore: "longest" },
   { text: "Dribble a basketball for 2 minutes" },
 ];
 
@@ -98,18 +98,18 @@ const GYM_KID_BODY = {
 const GYM_KID_WORKOUT = {
   id: "87",
   memberId: "3",
-  memberName: "Holden",
+  memberName: "Ava",
   title: "Christmas workout",
   sets: 3,
   stars: 2,
   days: ["fri"],
   date: "2026-12-25",
   exercises: [
-    { id: "501", text: "10 bodyweight squats", icon: "squat" },
-    { id: "502", text: "8 reverse lunges (each side)", icon: "lunge" },
-    { id: "503", text: "10-sec bear crawl", icon: "crawl" },
-    { id: "504", text: "15-sec plank", icon: "plank" },
-    { id: "505", text: "Dribble a basketball for 2 minutes", icon: "ball" },
+    { id: "501", text: "10 bodyweight squats", icon: "squat", keepScore: "off" },
+    { id: "502", text: "8 reverse lunges (each side)", icon: "lunge", keepScore: "off" },
+    { id: "503", text: "10-sec bear crawl", icon: "crawl", keepScore: "off" },
+    { id: "504", text: "15-sec plank", icon: "plank", keepScore: "longest" },
+    { id: "505", text: "Dribble a basketball for 2 minutes", icon: "ball", keepScore: "off" },
   ],
   externalId: "harper-2026-12-25-kids",
 };
@@ -291,12 +291,14 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
       area: "Kids' gym workouts (the gym screen)",
       notes: [
         "The same as Kids → Routines → Gym workout in the app: a kid's workout on the gym screen, done in sets (Set 1, Set 2…). Finishing the last set pays its stars once that day. Kitchen routines aren't reachable here.",
-        "Find the kids' member ids with GET /api/family-members: the people with role \"child\" (Holden, Brody and Daphne). A workout for several kids is one routine per kid; each comes back with its own id.",
+        "Find the kids' member ids with GET /api/family-members: the people with role \"child\" (in this example Ava, Ben and Cleo). A workout for several kids is one routine per kid; each comes back with its own id.",
         "Send days (weekday names, like [\"mon\",\"wed\",\"fri\"]) for a weekly workout, or one date (YYYY-MM-DD, yesterday to 60 days ahead) for that day only: it won't come back next week, and once it's over it doesn't count toward the household's 40 routines or show in the app. Not both.",
         "sets 1-5 (default 3); stars 0-1000 (default 1), the same as a parent can set in the app; title up to 40 characters; 1-12 exercises of up to 60 characters each, in order.",
         `An exercise's icon is optional: leave it out and HomeHub picks one from the words ("10 bodyweight squats" → squat, "15-sec plank" → plank, "10 squat jumps" → jump). Icons: ${ROUTINE_ICONS.join(", ")}.`,
         "To load workouts every morning without duplicates, use PUT /api/gym-kid-workouts/by-external-id/{yourId}. It is the whole workout: every kid in memberIds gets theirs made or brought in line, and a kid with this id who isn't listed any more has theirs removed. Sending the same body again changes nothing (changed: false). Use a new id per day for one-day workouts (like harper-2026-12-25-kids).",
-        "Changing a workout a kid already started or finished today keeps their sets and their finished day. Stars are paid once a day per kid: changing the stars, or dropping a kid and adding them back, never pays twice and never takes back stars already paid. An exercise that keeps its words keeps its place in the kid's progress and any setting a parent gave it in the app.",
+        "A weekly workout and a one-day workout on the same day both show on the gym screen, as two workouts. To swap a kid's usual workout for a special one that day, delete the weekly one first (DELETE /api/gym-kid-workouts/{id} or …/by-external-id/{id}), or replace it.",
+        "An exercise's keepScore turns on a personal best for it: off, highest (a number, like baskets made), fastest or longest (a time). Leave it out and the kid's setting for those words stays: what a parent chose in the app (Off included) carries over to a new workout with the same words, even under a new externalId and date, and the kid's bests are kept by the exercise's words, so they carry over too. Send it only to change it. Reads always say it (\"off\" when none).",
+        "Changing a workout a kid already started or finished today keeps their sets and their finished day. Stars are paid once a day per kid under the same externalId: changing the stars, or dropping a kid and adding them back, never pays twice under the same externalId and never takes back stars already paid. An exercise that keeps its words keeps its place in the kid's progress and any setting a parent gave it in the app.",
         "A kid's workout changed in the app (PUT /api/gym-kid-workouts/{id} too) keeps its externalId; the next PUT by that id brings it back in line.",
       ],
       endpoints: [
@@ -310,7 +312,7 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
           method: "POST", path: "/api/gym-kid-workouts",
           summary: "A new workout for one or more kids (one routine each). With externalId, 409 if the household already has one with it.",
           body: GYM_KID_BODY,
-          response: { changed: true, workouts: [GYM_KID_WORKOUT, { ...GYM_KID_WORKOUT, id: "88", memberId: "4", memberName: "Brody" }, { ...GYM_KID_WORKOUT, id: "89", memberId: "5", memberName: "Daphne" }] },
+          response: { changed: true, workouts: [GYM_KID_WORKOUT, { ...GYM_KID_WORKOUT, id: "88", memberId: "4", memberName: "Ben" }, { ...GYM_KID_WORKOUT, id: "89", memberId: "5", memberName: "Cleo" }] },
         },
         { method: "GET", path: "/api/gym-kid-workouts/:id", summary: "One kid's gym workout.", response: GYM_KID_WORKOUT },
         {
@@ -327,9 +329,9 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         },
         {
           method: "PUT", path: "/api/gym-kid-workouts/by-external-id/:externalId",
-          summary: "Create or bring in line the whole workout with this id, for exactly the kids listed (201 the first time, else 200). The externalId in the path wins over one in the body. Example: Holden, Brody and Daphne's workout for Christmas morning only.",
+          summary: "Create or bring in line the whole workout with this id, for exactly the kids listed (201 the first time, else 200). The externalId in the path wins over one in the body. Example: three kids' workout for Christmas morning only.",
           body: { ...GYM_KID_BODY, externalId: undefined },
-          response: { externalId: "harper-2026-12-25-kids", changed: true, workouts: [GYM_KID_WORKOUT, { ...GYM_KID_WORKOUT, id: "88", memberId: "4", memberName: "Brody" }, { ...GYM_KID_WORKOUT, id: "89", memberId: "5", memberName: "Daphne" }] },
+          response: { externalId: "harper-2026-12-25-kids", changed: true, workouts: [GYM_KID_WORKOUT, { ...GYM_KID_WORKOUT, id: "88", memberId: "4", memberName: "Ben" }, { ...GYM_KID_WORKOUT, id: "89", memberId: "5", memberName: "Cleo" }] },
         },
         { method: "DELETE", path: "/api/gym-kid-workouts/by-external-id/:externalId", summary: "Delete every kid's workout with this id. 204, or 404 if none." },
       ],

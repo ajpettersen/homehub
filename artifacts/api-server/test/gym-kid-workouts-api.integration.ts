@@ -16,6 +16,7 @@ import {
   parseGymWorkout, putGymWorkoutByExternalId, replaceGymWorkout, type GymWorkoutInput,
 } from "../src/lib/gymKidWorkoutsApi";
 import { balanceOf } from "../src/lib/chorePoints";
+import { saveScore } from "../src/lib/kidExerciseScores";
 
 class Rollback extends Error {}
 
@@ -55,6 +56,17 @@ const body = {
   bad({ exercises: [{ text: "x".repeat(61) }] }, "long exercise");
   bad({ exercises: [{ text: "Squats", icon: "https://example.com/a.png" }] }, "icons from the set only");
   bad({ externalId: "x".repeat(201) }, "long external id");
+  bad({ exercises: [{ text: "Squats", keepScore: "most" }] }, "keepScore from the list only");
+  const scored = parseGymWorkout({ ...body, exercises: [{ text: "A", keepScore: "highest" }, { text: "B", keepScore: "off" }, { text: "C", keepScore: null }, "D"] }, NOW);
+  assert.ok(scored.ok);
+  assert.deepEqual(scored.value.exercises.map(e => e.keepScore), ["highest", null, null, undefined], "off and null are off; left out is not said");
+  // Control characters never reach Postgres (a NUL there is a 500).
+  const nul = parseGymWorkout({ ...body, title: "Gym\u0000 day", exercises: ["10\u0000 squats\u200b", "\u0007"] }, NOW);
+  assert.equal(nul.ok, false, "an exercise of only a control character is empty");
+  const cleaned = parseGymWorkout({ ...body, title: "Gym\u0000day\n", exercises: ["10\u0000squats", "Jump\u200bs"] }, NOW);
+  assert.ok(cleaned.ok && cleaned.value.title === "Gym day" && cleaned.value.exercises[0].text === "10 squats" && cleaned.value.exercises[1].text === "Jump s");
+  const app = parseRoutineInput({ memberId: 1, name: "Morn\u0000ing", days: 127, startsAt: "06:00", endsAt: "07:00", steps: [{ text: "Brush\u0000teeth", icon: "toothbrush" }] });
+  assert.ok(app.ok && app.value.name === "Morn ing" && app.value.steps[0].text === "Brush teeth", "the app's own save too");
   const weekly = parseGymWorkout({ ...body, date: undefined, days: ["Mon", "wednesday", "fri"] }, NOW);
   assert.ok(weekly.ok && weekly.value.days === (2 | 8 | 32) && weekly.value.date === null);
   const mask = parseGymWorkout({ ...body, date: undefined, days: 127, stars: undefined, sets: undefined, title: undefined, name: "Strong" }, NOW);
@@ -73,6 +85,8 @@ const migrations = await Promise.all([
   "0144_kid_routine_starts.sql", "0151_gym_kid_workouts.sql",
 ].map(name => readFile(path.join(migrationsDir, name), "utf8")));
 const m0154 = await readFile(path.join(migrationsDir, "0154_gym_kid_workouts_api.sql"), "utf8");
+const m0155 = await readFile(path.join(migrationsDir, "0155_kid_exercise_bests.sql"), "utf8");
+const TOMORROW = "2026-12-25";
 const schemaName = `gym_api_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
 try {
@@ -154,9 +168,12 @@ try {
     await tap(ben.id, 1);
     assert.equal(await balanceOf(tx, H, 1), 2);
 
-    // A parent's per-exercise setting the request doesn't know about (another branch's "Keep score") stays put.
-    await tx.execute(sql`ALTER TABLE kid_routine_steps ADD COLUMN keep_score boolean NOT NULL DEFAULT false`);
-    await tx.execute(sql`UPDATE kid_routine_steps SET keep_score = true WHERE id = ${Number(ben.exercises[0].id)}`);
+    // Keep score before 0155: asking for it says so (503), leaving it out works.
+    assert.equal((await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-1", by: "agent", input: inputOf({ exercises: [{ text: "10 bodyweight squats", keepScore: "highest" }] }) }, NOW)).kind, "needsScores");
+    assert.deepEqual(again.workouts[0].exercises.map(e => e.keepScore), ["off", "off", "off", "off"]);
+    await tx.execute(sql.raw(m0155));
+    // A parent's Keep score on Ben's squats (set in the app) stays when the assistant leaves it out.
+    await tx.execute(sql`UPDATE kid_routine_steps SET keeps_score = 'highest' WHERE id = ${Number(ben.exercises[0].id)}`);
 
     // ── A changed workout keeps today's progress ──
     const changed = await putGymWorkoutByExternalId(tx, {
@@ -169,8 +186,7 @@ try {
     assert.deepEqual(benNow.exercises.map(e => [e.text, e.icon]), [["15-sec plank", "plank"], ["10 BODYWEIGHT squats", "squat"], ["5 push ups", "push-up"], ["Dribble", "ball"]]);
     assert.equal(benNow.exercises[1].id, ben.exercises[0].id, "an exercise matched by its words keeps its row");
     assert.equal(benNow.exercises[0].id, ben.exercises[1].id);
-    const keep = await tx.execute(sql`SELECT keep_score FROM kid_routine_steps WHERE id = ${Number(ben.exercises[0].id)}`);
-    assert.equal((keep.rows[0] as { keep_score: boolean }).keep_score, true, "and whatever else it carries");
+    assert.equal(benNow.exercises[1].keepScore, "highest", "and its Keep score");
     const gymNow = await gymKidWorkouts(tx, H, TODAY);
     assert.equal(gymNow.find(w => w.id === ben.id)?.setsDone, 1, "Ben's set kept");
     assert.equal(gymNow.find(w => w.id === ava.id)?.finished, true, "Ava stays finished");
@@ -224,6 +240,66 @@ try {
     const copied = await copyRoutine(tx, { householdId: H, id: Number(avaBack.id), memberIds: [6], by: "p" });
     assert.ok(copied.kind === "ok" && copied.made[0].date === TODAY);
     assert.equal((await getGymWorkout(tx, H, Number(copied.made[0].id)))?.externalId, null);
+
+    // ── Keep score day after day: a new id and date each morning keeps the parent's choice and the kid's bests ──
+    {
+      const day1 = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-cleo-1224", by: "agent",
+        input: inputOf({ memberIds: [6], exercises: [{ text: "10 free throws", keepScore: "highest" }, { text: "Dribble for 1 minute", keepScore: "highest" }, "Crab walk"] }) }, NOW);
+      assert.ok(day1.kind === "ok");
+      const [cleo] = day1.workouts;
+      assert.deepEqual(cleo.exercises.map(e => e.keepScore), ["highest", "highest", "off"], "the assistant turns it on");
+      const best = await saveScore(tx, { householdId: H, routineId: Number(cleo.id), stepId: Number(cleo.exercises[1].id), day: TODAY, value: 42 });
+      assert.ok(best.kind === "ok" && best.newBest, JSON.stringify(best));
+      // The parent turns free throws Off in the app.
+      const appInput = parseRoutineInput({ memberId: 6, name: cleo.title, days: 16, showsOn: "gym", sets: 3, points: 2,
+        steps: [{ text: "10 free throws", icon: "hoop", keepScore: null }, { text: "Dribble for 1 minute", icon: "ball", keepScore: "highest" }, { text: "Crab walk", icon: "crawl", keepScore: null }] });
+      assert.ok(appInput.ok);
+      assert.equal((await saveRoutine(tx, { householdId: H, id: Number(cleo.id), input: appInput.value, by: "p" })).kind, "ok");
+      assert.equal((await getGymWorkout(tx, H, Number(cleo.id)))?.date, TODAY, "an app save keeps the day");
+      // Next morning: a new id and date, the same words, no keepScore.
+      const day2 = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-cleo-1225", by: "agent",
+        input: inputOf({ memberIds: [6], date: TOMORROW, exercises: ["10 free throws", "Dribble for 1 minute", "Crab walk"] }) }, NOW);
+      assert.ok(day2.kind === "ok");
+      assert.deepEqual(day2.workouts[0].exercises.map(e => e.keepScore), ["off", "highest", "off"], "the parent's Off and the kept score carry over");
+      const tomorrow = (await gymKidWorkouts(tx, H, TOMORROW)).find(w => w.id === day2.workouts[0].id)!;
+      const dribble = (tomorrow as unknown as { exercises: Array<{ text: string; score?: { kind: string; best: number | null } }> }).exercises.find(e => e.text === "Dribble for 1 minute");
+      assert.deepEqual(dribble?.score, { kind: "highest", best: 42 }, "with yesterday's best");
+      // A later morning that says it changes it.
+      const day3 = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-cleo-1225", by: "agent",
+        input: inputOf({ memberIds: [6], date: TOMORROW, exercises: [{ text: "10 free throws", keepScore: "highest" }, "Dribble for 1 minute", "Crab walk"] }) }, NOW);
+      assert.ok(day3.kind === "ok" && day3.workouts[0].exercises[0].keepScore === "highest");
+      await deleteGymWorkoutsByExternalId(tx, H, "harper-cleo-1224");
+      await deleteGymWorkoutsByExternalId(tx, H, "harper-cleo-1225");
+    }
+
+    // ── A new id carries the days already paid: rename, drop and re-add never pays twice (security review) ──
+    {
+      const made = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-a", by: "agent", input: inputOf({ memberIds: [6], sets: 1, stars: 9 }) }, NOW);
+      assert.ok(made.kind === "ok");
+      const balance = await balanceOf(tx, H, 6);
+      const done = await tap(made.workouts[0].id, 1);
+      assert.ok(done.kind === "ok" && done.pointsEarned === 9);
+      const renamed = await replaceGymWorkout(tx, { householdId: H, id: Number(made.workouts[0].id), input: inputOf({ memberIds: [6], sets: 1, stars: 9, externalId: "harper-b" }) }, NOW);
+      assert.ok(renamed.kind === "ok" && renamed.workouts[0].externalId === "harper-b");
+      await deleteGymWorkoutsByExternalId(tx, H, "harper-b");
+      const back = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-b", by: "agent", input: inputOf({ memberIds: [6], sets: 1, stars: 9 }) }, NOW);
+      assert.ok(back.kind === "ok");
+      const again = await tap(back.workouts[0].id, 1);
+      assert.ok(again.kind === "ok" && again.pointsEarned === 0, "already paid under the new id");
+      assert.equal(await balanceOf(tx, H, 6), balance + 9);
+      // Moved to the kitchen in the app: no longer the assistant's or one day's, so its PUT makes a new one.
+      const kitchenInput = parseRoutineInput({ memberId: 6, name: "Evening", days: 127, startsAt: "18:00", endsAt: "19:00", showsOn: "kitchen", steps: [{ text: "Brush teeth", icon: "toothbrush" }] });
+      assert.ok(kitchenInput.ok);
+      assert.equal((await saveRoutine(tx, { householdId: H, id: Number(back.workouts[0].id), input: kitchenInput.value, by: "p" })).kind, "ok");
+      const moved = await tx.execute(sql`SELECT external_id, on_date FROM kid_routines WHERE id = ${Number(back.workouts[0].id)}`);
+      assert.deepEqual(moved.rows[0], { external_id: null, on_date: null });
+      const remade = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-b", by: "agent", input: inputOf({ memberIds: [6], sets: 1, stars: 9 }) }, NOW);
+      assert.ok(remade.kind === "ok" && remade.created, "not taken forever");
+      await deleteGymWorkoutsByExternalId(tx, H, "harper-b");
+      await deleteGymWorkout(tx, H, Number(back.workouts[0].id)); // a kitchen routine now: not reachable here
+      assert.ok((await listRoutines(tx, H)).some(r => r.id === back.workouts[0].id), "the kitchen routine stays");
+      await tx.execute(sql`DELETE FROM kid_routines WHERE id = ${Number(back.workouts[0].id)}`);
+    }
 
     // ── Past one-day workouts: not counted, not listed, and pruned two weeks on ──
     const before = await countRoutines(tx, H, NOW);

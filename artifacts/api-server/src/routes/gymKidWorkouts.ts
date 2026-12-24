@@ -38,6 +38,7 @@ function sendWrite(res: Response, result: WriteResult, single: boolean) {
   } else if (result.kind === "noKid") res.status(400).json({ error: "memberIds must be this household's kids (role \"child\" in GET /api/family-members)" });
   else if (result.kind === "tooMany") res.status(400).json({ error: `The household can have up to ${ROUTINES_MAX} routines (one-day workouts that are over don't count).` });
   else if (result.kind === "taken") res.status(409).json({ error: "That externalId is already used here. PUT /api/gym-kid-workouts/by-external-id/{externalId} changes it." });
+  else if (result.kind === "needsScores") res.status(503).json({ error: "Keep score isn't switched on yet (migration 0155). Leave keepScore out, or try again after HomeHub's next update." });
   else if (result.kind === "oneKid") res.status(400).json({ error: "This is one kid's workout: send one memberId. PUT …/by-external-id/{externalId} changes a workout for several." });
   else res.status(404).json({ error: "That workout is gone." });
 }

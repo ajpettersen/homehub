@@ -1,5 +1,5 @@
 -- Kids' gym workouts from the owner's assistant (owner, 2026-12-24: Harper
--- loads Holden's, Brody's and Daphne's workouts at 6 AM, alongside the
+-- loads the kids' workouts at 6 AM, alongside the
 -- parents'). Through /api/gym-kid-workouts (api-server routes/gymKidWorkouts.ts,
 -- lib/gymKidWorkoutsApi.ts).
 --

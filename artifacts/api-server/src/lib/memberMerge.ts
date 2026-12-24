@@ -118,6 +118,11 @@ const REFS: Ref[] = [
   { key: "homeToday", label: "Home today", table: "kid_home_today", column: "family_member_id", sameAs: "on_date", scope: true },
   // Whose kids' maintenance job it is (migration 0147): each task keeps one, so it just moves to the kept copy.
   { key: "kidJobs", label: "Kids' home jobs", table: "maintenance_kid_jobs", column: "member_id", scope: true },
+  // Personal bests at the gym (migration 0155): every score moves to the kept copy, so both copies' history counts
+  // and the best is worked out again from all of it (scores are rows, never one best stored per kid).
+  { key: "exerciseScores", label: "Gym personal bests", table: "kid_exercise_scores", column: "member_id", scope: true },
+  // Keep score choices per exercise: the kept copy's own choice wins where both have one for the same words.
+  { key: "exerciseScoreSettings", label: "Gym Keep score choices", table: "kid_exercise_score_settings", column: "member_id", sameAs: "exercise_key", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));
 

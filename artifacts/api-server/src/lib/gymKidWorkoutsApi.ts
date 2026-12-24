@@ -1,6 +1,6 @@
 /**
  * Kids' gym workouts for the owner's assistant (owner, 2026-12-24: Harper loads
- * Holden's, Brody's and Daphne's workouts at 6 AM alongside the parents'), and
+ * the kids' workouts at 6 AM alongside the parents'), and
  * for any parent: routes/gymKidWorkouts.ts. A kid's gym workout is one of their
  * routines with `shows_on = 'gym'` (lib/kidRoutines.ts, migration 0151); these
  * reads and writes only ever touch gym ones, never the kitchen's.
@@ -34,6 +34,8 @@ import {
   GYM_ALL_DAY, GYM_POINTS_DEFAULT, ROUTINE_ICONS, ROUTINE_KIDS_MAX, ROUTINE_NAME_MAX, ROUTINE_POINTS_MAX, ROUTINE_SETS_DEFAULT,
   ROUTINE_SETS_MAX, ROUTINES_MAX, STEP_TEXT_MAX, STEPS_MAX, childOf, countRoutines, lockHouseholdRoutines, type Executor, type RoutineIcon,
 } from "./kidRoutines";
+import { cleanRoutineText, isScoreKind, SCORE_KINDS, type ScoreKind } from "./kidRoutines";
+import { rememberKeepScore, settleKeepScore } from "./kidExerciseScores";
 import { guessRoutineIcon } from "./routineIconGuess";
 import { addMaintenanceDays } from "./maintenanceDates";
 
@@ -54,7 +56,8 @@ export interface GymWorkoutInput {
   /** Weekday bit mask, Sunday = 1. A one-day workout's is its date's weekday. */
   days: number;
   date: string | null;
-  exercises: Array<{ text: string; icon: RoutineIcon }>;
+  /** keepScore undefined: not said, so the kid's setting for those words stays (settleKeepScore); null: off. */
+  exercises: Array<{ text: string; icon: RoutineIcon; keepScore?: ScoreKind | null }>;
   /** undefined = not given (keep), null = none. */
   externalId: string | null | undefined;
 }
@@ -109,7 +112,7 @@ export function parseGymWorkout(body: unknown, now = new Date()): Parsed {
   }
   if (memberIds.length > ROUTINE_KIDS_MAX) return { ok: false, error: `memberIds: up to ${ROUTINE_KIDS_MAX} kids` };
   const rawTitle = input.title ?? input.name;
-  const title = typeof rawTitle === "string" ? rawTitle.replace(/\s+/g, " ").trim() : "";
+  const title = typeof rawTitle === "string" ? cleanRoutineText(rawTitle) : "";
   if (!title || title.length > ROUTINE_NAME_MAX) return { ok: false, error: `title: 1 to ${ROUTINE_NAME_MAX} characters` };
   const absent = (value: unknown) => value === undefined || value === null;
   const sets = absent(input.sets) ? ROUTINE_SETS_DEFAULT : Number(input.sets);
@@ -142,7 +145,7 @@ export function parseGymWorkout(body: unknown, now = new Date()): Parsed {
   const exercises: GymWorkoutInput["exercises"] = [];
   for (const raw of rawExercises) {
     const item = typeof raw === "string" ? { text: raw } : raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-    const text = typeof item.text === "string" ? item.text.replace(/\s+/g, " ").trim() : "";
+    const text = typeof item.text === "string" ? cleanRoutineText(item.text) : "";
     if (!text || text.length > STEP_TEXT_MAX) return { ok: false, error: `exercises: each one's text is 1 to ${STEP_TEXT_MAX} characters` };
     let icon: RoutineIcon;
     if (absent(item.icon) || item.icon === "") icon = guessRoutineIcon(text) as RoutineIcon;
@@ -150,7 +153,12 @@ export function parseGymWorkout(body: unknown, now = new Date()): Parsed {
     else return { ok: false, error: `exercises: icon is one of ${ROUTINE_ICONS.join(", ")} (or leave it out to have one picked from the words)` };
     // A guess outside the set can't happen (test:kid-routines), but the stored icon must be one.
     if (!(ROUTINE_ICONS as readonly string[]).includes(icon)) icon = "star";
-    exercises.push({ text, icon });
+    let keepScore: ScoreKind | null | undefined;
+    if (item.keepScore === undefined) keepScore = undefined;
+    else if (item.keepScore === null || item.keepScore === "off") keepScore = null;
+    else if (isScoreKind(item.keepScore)) keepScore = item.keepScore;
+    else return { ok: false, error: `exercises: keepScore is one of off, ${SCORE_KINDS.join(", ")} (or leave it out to keep the kid's setting)` };
+    exercises.push(keepScore === undefined ? { text, icon } : { text, icon, keepScore });
   }
   const externalId = cleanExternalId(input.externalId);
   if (externalId === false) return { ok: false, error: EXTERNAL_ID_RULE };
@@ -175,7 +183,9 @@ async function requireReady(ex: Executor) {
 }
 
 interface Row { id: number; memberId: number; memberName: string; title: string; days: number; stars: number; sets: number; date: string | null; externalId: string | null }
-interface Exercise { id: number; text: string; icon: string; position: number }
+interface Exercise { id: number; text: string; icon: string; position: number; keepScore: ScoreKind | null }
+/** "off" or how a kid's score is kept for an exercise (migration 0155). */
+export type KeepScoreJson = ScoreKind | "off";
 
 export interface GymWorkoutJson {
   id: string;
@@ -189,7 +199,7 @@ export interface GymWorkoutJson {
   days: string[];
   /** YYYY-MM-DD for a one-day workout, else null. */
   date: string | null;
-  exercises: Array<{ id: string; text: string; icon: string }>;
+  exercises: Array<{ id: string; text: string; icon: string; keepScore: KeepScoreJson }>;
   externalId: string | null;
 }
 
@@ -209,12 +219,15 @@ async function readRows(ex: Executor, householdId: number, where: ReturnType<typ
 async function exercisesOf(ex: Executor, ids: number[]): Promise<Map<number, Exercise[]>> {
   const by = new Map<number, Exercise[]>();
   if (!ids.length) return by;
-  const rows = await ex.select({ id: kidRoutineStepsTable.id, routineId: kidRoutineStepsTable.routineId, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, position: kidRoutineStepsTable.position })
+  const rows = await ex.select({
+    id: kidRoutineStepsTable.id, routineId: kidRoutineStepsTable.routineId, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon,
+    position: kidRoutineStepsTable.position, keepScore: sql<string | null>`to_jsonb(${kidRoutineStepsTable}) ->> 'keeps_score'`,
+  })
     .from(kidRoutineStepsTable).where(inArray(kidRoutineStepsTable.routineId, ids))
     .orderBy(asc(kidRoutineStepsTable.routineId), asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
   for (const row of rows) {
     const list = by.get(row.routineId) ?? [];
-    list.push(row);
+    list.push({ ...row, keepScore: isScoreKind(row.keepScore) ? row.keepScore : null });
     by.set(row.routineId, list);
   }
   return by;
@@ -225,7 +238,7 @@ async function toJson(ex: Executor, rows: Row[]): Promise<GymWorkoutJson[]> {
   return rows.map(row => ({
     id: String(row.id), memberId: String(row.memberId), memberName: row.memberName, title: row.title, sets: row.sets, stars: row.stars,
     days: dayNames(row.days), date: row.date,
-    exercises: (exercises.get(row.id) ?? []).map(step => ({ id: String(step.id), text: step.text, icon: step.icon })),
+    exercises: (exercises.get(row.id) ?? []).map(step => ({ id: String(step.id), text: step.text, icon: step.icon, keepScore: step.keepScore ?? "off" })),
     externalId: row.externalId,
   }));
 }
@@ -247,7 +260,32 @@ export async function getGymWorkout(ex: Executor, householdId: number, id: numbe
 
 export type WriteResult =
   | { kind: "ok"; created: boolean; changed: boolean; workouts: GymWorkoutJson[] }
-  | { kind: "noKid" } | { kind: "tooMany" } | { kind: "missing" } | { kind: "taken" } | { kind: "oneKid" };
+  | { kind: "noKid" } | { kind: "tooMany" } | { kind: "missing" } | { kind: "taken" } | { kind: "oneKid" }
+  /** Keep score was asked for before migration 0155. */
+  | { kind: "needsScores" };
+
+/** Keep score turned on needs 0155; off or left out works without it. */
+async function scoresAllowed(tx: Executor, input: GymWorkoutInput): Promise<boolean> {
+  return !input.exercises.some(step => step.keepScore) || scoresReady(tx);
+}
+
+/** Whether kid_routine_steps has keeps_score (migration 0155). */
+async function scoresReady(tx: Executor): Promise<boolean> {
+  const result = await tx.execute(sql`SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'kid_routine_steps' AND column_name = 'keeps_score' LIMIT 1`);
+  return result.rows.length > 0;
+}
+
+/**
+ * Each exercise's Keep score for this kid, read before anything changes: what the request said, else the kid's
+ * setting for those words (a parent's Off included). What was said is remembered as the parent's choice, as in the app.
+ */
+async function keepScoresFor(tx: Executor, householdId: number, memberId: number, input: GymWorkoutInput): Promise<Array<ScoreKind | null>> {
+  const kinds = await settleKeepScore(tx, householdId, memberId, input.exercises);
+  await rememberKeepScore(tx, householdId, memberId, input.exercises);
+  return kinds;
+}
+const setKeepScore = (tx: Executor, stepId: number, kind: ScoreKind | null) => tx.execute(sql`UPDATE kid_routine_steps SET keeps_score = ${kind} WHERE id = ${stepId}`);
 
 /** Deletes one-day workouts two weeks past and payout records a month old. Inside the caller's transaction. */
 async function prune(tx: Executor, householdId: number, now: Date) {
@@ -259,13 +297,15 @@ async function prune(tx: Executor, householdId: number, now: Date) {
 }
 
 /** Makes one kid's routine. A kid already paid today for this external id starts finished (no second payout). */
-async function insertOne(tx: Executor, householdId: number, memberId: number, input: GymWorkoutInput, externalId: string | null, by: string, now: Date): Promise<number> {
+async function insertOne(tx: Executor, householdId: number, memberId: number, input: GymWorkoutInput, kinds: Array<ScoreKind | null>, externalId: string | null, by: string, now: Date): Promise<number> {
   const [routine] = await tx.insert(kidRoutinesTable).values({
     householdId, memberId, name: input.title, days: input.days, startsAt: GYM_ALL_DAY.startsAt, endsAt: GYM_ALL_DAY.endsAt,
     points: input.stars, showsOn: "gym", sets: input.sets, createdBy: by,
   }).returning({ id: kidRoutinesTable.id });
   await tx.execute(sql`UPDATE kid_routines SET on_date = ${input.date}::date, external_id = ${externalId} WHERE id = ${routine.id}`);
-  await tx.insert(kidRoutineStepsTable).values(input.exercises.map((step, position) => ({ routineId: routine.id, position, text: step.text, icon: step.icon })));
+  const steps = await tx.insert(kidRoutineStepsTable).values(input.exercises.map((step, position) => ({ routineId: routine.id, position, text: step.text, icon: step.icon })))
+    .returning({ id: kidRoutineStepsTable.id });
+  for (const [i, step] of steps.entries()) if (kinds[i]) await setKeepScore(tx, step.id, kinds[i]);
   if (externalId !== null) {
     const paid = await tx.execute(sql`SELECT day::text AS day FROM kid_routine_external_days
       WHERE household_id = ${householdId} AND external_id = ${externalId} AND member_id = ${memberId}
@@ -276,13 +316,21 @@ async function insertOne(tx: Executor, householdId: number, memberId: number, in
   return routine.id;
 }
 
+/** Records a routine's finished days from yesterday (UTC) on as paid under `externalId`. */
+async function notePaidDays(tx: Executor, row: Row, externalId: string) {
+  await tx.execute(sql`INSERT INTO kid_routine_external_days (household_id, external_id, member_id, day)
+    SELECT r.household_id, ${externalId}, ${row.memberId}::int, d.day FROM kid_routine_days d JOIN kid_routines r ON r.id = d.routine_id
+    WHERE d.routine_id = ${row.id} AND d.day >= ${addMaintenanceDays(utcToday(new Date()), -1)}::date
+    ON CONFLICT DO NOTHING`);
+}
+
 const sameWords = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
  * Brings one kid's routine in line with `input`, changing only what differs. Exercises are matched by their words,
  * so one that stays keeps its row; today's sets and a finished day aren't touched. Answers whether anything changed.
  */
-async function updateOne(tx: Executor, row: Row, input: GymWorkoutInput, externalId: string | null | undefined): Promise<boolean> {
+async function updateOne(tx: Executor, row: Row, input: GymWorkoutInput, kinds: Array<ScoreKind | null>, externalId: string | null | undefined): Promise<boolean> {
   let changed = false;
   const nextExternal = externalId === undefined ? row.externalId : externalId;
   if (row.title !== input.title || row.days !== input.days || row.stars !== input.stars || row.sets !== input.sets
@@ -291,6 +339,9 @@ async function updateOne(tx: Executor, row: Row, input: GymWorkoutInput, externa
       on_date = ${input.date}::date, external_id = ${nextExternal}, updated_at = now() WHERE id = ${row.id}`);
     changed = true;
   }
+  // A new id: the days this routine already finished count as paid under it too, so a drop and re-add under the
+  // new id can't pay that kid again (security review, 2026-12-24).
+  if (nextExternal !== null && nextExternal !== row.externalId) await notePaidDays(tx, row, nextExternal);
   const old = (await exercisesOf(tx, [row.id])).get(row.id) ?? [];
   const unused = [...old];
   const keep: Array<{ step: Exercise; position: number; icon: string }> = [];
@@ -310,9 +361,15 @@ async function updateOne(tx: Executor, row: Row, input: GymWorkoutInput, externa
       await tx.update(kidRoutineStepsTable).set({ position, icon, text }).where(eq(kidRoutineStepsTable.id, step.id));
       changed = true;
     }
+    // Keep score left out leaves a kept exercise as it is; only what was said changes it.
+    if (input.exercises[position].keepScore !== undefined && step.keepScore !== (kinds[position] ?? null)) {
+      await setKeepScore(tx, step.id, kinds[position] ?? null);
+      changed = true;
+    }
   }
   if (add.length) {
-    await tx.insert(kidRoutineStepsTable).values(add.map(step => ({ routineId: row.id, ...step })));
+    const made = await tx.insert(kidRoutineStepsTable).values(add.map(step => ({ routineId: row.id, ...step }))).returning({ id: kidRoutineStepsTable.id });
+    for (const [i, step] of made.entries()) if (kinds[add[i].position]) await setKeepScore(tx, step.id, kinds[add[i].position]);
     changed = true;
   }
   return changed;
@@ -350,8 +407,12 @@ export async function createGymWorkout(ex: Executor, args: { householdId: number
     const externalId = input.externalId ?? null;
     if (externalId !== null && (await readRows(tx, args.householdId, sql`r.external_id = ${externalId}`)).length) return { kind: "taken" };
     if ((await countRoutines(tx, args.householdId, now)) + input.memberIds.length > ROUTINES_MAX) return { kind: "tooMany" };
+    if (!(await scoresAllowed(tx, input))) return { kind: "needsScores" };
     const ids: number[] = [];
-    for (const memberId of input.memberIds) ids.push(await insertOne(tx, args.householdId, memberId, input, externalId, args.by, now));
+    for (const memberId of input.memberIds) {
+      const kinds = await keepScoresFor(tx, args.householdId, memberId, input);
+      ids.push(await insertOne(tx, args.householdId, memberId, input, kinds, externalId, args.by, now));
+    }
     return { kind: "ok", created: true, changed: true, workouts: await toJson(tx, await readRows(tx, args.householdId, sql`r.id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)})`)) };
   });
 }
@@ -364,12 +425,14 @@ export async function replaceGymWorkout(ex: Executor, args: { householdId: numbe
     const [row] = await readRows(tx, args.householdId, sql`r.id = ${args.id}`);
     if (!row) return { kind: "missing" };
     if (!(await allChildren(tx, args.householdId, input.memberIds))) return { kind: "noKid" };
+    if (!(await scoresAllowed(tx, input))) return { kind: "needsScores" };
+    const kinds = await keepScoresFor(tx, args.householdId, input.memberIds[0], input);
     let changed = false;
     if (row.memberId !== input.memberIds[0]) {
       await tx.execute(sql`UPDATE kid_routines SET member_id = ${input.memberIds[0]}, updated_at = now() WHERE id = ${row.id}`);
       changed = true;
     }
-    changed = (await updateOne(tx, row, input, input.externalId)) || changed;
+    changed = (await updateOne(tx, row, input, kinds, input.externalId)) || changed;
     return { kind: "ok", created: false, changed, workouts: await toJson(tx, await readRows(tx, args.householdId, sql`r.id = ${row.id}`)) };
   });
 }
@@ -387,6 +450,9 @@ export async function putGymWorkoutByExternalId(ex: Executor, args: { householdI
     const byKid = new Map(existing.map(row => [row.memberId, row]));
     const adding = input.memberIds.filter(memberId => !byKid.has(memberId));
     if (adding.length && (await countRoutines(tx, args.householdId, now)) + adding.length > ROUTINES_MAX) return { kind: "tooMany" };
+    if (!(await scoresAllowed(tx, input))) return { kind: "needsScores" };
+    const kindsByKid = new Map<number, Array<ScoreKind | null>>();
+    for (const memberId of input.memberIds) kindsByKid.set(memberId, await keepScoresFor(tx, args.householdId, memberId, input));
     let changed = false;
     const dropped = existing.filter(row => !input.memberIds.includes(row.memberId));
     if (dropped.length) {
@@ -395,9 +461,10 @@ export async function putGymWorkoutByExternalId(ex: Executor, args: { householdI
     }
     for (const memberId of input.memberIds) {
       const row = byKid.get(memberId);
-      if (row) changed = (await updateOne(tx, row, input, externalId)) || changed;
+      const kinds = kindsByKid.get(memberId)!;
+      if (row) changed = (await updateOne(tx, row, input, kinds, externalId)) || changed;
       else {
-        await insertOne(tx, args.householdId, memberId, input, externalId, args.by, now);
+        await insertOne(tx, args.householdId, memberId, input, kinds, externalId, args.by, now);
         changed = true;
       }
     }
