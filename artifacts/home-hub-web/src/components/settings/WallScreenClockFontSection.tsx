@@ -65,11 +65,13 @@ export function WallScreenClockFontSection() {
       : <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
   }
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <p className="text-sm text-muted-foreground">
         The lettering for the whole wall screen: big numbers for its clocks and countdowns, and matching letters for everything else.
       </p>
-      <div role="radiogroup" aria-label="Font" className="grid gap-3 sm:grid-cols-2">
+      {/* Two across only when the section itself is wide enough (not the window: beside the
+          sidebar on a tablet, two across squeezed each sample to a word a line). */}
+      <div role="radiogroup" aria-label="Font" className="grid gap-3 @xl:grid-cols-2">
         {CLOCK_FONTS.map(face => {
           const chosen = face.id === font;
           return (
