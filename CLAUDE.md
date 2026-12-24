@@ -3188,10 +3188,31 @@ doing (AJ's ask, 2026-12-18). `lib/roborockClient.ts`,
   10 PM–6 AM on the household's clock (`householdZones`, the screen's only
   when none is stored; `VACUUM_NIGHT_*`, the owner's to change); pause and
   send home always work. 4 a minute and 20 a day per household from the
-  wall screen, in memory. No tile, button or `/api/kiosk` route. Replies
-  naming a room or a vacuum are moderated.
+  wall screen, in memory. Replies naming a room or a vacuum are moderated.
+- **Kitchen pop-up** (owner's yes, 2026-12-24; `routes/kioskVacuum.ts`,
+  `lib/kioskVacuum.ts`, `readVacuumsForWall` / `runWallVacuumCommand` in
+  `lib/vacuums.ts`; web `useKioskVacuum.ts`, `KioskVacuumCard.tsx`,
+  `vacuumPopups` / `vacuumPill` in `lib/kioskPopups.ts`): while a vacuum is
+  going, a pop-up says what it's doing, its battery and Pause / Resume / Send
+  home, then a "Vacuum · cleaning" pill, last so it never pushes a time-bound
+  one off. **Never start or rooms from a tap.** Home screens only; `GET
+  /api/kiosk/vacuum` lists only vacuums that are going (HMAC key, phase,
+  battery, asked rooms, help words, `can`; a name only with 2+). `POST
+  …/:key/(pause|resume|home)` acts only when the reading allows it; Resume
+  re-reads and only carries on a clean paused part-way. Commands from
+  anywhere run one at a time per household. Taps share voice's 4 a minute and
+  20 a day, spent only on ones that can be done. The screen never asks
+  10 PM–6 AM or while hidden.
+- **Reads and connection for it**: status only, every 5 minutes idle, 45 s
+  while going (at most 3 hours in one go) and for 2 minutes after a command,
+  plus one 8 s after it: 192 reads on an idle day. While the screen asks
+  (`keepRoborockSessionOpen`), the MQTT session outlives the idle read
+  (6 minutes, `SESSION_WALL_IDLE_MS`, else 2), so about one connection a day
+  instead of 192. Keeping it open never opens one; a dropped one reconnects
+  at the next planned read, and the backoffs are unchanged. Fake states:
+  `window.__kioskFakeVacuum`. Test: `test:kiosk-vacuum` (both packages).
 - Every command is an adults-only Activity item (`vacuum.started`,
-  `vacuum.paused`, `vacuum.sent_home`). Parents only: cleaners and kids'
+  `vacuum.paused`, `vacuum.resumed`, `vacuum.sent_home`). Parents only: cleaners and kids'
   accounts get nothing; admins connect. Logs carry outcome codes, Roborock's
   numeric code, counts and ms: never the email, code, token, keys, ids or
   room names.
