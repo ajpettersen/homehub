@@ -76,7 +76,12 @@ assert.match(read("lib/kioskAccess.ts"), /export const requireKioskPairing = req
 assert.match(read("lib/kioskAccess.ts"), /HOME_SCREEN_ONLY[^=]*=\s*\["home"\]/);
 assert.match(read("routes/index.ts"), /router\.use\(kioskVacuumRouter\);/);
 assert.doesNotMatch(code(route), /"start"|"rooms"|runVacuumCommand\(/, "the route can't start a clean or clean rooms");
-assert.ok(code(route).indexOf("takeWallVacuumCommand(") < code(route).indexOf("runWallVacuumCommand("), "the allowance is taken before anything reaches the vacuum");
+assert.match(code(route), /runWallVacuumCommand\(scope\.householdId, key, action, WALL_SCREEN, \(\) => takeWallVacuumCommand\(scope\.householdId\)\)/, "the allowance goes with the command");
+{
+  const wall = code(read("lib/vacuums.ts"));
+  const body = wall.slice(wall.indexOf("export async function runWallVacuumCommand"));
+  assert.ok(body.indexOf("not_now") < body.indexOf("take()") && body.indexOf("take()") < body.indexOf("runVacuumCommand("), "spent only once the tap can be done, and before anything reaches the vacuum");
+}
 // Nothing here talks to Roborock except through lib/vacuums.ts, and only allowed commands are named.
 for (const file of ["routes/kioskVacuum.ts", "lib/kioskVacuum.ts"]) {
   const body = code(read(file));
@@ -145,6 +150,7 @@ const deps: VacuumDeps = {
 const methods = () => calls.map(call => call.method);
 const statusReads = () => calls.filter(call => call.method === "get_status").length;
 const ROSIE = vacuumKey(HOUSEHOLD, "duid-rosie");
+const ALLOW = () => true;
 
 // Not connected (or needing a parent): empty, and nothing is asked.
 assert.deepEqual(await readVacuumsForWall(HOUSEHOLD, deps), { vacuums: [] });
@@ -201,7 +207,7 @@ assert.ok(reads >= 9 && reads <= 14, `while cleaning, about every 45 s (asked ev
 
 // Pause from the screen: sent, an adults-only Activity item from "Wall screen", and read again in a few seconds.
 assert.equal(takeWallVacuumCommand(HOUSEHOLD, clock), true);
-let result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "pause", WALL_SCREEN, deps);
+let result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "pause", WALL_SCREEN, ALLOW, deps);
 assert.deepEqual(result, { ok: true, action: "pause", name: "Rosie", rooms: [], onlyOne: true });
 assert.equal(methods().at(-1), "app_pause");
 assert.deepEqual(activity.at(-1), { householdId: HOUSEHOLD, kind: "vacuum.paused", actor: WALL_SCREEN, target: null, detail: null, groupKey: `pause:${ROSIE}` });
@@ -216,12 +222,20 @@ assert.deepEqual(paused.vacuums[0].can, ["resume", "home"]);
 assert.equal(paused.vacuums[0].phase, "paused");
 // Pause again now is not what it can do: nothing is sent.
 const sent = calls.length;
-assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, ROSIE, "pause", WALL_SCREEN, deps), { ok: false, problem: "not_now" });
-assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, "not-a-vacuum-key-00000", "home", WALL_SCREEN, deps), { ok: false, problem: "not_now" }, "a key that isn't one of its vacuums");
+assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, ROSIE, "pause", WALL_SCREEN, ALLOW, deps), { ok: false, problem: "not_now" });
+assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, "not-a-vacuum-key-00000", "home", WALL_SCREEN, ALLOW, deps), { ok: false, problem: "not_now" }, "a key that isn't one of its vacuums");
 assert.equal(calls.length, sent, "nothing sent for either");
+// A tap that can't be done never spends voice's allowance; a used-up allowance sends nothing.
+let spent = 0;
+const counting = () => { spent++; return true; };
+await runWallVacuumCommand(HOUSEHOLD, ROSIE, "pause", WALL_SCREEN, counting, deps);
+await runWallVacuumCommand(HOUSEHOLD, "made-up-key-0000000000", "home", WALL_SCREEN, counting, deps);
+assert.equal(spent, 0, "stale or made-up taps cost nothing");
+assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, ROSIE, "home", WALL_SCREEN, () => false, deps), { ok: false, problem: "wall_limited" });
+assert.equal(calls.length, sent, "nothing sent when the allowance is used up");
 
 // Resume reads the vacuum afresh and carries the paused clean on: a whole-house clean is app_start (it resumes).
-result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, deps);
+result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, ALLOW, deps);
 assert.equal(result.ok, true);
 assert.deepEqual(methods().slice(-2), ["get_status", "app_start"]);
 assert.equal(activity.at(-1)!.kind, "vacuum.resumed");
@@ -230,7 +244,7 @@ await runVacuumCommand(HOUSEHOLD, { key: ROSIE }, "rooms", ["kitchen"], { member
 robot.state = 10;
 clock += 9_000;
 assert.equal((await readVacuumsForWall(HOUSEHOLD, deps)).vacuums[0].phase, "paused");
-result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, deps);
+result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, ALLOW, deps);
 assert.deepEqual(methods().slice(-2), ["get_status", "resume_segment_clean"]);
 assert.equal(activity.at(-1)!.target, "the Kitchen");
 clock += 9_000;
@@ -242,16 +256,30 @@ clock += WALL_ACTIVE_READ_MS + 1;
 await readVacuumsForWall(HOUSEHOLD, deps);
 robot.state = 8; robot.inCleaning = 0;
 const beforeStale = calls.length;
-assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, deps), { ok: false, problem: "not_paused" });
+assert.deepEqual(await runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, ALLOW, deps), { ok: false, problem: "not_paused" });
 assert.deepEqual(methods().slice(beforeStale), ["get_status"], "read afresh, then nothing sent");
 assert.ok(!methods().slice(beforeStale).includes("app_start"));
+
+// Send home and Resume at the same moment (two screens, or voice and a tap): one after the other, so the Resume
+// reads the vacuum going home and sends nothing, never a fresh whole-house clean (security review).
+robot.state = 10; robot.inCleaning = 1; robot.error = 0;
+clock += WALL_ACTIVE_READ_MS + 1;
+await readVacuumsForWall(HOUSEHOLD, deps);
+const raceFrom = calls.length;
+const [homeFirst, resumeAfter] = await Promise.all([
+  runVacuumCommand(HOUSEHOLD, { key: ROSIE }, "home", [], WALL_SCREEN, deps),
+  runWallVacuumCommand(HOUSEHOLD, ROSIE, "resume", WALL_SCREEN, ALLOW, deps),
+]);
+assert.equal(homeFirst.ok, true);
+assert.deepEqual(resumeAfter, { ok: false, problem: "not_paused" });
+assert.ok(!methods().slice(raceFrom).includes("app_start"), "no clean started");
 
 // Stuck away from the dock: Send home, its words, never its code.
 robot.state = 12; robot.error = 8; robot.inCleaning = 1;
 clock += WALL_ACTIVE_READ_MS + 1;
 const stuck = await readVacuumsForWall(HOUSEHOLD, deps);
 assert.deepEqual(stuck.vacuums[0], { key: ROSIE, name: null, phase: "stuck", battery: 92, rooms: [], help: "it's trapped", can: ["home"] });
-result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "home", WALL_SCREEN, deps);
+result = await runWallVacuumCommand(HOUSEHOLD, ROSIE, "home", WALL_SCREEN, ALLOW, deps);
 assert.equal(methods().at(-1), "app_charge");
 assert.equal(activity.at(-1)!.kind, "vacuum.sent_home");
 robot.error = 0;
@@ -387,11 +415,11 @@ assert.deepEqual(two.vacuums.map(item => item.name), ["Rosie"], "with two it can
     assert.equal(answer.vacuums[0]?.phase, "cleaning");
     assert.ok(!JSON.stringify(answer).includes(FAKE_DEVICE.duid) && !JSON.stringify(answer).includes(FAKE_DEVICE.sn));
     const key = answer.vacuums[0].key;
-    assert.equal((await runWallVacuumCommand(7_777, key, "pause", WALL_SCREEN, real)).ok, true);
+    assert.equal((await runWallVacuumCommand(7_777, key, "pause", WALL_SCREEN, ALLOW, real)).ok, true);
     resetVacuums();
-    assert.equal((await runWallVacuumCommand(7_777, key, "resume", WALL_SCREEN, real)).ok, true);
+    assert.equal((await runWallVacuumCommand(7_777, key, "resume", WALL_SCREEN, ALLOW, real)).ok, true);
     resetVacuums();
-    assert.equal((await runWallVacuumCommand(7_777, key, "home", WALL_SCREEN, real)).ok, true);
+    assert.equal((await runWallVacuumCommand(7_777, key, "home", WALL_SCREEN, ALLOW, real)).ok, true);
     assert.deepEqual(fake.state.commands.map((item: { method: string }) => item.method), ["get_status", "app_pause", "get_status", "get_status", "app_start", "get_status", "app_charge"]);
     for (const item of fake.state.commands as Array<{ method: string }>) assert.ok((VACUUM_COMMANDS as readonly string[]).includes(item.method));
     assert.equal(fake.state.robot.state, 6, "on its way home");

@@ -65,18 +65,18 @@ async function command(req: Request, res: Response, action: WallVacuumAction): P
     res.status(400).json({ ok: false, error: "That isn't one of the household's vacuums." });
     return;
   }
-  // The wall screen's allowance, shared with voice, before anything reaches Roborock.
-  if (!takeWallVacuumCommand(scope.householdId)) {
-    req.log.info({ action, outcome: "limited" }, "Wall screen vacuum command");
-    res.status(429).json({ ok: false, error: LIMIT });
-    return;
-  }
   const started = Date.now();
   try {
-    const result = await runWallVacuumCommand(scope.householdId, key, action, WALL_SCREEN);
+    // The wall screen's allowance, shared with voice, is taken there once the tap is one the vacuum can do now,
+    // before anything reaches Roborock.
+    const result = await runWallVacuumCommand(scope.householdId, key, action, WALL_SCREEN, () => takeWallVacuumCommand(scope.householdId));
     req.log.info({ action, outcome: result.ok ? "ok" : result.problem, ms: Date.now() - started }, "Wall screen vacuum command");
     if (result.ok) {
       res.json({ ok: true });
+      return;
+    }
+    if (result.problem === "wall_limited") {
+      res.status(429).json({ ok: false, error: LIMIT });
       return;
     }
     res.status(statusFor(result.problem)).json({ ok: false, error: MESSAGE[result.problem] ?? FALLBACK });

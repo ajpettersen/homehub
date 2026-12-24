@@ -419,7 +419,9 @@ export type VacuumCommandProblem =
   /** The wall screen's resume, when the vacuum isn't paused in the middle of a clean (nothing is sent). */
   | "not_paused"
   /** The wall screen asked for something its vacuum can't do now (nothing is sent). */
-  | "not_now";
+  | "not_now"
+  /** The wall screen's allowance (shared with voice) is used up (nothing is sent). */
+  | "wall_limited";
 
 export type VacuumCommandResult =
   | { ok: true; action: VacuumAction; name: string; rooms: string[]; onlyOne: boolean }
@@ -455,7 +457,29 @@ function pickVacuum(householdId: number, login: RoborockLogin, target: VacuumTar
  * card lists them) for "rooms". Records an adults-only Activity item when it
  * worked. Never throws for Roborock's problems.
  */
-export async function runVacuumCommand(
+export function runVacuumCommand(
+  householdId: number,
+  target: VacuumTarget,
+  action: VacuumAction,
+  rooms: string[],
+  actor: ActivityActor,
+  deps?: VacuumDeps,
+): Promise<VacuumCommandResult> {
+  // One command at a time per household, whoever sends it (voice, the app, the wall screen's buttons): Resume
+  // reads the vacuum and then sends, and a Send home landing in between would otherwise turn a whole-house
+  // Resume (app_start) into a fresh clean (security review). Taps on the vacuum or Roborock's app can't be covered.
+  const previous = commandQueue.get(householdId) ?? Promise.resolve();
+  const run = previous.catch(() => {}).then(() => runVacuumCommandNow(householdId, target, action, rooms, actor, deps));
+  const tail = run.catch(() => {});
+  commandQueue.set(householdId, tail);
+  void tail.then(() => { if (commandQueue.get(householdId) === tail) commandQueue.delete(householdId); });
+  return run;
+}
+
+/** HomeHub's commands, one after another per household (runVacuumCommand). */
+const commandQueue = new Map<number, Promise<unknown>>();
+
+async function runVacuumCommandNow(
   householdId: number,
   target: VacuumTarget,
   action: VacuumAction,
@@ -558,13 +582,15 @@ export async function runVacuumCommand(
  * Send home, by the vacuum's key, only when the wall screen's reading says
  * that's what it can do now (the pop-up's buttons), as the "Wall screen" in
  * Activity. Resume reads the vacuum again first and only carries on a paused
- * clean. The caller takes the wall screen's allowance (takeWallVacuumCommand)
- * first, shared with voice.
+ * clean. The wall screen's allowance (`take`, takeWallVacuumCommand: shared
+ * with voice) is spent only once the tap is one the vacuum can do now, so a
+ * stale card or a made-up key can't use up voice's (security review).
  */
-export async function runWallVacuumCommand(householdId: number, key: string, action: WallVacuumAction, actor: ActivityActor, deps?: VacuumDeps): Promise<VacuumCommandResult> {
+export async function runWallVacuumCommand(householdId: number, key: string, action: WallVacuumAction, actor: ActivityActor, take: () => boolean, deps?: VacuumDeps): Promise<VacuumCommandResult> {
   const shown = await readVacuumsForWall(householdId, deps);
   const vacuum = shown.vacuums.find(item => item.key === key);
   if (!vacuum || !vacuum.can.includes(action)) return { ok: false, problem: "not_now" };
+  if (!take()) return { ok: false, problem: "wall_limited" };
   return runVacuumCommand(householdId, { key }, action, [], actor, deps);
 }
 
@@ -613,6 +639,7 @@ export function resetVacuums(): void {
   askedRooms.clear();
   wallGoingSince.clear();
   lastCommandAt.clear();
+  commandQueue.clear();
   wallWindow.reset();
   appWindow.reset();
 }
