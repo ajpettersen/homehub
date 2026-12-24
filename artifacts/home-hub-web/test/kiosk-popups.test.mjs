@@ -134,19 +134,36 @@ assert.equal(doorbellPopups({ events: [{ id: "m3", kind: "motion", at: "", camer
 assert.deepEqual(doorbellPopups({ events: [{ id: "m4", kind: "motion", at: "", cameraKey: null, name: "Yard" }] }), [], "motion without an allowed camera never shows");
 assert.deepEqual(doorbellPopups({ events: [{ id: "x", kind: "siren", at: "", cameraKey: "k", name: "Yard" }] }), [], "nothing but rings and motion");
 assert.deepEqual(doorbellPopups({ events: [] }), []);
-// When more are up than fit: someone at the door, then a thermostat alert, then motion, then the rest as given.
+// When more are up than fit: someone at the door, then a thermostat alert, then leaving and a game (as given), then
+// motion, then the rest as given.
 {
+  const game = { key: "game:x", kind: "game", tone: "primary", title: "Wolves · tip-off at 7:00", silent: true };
   const ordered = popupOrder([
     ...doorbellPopups({ events: [
       { id: "m9", kind: "motion", at: "", cameraKey: "driveKey", name: "Driveway" },
       { id: "r9", kind: "ring", at: "", cameraKey: "frontKey", name: "Front Door" },
     ] }),
-    thermo[0],
     { key: "rain:x", kind: "rain", tone: "sky", title: "Rain" },
+    thermo[0],
     { key: "leave:x", kind: "leave", tone: "primary", title: "Leave" },
+    game,
+    { key: "routine:x", kind: "routine", tone: "primary", title: "Morning" },
   ]);
-  assert.deepEqual(ordered.map(item => item.key), ["doorbell:r9", thermo[0].key, "motion:m9", "rain:x", "leave:x"]);
+  assert.deepEqual(ordered.map(item => item.key), ["doorbell:r9", thermo[0].key, "leave:x", "game:x", "motion:m9", "rain:x", "routine:x"]);
   assert.deepEqual(popupOrder([]), []);
+
+  // Two show, and a hype stops when its game card isn't one of them (lib/kioskGameHype.ts hypeCardHidden).
+  const { hypeCardHidden } = await import("../src/lib/kioskGameHype.ts");
+  const ring = doorbellPopups({ events: [{ id: "r8", kind: "ring", at: "", cameraKey: "frontKey", name: "Front Door" }] });
+  const twoMotions = doorbellPopups({ events: [
+    { id: "m7", kind: "motion", at: "", cameraKey: "driveKey", name: "Driveway" },
+    { id: "m8", kind: "motion", at: "", cameraKey: "yardKey", name: "Backyard" },
+  ] });
+  const shownKeys = items => popupOrder(items).slice(0, 2).map(item => item.key);
+  assert.equal(hypeCardHidden(game.key, shownKeys([...twoMotions, game])), false, "a busy driveway doesn't stop the hype");
+  assert.equal(hypeCardHidden(game.key, shownKeys([...ring, ...twoMotions, game])), false, "nor does someone at the door alone");
+  assert.equal(hypeCardHidden(game.key, shownKeys([...ring, thermo[0], game])), true, "someone at the door with a thermostat alert does");
+  assert.deepEqual(shownKeys([...twoMotions, thermo[0]]), [thermo[0].key, "motion:m7"], "two motions and an alert: the alert, then the first motion");
 }
 
 // The same ring keeps its key across the old and new answers, so a deploy doesn't chime it twice.

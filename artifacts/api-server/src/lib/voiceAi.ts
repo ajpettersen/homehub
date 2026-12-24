@@ -357,6 +357,8 @@ export function systemPrompt(generalQuestions: boolean, webLookups = false): str
     generalQuestions && webLookups
       ? "look_up_online searches the web. It is slow (the family waits ten seconds or more), so use it only when the answer can change or depends on now: scores, standings, game times and schedules, news, store or business hours, prices, the weather anywhere but home (home's forecast is in the household data), recent events, the newest or latest of something, or who holds a job or title now. Set needs to \"current\" for those. Also use it, with needs \"unsure\", when you genuinely don't know a specific fact well enough to say it (an exact number, date or name you would otherwise guess): never make one up, and never look up something you already know. Call it on its own: no other tool with it. Its answer is read out as is, so ask exactly what was asked, in a few plain words, including the town if a place matters. Never put family members' names, the family's plans or anything from the household data in the question."
       : "You can't look anything up online, so don't answer about news, sports scores (other than the household's own fantasy teams in the data), store hours, prices or anything else that changes; say you can't check that.",
+    // The calendar is the family's own: a pro or college game missing from it says nothing (2026-12-23, "no Wolves game tonight").
+    `The family calendar rarely lists pro or college games, so never say a team has no game because the household data doesn't show one: ${generalQuestions && webLookups ? "look it up" : "say you can't check that"}.`,
     "Refuse with kind \"refuse\" and one friendly line anything the tools can't do, such as changing meal plans, recipes, maintenance or the calendar, doing anything with the family's money (allowance, wallets, paying, buying or ordering), messages, settings, or deleting or changing things; for HomeHub things, suggest the HomeHub app. You can't change the grocery list either, but ask_for_grocery passes an ask to a parent.",
     "Some things are never available here, because anyone in the kitchen can ask: babysitter information and contacts, door, lock or alarm codes, Wi-Fi passwords, people's phone numbers, addresses or emails, grown-ups' own to-do lists and workouts, what cameras show, accounts and logins, the family's own money (allowance, wallets, bank accounts, cards, purchases, what anyone in the family earns or spends), and anything in Settings. Refuse those with kind \"refuse\" and suggest the HomeHub app.",
     // The free patterns now pass questions like these on (test:voice-questions); the lines above are about the family's things.
@@ -904,6 +906,14 @@ export async function runVoiceAi(
      * caller's job. Without it, lookups are off.
      */
     lookUpOnline?: (question: unknown) => Promise<WebLookupOutcome>;
+    /**
+     * A question the free patterns already know needs the web (lib/voiceGames.ts:
+     * a sports team's games): it goes to lookUpOnline as if the model had asked
+     * with needs "current", without a model round, and everything after is the
+     * same (fixed words if it can't go ahead, moderation, answer-only). Ignored
+     * when lookups are off, where the model answers as usual.
+     */
+    lookupFirst?: string;
   } = {},
 ): Promise<VoiceAiResult> {
   const { onDraft } = options;
@@ -1013,7 +1023,17 @@ export async function runVoiceAi(
     },
   } : undefined;
 
-  while (rounds < VOICE_AI_MAX_ROUNDS && !final) {
+  // Looked up first (lookupFirst): no model round at all; the answer (or fixed words) ends the request.
+  const lookupFirst = webOn && typeof options.lookupFirst === "string" && options.lookupFirst.trim() ? options.lookupFirst : null;
+  if (lookupFirst !== null) {
+    webAsked = true;
+    webWhy = "current";
+    const webStarted = Date.now();
+    webOutcome = await options.lookUpOnline!(lookupFirst).catch((): WebLookupOutcome => ({ kind: "failed" }));
+    timings.web = Date.now() - webStarted;
+  }
+
+  while (lookupFirst === null && rounds < VOICE_AI_MAX_ROUNDS && !final) {
     rounds++;
     let step: Awaited<ReturnType<typeof session.next>>;
     const modelStarted = Date.now();

@@ -5,14 +5,17 @@ import { openSpanAt, routineClock, routineMinutes, routineWindow, type RoutineDa
 //
 // Home stays a calm glance: anything time-bound arrives as a pop-up that
 // chimes once, can be closed, and goes away by itself (components/kiosk/
-// KioskPopups.tsx draws them and remembers what was said). Afterwards a few
+// KioskPopups.tsx draws them and remembers what was said). The game pop-up
+// (lib/kioskGameChant.ts, lib/kioskGameHype.ts) is silent: the chant and the
+// hype are its sound, and it stays up until the game starts. Afterwards a few
 // things keep a small pill on Home's clock until they're over: a thermostat
-// that needs a look, a routine that's open, a "leave by" time.
+// that needs a look, a routine that's open, a "leave by" time, a game about
+// to start.
 //
 // Everything here is pure (a summary and the screen's clock in, lines out),
 // so test/kiosk-popups.test.mjs can check it.
 
-export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell";
+export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell" | "game";
 export type PopupTone = "amber" | "red" | "sky" | "primary";
 
 export interface PopupItem {
@@ -28,11 +31,15 @@ export interface PopupItem {
   cameraKey?: string;
   /** A soft note instead of the chime, and no line (motion at a camera: quieter than someone at the door). */
   soft?: boolean;
+  /** No chime and no line when it comes up: it brings its own sound (the game-time chant). */
+  silent?: boolean;
+  /** How long it stays up by itself; POPUP_SHOW_MS unless set (the game's stays until the start). */
+  showMs?: number;
 }
 
 export interface HomePill {
   key: string;
-  kind: "thermostat" | "routine" | "leave";
+  kind: "thermostat" | "routine" | "leave" | "game";
   tone: PopupTone;
   /** Short: "48°", "Morning · 2 left", "Hockey 3:40". */
   text: string;
@@ -44,11 +51,20 @@ export interface HomePill {
 
 /**
  * Which pop-ups come first when more are up than fit (two show): someone at
- * the door, then a thermostat alert, then motion at a camera, then the rest
- * (leaving, a routine, rain) in the order given. Stable within each.
+ * the door, then a thermostat alert, then leaving and a game about to start
+ * (in the order given: leaving first, as before), then motion at a camera,
+ * then the rest (a routine, rain) in the order given. Stable within each.
+ * The game card stays ahead of motion because its X and its "Hype us up!"
+ * Stop are how the chant and the hype stop, and a hype whose card is pushed
+ * out of the two shown stops (hypeCardHidden): a busy driveway mustn't end
+ * the family's hype, but someone at the door with a thermostat alert may.
  */
 export function popupOrder(items: PopupItem[]): PopupItem[] {
-  const rank = (item: PopupItem) => (item.kind === "doorbell" ? (item.soft ? 2 : 0) : item.kind === "thermostat" ? 1 : 3);
+  const rank = (item: PopupItem) =>
+    item.kind === "doorbell" ? (item.soft ? 3 : 0)
+      : item.kind === "thermostat" ? 1
+        : item.kind === "leave" || item.kind === "game" ? 2
+          : 4;
   return items
     .map((item, index) => ({ item, index, rank: rank(item) }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -72,8 +88,27 @@ export const RAIN_LOOKAHEAD_HOURS = 3;
 
 // ── What the screen remembers about each pop-up ─────────────────────────────
 
-export interface PopupMemory { seen: number; last: number; said: boolean; closed: boolean }
+export interface PopupMemory {
+  seen: number; last: number; said: boolean; closed: boolean;
+  /** The pop-up's own time up (PopupItem.showMs), when it has one. */
+  showMs?: number;
+}
 export type PopupMemoryMap = Record<string, PopupMemory>;
+
+/** Whether a remembered pop-up is still up: not closed, and inside its time. */
+export function popupShowing(entry: PopupMemory | undefined, now: number): boolean {
+  return !!entry && !entry.closed && now - entry.seen <= (entry.showMs ?? POPUP_SHOW_MS);
+}
+
+/**
+ * A closed pop-up brought back (Home's game pill): up again from now for its
+ * full time, already said (no second chime). Null when there's nothing to bring back.
+ */
+export function popupMemoryReopened(memory: PopupMemoryMap, key: string, now: number): PopupMemoryMap | null {
+  const entry = memory[key];
+  if (!entry || popupShowing(entry, now)) return null;
+  return { ...memory, [key]: { ...entry, seen: now, last: now, said: true, closed: false } };
+}
 
 /**
  * A key that has been gone this long is forgotten, so the same thing coming
@@ -88,7 +123,7 @@ export const POPUP_FORGET_MS = 3 * 60_000;
  * entry is kept a little while only so a brief gap doesn't repeat it.
  * Returns null when nothing worth saving changed.
  */
-export function popupMemoryAfter(memory: PopupMemoryMap, items: Array<{ key: string }>, now: number): PopupMemoryMap | null {
+export function popupMemoryAfter(memory: PopupMemoryMap, items: Array<{ key: string; showMs?: number }>, now: number): PopupMemoryMap | null {
   const active = new Set(items.map(item => item.key));
   let changed = false;
   const next: PopupMemoryMap = {};
@@ -101,12 +136,14 @@ export function popupMemoryAfter(memory: PopupMemoryMap, items: Array<{ key: str
     const old = memory[item.key];
     // Gone longer than the forget time but not yet swept (the screen was asleep): new again.
     const entry = old && now - old.last <= POPUP_FORGET_MS ? old : undefined;
+    const showMs = item.showMs ?? POPUP_SHOW_MS;
+    const own = item.showMs !== undefined ? { showMs: item.showMs } : {};
     const fresh: PopupMemory = entry
-      ? { ...entry, last: now, closed: entry.closed || now - entry.seen > POPUP_SHOW_MS }
-      : { seen: now, last: now, said: false, closed: false };
+      ? { seen: entry.seen, last: now, said: entry.said, closed: entry.closed || now - entry.seen > showMs, ...own }
+      : { seen: now, last: now, said: false, closed: false, ...own };
     // Only save when something that matters changed (not every tick's `last`, unless it's getting old:
     // well inside POPUP_FORGET_MS, so a thing still going is never taken for one that came back).
-    if (!entry || entry.closed !== fresh.closed || now - entry.last > 30_000) changed = true;
+    if (!entry || entry.closed !== fresh.closed || entry.showMs !== fresh.showMs || now - entry.last > 30_000) changed = true;
     next[item.key] = fresh;
   }
   return changed ? next : null;
