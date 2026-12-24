@@ -72,12 +72,15 @@ export default function GymPreview() {
       <header className="flex flex-wrap items-center gap-3 px-4 py-3">
         <span className="rounded-full bg-amber-300 px-3 py-1 text-xs font-bold uppercase tracking-wide text-neutral-900">Preview</span>
         <h1 className="mr-auto text-base font-semibold">Gym screen</h1>
-        <Choice<View> label="What it shows" value={view} options={VIEWS} onPick={setView} />
-        <Choice<Size> label="Tablet size" value={size} options={(Object.keys(SIZES) as Size[]).map(id => [id, SIZES[id].label])} onPick={setSize} />
-        <Choice<Time> label="Day or night" value={time} options={TIMES} onPick={setTime} />
-        <button type="button" onClick={close} className="flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-sm font-semibold text-neutral-900">
-          <X className="h-4 w-4" /> Close
-        </button>
+        {/* One group, so a narrow window moves the choices and Close down together. */}
+        <div className="flex flex-wrap items-center gap-3">
+          <Choice<View> label="What it shows" value={view} options={VIEWS} onPick={setView} />
+          <Choice<Size> label="Tablet size" value={size} options={(Object.keys(SIZES) as Size[]).map(id => [id, SIZES[id].label])} onPick={setSize} />
+          <Choice<Time> label="Day or night" value={time} options={TIMES} onPick={setTime} />
+          <button type="button" onClick={close} className="flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-sm font-semibold text-neutral-900">
+            <X className="h-4 w-4" /> Close
+          </button>
+        </div>
       </header>
       <p className="px-4 pb-2 text-xs text-white/70">
         Today's workouts and your wall screen's look. Nothing here reaches the gym screen: any four digits open it, and the music is a sample.
