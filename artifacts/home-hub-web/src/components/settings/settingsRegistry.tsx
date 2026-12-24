@@ -153,7 +153,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["pin", "lock", "leave", "exit", "code", "stars"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },
   { id: "ticker", group: "wall-screen", subgroup: "What it shows", title: "Verse of the day", description: "A Bible verse each morning, and the morning screen's sports news",
-    keywords: ["ticker", "verse", "bible", "scripture", "berean", "bsb", "hours", "news", "sports", "scores", "espn", "vikings", "wild", "twins", "headlines"], icon: Newspaper, show: familyAdmin,
+    keywords: ["ticker", "verse", "bible", "scripture", "berean", "bsb", "hours", "news", "sports", "scores", "espn", "vikings", "wild", "twins", "headlines", "chant", "game time", "cheer", "teams"], icon: Newspaper, show: familyAdmin,
     render: () => <AccordionSection icon={<Newspaper className="w-4 h-4" />} title="Verse of the day"><WallScreenTickerSection /></AccordionSection> },
   { id: "school-morning", group: "wall-screen", subgroup: "What it shows", title: "School morning", description: "Routines, menus, weather and the bus countdown on school mornings",
     keywords: ["school", "morning", "bus", "hatch", "wake", "routine", "breakfast", "recess", "countdown"], icon: Backpack, show: familyAdmin,
@@ -197,7 +197,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   // ── Calendars & weather
   { id: "calendars", group: "calendar", title: "Calendars", description: "The family's calendars on the wall screen and in the app",
-    keywords: ["ical", "google calendar", "outlook", "events", "sorting", "work"], icon: CalendarDays, show: familyAdmin,
+    keywords: ["ical", "google calendar", "outlook", "events", "sorting", "work", "game schedule", "calendar labs", "team schedule", "games"], icon: CalendarDays, show: familyAdmin,
     problems: ["calendars"], legacy: ["calendar-weather"],
     items: [{ label: "Family events only", keywords: ["hide work", "work events", "meetings"], find: "Wall screen shows family events only" }],
     render: () => <AccordionSection icon={<CalendarDays className="w-4 h-4" />} title="Calendars"><WallScreenFeedsSection part="calendars" /></AccordionSection> },

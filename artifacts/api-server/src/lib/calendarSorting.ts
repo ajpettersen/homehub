@@ -23,16 +23,35 @@ import { createHash } from "node:crypto";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "./voiceLimits";
 import { dateInMaintenanceTimeZone } from "./maintenanceDates";
 
-export type CalendarKind = "family" | "work" | "mixed";
+/**
+ * A calendar's label in Settings. "games" is a team's game schedule (Settings → "Game schedule",
+ * e.g. a Calendar Labs team calendar): read only to find today's game for the game-time chant
+ * (lib/gameChant.ts). Its events are never shown, sorted, sent to the AI or read by voice.
+ */
+export type CalendarKind = "family" | "work" | "mixed" | "games";
 export type EventKind = "family" | "work";
 /** How an event got its kind. "unsorted" means not sorted yet, shown as family; "title" is the free work check. */
 export type SortedBy = "parent" | "calendar" | "ai" | "title" | "unsorted";
 
-export const CALENDAR_KINDS: readonly CalendarKind[] = ["family", "work", "mixed"];
+export const CALENDAR_KINDS: readonly CalendarKind[] = ["family", "work", "mixed", "games"];
 
 /** A stored calendar's kind. Calendars saved before labels existed are mixed: the AI sorts them. */
 export function calendarKind(value: unknown): CalendarKind {
-  return value === "family" || value === "work" || value === "mixed" ? value : "mixed";
+  return value === "family" || value === "work" || value === "mixed" || value === "games" ? value : "mixed";
+}
+
+/** A team's game schedule (Settings → "Game schedule"): only the game-time chant reads it. */
+export function isGameSchedule(source: { kind?: unknown }): boolean {
+  return source.kind === "games";
+}
+
+/**
+ * The events left once any from a game schedule are taken out (an event's sort key starts with its
+ * calendar's tag). Game schedules never reach the screen, the family/work sort or the AI.
+ */
+export function withoutGameSchedules<E extends { sortKey: string }>(sources: Array<{ url: string; kind?: unknown }>, events: E[]): E[] {
+  const games = new Set(sources.filter(isGameSchedule).map(source => calendarTag(source.url)));
+  return games.size === 0 ? events : events.filter(event => !games.has(event.sortKey.split(".")[0]));
 }
 
 /** A calendar named for work ("Work", "AJ - Office", "Job"). */
@@ -296,7 +315,8 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
     const stored = sorts.get(event.sortKey);
     if (stored?.by === "parent") return { event, kind: stored.kind, by: "parent" };
     const calendar = kinds.get(event.sortKey.split(".")[0]) ?? "mixed";
-    if (calendar !== "mixed") return { event, kind: calendar, by: "calendar" };
+    // (A game schedule's events never get here: sort() leaves them out.)
+    if (calendar === "family" || calendar === "work") return { event, kind: calendar, by: "calendar" };
     if (calendarNameSaysWork(event.calendar)) return { event, kind: "work", by: "calendar" };
     if (stored) return { event, kind: stored.kind, by: "ai" };
     if (titleLooksLikeWork(event.title)) return { event, kind: "work", by: "title" };
@@ -359,13 +379,15 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
     async sort<E extends SortableEvent>(
       householdId: number,
       sources: Array<{ url: string; kind?: unknown }>,
-      events: E[],
+      given: E[],
       waitMs: number,
       // false: only what's already known (a parent's word, the calendar's label, earlier AI sorts,
       // the title rule), never a new AI call. The app's month view uses it.
       askAi = true,
     ): Promise<Array<SortedEvent<E>>> {
-      const kinds = new Map(sources.map(source => [calendarTag(source.url), calendarKind(source.kind)]));
+      // A game schedule's events are never sorted or sent to the AI (and never come back from here).
+      const events = withoutGameSchedules(sources, given);
+      const kinds = new Map(sources.filter(source => !isGameSchedule(source)).map(source => [calendarTag(source.url), calendarKind(source.kind)]));
       const sorts = await sortsFor(householdId);
       const first = events.map(event => decide(event, sorts, kinds));
       if (!askAi) return first;
@@ -469,9 +491,11 @@ export async function eventsForScreen<E extends SortableEvent>(
   familyOnly: boolean,
   waitMs: number,
 ): Promise<Array<ScreenEvent<E>>> {
-  if (events.length === 0) return [];
-  const sorted = await sorter.sort(householdId, sources, events, waitMs)
-    .catch(() => events.map(event => ({ event, kind: "family" as EventKind, by: "unsorted" as SortedBy })));
+  // Never a game schedule's events (Settings → "Game schedule"): only the game-time chant reads those.
+  const shown = withoutGameSchedules(sources, events);
+  if (shown.length === 0) return [];
+  const sorted = await sorter.sort(householdId, sources, shown, waitMs)
+    .catch(() => shown.map(event => ({ event, kind: "family" as EventKind, by: "unsorted" as SortedBy })));
   return sorted
     .filter(result => !familyOnly || result.kind === "family")
     .map(({ event, kind }) => {

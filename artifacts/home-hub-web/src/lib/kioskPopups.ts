@@ -5,14 +5,15 @@ import { openSpanAt, routineClock, routineMinutes, routineWindow, type RoutineDa
 //
 // Home stays a calm glance: anything time-bound arrives as a pop-up that
 // chimes once, can be closed, and goes away by itself (components/kiosk/
-// KioskPopups.tsx draws them and remembers what was said). Afterwards a few
+// KioskPopups.tsx draws them and remembers what was said). The game-time
+// chant's pop-up (lib/kioskGameChant.ts) is silent: the chant is its sound. Afterwards a few
 // things keep a small pill on Home's clock until they're over: a thermostat
 // that needs a look, a routine that's open, a "leave by" time.
 //
 // Everything here is pure (a summary and the screen's clock in, lines out),
 // so test/kiosk-popups.test.mjs can check it.
 
-export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell";
+export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell" | "game";
 export type PopupTone = "amber" | "red" | "sky" | "primary";
 
 export interface PopupItem {
@@ -26,6 +27,8 @@ export interface PopupItem {
   speak?: string;
   /** A doorbell allowed on the wall screen: a tap opens its live view (and nothing else). */
   cameraKey?: string;
+  /** No chime and no line when it comes up: it brings its own sound (the game-time chant). */
+  silent?: boolean;
 }
 
 export interface HomePill {

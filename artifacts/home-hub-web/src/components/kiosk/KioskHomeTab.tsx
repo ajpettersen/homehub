@@ -235,7 +235,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   // Landscape is always two columns of equal height, even with nothing coming up (AJ, 2026-12-15: a lone
   // "Coming up" tile under a full-width Today card looked lopsided); each then says so in one calm line.
   const wide = shape.wide;
-  const comingUpMin = chrome + (rows.length === 0 ? 52 : rowHeight);
+  // At least its first row as it's drawn: a title that wraps is two or three lines tall. Sized for one line, a small
+  // portrait screen with a pop-up up kept the tiles and left "Coming up" only its title and "+6 more".
+  const comingUpMin = chrome + (rows.length === 0 ? 52 : Math.max(rowHeight, rows[0].height));
 
   // The "now" strip comes first, above everything (empty since what to wear left the wall screen, 2026-12-15).
   // A weather alert ("breaking news", components/kiosk/KioskWeatherAlert.tsx) goes first in the same top band,

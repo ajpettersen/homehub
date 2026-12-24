@@ -4,7 +4,7 @@ import { getAppCalendar, seriesKeysForWhoKeys } from "../lib/calendarSortingServ
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { parseWhoChoice } from "../lib/calendarWho";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
-import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { calendarsToShow, getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { listLeagues, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { db, kioskDeparturesTable, mealPlansTable } from "@workspace/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -66,7 +66,8 @@ router.get("/app/calendar", async (req: Request, res: Response) => {
   if (!scope) return;
   try {
     const feeds = await getKioskFeedConfig(scope.householdId);
-    const sources = feeds.calendars;
+    // A game schedule (Settings → "Game schedule") is only for the wall screen's game-time chant.
+    const sources = calendarsToShow(feeds.calendars);
     res.set("Cache-Control", "no-store");
     if (sources.length === 0) {
       res.json({ configured: false, events: [], failedCalendars: [], pending: [] });
@@ -115,7 +116,7 @@ router.put("/app/calendar/people", async (req: Request, res: Response) => {
       }
     }
     const feeds = await getKioskFeedConfig(scope.householdId);
-    const seriesKeys = await seriesKeysForWhoKeys(scope.householdId, feeds.calendars, whoKeys);
+    const seriesKeys = await seriesKeysForWhoKeys(scope.householdId, calendarsToShow(feeds.calendars), whoKeys);
     if (!seriesKeys) {
       res.status(404).json({ error: "That event isn't on the calendar anymore." });
       return;

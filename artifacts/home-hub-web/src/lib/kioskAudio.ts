@@ -170,6 +170,75 @@ export function playFanfare(): void {
 /** Audio-clock time the "got it" note has faded out; a reply starts no sooner. */
 let heardCueEndsAt = 0;
 
+/** The beats of the game-time chant's claps, in seconds: two slow, three quick ("clap, clap, clap-clap-clap"). */
+export const CLAP_BEATS = [0, 0.42, 0.84, 1.05, 1.26];
+const clapNodes = new Set<AudioBufferSourceNode>();
+let clapNoise: AudioBuffer | null = null;
+
+/**
+ * The game-time chant's handclaps (components/kiosk/useKioskGameChant.ts),
+ * synthesized here (no files): each clap is a few very quick bursts of
+ * filtered noise, like several hands, and a short tail, on CLAP_BEATS (about
+ * 1.5 s). The caller keeps it out of quiet hours (10 PM–6 AM); it counts as
+ * the screen's own sound, so the wake listener ignores it. Silent while sound
+ * is locked. Resolves when the last clap has faded.
+ */
+export function playClaps(): Promise<void> {
+  const ctx = audioContext();
+  if (!ctx || ctx.state !== "running") return Promise.resolve();
+  if (!clapNoise || clapNoise.sampleRate !== ctx.sampleRate) {
+    const length = Math.floor(ctx.sampleRate * 0.25);
+    clapNoise = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = clapNoise.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const start = ctx.currentTime + 0.03;
+  const out = ctx.createGain();
+  out.gain.value = 0.55;
+  out.connect(ctx.destination);
+  CLAP_BEATS.forEach((beat, index) => {
+    const source = ctx.createBufferSource();
+    source.buffer = clapNoise;
+    const low = ctx.createBiquadFilter();
+    low.type = "highpass";
+    low.frequency.value = 700;
+    const band = ctx.createBiquadFilter();
+    band.type = "bandpass";
+    // A little different each time, so it sounds like hands, not a drum machine.
+    band.frequency.value = 1150 + ((index * 137) % 300);
+    band.Q.value = 0.8;
+    const gain = ctx.createGain();
+    const at = start + beat;
+    gain.gain.setValueAtTime(0.0001, start);
+    for (const [offset, level] of [[0, 1], [0.011, 0.75], [0.021, 0.85]] as const) {
+      gain.gain.setValueAtTime(level, at + offset);
+      gain.gain.exponentialRampToValueAtTime(0.06, at + offset + 0.009);
+    }
+    gain.gain.setValueAtTime(0.7, at + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.03 + 0.16);
+    source.connect(low).connect(band).connect(gain).connect(out);
+    source.addEventListener("ended", () => { clapNodes.delete(source); }, { once: true });
+    clapNodes.add(source);
+    source.start(at);
+    source.stop(at + 0.24);
+  });
+  const lengthMs = (CLAP_BEATS[CLAP_BEATS.length - 1] + 0.27) * 1000;
+  soundFor(lengthMs + 300);
+  return new Promise(resolve => window.setTimeout(resolve, lengthMs));
+}
+
+/** Stops any claps still to come (the chant's pop-up was closed). */
+export function stopClaps(): void {
+  for (const source of clapNodes) {
+    try {
+      source.stop();
+    } catch {
+      // Already stopped.
+    }
+  }
+  clapNodes.clear();
+}
+
 // The timer alarm: a repeating sound (Settings → Wall screen → Timer alarm;
 // the default is loud beeps, like an alarm clock) until stopAlarm(), and
 // never longer than `maxMs`. While sound is still locked it keeps trying, so
@@ -673,8 +742,10 @@ async function speakNow(line: Line): Promise<void> {
 /**
  * Says it after anything already being said. Resolves when it has been said
  * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
+ * `after`: it waits for that too (the game-time chant's claps), while its
+ * audio is already being asked for (use with `prefetch`).
  */
-export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void, options: { prefetch?: boolean } = {}): Promise<void> {
+export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void, options: { prefetch?: boolean; after?: Promise<unknown> } = {}): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
   const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound };
@@ -686,7 +757,8 @@ export function speak(text: string, owner: string | null = null, onFirstSound?: 
     line.streams = line.parts.map(part => streamPart(part));
   }
   pending.add(line);
-  const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
+  const after = options.after;
+  const next = speechQueue.then(() => after?.catch(() => undefined)).then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;
   return next;
 }

@@ -52,6 +52,11 @@
 // Home's time tile and Meals tab (this round): summary.tomorrow (bus 7:55, garbage & recycling night), one occasion
 // (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), and school.menuWeek (a school breakfast menu,
 // Monday to Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast fills in).
+// window.__kioskFakeGame (summary.game, the game-time chant; lib/kioskGameChant.ts): "soon" (the Wolves, tip-off 4 minutes
+// from the first load: the pop-up, claps and chant once the screen's sound works; a tap unlocks it), "hockey" (the Wild,
+// puck drop in 4 minutes), "long" (a 24-character team name, the most the server sends), "later" (tip-off in 20 minutes: nothing
+// yet) or unset/"off" (no game). The start stays put across refreshes; chanted games are remembered in localStorage
+// (homehub.kiosk.gameChant; clear it, and homehub.kiosk.popups, to see one again).
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
 // (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
 // window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
@@ -657,8 +662,20 @@
     // The household's people (parents, then the kids, oldest first), for dot letters and photos by name.
     const peopleList = [{ id: "p1", name: "Emily", color: "#e11d48", initials: "E" }, { id: "p2", name: "AJ", color: "#0f766e", initials: "A" }, ...kids];
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
+    const gameMode = window.__kioskFakeGame;
+    if (!gameMode || gameMode === "off") window.__fakeGame = null;
+    else if (!window.__fakeGame || window.__fakeGame.mode !== gameMode) {
+      // On the minute, so the pop-up's "at 7:00" reads like a real start; the same start on every refresh.
+      const lead = gameMode === "later" ? 20 : 4;
+      window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString() };
+    }
+    const game = window.__fakeGame && {
+      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : "Wolves",
+      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : "basketball",
+      startsAt: window.__fakeGame.startsAt,
+    };
     const money = window.__kioskFakeMoney !== "off";
-    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, people: peopleList, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, people: peopleList, tomorrow: tomorrowInfo, game: game || null, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
