@@ -133,6 +133,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Save was pressed with something missing: from then on the form says what's still missing, live.
+  const [triedSave, setTriedSave] = useState(false);
   // "Copy to…": which routine, and the kids picked.
   const [copyFor, setCopyFor] = useState<string | null>(null);
   const [copyKids, setCopyKids] = useState<string[]>([]);
@@ -191,6 +193,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setCopyFor(null);
     setNotice(null);
     setError(null);
+    setTriedSave(false);
     setDraft({
       memberId: first, memberIds: first ? [first] : [], name: starter.name, days: gym ? 1 << new Date().getDay() : starter.days,
       startsAt: starter.startsAt, endsAt: starter.endsAt, points: DEFAULT_POINTS[showsOn], pointsSet: false, showsOn, sets: SETS_DEFAULT, date: null,
@@ -203,6 +206,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setCopyFor(null);
     setNotice(null);
     setError(null);
+    setTriedSave(false);
     setDraft({
       memberId: routine.memberId, memberIds: [routine.memberId], name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
       points: String(routine.points), pointsSet: true, showsOn: placeOf(routine), sets: routine.sets ?? SETS_DEFAULT, date: routine.date ?? null,
@@ -226,7 +230,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     if (!draft) return;
     if (missing.length) {
       setNotice(null);
-      setError(`Before saving: ${missing.join(", ")}.`);
+      setError(null);
+      setTriedSave(true);
       return;
     }
     const gym = draft.showsOn === "gym";
@@ -473,13 +478,15 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
         <span className="font-semibold">{" · "}</span>
         {when ? <span className="text-foreground">{when}</span> : <span className="text-destructive">no day picked</span>}
       </p>
-      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+      {triedSave && missing.length > 0
+        ? <p role="alert" className="text-sm font-semibold text-destructive">Before saving: {missing.join(", ")}.</p>
+        : error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
       <div className="flex gap-2">
         <Button type="submit" className="h-11 md:h-10" disabled={busy}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {editingId ? "Save" : draft.memberIds.length > 1 ? `Add for ${draft.memberIds.length} kids` : gymDraft ? "Add workout" : "Add routine"}
         </Button>
-        <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); }}>Cancel</Button>
+        <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); setTriedSave(false); }}>Cancel</Button>
       </div>
     </form>
   );
