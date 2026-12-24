@@ -166,7 +166,7 @@ function LockedCard({ onOpen }: { onOpen?: () => void }) {
       data-testid="gym-locked-card">
       <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/12 text-primary"><Lock className="h-7 w-7" aria-hidden /></span>
       <span className="break-words text-lg font-semibold leading-tight">Parents' workouts</span>
-      <span className={`break-words text-muted-foreground ${KIOSK_TEXT.meta}`}>Locked. Tap to unlock.</span>
+      <span className={`break-words ${QUIET} ${KIOSK_TEXT.meta}`}>Locked. Tap to unlock.</span>
     </button>
   );
 }
