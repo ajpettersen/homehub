@@ -50,6 +50,72 @@ export function useMeasured(ref: React.RefObject<HTMLElement | null>, key: strin
 }
 
 /**
+ * useMeasured for lists drawn at several widths at once (the gym screen's workout cards and their headers, each
+ * measured at a ladder of widths it may be drawn at): each measurer's children's heights, by its id
+ * (`boxes.current[id]`), read after layout. Null until every one has been read for this `key`.
+ */
+export function useMeasuredLists(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, number[]> | null {
+  const fonts = useFontsReady();
+  const fullKey = `${key}|${ids.join(",")}|${fonts}`;
+  const [read, setRead] = useState<{ key: string; heights: Record<number, number[]> } | null>(null);
+  useLayoutEffect(() => {
+    const heights: Record<number, number[]> = {};
+    for (const id of ids) {
+      const box = boxes.current?.[id];
+      if (!box) return;
+      heights[id] = [...box.children].map(child => (child as HTMLElement).offsetHeight);
+    }
+    setRead(old => old && old.key === fullKey && ids.every(id => old.heights[id]?.length === heights[id].length && old.heights[id].every((height, i) => height === heights[id][i]))
+      ? old : { key: fullKey, heights });
+  });
+  return read && read.key === fullKey ? read.heights : null;
+}
+
+/**
+ * Whether a word is too wide for its line in each box (`ids` in `boxes`): true where some text's longest word is
+ * wider than the room its element has, so the browser breaks it in the middle (the boxes wrap with break-words, so
+ * their heights stay true; the words are measured with a canvas in each element's own font). Null until measured
+ * for `key`.
+ */
+export function useMeasuredOverflow(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, boolean> | null {
+  const fonts = useFontsReady();
+  const fullKey = `${key}|${ids.join(",")}|${fonts}`;
+  const [read, setRead] = useState<{ key: string; over: Record<number, boolean> } | null>(null);
+  useLayoutEffect(() => {
+    const over: Record<number, boolean> = {};
+    for (const id of ids) {
+      const box = boxes.current?.[id];
+      if (!box) return;
+      over[id] = wordTooWide(box);
+    }
+    setRead(old => old && old.key === fullKey && ids.every(id => old.over[id] === over[id]) ? old : { key: fullKey, over });
+  });
+  return read && read.key === fullKey ? read.over : null;
+}
+
+let wordCanvas: CanvasRenderingContext2D | null = null;
+/** Whether any text in `box` has a word wider than its element's line (hyphenated words may break after a hyphen). */
+function wordTooWide(box: HTMLElement): boolean {
+  wordCanvas ??= document.createElement("canvas").getContext("2d");
+  if (!wordCanvas) return false;
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const seen = new Set<Element>();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const element = node.parentElement;
+    if (!element || seen.has(element) || !node.textContent?.trim()) continue;
+    seen.add(element);
+    const style = getComputedStyle(element);
+    const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    if (room <= 0) continue;
+    wordCanvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const text = style.textTransform === "uppercase" ? (element.textContent ?? "").toUpperCase() : element.textContent ?? "";
+    const words = text.split(/\s+/).flatMap(word => word.split(/(?<=-)/)).filter(Boolean);
+    if (words.some(word => wordCanvas!.measureText(word).width > room + 0.5)) return true;
+  }
+  return false;
+}
+
+/**
  * The type step one list needs: it measures at `level`, and when its rows
  * don't fit in `room`, asks for the next smaller step, but only while some
  * text wraps and they would all fit if none did (otherwise smaller type can't

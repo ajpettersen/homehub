@@ -155,6 +155,26 @@ function harness({ style = "calm", sets = [] } = {}) {
   assert.equal(state.said.length, 1);
 }
 
+{
+  // A kid finishing (lib/gymKids.ts onKidFinished) becomes one cheer: first name only, once a day per kid and workout.
+  let day = "2026-12-24";
+  const got = [];
+  const listen = cheers.finishCheerer(() => day, event => got.push(event));
+  listen({ name: "Holden Pettersen", stars: 5, workout: "Hockey legs", kidColor: null, from: null });
+  listen({ name: "Holden", stars: 0, workout: "Hockey legs" });
+  listen({ name: "holden", stars: 5, workout: "hockey legs " });
+  listen({ name: "Holden", stars: 2, workout: "Stretch" });
+  listen({ name: "Daphne", stars: 1, workout: "Hockey legs" });
+  listen({ name: "<b>", stars: 1, workout: "Hockey legs" });
+  assert.deepEqual(got, [{ name: "Holden", stars: 5 }, { name: "Holden", stars: 2 }, { name: "Daphne", stars: 1 }]);
+  day = "2026-12-25";
+  listen({ name: "Holden", stars: 5, workout: "Hockey legs" });
+  assert.equal(got.length, 4, "tomorrow again");
+  // From the finish, the line is said 2.5 s later, while the 3.5 s congratulations card is still up.
+  const { CONGRATS_MS } = await import("../src/lib/gymKids.ts");
+  assert.ok(CHEER_BATCH_MS < CONGRATS_MS);
+}
+
 // ---------------------------------------------------------------------------
 // Speech on the gym screen, end to end with a fake app and a fake server.
 let gymTablet = true;

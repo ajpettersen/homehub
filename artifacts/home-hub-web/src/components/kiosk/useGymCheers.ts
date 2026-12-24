@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { kioskAudioLocked, kioskMakingSound, speak, stopSpeaking } from "@/lib/kioskAudio";
-import { onCheer } from "@/lib/kioskCheers";
-import { GYM_CHEER_LOG_KEY, gymCheers } from "@/lib/gymCheers";
+import { cheer, onCheer } from "@/lib/kioskCheers";
+import { onKidFinished } from "@/lib/gymKids";
+import { GYM_CHEER_LOG_KEY, finishCheerer, gymCheers } from "@/lib/gymCheers";
 import { localDate } from "@/lib/gymScreen";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { watchSpeechChoice } from "@/lib/deviceSpeech";
@@ -15,8 +16,14 @@ import { GYM_SPEECH, KITCHEN_SPEECH, setSpeechRoutes } from "@/lib/kioskSpeechRo
  * their workout (`cheer()` on lib/kioskCheers.ts's bus, with their first name
  * and stars) is said by lib/gymCheers.ts's rules. Shows nothing.
  *
+ * The moment is lib/gymKids.ts's onKidFinished (the server's justFinished,
+ * once a day per kid and workout: a finished workout can't be undone), turned
+ * into `cheer()` here. A finish heard twice the same day (a second listener, a
+ * repeated answer) is cheered once.
+ *
  * Unlike the kitchen's cheers, it doesn't wait behind an overlay: the gym's
- * own congratulations on the screen is what it speaks for.
+ * own congratulations card (KioskGymCongrats, 3.5 s, silent) is up while the
+ * line is said, 2.5 s after the finish.
  */
 export function useGymCheers(enabled: boolean) {
   useEffect(() => {
@@ -38,7 +45,9 @@ export function useGymCheers(enabled: boolean) {
       clearTimer: handle => window.clearTimeout(handle as number),
     });
     const off = onCheer(event => cheers.add(event));
+    const offFinished = onKidFinished(finishCheerer(() => localDate(), cheer));
     return () => {
+      offFinished();
       off();
       cheers.stop();
       stopSpeaking("cheer");
@@ -47,3 +56,4 @@ export function useGymCheers(enabled: boolean) {
     };
   }, [enabled]);
 }
+

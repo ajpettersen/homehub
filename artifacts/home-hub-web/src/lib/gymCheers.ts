@@ -20,7 +20,7 @@
 // (8 parts) a minute, and a line said before comes from the cache.
 
 import {
-  CHEERS_A_DAY, CHEER_BATCH_MS, CHEER_WAIT_MS, cheerLine, cheerSaid, cheerTurn, readCheerLog,
+  CHEERS_A_DAY, CHEER_BATCH_MS, CHEER_WAIT_MS, cheerLine, cheerName, cheerSaid, cheerTurn, readCheerLog,
   type CheerEvent, type CheerLog,
 } from "@/lib/kioskCheers";
 
@@ -106,5 +106,27 @@ export function gymCheers(deps: GymCheerDeps): { add(event: CheerEvent): void; s
       timer = null;
       batch = [];
     },
+  };
+}
+
+/** One finish a day per kid and workout. */
+export function gymFinishKey(day: string, name: string, workout: string): string {
+  return `${day}|${name.trim().toLowerCase()}|${workout.trim().toLowerCase()}`;
+}
+
+/**
+ * Turns lib/gymKids.ts's finishes into cheers, each kid and workout once a day (the server already pays
+ * once, and a finished workout can't be undone; this keeps a repeated announcement from being said twice).
+ * Only the first name goes on (cheerName): the server says cheers naming the household's children only.
+ */
+export function finishCheerer(today: () => string, say: (event: CheerEvent) => void) {
+  const cheered = new Set<string>();
+  return (finish: { name: string; stars: number; workout: string }) => {
+    const first = cheerName(finish.name);
+    if (!first) return;
+    const key = gymFinishKey(today(), first, finish.workout);
+    if (cheered.has(key)) return;
+    cheered.add(key);
+    say({ name: first, stars: finish.stars });
   };
 }

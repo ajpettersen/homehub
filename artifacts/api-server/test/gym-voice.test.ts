@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SAME_AS_KITCHEN, gymSpeechFor } from "../src/lib/gymVoice";
-import { GYM_SPEECH_CHECK_LIMITS, GYM_SPEECH_LIMITS, GYM_SPEECH_RULES } from "../src/routes/kioskGymSpeech";
+import { GYM_SPEECH_CHECK_LIMITS, GYM_SPEECH_LIMITS, GYM_SPEECH_RULES, GYM_STREAM_ASK_LIMITS } from "../src/routes/kioskGymSpeech";
 import { SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "../src/lib/voiceLimits";
 import { DEFAULT_SPEECH_VOICE, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
 import { isCheerLine } from "../src/lib/voiceCheers";
@@ -93,6 +93,21 @@ const DAY = 24 * 60 * MINUTE;
   assert.equal(takeVoiceSlot(SPEECH_CHECK_LIMITS, household, now + 3_100), true, "the kitchen's checks go on");
 }
 
+{
+  // Every /speak-stream request, refused lines too, has its own bucket: never the checks' or the speech caps'.
+  for (const rule of GYM_STREAM_ASK_LIMITS) {
+    assert.ok(rule.perHousehold);
+    for (const other of [...GYM_SPEECH_CHECK_LIMITS, ...GYM_SPEECH_RULES]) assert.notEqual(rule.limiter, other.limiter);
+  }
+  const household = 7_007;
+  const now = Date.UTC(2026, 11, 29, 16, 0, 0);
+  let taken = 0;
+  for (let i = 0; i < 40; i++) if (takeVoiceSlot(GYM_STREAM_ASK_LIMITS, household, now + i * 100)) taken++;
+  assert.equal(taken, 30, "thirty requests a minute");
+  assert.equal(takeVoiceSlot(GYM_SPEECH_CHECK_LIMITS, household, now + 4_100), true, "the tablet voice's checks are untouched");
+  assert.equal(takeVoiceSlot(GYM_SPEECH_RULES, household, now + 4_100), true);
+}
+
 // ---------------------------------------------------------------------------
 // Every line the gym screen makes is a cheer the server says, whole and in its parts, and only with
 // the household's children's names.
@@ -143,6 +158,13 @@ const DAY = 24 * 60 * MINUTE;
   // Both routes that say something check the cheer first.
   assert.equal(route.split("await isGymCheer(scope.householdId, line)").length - 1, 2);
   assert.match(route, /checked: true,\n\s*limits: GYM_SPEECH_RULES,/);
+  // /speak-stream: its request limit comes before the cheer check, and a screen that left is noticed before any
+  // await (the close listener) and again right before the paid call.
+  const stream = route.slice(route.indexOf('"/kiosk/gym/voice/speak-stream"'));
+  const at = (text: string) => { const i = stream.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.ok(at('res.on("close"') < at("await "), "the close listener is attached before the first await");
+  assert.ok(at("takeVoiceSlot(GYM_STREAM_ASK_LIMITS, scope.householdId)") < at("await isGymCheer"));
+  assert.ok(at("if (cancel.signal.aborted || res.destroyed)") < at("await speakLineShared("));
   // Log lines: codes and numbers only.
   const logs = [...route.matchAll(/req\.log\.\w+\(([\s\S]*?),\s*"[^"]+"\s*,?\s*\)/g)].map(match => match[1]);
   assert.ok(logs.length >= 4);

@@ -124,7 +124,7 @@ try {
   (logger as any)[streamKey].write = (line: string) => { appLogs.push(String(line)); return true; };
   const { default: app } = await import("../src/app");
   const { pool } = await import("@workspace/db");
-  const { GYM_SPEECH_CHECK_LIMITS, GYM_SPEECH_LIMITS } = await import("../src/routes/kioskGymSpeech");
+  const { GYM_SPEECH_CHECK_LIMITS, GYM_SPEECH_LIMITS, GYM_STREAM_ASK_LIMITS } = await import("../src/routes/kioskGymSpeech");
   const { SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree } = await import("../src/lib/voiceLimits");
   closePool = () => pool.end();
   server = app.listen(0);
@@ -289,6 +289,28 @@ try {
     ok(await stream("Nice job, Holden! One star.", gym), 200, "a cheer in marin");
   }
 
+  // --- A screen that has left before the paid call: nothing is made for it ---
+  {
+    const { request } = await import("node:http");
+    const gone = "Awesome job, Daphne! Ten stars.";
+    const before = appLogs.length;
+    await new Promise<void>(resolve => {
+      const body = JSON.stringify({ text: gone });
+      const ask = request(`${base}/kiosk/gym/voice/speak-stream`, {
+        method: "POST",
+        headers: { cookie: `homehub_kiosk=${gym.screen}`, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+      });
+      ask.on("error", () => resolve());
+      ask.on("close", () => resolve());
+      ask.end(body, () => setImmediate(() => ask.destroy()));
+    });
+    for (let i = 0; i < 100 && !appLogs.slice(before).some(line => /"reason":"gone"/.test(line)); i++) await new Promise(r => setTimeout(r, 20));
+    assert.ok(appLogs.slice(before).some(line => /"reason":"gone"/.test(line)), "noticed the screen had left");
+    const fresh = await stream(gone, gym);
+    ok(fresh, 200, "asked again");
+    assert.equal(fresh.headers.get("x-speech-whole"), null, "never made or kept the first time");
+  }
+
   // --- The caps ---
   {
     // The checks: the gym's own buckets, then 429.
@@ -303,6 +325,13 @@ try {
     ok(again, 200, "said before in marin: from the cache");
     assert.equal(again.headers.get("x-speech-whole"), "1");
     assert.equal(voiceSlotFree(SPEECH_LIMITS, 1), true, "the kitchen can still speak");
+    // Refused lines too: every /speak-stream request counts, in its own bucket (test:gym-voice shows it's separate).
+    {
+      let guard = 0;
+      while (takeVoiceSlot(GYM_STREAM_ASK_LIMITS, 1) && guard++ < 500) { /* fill this minute's */ }
+      ok(await stream("Hello there, everyone.", gym), 429, "too many requests, refused lines included");
+      ok(await stream("Nice job, Holden! One star.", gym), 429, "a cheer too, this minute");
+    }
   }
 
   // --- Nothing said, no name and no voice in the logs ---

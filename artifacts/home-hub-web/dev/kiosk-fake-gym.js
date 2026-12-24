@@ -7,9 +7,21 @@
 //   The preview's screen is a frame: open /gym-preview/frame?view=open (or view=locked, view=rest, time=night)
 //   on its own and paste it there, or inject it before the page loads (a browser tool's "add init script"),
 //   which also covers /gym-preview's frame. It answers the signed-in routes the preview reads.
-//   window.__gymFake = "typical" (default) AJ's strength workout at 6:00 (8 exercises) and a Together one with
-//                      Emily (no time) · "busy" five workouts (the cards page) · "long" very long names and notes ·
-//                      "empty" nothing planned today (Rest day) · "nobody" no people picked for the screen
+//   window.__gymFake = "today" (default) the day the gym screen really has (2026-12-24): AJ's strength workout at
+//                      6:00 (9 exercises, notes up to about 46 letters) and his run at 5:30 PM (4 exercises): a
+//                      Workout tab and a Run tab, one card each · "typical" AJ's strength workout (8 exercises)
+//                      and a Together one with Emily (no time): two cards on Workout, no Run tab · "one" only the
+//                      strength workout · "both" AJ's and Emily's days, a strength workout and a run each: two
+//                      cards side by side on each tab · "five" five cards side by side on Workout, the most that
+//                      fit at 853 px: AJ's 9 exercises, Emily's 6 and three kids' (__gymFakeKids defaults to 3
+//                      here), and AJ's run · "busy" five workouts, all on Workout
+//                      (one logged) · "many" twelve, the most the server sends: ten on Workout (more than fit
+//                      across: they page as a group), two on Run · "long" very long names, titles and notes ·
+//                      "huge" a strength workout of 16 exercises with long notes, and the run · "empty" nothing
+//                      planned today (Rest day) · "nobody" no people picked for the screen
+//   window.__gymFakeExercises = N   the strength workout has N exercises (its list again, numbered), in any mode
+//   window.__gymFakeLongNotes = true  every exercise of the strength workout has a long note (about 120 letters)
+//   window.__gymFakeDone = ["101"]  these workouts start checked off (the first not done is the screen's default)
 //   window.__gymFakeLocked = true   a PIN is set and the workouts are locked; the fake PIN is 2468
 //   window.__gymFakePin = false     no PIN (no lock, no Lock button)
 //   window.__gymFakeMusic = "playing" (default) · "paused" · "off" (nothing playing) · "noroom" (no music rooms
@@ -19,22 +31,91 @@
 //   window.__gymFakeTheme = "light" | "dark" (else automatic, dark 7 PM to 7 AM)
 //   window.__gymFakeBackground = a preset ("aurora", "winter", "seasonal"…) or "theme"; default "forest".
 //     A photo background needs the photo route itself (/api/kiosk/gym/photo is an <img>, not a fetch).
+//   The kids' workouts (Kids → Routines → Shows on: Gym screen; /api/kiosk/gym/kids, open while locked):
+//   window.__gymFakeKids = 2 (default) how many kids have one today, 0 to 4, oldest first: Holden, Brody, Daphne,
+//                          Juniper · "busy" four kids, 12 exercises each with long words and long sentences
+//   window.__gymFakeKidExercises = 4 (default) exercises each, 1 to 12 · window.__gymFakeKidSets = 3 (default) 1 to 5
+//   window.__gymFakeKidsLong = true  long words and sentences in every exercise (also with __gymFake = "long")
+//   window.__gymFakeKidsDone = "some"  the first kid has a set done, the second has finished (else none done)
+//   Set taps work as the server's do (in order, the last one done comes back, the last set finishes and pays).
 // Done, Undo, Lock, the PIN pad and the music's buttons all work, in this tab only. Reload to go back to real data.
 (() => {
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const mode = () => window.__gymFake || "typical";
+  const mode = () => window.__gymFake || "today";
   const long = () => mode() === "long";
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const AJ = { id: "1", name: long() ? "Adam-Jonathan" : "AJ", color: "#1D4ED8" };
   const EMILY = { id: "2", name: long() ? "Emily-Margaret" : "Emily", color: "#C2185B" };
   const ex = (id, name, sets, reps, weightLbs, durationSeconds, notes = null) => ({ id: String(id), name, sets, reps, weightLbs, durationSeconds, notes });
+  const LONG_NOTE = "Keep your chest up and your core braced the whole time, breathe out on the way up, and rest a full two minutes between sets";
+  // The strength workout's list at N exercises (`__gymFakeExercises`): again from the top, numbered, as long as needed.
+  const sized = list => {
+    const wanted = Number(window.__gymFakeExercises) || list.length;
+    const out = Array.from({ length: wanted }, (_, i) => {
+      const base = list[i % list.length];
+      const round = Math.floor(i / list.length);
+      return { ...base, id: `${base.id}-${i}`, name: round ? `${base.name} (${round + 1})` : base.name };
+    });
+    return window.__gymFakeLongNotes ? out.map(exercise => ({ ...exercise, notes: LONG_NOTE })) : out;
+  };
 
   function workoutsFor(kind) {
     if (kind === "empty" || kind === "nobody") return [];
+    // Today's real shape (2026-12-24): a strength workout of 9 exercises with short notes, then a run of 4.
+    const fullBody = (id, who, time) => ({
+      id, title: "Full body strength", scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 50, participants: [who],
+      exercises: sized([
+        ex(`${id}1`, "Goblet squat", 3, 10, 50, null, "Sit back, chest tall, pause at the bottom"),
+        ex(`${id}2`, "Dumbbell bench press", 3, 10, 45, null, "Two seconds down, press up fast"),
+        ex(`${id}3`, "Romanian deadlift", 3, 8, 135, null, "Hinge at the hips, soft knees, flat back"),
+        ex(`${id}4`, "Single-arm dumbbell row", 3, 10, 50, null, "Each side; pull to the hip, squeeze at the top"),
+        ex(`${id}5`, "Walking lunges", 3, 12, 25, null, "Each leg; long steps, back knee near the floor"),
+        ex(`${id}6`, "Overhead press", 3, 8, 30, null, "Brace your core, don't arch your lower back"),
+        ex(`${id}7`, "Lat pulldown", 3, 12, 100, null),
+        ex(`${id}8`, "Plank", 3, null, null, 45, "Squeeze glutes, straight line head to heels"),
+        ex(`${id}9`, "Dead bug", 3, 10, null, null, "Slow and controlled, low back on the floor"),
+      ]),
+    });
+    const easyRun = (id, who, time, title = "Easy run") => ({
+      id, title, scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 40, participants: [who],
+      exercises: [
+        ex(`${id}1`, "Warm-up walk", null, null, null, 300, "Brisk, swing your arms"),
+        ex(`${id}2`, "Easy run, 3 miles", null, null, null, 1800, "Conversational pace, breathe through your nose"),
+        ex(`${id}3`, "Strides", 4, null, null, 20, "Fast but relaxed; walk back between them"),
+        ex(`${id}4`, "Cool-down walk", null, null, null, 300),
+      ],
+    });
+    if (kind === "today" || kind === "one" || kind === "huge") {
+      const strength = fullBody("101", AJ, "06:00");
+      if (kind === "huge" && !window.__gymFakeExercises) {
+        strength.exercises = sized([...strength.exercises, ...strength.exercises.slice(0, 7).map((e, i) => ({ ...e, id: `${e.id}b${i}`, name: `${e.name} (2)` }))])
+          .map(exercise => ({ ...exercise, notes: LONG_NOTE }));
+      }
+      return kind === "one" ? [strength] : [strength, easyRun("102", AJ, "17:30")];
+    }
+    if (kind === "five") {
+      const card = (id, title, who, time, exercises) => ({ id, title, scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 20, participants: [who], exercises });
+      const upper = { ...card("103", "Upper body push", EMILY, "07:30", ["Push-up", "Dumbbell bench press", "Overhead press", "Triceps dip", "Lateral raise", "Face pull"].map((name, i) => ex(`103${i}`, name, 3, 10, i % 2 ? 20 : null, null))), durationMinutes: 35 };
+      return [
+        fullBody("101", AJ, "06:00"), upper,
+        easyRun("102", AJ, "17:30"),
+      ];
+    }
+    if (kind === "both") {
+      const upper = {
+        id: "103", title: "Upper body push", scheduledTime: "07:30", planned: true, done: false, status: "scheduled", durationMinutes: 35, participants: [EMILY],
+        exercises: ["Push-up", "Dumbbell bench press", "Overhead press", "Triceps dip", "Lateral raise", "Face pull"].map((name, i) => ex(`103${i}`, name, 3, 10, i % 2 ? 20 : null, null)),
+      };
+      const tempo = {
+        id: "104", title: "Tempo 5K", scheduledTime: "18:00", planned: true, done: false, status: "scheduled", durationMinutes: 35, participants: [EMILY],
+        exercises: [ex("1041", "Jog warm-up", null, null, null, 600), ex("1042", "Tempo mile", 3, null, null, 480, "Comfortably hard; 2 min easy between"), ex("1043", "Cool-down jog", null, null, null, 300)],
+      };
+      return [fullBody("101", AJ, "06:00"), upper, easyRun("102", AJ, "17:30"), tempo];
+    }
     const strength = {
       id: "101", title: long() ? "Lower body strength day with heavy squats and a long cool-down stretch" : "Lower body strength",
       scheduledTime: "06:00", planned: true, done: false, status: "scheduled", durationMinutes: 55, participants: [AJ],
-      exercises: [
+      exercises: sized([
         ex(1, long() ? "Barbell back squat with a pause at the bottom of every rep" : "Back squat", 5, 5, 225, null, long() ? "Keep your chest up, brace before each rep and drive through the whole foot; rest two to three minutes between the heavy sets" : "Rest 2–3 min"),
         ex(2, "Romanian deadlift", 3, 8, 185, null),
         ex(3, long() ? "Bulgarian split squat (rear foot elevated on the bench)" : "Bulgarian split squat", 3, 10, 40, null, long() ? "Each leg; hold a dumbbell in each hand" : "Each leg"),
@@ -43,7 +124,7 @@
         ex(6, "Standing calf raise", 4, 15, 90, null),
         ex(7, "Plank", 3, null, null, 60),
         ex(8, long() ? "Hip flexor and hamstring stretch, slow and easy" : "Stretch", null, null, null, 300),
-      ],
+      ]),
     };
     const together = {
       id: "102", title: long() ? "Together: intervals on the bikes and a full-body mobility circuit" : "Bike intervals + mobility",
@@ -56,22 +137,33 @@
         ex(15, "Cool-down ride", null, null, null, 300),
       ],
     };
-    if (kind !== "busy") return [strength, together];
+    if (kind !== "busy" && kind !== "many") return [strength, together];
     const more = (id, title, who, time, names) => ({
       id, title, scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 30, participants: who,
       exercises: names.map((name, i) => ex(Number(id) * 10 + i, name, 3, 10, i % 2 ? 25 : null, null)),
     });
-    return [
+    const busy = [
       strength, together,
       more("103", "Upper body push", [EMILY], "07:30", ["Push-up", "Dumbbell bench press", "Overhead press", "Triceps dip", "Lateral raise", "Face pull"]),
       more("104", "Core", [AJ], "17:00", ["Dead bug", "Side plank", "Hollow hold", "Bird dog"]),
       { ...more("105", "Morning walk", [EMILY], null, []), planned: false, done: true, status: "completed" },
     ];
+    if (kind === "busy") return busy;
+    return [
+      ...busy,
+      more("106", "Evening stretch and foam rolling for sore legs after a long day", [EMILY], "20:00", ["Foam roll quads", "Pigeon pose", "Child's pose"]),
+      more("107", "Easy run", [AJ], "12:00", ["Easy run, 2 miles", "Strides"]),
+      more("108", "Tempo run", [EMILY], "18:00", ["Jog warm-up", "Tempo mile", "Cool-down jog"]),
+      more("109", "Pull-up practice", [AJ], null, ["Dead hang", "Negative pull-up", "Band pull-up"]),
+      more("110", "Kettlebell swings", [AJ], null, ["Two-hand swing", "Goblet squat"]),
+      more("111", "Yoga", [EMILY, AJ], null, ["Sun salutation", "Warrior two"]),
+      more("112", "Balance work", [EMILY], null, ["Single-leg stand", "Bosu squat"]),
+    ];
   }
 
   const state = window.__gymFakeState || (window.__gymFakeState = {
     locked: window.__gymFakeLocked === true,
-    done: {},
+    done: Object.fromEntries((window.__gymFakeDone || []).map(id => [String(id), true])),
     music: null,
   });
   const pinSet = () => window.__gymFakePin !== false;
@@ -129,6 +221,59 @@
     };
   };
 
+  // ── the kids' gym workouts ──
+  const KIDS = [
+    { id: "3", name: "Holden", color: "#2D6A4F", birthDate: "2015-06-01" },
+    { id: "4", name: "Brody", color: "#EF6C00", birthDate: "2017-03-14" },
+    { id: "5", name: "Daphne", color: "#C2185B", birthDate: "2020-04-02" },
+    { id: "6", name: "Juniper", color: "#6A1B9A", birthDate: "2021-09-30" },
+  ];
+  const KID_EXERCISES = [
+    ["10 push-ups", "dumbbell"], ["20 jumping jacks", "jump"], ["10 squats", "stretch"], ["30-second plank", "timer"], ["10 lunges each leg", "run"],
+    ["15 sit-ups", "heart"], ["20 high knees", "run"], ["5 burpees", "jump"], ["Bear crawl to the wall and back", "stretch"], ["30-second wall sit", "timer"],
+    ["10 bicycle crunches each side", "bike"], ["1 minute of jump rope", "jump"],
+  ];
+  const KID_EXERCISES_LONG = [
+    ["Jumping jacks with your arms all the way up over your head, twenty of them", "jump"],
+    ["Superman holds on your tummy: lift your arms and legs and count slowly to ten", "stretch"],
+    ["Shoulder-strengthening resistance-band pull-aparts", "dumbbell"],
+    ["Extraordinarily slow squats, counting to five on the way down", "stretch"],
+    ["Counterclockwise arm circles, then clockwise ones", "heart"],
+    ["Plank with a shoulder tap on every count, thirty seconds", "timer"],
+    ["Crab walk across the whole sport court and back again", "run"],
+    ["Ten frog jumps as far forward as you can go", "jump"],
+    ["Wall sit while you say the alphabet out loud", "timer"],
+    ["Bicycle crunches, elbow to the opposite knee, fifteen each side", "bike"],
+    ["Skater hops side to side, landing softly on one foot", "jump"],
+    ["Cool-down stretch: touch your toes and hold it", "stretch"],
+  ];
+  const kidsBusy = () => window.__gymFakeKids === "busy";
+  const kidsLong = () => kidsBusy() || window.__gymFakeKidsLong === true || long();
+  const kidCount = () => (kidsBusy() ? 4 : Math.max(0, Math.min(4, window.__gymFakeKids === undefined ? (window.__gymFake === "five" ? 3 : 2) : Number(window.__gymFakeKids) || 0)));
+  const kidExerciseCount = () => (kidsBusy() ? 12 : Math.max(1, Math.min(12, Number(window.__gymFakeKidExercises) || 4)));
+  const kidSets = () => Math.max(1, Math.min(5, Number(window.__gymFakeKidSets) || 3));
+  const KID_WORKOUT_NAMES = ["After-school workout", "Hockey strength", "Little workout", "Wiggle workout"];
+  const KID_WORKOUT_NAMES_LONG = ["After-school strength and conditioning circuit", "Hockey off-ice strength and balance training", "Daphne's super-duper wiggle workout", "Juniper's first workout"];
+  function kidRoutines() {
+    const list = kidsLong() ? KID_EXERCISES_LONG : KID_EXERCISES;
+    return KIDS.slice(0, kidCount()).map((kid, k) => ({
+      id: String(201 + k), kid, name: (kidsLong() ? KID_WORKOUT_NAMES_LONG : KID_WORKOUT_NAMES)[k], points: k === 1 ? 5 : 1, sets: kidSets(),
+      steps: Array.from({ length: kidExerciseCount() }, (_, i) => ({ id: String((201 + k) * 100 + i), text: list[(i + k) % list.length][0], icon: list[(i + k) % list.length][1], onlyWhen: null })),
+    }));
+  }
+  if (!state.kidSets) {
+    state.kidSets = {};
+    if (window.__gymFakeKidsDone === "some") { state.kidSets["201"] = 1; state.kidSets["202"] = kidSets(); }
+  }
+  const kidWorkouts = () => kidRoutines().map(r => {
+    const done = state.kidSets[r.id] ?? 0;
+    return {
+      id: r.id, kidName: r.kid.name, kidColor: r.kid.color, name: r.name, points: r.points, sets: r.sets,
+      setsDone: done >= r.sets ? r.sets : done, finished: done >= r.sets,
+      exercises: r.steps.map(step => ({ id: step.id, text: step.text, icon: step.icon })),
+    };
+  });
+
   const real = window.__gymRealFetch || window.fetch;
   window.__gymRealFetch = real;
   window.fetch = async (input, init = {}) => {
@@ -154,7 +299,9 @@
     if (path === "/api/kiosk/workout/today") {
       if (pinSet() && state.locked) return json(423, { error: "Locked." });
       const people = mode() === "nobody" ? [] : [AJ, EMILY];
-      const workouts = workoutsFor(mode()).map(w => (w.id in state.done ? { ...w, done: state.done[w.id], status: state.done[w.id] ? "completed" : "scheduled" } : w));
+      // In the server's order: by time of day where there is one, then the rest as added.
+      const order = (a, b) => (!a.scheduledTime !== !b.scheduledTime ? (a.scheduledTime ? -1 : 1) : (a.scheduledTime ?? "").localeCompare(b.scheduledTime ?? "") || Number(a.id) - Number(b.id));
+      const workouts = workoutsFor(mode()).sort(order).map(w => (w.id in state.done ? { ...w, done: state.done[w.id], status: state.done[w.id] ? "completed" : "scheduled" } : w));
       return json(200, { screenName: "Sport Court", date: today(), people, workouts, ...look() });
     }
     const check = /^\/api\/kiosk\/workout\/(\d+)\/(complete|reopen)$/.exec(path);
@@ -182,6 +329,22 @@
       else if (action[1] === "repeat") m.modes = { ...m.modes, repeat: b.mode || "off" };
       return json(200, { ok: true, playModes: m.modes });
     }
+    // The kids' workouts: open while locked, like the server's.
+    if (path === "/api/kiosk/gym/kids" && method === "GET") return json(200, { today: today(), workouts: kidWorkouts() });
+    const kidSet = /^\/api\/kiosk\/gym\/kids\/(\d+)\/sets\/(\d+)$/.exec(path);
+    if (kidSet && method === "POST") {
+      const routine = kidRoutines().find(r => r.id === kidSet[1]);
+      if (!routine) return json(404, { error: "That workout is gone." });
+      const set = Number(kidSet[2]), wanted = body().done === true;
+      const done = state.kidSets[routine.id] ?? 0;
+      const reply = (setsDone, extra = {}) => json(200, { ok: true, sets: routine.sets, setsDone, finished: setsDone >= routine.sets, justFinished: false, pointsEarned: 0, ...extra });
+      if (done >= routine.sets) return wanted ? reply(routine.sets) : json(409, { code: "finished", error: "Already finished today." });
+      if (wanted ? set <= done : set > done) return reply(done);
+      if (set !== (wanted ? done + 1 : done)) return json(409, { code: "order", error: "Do the sets in order." });
+      state.kidSets[routine.id] = wanted ? done + 1 : done - 1;
+      if (state.kidSets[routine.id] >= routine.sets) return reply(routine.sets, { justFinished: true, pointsEarned: routine.points });
+      return reply(state.kidSets[routine.id]);
+    }
 
     // ── the preview and Settings → Wall screen → Screens (signed in) ──
     const screens = () => ({ gymReady: true, screens: [{ id: "fake-gym", name: "Sport Court", role: "workout", memberIds: mode() === "nobody" ? [] : [1, 2], createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), gym: { pinSet: pinSet(), musicRooms: rooms().map(([id, name]) => ({ id, name })) } }] });
@@ -193,7 +356,11 @@
       state.music = null;
       return json(200, screens());
     }
-    if (path === "/api/family-members") return json(200, [{ ...AJ, id: 1, role: "parent" }, { ...EMILY, id: 2, role: "parent" }, { id: 3, name: "Holden", role: "child", color: "#2D6A4F" }]);
+    if (path === "/api/family-members") return json(200, [{ ...AJ, id: 1, role: "parent" }, { ...EMILY, id: 2, role: "parent" }, ...KIDS.map(kid => ({ ...kid, id: Number(kid.id), role: "child" }))]);
+    // Kids → Routines' list, for the preview's kids' workouts (every day of the week).
+    if (path === "/api/routines") {
+      return json(200, kidRoutines().map(r => ({ id: r.id, memberId: r.kid.id, name: r.name, days: 127, startsAt: "00:00", endsAt: "23:59", points: r.points, showsOn: "gym", sets: r.sets, steps: r.steps })));
+    }
     if (path === "/api/household/kiosk-background") return json(200, { background: look().background, photoVersion: "1" });
     if (path === "/api/household/theme") return json(200, { theme: look().theme });
     if (path === "/api/household/kiosk-clock-font") return json(200, { font: look().clockFont, fonts: [], defaultFont: "block" });

@@ -1,23 +1,40 @@
 // The gym screen (a paired screen whose role is "workout"): the kitchen wall
-// screen's look with two tabs. Workouts shows what's dated today for the
-// screen's people; Music is the kitchen's own Music tab, playing only in this
-// screen's room (Settings → Wall screen → Screens). With an unlock PIN set,
-// the PIN guards only the workouts; music is open to anyone at the screen.
-// Ten minutes untouched, the workouts lock again and the screen rests on a
-// big clock (with the music tile while music is on); a tap wakes it to the
-// workouts when there are some today and they're open, else to Music.
+// screen's look with a tab for each kind of workout dated today for the
+// screen's people, Workout and Run (AJ, 2026-12-24: "tabs to switch between
+// workout and run"), each showing all of that kind's workouts side by side,
+// then Music, the kitchen's own Music tab, playing only in this screen's room
+// (Settings → Wall screen → Screens). While the workouts are locked, loading
+// or there are none today, one Workouts tab stands for them. With an unlock
+// PIN set, the PIN guards only the workouts; music is open to anyone at the
+// screen. Ten minutes untouched, the workouts lock again and the screen rests
+// on a big clock (with the music tile while music is on); a tap wakes it to
+// Workout whenever anyone has a workout on it today, else Run, else Music
+// (wakeTab).
+//
+// The kids' workouts (Kids → Routines → Shows on: Gym screen) are cards on
+// Workout after the parents', done in sets, and open while the parents' are
+// locked: then a compact locked card stands for the parents' and opens the
+// keypad over the screen. A kid finishing gets their stars and a short
+// "Great job!" (KioskGymCelebrations, mounted once here).
 //
 // pages/WorkoutScreen.tsx feeds it from /api/kiosk/*; the signed-in preview
 // (pages/GymPreview.tsx) feeds it from the app's own routes, with nothing
 // sent anywhere. Either way this file is the screen.
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Dumbbell, Loader2, Lock, Music } from "lucide-react";
+import { Dumbbell, Loader2, Lock, Music, X } from "lucide-react";
 import { kioskIsDark } from "@/lib/kioskTheme";
 import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
-import { restDue, wakeTab, type GymLook, type GymTab, type GymToday, type GymWorkout } from "@/lib/gymScreen";
+import {
+  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab,
+  type GymLook, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
+} from "@/lib/gymScreen";
+import { kindsWithKids, shownKindWithKids, type GymKidWorkout } from "@/lib/gymKids";
+import { workoutKindIcon } from "./gymKindIcon";
 import { Backdrop, backdropIsPhoto } from "./KioskBackdrop";
+import { KioskGymCelebrations } from "./KioskGymCongrats";
+import type { OnKidSet } from "./KioskGymKidParts";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
 import { KioskGymWorkouts } from "./KioskGymWorkouts";
@@ -31,10 +48,13 @@ import { KioskTabBoundary } from "./KioskTabBoundary";
 import { TopBar } from "./KioskTopBar";
 import type { KioskSummary } from "./kioskTypes";
 
-const TABS: Array<KioskTabItem<GymTab>> = [
-  { id: "workouts", label: "Workouts", Icon: Dumbbell },
-  { id: "music", label: "Music", Icon: Music },
-];
+/** Each tab's picture; the tabs themselves, and their order, come from gymBarPlaces. */
+const PLACE_ICONS: Record<GymPlaceId, KioskTabItem<GymPlaceId>["Icon"]> = {
+  workouts: Dumbbell,
+  workout: workoutKindIcon("workout"),
+  run: workoutKindIcon("run"),
+  music: Music,
+};
 /** How often the screen checks whether it's time to rest. */
 const REST_CHECK_MS = 15_000;
 /**
@@ -51,11 +71,13 @@ export interface GymScreenState {
   locked: boolean;
   /** Today's workouts, once loaded and while open. */
   today: GymToday | null;
+  /** The kids' workouts today, oldest first, locked or not; null until first loaded. */
+  kids: GymKidWorkout[] | null;
   /** Why they couldn't be loaded, when there's nothing to show. */
   problem: string | null;
 }
 
-export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onTouch, onRest }: {
+export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onTouch, onRest }: {
   state: GymScreenState;
   /** Where Music reads and sends: the gym routes, or the preview's sample. */
   music: MusicSource;
@@ -68,6 +90,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   onUnlock: (pin: string) => Promise<string | null>;
   onLock: () => void;
   onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null>;
+  /** A kid's set done (true) or taken back (false); resolves to the server's answer. */
+  onKidSet: OnKidSet;
   /** Any touch: keeps the workouts open (the server's ten minutes start again). */
   onTouch: () => void;
   /** The screen went to rest: lock the workouts now if there's a PIN. */
@@ -77,17 +101,38 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   // Holding the clock leaves, only where the page offers it (a browser signed in to HomeHub).
   const canExit = useContext(ExitContext) !== undefined;
   const [tab, setTab] = useState<GymTab>("workouts");
-  // Tapping the tab you're on draws it again from the top (its pager back to the first page), like the kitchen.
+  // Tapping the tab you're on draws it again from the top (its pagers back to the first page), like the kitchen.
   const [tabReset, setTabReset] = useState(0);
+  // The kind picked by its tab; none: the kind of the first workout not done yet.
+  const [picked, setPicked] = useState<GymWorkoutKind | null>(null);
   const [resting, setResting] = useState(startResting);
   const lastTouch = useRef(Date.now());
   const isDark = useDark(state.look);
   const keyboardUp = useKeyboardUp();
   const quickMusic = useQuickMusic(resting, music);
-  const workoutsToday = state.today?.workouts.length ?? 0;
+  // The keypad over the screen, opened from the locked card while kids' workouts show.
+  const [keypad, setKeypad] = useState(false);
+  const kids = state.kids ?? [];
+
+  // A tab per kind once they're open and there are some (Workout too for a kid's, open or locked); until then one
+  // Workouts tab stands for them all.
+  const workouts = !state.locked && state.today && state.today.people.length > 0 ? state.today.workouts : [];
+  const kinds = kindsWithKids(kindsToday(workouts), kids.length);
+  const shown = shownKindWithKids(workouts, kids.length, picked);
+  useEffect(() => {
+    if (!state.locked) setKeypad(false);
+  }, [state.locked]);
+  // The tab on screen stays picked across the minute's reloads, checked off or not; if Harper took its last
+  // workout away, the default.
+  useEffect(() => {
+    if (shown && shown !== picked) setPicked(shown);
+  }, [shown, picked]);
+  const tabs: Array<KioskTabItem<GymPlaceId>> = gymBarPlaces(kinds).map(place => ({ ...place, Icon: PLACE_ICONS[place.id] }));
+  const active = gymActivePlace(tab, kinds, shown);
 
   const rest = useCallback(() => {
     setResting(true);
+    setKeypad(false);
     onRest();
   }, [onRest]);
   useEffect(() => {
@@ -100,7 +145,9 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const wake = () => {
     lastTouch.current = Date.now();
     setResting(false);
-    setTab(wakeTab({ locked: state.locked, workoutsToday }));
+    const place = wakeTab(kinds);
+    setTab(place.tab);
+    setPicked(place.kind);
     setTabReset(count => count + 1);
   };
   const openMusic = () => {
@@ -108,9 +155,11 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     setResting(false);
     setTab("music");
   };
-  const pick = (next: GymTab) => {
-    if (next === tab) setTabReset(count => count + 1);
-    setTab(next);
+  const pick = (next: GymPlaceId) => {
+    if (next === active) { setTabReset(count => count + 1); return; }
+    if (next === "music" || next === "workouts") { setTab(next); return; }
+    setTab("workouts");
+    setPicked(next);
   };
   const touch = () => {
     lastTouch.current = Date.now();
@@ -118,7 +167,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   };
 
   const lockButton = state.pinSet && !state.locked ? (
-    <button type="button" onClick={() => { onLock(); setTab("workouts"); }} aria-label="Lock the workouts"
+    <button type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
       className={tabButtonClass(false, shape.compact)}>
       <Lock className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
       <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Lock</span>
@@ -145,20 +194,41 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               (any tap on a button there closes the keyboard, and they come back). */}
           {!keyboardUp && <GymClock compact={shape.compact} trailing={<div className="shrink-0"><KioskModeBar exitHint={canExit} inHero="inline" /></div>} />}
           <main className={`min-h-0 flex-1 overflow-hidden px-4 pb-3 ${keyboardUp ? "pt-3" : ""}`}>
-            <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
+            <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
+                // Locked, the keypad stands for the workouts; with kids' workouts today, theirs show beside one
+                // compact locked card that opens it.
                 state.locked
-                  ? <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
+                  ? state.kids === null
+                    ? <Waiting problem={null} />
+                    : kids.length > 0
+                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" compact={shape.compact} onToggle={onToggle} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
+                      : <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts workouts={state.today.workouts} people={state.today.people} compact={shape.compact} onToggle={onToggle} />
+                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} compact={shape.compact} onToggle={onToggle} onKidSet={onKidSet} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
-          {!keyboardUp && <KioskTabBar tabs={TABS} active={tab} onPick={pick} compact={shape.compact} trailing={lockButton} />}
+          {!keyboardUp && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={lockButton} />}
+          {keypad && state.locked && (
+            // The parents' keypad over the kids' cards; the X, or the right PIN, closes it.
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/60 p-4 backdrop-blur-md"
+              role="dialog" aria-modal="true" aria-label="Unlock the parents' workouts" data-kiosk-overlay data-testid="gym-keypad">
+              <button type="button" onClick={() => setKeypad(false)} aria-label="Close"
+                className="absolute right-4 top-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/80 text-foreground active:bg-muted">
+                <X className="h-6 w-6" />
+              </button>
+              <div className="h-full w-full max-w-5xl">
+                <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} parentsOnly />
+              </div>
+            </div>
+          )}
         </>
       )}
+      {/* A kid finishing: their stars and "Great job!", above whatever's showing. */}
+      <KioskGymCelebrations />
     </div>
   );
 }

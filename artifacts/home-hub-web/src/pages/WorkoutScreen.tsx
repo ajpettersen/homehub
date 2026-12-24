@@ -6,6 +6,7 @@ import { playChime } from "@/lib/kioskAudio";
 import { memberAvatarsKey } from "@/lib/memberAvatars";
 import { isWallScreenApp, signedInToApp } from "@/lib/wallScreen";
 import { stillHereWhen, type GymLook, type GymToday, type GymWorkout } from "@/lib/gymScreen";
+import { afterTap, setAnswerOf, withAnswer, type GymKidWorkout, type GymKidsToday, type SetAnswer } from "@/lib/gymKids";
 import { KioskGymScreen, type GymScreenState } from "@/components/kiosk/KioskGymScreen";
 import { ExitContext } from "@/components/kiosk/KioskHoldToExit";
 import type { MusicSource } from "@/components/kiosk/KioskMusic";
@@ -16,7 +17,9 @@ import { useGymCheers } from "@/components/kiosk/useGymCheers";
 // Wall screen → Screens; pages/KioskEntry.tsx opens this). Everything comes
 // from /api/kiosk/gym/* and /api/kiosk/workout/*, which only a workout screen
 // may use; components/kiosk/KioskGymScreen.tsx draws it. The server decides
-// whether the workouts are locked and for how long: this page only asks.
+// whether the workouts are locked and for how long: this page only asks. The
+// kids' workouts (/api/kiosk/gym/kids, lib/gymKids.ts) are open while locked:
+// kids use the screen on their own, and the PIN guards only the parents'.
 // It speaks only the kids' congratulations, in the gym's own voice
 // (components/kiosk/useGymCheers.ts).
 
@@ -38,6 +41,7 @@ export default function WorkoutScreen() {
   const [lockProblem, setLockProblem] = useState<string | null>(null);
   const [today, setToday] = useState<GymToday | null>(null);
   const [todayProblem, setTodayProblem] = useState<string | null>(null);
+  const [kids, setKids] = useState<GymKidsToday | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const goFullscreen = useKioskFullscreen(!signedIn);
   // A kid's congratulations, said in this screen's voice (cheer() where their workout finishes).
@@ -81,9 +85,32 @@ export default function WorkoutScreen() {
     }
   }, [markLocked]);
 
+  // The kids' workouts today, locked or not: whatever's in Kids → Routines for the gym screen, again every minute.
+  const loadKids = useCallback(async () => {
+    try {
+      const response = await fetch(`/api/kiosk/gym/kids?timezone=${encodeURIComponent(timezone())}`, { cache: "no-store", credentials: "include" });
+      if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); return; }
+      const body = await response.json().catch(() => null) as GymKidsToday | null;
+      if (!response.ok || !body || !Array.isArray(body.workouts)) throw new Error(String(response.status));
+      setKids(body);
+    } catch {
+      // Keep showing what we had (none: as if no kid had one, so a locked screen shows its keypad); the next minute
+      // tries again.
+      setKids(current => current ?? { today: "", workouts: [] });
+    }
+  }, []);
+
   useEffect(() => {
     void signedInToApp().then(value => setSignedIn(value === true && !isWallScreenApp()));
   }, []);
+
+  useEffect(() => {
+    void loadKids();
+    const timer = window.setInterval(() => void loadKids(), REFRESH_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") void loadKids(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, [loadKids]);
 
   useEffect(() => {
     void loadLock();
@@ -171,11 +198,39 @@ export default function WorkoutScreen() {
     }
   }, [loadToday, markLocked]);
 
+  // A kid's set: shown done (or not) at once, then as the server has it. Only the last set waits for the server,
+  // since it pays the stars; the card says "Great job!" once the server says it did (components/kiosk/KioskGymKidParts.tsx).
+  const onKidSet = useCallback(async (workout: GymKidWorkout, set: number, done: boolean): Promise<SetAnswer> => {
+    const replace = (next: (current: GymKidWorkout) => GymKidWorkout) => setKids(current => current && {
+      ...current, workouts: current.workouts.map(entry => (entry.id === workout.id ? next(entry) : entry)),
+    });
+    replace(current => afterTap(current, done));
+    try {
+      const response = await fetch(`/api/kiosk/gym/kids/${encodeURIComponent(workout.id)}/sets/${set}`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: timezone(), done }),
+      });
+      if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); replace(() => workout); return { ok: false, problem: "", reload: false }; }
+      const answer = setAnswerOf(response.status, await response.json().catch(() => null));
+      if (answer.ok) replace(current => withAnswer(current, answer));
+      else {
+        // Back as it was, then as the server has it (another tap, a parent's change, a new day).
+        replace(() => workout);
+        if (answer.reload) void loadKids();
+      }
+      return answer;
+    } catch {
+      replace(() => workout);
+      void loadKids();
+      return { ok: false, problem: "Couldn't reach HomeHub. Try again.", reload: false };
+    }
+  }, [loadKids]);
+
   const state: GymScreenState = {
     look: lock ?? DEFAULT_LOOK,
     pinSet,
     locked: !!lock?.locked,
     today: open ? today : null,
+    kids: kids?.workouts ?? null,
     problem: lock ? todayProblem : lockProblem,
   };
   const exit = signedIn ? () => window.location.assign(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/`) : undefined;
@@ -184,7 +239,7 @@ export default function WorkoutScreen() {
       {/* Full screen on the first tap when the browser didn't open that way (never on a parent's computer). */}
       <div className="contents" onPointerDown={goFullscreen}>
         <KioskGymScreen state={state} music={GYM_MUSIC} photoPath="/api/kiosk/gym/photo"
-          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onTouch={onTouch} onRest={onRest} />
+          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onKidSet={onKidSet} onTouch={onTouch} onRest={onRest} />
       </div>
     </ExitContext.Provider>
   );

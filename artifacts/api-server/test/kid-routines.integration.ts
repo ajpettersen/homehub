@@ -8,7 +8,7 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
 import {
-  ROUTINE_ICONS, allowStepMark, deleteRoutine, kioskRoutines, listRoutines, markRoutineStep,
+  ROUTINE_ICONS, allowStepMark, copyRoutine, deleteRoutine, gymKidWorkouts, kioskRoutines, listRoutines, markGymSet, markRoutineStep,
   parseRoutineInput, routineSetStart, runsOn, saveRoutine, startRoutine, streakOf, STEP_MARKS_PER_HOUR,
   type RoutineMoment,
 } from "../src/lib/kidRoutines";
@@ -33,6 +33,28 @@ assert.equal(parseRoutineInput({ ...good, startsAt: "6:45" }).ok, false);
   assert.ok(snowy.ok && snowy.value.steps[0].onlyWhen === "snow_or_cold" && snowy.value.steps[1].onlyWhen === null);
   assert.equal(parseRoutineInput({ ...good, steps: [{ text: "x", icon: "star", onlyWhen: "rainy" }] }).ok, false, "unknown option");
   assert.ok(parseRoutineInput({ ...good, steps: [{ text: "x", icon: "star", onlyWhen: null }] }).ok);
+}
+
+// Where it shows (migration 0151): the kitchen unless a parent picks the gym. A gym workout has
+// sets (1–5, 3 unless picked), no time window, and 1 star unless a parent says (AJ, 2026-12-24).
+{
+  const kitchen = parseRoutineInput(good);
+  assert.ok(kitchen.ok && kitchen.value.showsOn === "kitchen" && kitchen.value.sets === 3 && kitchen.value.points === 5);
+  const noStars = parseRoutineInput({ ...good, points: undefined });
+  assert.ok(noStars.ok && noStars.value.points === 0, "a kitchen routine's stars stay 0 unless set");
+  const pushUps = [{ text: "10 push-ups", icon: "dumbbell" }];
+  const gym = parseRoutineInput({ memberId: 1, name: "Strong", days: 127, showsOn: "gym", steps: pushUps });
+  assert.ok(gym.ok && gym.value.showsOn === "gym" && gym.value.sets === 3 && gym.value.points === 1);
+  assert.ok(gym.ok && gym.value.startsAt === "00:00" && gym.value.endsAt === "23:59", "on all day");
+  const zero = parseRoutineInput({ memberId: 1, name: "Strong", days: 127, showsOn: "gym", points: 0, sets: 5, steps: pushUps });
+  assert.ok(zero.ok && zero.value.points === 0 && zero.value.sets === 5, "a parent may set 0 stars");
+  for (const sets of [0, 6, 2.5, "x"]) assert.equal(parseRoutineInput({ ...good, showsOn: "gym", sets }).ok, false, `sets ${sets}`);
+  assert.equal(parseRoutineInput({ ...good, showsOn: "garage" }).ok, false);
+  const many = parseRoutineInput({ ...good, memberIds: [4, 1, 4] });
+  assert.ok(many.ok && many.value.memberIds.join() === "4,1" && many.value.memberId === 4, "several kids: each once, the first is memberId");
+  assert.equal(parseRoutineInput({ ...good, memberIds: [] }).ok, false);
+  assert.equal(parseRoutineInput({ ...good, memberIds: Array.from({ length: 9 }, (_, i) => i + 1) }).ok, false, "up to 8 kids");
+  assert.equal(parseRoutineInput({ ...good, memberIds: ["x"] }).ok, false);
 }
 
 // The web's icon list matches the server's.
@@ -287,10 +309,125 @@ try {
       assert.equal((left.rows[0] as { n: number }).n, 0);
     }
 
+    // ── Kids' workouts on the gym screen (migration 0151) ──
+    {
+      const m0151 = await readFileAsync(path.join(migrationsDir, "0151_gym_kid_workouts.sql"), "utf8");
+      const exercises = [{ text: "10 push-ups", icon: "dumbbell" }, { text: "20 jumping jacks", icon: "jump" }];
+      const gymInput = (over: Record<string, unknown> = {}) => {
+        const result = parseRoutineInput({ memberIds: [1, 4], name: "Strong", days: 127, showsOn: "gym", sets: 2, steps: exercises, ...over });
+        assert.ok(result.ok);
+        return result.value;
+      };
+
+      // Before 0151: every routine reads as the kitchen's, a gym workout can't be saved, and the gym screen has none.
+      assert.ok((await listRoutines(tx, H)).every(routine => routine.showsOn === "kitchen" && routine.sets === 3));
+      assert.equal((await saveRoutine(tx, { householdId: H, input: gymInput(), by: "p" })).kind, "needsMigration");
+      assert.deepEqual(await gymKidWorkouts(tx, H, MON), []);
+      const before = await saveRoutine(tx, { householdId: H, input: input({ name: "Hat", points: 0, steps: [{ text: "Hat on", icon: "shirt" }] }), by: "p" });
+      assert.ok(before.kind === "ok" && before.routine.showsOn === "kitchen", "a kitchen routine still saves");
+      assert.equal((await markGymSet(tx, { householdId: H, routineId: Number(before.routine.id), set: 1, day: MON, done: true })).kind, "missing", "a kitchen routine has no sets");
+      await tx.execute(sql.raw(m0151));
+      await tx.execute(sql.raw(m0151)); // safe to run twice
+      await tx.execute(sql.raw(`
+        UPDATE family_members SET birth_date = '2014-03-01' WHERE id = 4;
+        UPDATE family_members SET birth_date = '2016-05-01' WHERE id = 1;
+        INSERT INTO family_members (id, household_id, name, role, birth_date) VALUES (5, 1, 'Cleo Rose', 'child', '2019-01-01'), (6, 1, 'Dot', 'child', NULL);
+      `));
+      assert.ok((await listRoutines(tx, H)).every(routine => routine.showsOn === "kitchen"), "routines from before stay the kitchen's");
+
+      // One workout for two kids at once: one routine each, alike, all or none.
+      assert.equal((await saveRoutine(tx, { householdId: H, input: gymInput({ memberIds: [1, 2] }), by: "p" })).kind, "noKid", "a parent isn't a kid");
+      const made = await saveRoutine(tx, { householdId: H, input: gymInput(), by: "p" });
+      assert.ok(made.kind === "ok" && made.copies.length === 1);
+      assert.deepEqual([made.routine, ...made.copies].map(r => [r.memberId, r.name, r.showsOn, r.sets, r.points, r.startsAt, r.endsAt, r.steps.length]),
+        [["1", "Strong", "gym", 2, 1, "00:00", "23:59", 2], ["4", "Strong", "gym", 2, 1, "00:00", "23:59", 2]]);
+      const avaGym = Number(made.routine.id);
+      const benGym = Number(made.copies[0].id);
+      assert.ok((await listRoutines(tx, H)).some(routine => routine.id === String(avaGym) && routine.showsOn === "gym"), "the app lists it, marked");
+
+      // The kitchen never sees one: not listed, ticked, started or timed.
+      for (const day of [MON, TUE]) assert.ok(!(await kioskRoutines(tx, H, day, true)).some(routine => routine.name === "Strong"), "not in the kitchen's routines");
+      assert.equal((await markRoutineStep(tx, { householdId: H, routineId: avaGym, stepId: Number(made.routine.steps[0].id), day: MON, done: true })).kind, "missing");
+      assert.equal((await startRoutine(tx, { householdId: H, routineId: avaGym, day: "2026-12-22", at: { minute: 480, schoolDay: false, hatchWake: null } })).kind, "missing");
+      assert.equal(await routineSetStart(tx, H, avaGym), null);
+
+      // The gym screen: today's, oldest kid first, first names only.
+      let gym = await gymKidWorkouts(tx, H, MON);
+      assert.deepEqual(gym.map(w => [w.kidName, w.name, w.sets, w.setsDone, w.finished, w.points]), [["Ben", "Strong", 2, 0, false, 1], ["Ava", "Strong", 2, 0, false, 1]]);
+      assert.deepEqual(gym[0].exercises.map(e => [e.text, e.icon]), [["10 push-ups", "dumbbell"], ["20 jumping jacks", "jump"]]);
+      assert.deepEqual(await gymKidWorkouts(tx, 2, MON), [], "another household's screen sees none");
+      assert.ok(!(await gymKidWorkouts(tx, H, MON)).some(w => w.name === "Hat" || w.name === "Morning"), "never a kitchen routine");
+
+      // Sets go in order; the last one done can be taken back; a double tap changes nothing.
+      const set = (routineId: number, n: number, done = true, day = MON, householdId = H) => markGymSet(tx, { householdId, routineId, set: n, day, done });
+      assert.equal((await set(avaGym, 2)).kind, "order", "set 2 before set 1");
+      assert.equal((await set(avaGym, 3)).kind, "order", "past the last set");
+      assert.equal((await set(avaGym, 1, true, MON, 2)).kind, "missing", "another household's");
+      assert.equal((await set(avaGym, 1, true, SUN.replace("13", "20"))).kind, "ok", "on every day it's set for");
+      const one = await set(avaGym, 1);
+      assert.ok(one.kind === "ok" && one.setsDone === 1 && !one.finished);
+      const twice = await set(avaGym, 1);
+      assert.ok(twice.kind === "ok" && twice.setsDone === 1, "a double tap");
+      const notDone = await set(avaGym, 2, false);
+      assert.ok(notDone.kind === "ok" && notDone.setsDone === 1, "taking back a set not done: nothing");
+      const back = await set(avaGym, 1, false);
+      assert.ok(back.kind === "ok" && back.setsDone === 0, "the last set done, taken back");
+      await set(avaGym, 1);
+      const owed = await balanceOf(tx, H, 1);
+      const last = await set(avaGym, 2);
+      assert.ok(last.kind === "ok" && last.finished && last.justFinished && last.pointsEarned === 1 && last.setsDone === 2 && last.memberId === 1);
+      assert.equal(await balanceOf(tx, H, 1), owed + 1, "paid at once, no approval");
+      const again = await set(avaGym, 2);
+      assert.ok(again.kind === "ok" && again.finished && !again.justFinished && again.pointsEarned === 0, "once a day");
+      assert.equal((await set(avaGym, 2, false)).kind, "finished", "finished stays finished");
+      assert.equal((await set(avaGym, 1, false)).kind, "finished");
+      assert.equal(await balanceOf(tx, H, 1), owed + 1);
+      const ledger = await tx.execute(sql`SELECT description, created_by FROM point_transactions WHERE routine_id = ${avaGym}`);
+      assert.deepEqual(ledger.rows, [{ description: "Gym workout: Strong", created_by: "wall-screen" }]);
+      gym = await gymKidWorkouts(tx, H, MON);
+      assert.deepEqual(gym.map(w => [w.kidName, w.setsDone, w.finished]), [["Ben", 0, false], ["Ava", 2, true]]);
+      assert.deepEqual((await gymKidWorkouts(tx, H, TUE)).map(w => w.setsDone), [0, 0], "a new day starts over");
+
+      // Fewer sets after some were done: one short until the last tap, which pays.
+      const benSets = (sets: number) => saveRoutine(tx, { householdId: H, id: benGym, input: gymInput({ memberIds: [4], sets }), by: "p" });
+      assert.equal((await benSets(3)).kind, "ok");
+      await set(benGym, 1, true, TUE);
+      await set(benGym, 2, true, TUE);
+      assert.equal((await benSets(2)).kind, "ok");
+      assert.deepEqual((await gymKidWorkouts(tx, H, TUE)).filter(w => w.kidName === "Ben").map(w => [w.sets, w.setsDone, w.finished]), [[2, 1, false]]);
+      const benLast = await set(benGym, 2, true, TUE);
+      assert.ok(benLast.kind === "ok" && benLast.justFinished && benLast.pointsEarned === 1);
+
+      // Copy to…: the same workout for other kids, skipping its own kid and a kid who has one by that name there.
+      const copied = await copyRoutine(tx, { householdId: H, id: avaGym, memberIds: [1, 4, 5], by: "p" });
+      assert.ok(copied.kind === "ok");
+      assert.deepEqual(copied.made.map(r => [r.memberId, r.name, r.showsOn, r.sets, r.points, r.steps.map(step => step.text).join("|")]),
+        [["5", "Strong", "gym", 2, 1, "10 push-ups|20 jumping jacks"]]);
+      assert.deepEqual(copied.skipped, [{ memberId: "1", why: "own" }, { memberId: "4", why: "has" }]);
+      const cleoGym = Number(copied.made[0].id);
+      assert.deepEqual((await gymKidWorkouts(tx, H, MON)).map(w => w.kidName), ["Ben", "Ava", "Cleo"], "a first name only");
+      // A kitchen routine with that name doesn't count; any case does.
+      assert.equal((await saveRoutine(tx, { householdId: H, input: input({ memberId: 6, name: "strong", points: 0, steps: [{ text: "Run", icon: "run" }] }), by: "p" })).kind, "ok");
+      const toDot = await copyRoutine(tx, { householdId: H, id: avaGym, memberIds: [6], by: "p" });
+      assert.ok(toDot.kind === "ok" && toDot.made.length === 1 && toDot.made[0].showsOn === "gym");
+      const dotAgain = await copyRoutine(tx, { householdId: H, id: cleoGym, memberIds: [6], by: "p" });
+      assert.ok(dotAgain.kind === "ok" && dotAgain.made.length === 0 && dotAgain.skipped[0]?.why === "has");
+      assert.equal((await copyRoutine(tx, { householdId: H, id: avaGym, memberIds: [5, 2], by: "p" })).kind, "noKid", "all or none");
+      assert.equal((await copyRoutine(tx, { householdId: 2, id: avaGym, memberIds: [3], by: "p" })).kind, "missing", "another household's");
+      // Moved to the kitchen, it's the kitchen's (and off the gym screen).
+      assert.equal((await saveRoutine(tx, { householdId: H, id: cleoGym, input: input({ memberId: 5, name: "Strong", points: 0, steps: exercises }), by: "p" })).kind, "ok");
+      assert.ok((await kioskRoutines(tx, H, MON)).some(routine => routine.id === String(cleoGym)));
+      assert.ok(!(await gymKidWorkouts(tx, H, MON)).some(w => w.id === String(cleoGym)));
+      // Deleting one deletes its sets.
+      assert.equal(await deleteRoutine(tx, H, benGym), true);
+      const sets = await tx.execute(sql`SELECT count(*)::int AS n FROM kid_routine_sets WHERE routine_id = ${benGym}`);
+      assert.equal((sets.rows[0] as { n: number }).n, 0);
+    }
+
     // Deleting: only within the household; the ledger row keeps its history.
     assert.equal(await deleteRoutine(tx, 2, routineId), false);
     assert.equal(await deleteRoutine(tx, H, routineId), true);
-    assert.equal(await balanceOf(tx, H, 1), 10, "points already earned stay");
+    assert.equal(await balanceOf(tx, H, 1), 11, "points already earned stay (10, plus the gym's 1)");
 
     throw new Rollback();
   });

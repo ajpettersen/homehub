@@ -1,7 +1,9 @@
 // The gym screen's Workouts tab while its PIN guards them (Settings → Wall
 // screen → Screens → Unlock PIN): a frosted card with the keypad. The PIN is
 // checked by the server (POST /api/kiosk/gym/unlock), which sends no workouts
-// until it's right. Music stays open without it.
+// until it's right. Music stays open without it, and so do the kids' workouts:
+// on a day with one, this keypad opens over their cards from the parents'
+// locked card (`parentsOnly`).
 
 import { useEffect, useState } from "react";
 import { Check, Delete, Loader2, Lock } from "lucide-react";
@@ -13,7 +15,7 @@ const PIN_LENGTH = 4;
 /** A half-typed PIN clears itself after this long untouched. */
 const PIN_IDLE_MS = 30_000;
 
-export function KioskGymLock({ onUnlock, wide, compact, preview = false }: {
+export function KioskGymLock({ onUnlock, wide, compact, preview = false, parentsOnly = false }: {
   /** Resolves to null once unlocked, else what to say ("That PIN isn't right."). */
   onUnlock: (pin: string) => Promise<string | null>;
   /** Landscape: the words beside the keypad. */
@@ -22,6 +24,8 @@ export function KioskGymLock({ onUnlock, wide, compact, preview = false }: {
   compact: boolean;
   /** The signed-in preview: any four digits open it, and it says so. */
   preview?: boolean;
+  /** Over the kids' cards: it guards only the parents' workouts, and says so. */
+  parentsOnly?: boolean;
 }) {
   // The wake listener hears nothing while a keypad is up (lib/kioskPinPads.ts); the gym screen has none yet.
   useKioskPinPad();
@@ -61,14 +65,16 @@ export function KioskGymLock({ onUnlock, wide, compact, preview = false }: {
   return (
     <div className="flex h-full min-h-0 items-center justify-center" data-testid="gym-lock">
       <section
-        aria-label="Workouts are locked"
+        aria-label={parentsOnly ? "Parents' workouts are locked" : "Workouts are locked"}
         className={`rounded-[2rem] ${GLASS} ${wide ? "flex items-center gap-8 px-8 py-6" : "w-full max-w-[26rem] px-6 py-6"}`}
       >
         <div className={`flex flex-col ${wide ? "w-[17rem]" : "items-center text-center"}`}>
           <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/12 text-primary"><Lock className="h-6 w-6" aria-hidden /></span>
-          <h2 className="text-2xl font-semibold leading-tight">Workouts are locked</h2>
+          <h2 className="text-2xl font-semibold leading-tight">{parentsOnly ? "Parents' workouts are locked" : "Workouts are locked"}</h2>
           <p className={`mt-1 text-muted-foreground ${KIOSK_TEXT.body}`}>
-            {preview ? "In this preview, any four digits open it." : "Type the PIN to see today's workouts. Music works without it."}
+            {preview
+              ? "In this preview, any four digits open it."
+              : parentsOnly ? "Type the PIN to see them. The kids' workouts and music work without it." : "Type the PIN to see today's workouts. Music works without it."}
           </p>
           <div className={`mt-4 flex h-8 items-center gap-3 ${wide ? "" : "justify-center"}`} aria-label={`${pin.length} of ${PIN_LENGTH} digits entered`}>
             {Array.from({ length: PIN_LENGTH }, (_, index) => (

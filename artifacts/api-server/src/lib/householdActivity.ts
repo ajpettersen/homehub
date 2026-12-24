@@ -66,6 +66,8 @@ export const ACTIVITY_KINDS = [
   "maintenance.kid_job",
   // Homie learned a new wording at the wall screen (lib/voiceLearned.ts): a count only, never the words.
   "voice.learned",
+  // A kid finished their workout on the gym screen, all its sets (routes/kioskGymKids.ts, migration 0151).
+  "workout.kid_done",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -159,6 +161,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   // Approved where paid chores are (Kids → Chores).
   "maintenance.kid_job": "/kids",
   "voice.learned": "/settings?section=voice-learned",
+  "workout.kid_done": "/kids?view=routines",
 };
 
 /**
@@ -401,6 +404,8 @@ export function activityText(item: {
       + (item.detail ? ` · ${item.detail}` : "");
     // A count only: the words are in Settings → Voice → What Homie learned, where the link goes.
     case "voice.learned": return n > 1 ? `learned ${n} new phrases at the wall screen` : "learned a new phrase at the wall screen";
+    // The actor is the kid; target the workout's name (a routine a parent named), detail "at the gym screen".
+    case "workout.kid_done": return (n > 1 ? `finished ${n} workouts` : `finished the workout ${t ?? ""}`.trim()) + (item.detail ? ` · ${item.detail}` : "");
     default: return "did something";
   }
 }

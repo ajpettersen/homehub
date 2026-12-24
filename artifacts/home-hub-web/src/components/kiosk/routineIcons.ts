@@ -1,7 +1,7 @@
 import {
-  Apple, Backpack, Bath, Bed, BookOpen, Brush, Clapperboard, CookingPot, Dog, Footprints, Gamepad2, Gift, GlassWater, Guitar,
-  Heart, IceCreamCone, Moon, MonitorOff, Music, NotebookPen, Package, Pill, Shirt, ShowerHead, Smile, Sparkles, Sprout, Star,
-  Sun, Trash2, TreePine, Utensils, WashingMachine, type LucideIcon,
+  Apple, Backpack, Bath, Bed, Bike, BookOpen, Brush, Clapperboard, CookingPot, Dog, Dumbbell, Footprints, Gamepad2, Gift, GlassWater, Guitar,
+  Heart, HeartPulse, IceCreamCone, Moon, MonitorOff, Music, NotebookPen, Package, PersonStanding, Pill, Shirt, ShowerHead, Smile, Sparkles, Sprout, Star,
+  Sun, Timer, Trash2, TreePine, Trophy, Utensils, Volleyball, WashingMachine, Wind, Zap, type LucideIcon,
 } from "lucide-react";
 
 // The pictures a routine step, a chore or a reward can use: a fixed set, no
@@ -42,6 +42,16 @@ export const ROUTINE_ICON_SET: Record<string, { Icon: LucideIcon; label: string 
   "game": { Icon: Gamepad2, label: "Game" },
   "treat": { Icon: IceCreamCone, label: "Treat" },
   "gift": { Icon: Gift, label: "Gift" },
+  // Kids' workouts on the gym screen (Kids → Routines → Shows on: Gym screen).
+  "dumbbell": { Icon: Dumbbell, label: "Weights" },
+  "run": { Icon: Wind, label: "Run" },
+  "jump": { Icon: Zap, label: "Jump" },
+  "bike": { Icon: Bike, label: "Bike" },
+  "stretch": { Icon: PersonStanding, label: "Stretch" },
+  "timer": { Icon: Timer, label: "Timed" },
+  "heart": { Icon: HeartPulse, label: "Cardio" },
+  "ball": { Icon: Volleyball, label: "Ball" },
+  "trophy": { Icon: Trophy, label: "Trophy" },
   "star": { Icon: Star, label: "Anything" },
 };
 

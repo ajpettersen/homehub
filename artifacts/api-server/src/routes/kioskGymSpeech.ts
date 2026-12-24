@@ -61,6 +61,16 @@ export const GYM_SPEECH_CHECK_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(120, MINUTE), perHousehold: false },
 ];
 
+/**
+ * Every /speak-stream request, refused or not, before the cheer check (which reads the household's
+ * children): its own bucket, so neither a stream of refused lines nor real cheers use up the tablet voice's
+ * checks above. Well over the 12 fresh lines a minute, so lines said before (from the cache) still flow.
+ */
+export const GYM_STREAM_ASK_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: true },
+];
+
 /** The line as the screen would say it, or null when the body isn't one short line. */
 function lineFrom(req: Request): string | null {
   const text = req.body?.text;
@@ -197,6 +207,14 @@ router.post("/kiosk/gym/voice/speak-stream", requireWorkoutScreen, async (req, r
       res.status(400).json({ error: "Send { text } (a short line)." });
       return;
     }
+    // Noticed from here on: a screen that gives up before the paid call starts never starts it.
+    const cancel = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
+    if (!takeVoiceSlot(GYM_STREAM_ASK_LIMITS, scope.householdId)) {
+      req.log.info({ ms: Date.now() - started, reason: "limit", streamed: true }, "Gym screen speech");
+      res.status(429).json({ error: "limit" });
+      return;
+    }
     if (!(await isGymCheer(scope.householdId, line))) {
       req.log.info({ ms: Date.now() - started, reason: "not_a_cheer", streamed: true }, "Gym screen speech");
       res.status(422).json({ error: "The gym screen only says congratulations." });
@@ -204,8 +222,10 @@ router.post("/kiosk/gym/voice/speak-stream", requireWorkoutScreen, async (req, r
     }
     const { sound } = await speechOf(scope);
     voiceName = speechSoundId(sound);
-    const cancel = new AbortController();
-    res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
+    if (cancel.signal.aborted || res.destroyed) {
+      req.log.info({ ms: Date.now() - started, reason: "gone", streamed: true }, "Gym screen speech");
+      return;
+    }
     // A cheer needs no moderation (its shape and names are checked above); what the model
     // actually said is still checked in speakLine before it's kept or sent whole.
     const outcome = await speakLineShared(scope.householdId, line, sound, {

@@ -3,14 +3,15 @@ import { applyTheme } from "@/lib/themes";
 import { applyClockFont } from "@/lib/kioskClockFonts";
 import { GymPreviewNotAdmin, loadGymPreview, type GymPreviewData } from "@/lib/gymPreview";
 import type { GymToday, GymWorkout } from "@/lib/gymScreen";
+import { answerHere, withAnswer, type GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymScreen } from "@/components/kiosk/KioskGymScreen";
 import type { MusicSource, MusicSpeaker } from "@/components/kiosk/KioskMusic";
 
 // The gym screen inside the preview (pages/GymPreview.tsx draws this page in a frame the tablet's size). It is
 // the screen's own code, fed from the signed-in app's routes instead of /api/kiosk (lib/gymPreview.ts): today's
-// workouts for the screen's people, the wall screen's look, and a made-up song for the music. Nothing is sent
-// anywhere: any four digits open the keypad, Done and Lock change only what this page shows, and the music's
-// buttons are off.
+// workouts for the screen's people, the kids' gym workouts from Kids → Routines, the wall screen's look, and a
+// made-up song for the music. Nothing is sent anywhere: any four digits open the keypad, Done, a kid's sets and
+// Lock change only what this page shows (no stars are given), and the music's buttons are off.
 
 /** A made-up song in the screen's room, every control off (no new music power: AJ's preview only shows it). */
 function sampleMusic(room: string | null): MusicSource {
@@ -44,6 +45,8 @@ export default function GymPreviewFrame() {
   const [data, setData] = useState<GymPreviewData | { problem: string } | null>(null);
   const [locked, setLocked] = useState(view === "locked");
   const [done, setDone] = useState<Record<string, boolean>>({});
+  // The kids' sets as tapped here, by workout; the next load starts them again.
+  const [kidSets, setKidSets] = useState<Record<string, GymKidWorkout>>({});
 
   // Once, and again when the window comes back (Harper may have changed today's plan meanwhile).
   useEffect(() => {
@@ -79,6 +82,12 @@ export default function GymPreviewFrame() {
     setDone(current => ({ ...current, [workout.id]: value }));
     return null;
   }, []);
+  // A kid's set, answered here as the server would (in order, the last one done comes back); nothing is saved.
+  const onKidSet = useCallback(async (workout: GymKidWorkout, set: number, value: boolean) => {
+    const answer = answerHere(workout, set, value);
+    if (answer.ok) setKidSets(current => ({ ...current, [workout.id]: withAnswer(workout, answer) }));
+    return answer;
+  }, []);
   const nothing = useCallback(() => undefined, []);
   const lockNow = useCallback(() => setLocked(true), []);
 
@@ -89,9 +98,10 @@ export default function GymPreviewFrame() {
     return <div role="alert" className="flex h-[100dvh] items-center justify-center bg-background px-8 text-center text-lg text-foreground">{data.problem}</div>;
   }
   const today: GymToday = { ...data.today, workouts: data.today.workouts.map(workout => (workout.id in done ? { ...workout, done: done[workout.id] } : workout)) };
+  const kids = data.kids.map(workout => kidSets[workout.id] ?? workout);
   return (
     <KioskGymScreen
-      state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, problem: null }}
+      state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, kids, problem: null }}
       music={sampleMusic(data.room)}
       photoPath="/api/household/kiosk-photo"
       preview
@@ -99,6 +109,7 @@ export default function GymPreviewFrame() {
       onUnlock={onUnlock}
       onLock={lockNow}
       onToggle={onToggle}
+      onKidSet={onKidSet}
       onTouch={nothing}
       onRest={nothing}
     />
