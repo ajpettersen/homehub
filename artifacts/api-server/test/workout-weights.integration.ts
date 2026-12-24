@@ -239,6 +239,38 @@ try {
   assert.deepEqual(remade.map(entry => entry.exerciseId).sort(), ["1004", "1004"], "matched to the new row by its words");
   ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1004", memberId: "2", lbs: 27.5 }), 200, "and still fixable");
 
+  // A moved workout: a fix or clear works on the day the weight was logged, never another day's solo weight.
+  const d1 = addMaintenanceDays(today, -5), d2 = addMaintenanceDays(today, -4);
+  await admin.query(`
+    INSERT INTO workouts (id, member_id, title, workout_date, scheduled_date, scheduled_timezone, session_status, session_kind)
+      VALUES (104, 1, 'Moved', '${d1}', '${d1}', '${ZONE}', 'completed', 'weekly_plan');
+    INSERT INTO workout_participants (workout_id, member_id) VALUES (104, 1), (104, 2);
+    INSERT INTO workout_exercises (id, workout_id, sort_order, name, sets, reps) VALUES (1040, 104, 0, 'Reverse lunge', 2, 8);
+    INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day, workout_id, workout_exercise_id) VALUES
+      (9020, 1, 2, 'reverse lunge', 'Reverse lunge', 40, '${d1}', 104, 1040),
+      (9021, 1, 2, 'reverse lunge', 'Reverse lunge', 60, '${d2}', NULL, NULL);
+    INSERT INTO workout_weight_sharers (weight_id, member_id) VALUES (9020, 1), (9020, 2), (9021, 2);
+    UPDATE workouts SET workout_date = '${d2}', scheduled_date = '${d2}' WHERE id = 104;
+  `);
+  const lunges = async () => (await admin.query(`SELECT day::text AS day, half_lbs AS half FROM workout_weights WHERE member_id = 2 AND exercise_key = 'reverse lunge' ORDER BY day`)).rows;
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: 22.5 }), 200, "AJ fixes Emily's shared weight on the moved workout");
+  assert.deepEqual(await lunges(), [{ day: d1, half: 45 }, { day: d2, half: 60 }], "fixed on its own day; her solo one untouched");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: 25 }, "emily"), 200, "Emily fixes her own");
+  assert.deepEqual(await lunges(), [{ day: d1, half: 50 }, { day: d2, half: 60 }], "the owner's fix uses the logged day too");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: null }), 200, "AJ clears it");
+  assert.deepEqual(await lunges(), [{ day: d2, half: 60 }], "cleared on its day; the solo one stays");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "2", lbs: 30 }), 404, "nothing left of hers to fix: adding is only for yourself");
+  ok(await call("PUT", "/workout-sessions/104/weights", { exerciseId: "1040", memberId: "1", lbs: 30 }), 200, "AJ adds his own");
+  assert.equal((await admin.query(`SELECT day::text AS day FROM workout_weights WHERE member_id = 1 AND exercise_key = 'reverse lunge'`)).rows[0].day, d2, "a new one goes on the workout's day");
+  assert.equal(ok(await call("GET", "/workout-sessions/104/weights"), 200, "AJ's view").me, "1", "who is asking");
+
+  // Someone leaving a shared workout: that workout answers 404, but the weights shared then stay in their list.
+  await admin.query(`DELETE FROM workout_participants WHERE workout_id = 100 AND member_id = 2`);
+  ok(await call("GET", "/workout-sessions/100/weights", undefined, "emily"), 404, "Emily left the workout");
+  ok(await call("PUT", "/workout-sessions/100/weights", { exerciseId: "1004", memberId: "2", lbs: 30 }, "emily"), 404, "nor changes it there");
+  const emilyList = ok(await call("GET", "/workout-weights", undefined, "emily"), 200, "Emily's list").people as any[];
+  assert.ok(emilyList.find(person => person.memberId === "1")?.exercises.find((entry: any) => entry.key === "goblet squat")?.recent.some((entry: any) => entry.workoutId === "100"), "AJ's weights shared then are still in her list");
+
   // A member merge keeps who took part: the duplicate AJ's weight shared with Emily is AJ's, still shared.
   await admin.query(`INSERT INTO workout_weights (id, household_id, member_id, exercise_key, exercise, half_lbs, day)
     VALUES (9010, 1, 5, 'curl', 'Curl', 40, '${yesterday}'), (9011, 1, 2, 'curl', 'Curl', 20, '${yesterday}');

@@ -177,15 +177,21 @@ export async function weightsOnWorkout(ex: Executor, householdId: number, workou
   return out;
 }
 
-/** Whether `viewer` may change `memberId`'s weight logged on this workout for these words: their own, or one logged while the viewer took part. */
-export async function mayChangeWeight(ex: Executor, householdId: number, workoutId: number, name: string, memberId: number, viewer: number): Promise<boolean> {
-  if (memberId === viewer) return true;
-  if (!(await ready(ex))) return false;
-  const answer = await ex.execute(sql`SELECT 1 FROM workout_weights w
-    JOIN workout_weight_sharers sh ON sh.weight_id = w.id AND sh.member_id = ${viewer}
+/**
+ * Whether `viewer` may change `memberId`'s weight on this workout for these words, and on which day: the logged
+ * row's own day (a workout moved since keeps its weight where it was logged, and a fix never touches another day's
+ * solo weight), else `workoutDay`. Their own always (an add when none is logged); another's only one logged while
+ * the viewer took part. Null: not allowed.
+ */
+export async function mayChangeWeight(ex: Executor, householdId: number, workoutId: number, name: string, memberId: number, viewer: number, workoutDay: string): Promise<{ day: string } | null> {
+  if (!(await ready(ex))) return memberId === viewer ? { day: workoutDay } : null;
+  const answer = await ex.execute(sql`SELECT w.day::text AS day FROM workout_weights w
     WHERE w.household_id = ${householdId} AND w.workout_id = ${workoutId} AND w.member_id = ${memberId} AND w.exercise_key = ${exerciseKey(name)}
-    LIMIT 1`);
-  return answer.rows.length > 0;
+      AND (${memberId === viewer} OR EXISTS (SELECT 1 FROM workout_weight_sharers sh WHERE sh.weight_id = w.id AND sh.member_id = ${viewer}))
+    ORDER BY w.day DESC, w.id DESC LIMIT 1`);
+  const row = answer.rows[0] as { day: string } | undefined;
+  if (row) return { day: row.day };
+  return memberId === viewer ? { day: workoutDay } : null;
 }
 
 // ── Limits at the gym screen (in memory, like the screen's other caps) ───────

@@ -15,12 +15,14 @@ type Person = { id: string; name: string; color?: string | null };
 
 const key = (workoutId: string) => ["workout-weights", workoutId];
 
-async function readWeights(workoutId: string): Promise<LoggedWeight[] | null> {
+export interface WorkoutWeightsData { weights: LoggedWeight[]; me: string | null }
+
+async function readWeights(workoutId: string): Promise<WorkoutWeightsData | null> {
   const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, { credentials: "include", cache: "no-store" });
   if (response.status === 403 || response.status === 404) return null;
   if (!response.ok) throw new Error("weights");
-  const body = await response.json() as { weights?: LoggedWeight[] };
-  return body.weights ?? [];
+  const body = await response.json() as { weights?: LoggedWeight[]; me?: string | null };
+  return { weights: body.weights ?? [], me: body.me ?? null };
 }
 
 /** The workout's logged weights, or null where this account can't see them. */
@@ -35,7 +37,8 @@ export function typedWeight(text: string): number | null {
 }
 
 /** Each participant's logged weight on one exercise, with a pencil to fix it. */
-export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { workoutId: string; exerciseId: string; people: Person[]; weights: LoggedWeight[] }) {
+export function ExerciseWeights({ workoutId, exerciseId, people, data }: { workoutId: string; exerciseId: string; people: Person[]; data: WorkoutWeightsData }) {
+  const { weights, me } = data;
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -63,10 +66,11 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
     return (
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {undo.bar}
-        {people.map(person => (
+        {/* Adding is only for yourself: another's weight is theirs to log (a shared one shows below, fixable). */}
+        {people.filter(person => person.id === me).map(person => (
           <button key={person.id} type="button" onClick={() => { setEditing(person.id); setText(""); setProblem(null); }}
             className="rounded-full border border-dashed border-border px-2 py-0.5 text-xs font-semibold text-muted-foreground hover:text-foreground">
-            + {person.name.split(/\s+/)[0]}'s weight
+            + Your weight
           </button>
         ))}
         {problem && <p role="alert" className="w-full text-xs font-medium text-destructive">{problem}</p>}
@@ -93,7 +97,7 @@ export function ExerciseWeights({ workoutId, exerciseId, people, weights }: { wo
   return (
     <div className="mt-1.5 space-y-1">
       <div className="flex flex-wrap gap-1.5">
-        {logged.map(({ person, lbs }) => editing === person.id ? (
+        {logged.filter(entry => entry.lbs !== null || entry.person.id === me).map(({ person, lbs }) => editing === person.id ? (
           <form key={person.id} className="flex items-center gap-1" onSubmit={event => { event.preventDefault(); const value = typedWeight(text); if (value === null) setProblem("0 to 999.5 lb, in halves (22.5)."); else void save(person.id, value); }}>
             <span className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold" style={personStyle(person.color)}>{person.name.slice(0, 1).toUpperCase()}</span>
             <input autoFocus inputMode="decimal" value={text} onChange={event => setText(event.target.value)} aria-label={`${person.name}'s weight in pounds`}

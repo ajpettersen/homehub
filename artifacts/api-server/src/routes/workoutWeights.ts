@@ -78,7 +78,8 @@ router.get("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
       .where(eq(workoutExercisesTable.workoutId, workoutId));
     // Yours, and others' logged while you took part; the key sees all.
     const weights = await weightsOnWorkout(db, self.householdId, workoutId, exercises, req.homehubAgent ? undefined : self.memberId);
-    res.json({ weights });
+    // `me`: who is asking, so the app offers adding a weight only for yourself.
+    res.json({ weights, me: req.homehubAgent ? null : String(self.memberId) });
   } catch (err) {
     fail(req, res, "Failed to read a workout's weights", err);
   }
@@ -101,8 +102,10 @@ router.put("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
       .where(and(eq(workoutExercisesTable.id, exerciseId), eq(workoutExercisesTable.workoutId, workoutId))).limit(1);
     if (!exercise) { res.status(404).json({ error: "Exercise not found" }); return; }
     // Your own, or another's only when it was logged while you took part (joining later gives nothing).
-    if (!(await mayChangeWeight(db, self.householdId, workoutId, exercise.name, memberId, self.memberId))) { res.status(404).json({ error: "Weight not found" }); return; }
-    const day = found.workout.scheduledDate ?? found.workout.workoutDate;
+    const allowed = await mayChangeWeight(db, self.householdId, workoutId, exercise.name, memberId, self.memberId, found.workout.scheduledDate ?? found.workout.workoutDate);
+    if (!allowed) { res.status(404).json({ error: "Weight not found" }); return; }
+    // The logged row's own day (a moved workout's weight stays where it was logged), else the workout's.
+    const day = allowed.day;
     const saved = await saveWeight(db, { householdId: self.householdId, memberId, name: exercise.name, lbs, day, workoutId, exerciseId });
     if (saved.kind === "needsMigration") { res.status(503).json({ error: "Weights aren't switched on yet." }); return; }
     res.json({ ok: true, lbs: saved.lbs });

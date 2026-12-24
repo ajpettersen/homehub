@@ -517,7 +517,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                             {exercise.notes && <p className="mt-1 text-xs italic text-muted-foreground">{exercise.notes}</p>}
                             {/* What each person lifted (the gym screen's pad), fixable here; only for people taking part. */}
                             {selectedWeights.data && (
-                              <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} weights={selectedWeights.data} />
+                              <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} data={selectedWeights.data} />
                             )}
                           </div>
                         </div>
