@@ -1454,7 +1454,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     (never more than 2 minutes after it was first lowered, however many
     follow-ups). Putting it back reads again first and skips a speaker someone
     turned, regrouped or moved meanwhile; a volume or move from the Music tab
-    forgets it (`forgetDuck`). A failed put-back is tried once more.
+    forgets it (`forgetDuck`); a volume set on the gym screen forgets only
+    what was lowered in its own rooms (`forgetDuckIn`). A failed put-back is tried once more.
     A speaker whose volume can't be set is paused, as before.
   - **A conversation, like a voice assistant in a car** (the owner's ask,
     2026-12-13). After every reply, answer or action, it listens without
@@ -2184,17 +2185,74 @@ screen) or `workout` (a tablet in the gym). Things to know:
   a 403 from the gym routes). `openWallScreen` skips pairing when the
   browser is already paired, because the sign-in pairing route can't see
   the kiosk cookie (its path is `/api/kiosk`) and would make a new screen.
-- **The workout screen** shows today's workouts (the household's workout
-  timezone) for the parents picked for that screen: exercises, the current
-  and next one in big type, and an interval / rest timer that runs on the
-  screen (`lib/workoutTimer.ts`, state in localStorage per day and workout,
-  `test:workout-timer`). Sets are only tracked on the screen; the server
-  is told only "checked off" or "undo" for a planned workout dated today
-  (30 changes a day per screen). Workout notes stay in the app; exercise
-  notes show. The workout picked and a no-exercise workout's stopwatch are
-  kept for the day too. Leaving it is holding the clock, only on a browser
-  signed in to HomeHub (no exit PIN there yet). Nothing is logged about
-  workout contents. No voice or music there yet.
+- **The workout screen** (AJ, 2026-12-23; `pages/WorkoutScreen.tsx`,
+  `components/kiosk/KioskGymScreen.tsx`, `KioskGymWorkouts.tsx`,
+  `KioskGymLock.tsx`, `KioskGymRest.tsx`, `lib/gymScreen.ts` on both sides,
+  `routes/kioskGym.ts`, `routes/kioskWorkout.ts`, migration 0148
+  `kiosk_gym_settings`) is the sport court's "little Homie", a Lenovo Tab M8
+  (8", about 962×601 CSS pixels; check 853×533 too). It looks like the kitchen
+  wall screen with fewer features: the wall screen's background (a photo
+  comes from `GET /api/kiosk/gym/photo`) behind frosted cards, the clock in
+  the clock font, a `KioskTabBar` with Workouts and Music (and Lock while
+  unlocked), and light and dark by the clock (dark 7 PM–7 AM, since it has no
+  weather). Workouts are today's (the workout timezone) for the parents
+  picked for the screen, ordered by scheduled time, else as added: each a
+  glass card with whose, title and every exercise (sets × reps, weight, time,
+  notes), in columns when it's alone, paged per card, never cut off. Done
+  ("Sure?") and Undo work for a planned workout dated today (30 changes a day
+  per screen). There's no timer or set tracking (Harper sets the cadence),
+  and workout notes stay in the app. Leaving it is holding the clock, only on
+  a browser signed in to HomeHub. Nothing is logged about workout contents.
+- **Unlock PIN** (Settings → Wall screen → Screens, workout screens only): 4
+  digits, scrypt in `kiosk_gym_settings.pin_hash`, with its own misses (5
+  lock it 15 minutes, counted before the check) and rate limits, never the
+  exit PIN's. **It guards the workouts only.** While locked,
+  `/api/kiosk/workout/*` and the people's photos answer 423
+  (`requireGymUnlocked`) and Workouts is a keypad. An unlock is held in
+  server memory per screen (a deploy relocks) until 10 minutes after the last
+  touch (a command such as `/kiosk/gym/still-here`, at most every 20 s; a GET
+  or HEAD never counts) or Lock. No PIN means always open. After 10 minutes
+  untouched the screen rests on the resting clock (with the Music tile while
+  something plays); a tap goes to Workouts when there's one today and they're
+  open, else Music.
+- **Gym music is open to anyone at the screen, PIN or not** (AJ,
+  2026-12-23). It's the kitchen's `MusicTab` with a fixed `source`
+  (`/api/kiosk/gym/music*`, `lib/gymMusic.ts`), playing in the Sonos rooms
+  ticked for the screen in Settings (1–8, e.g. Sport Court and Sport Court 2;
+  `music_room_ids` / `music_room_names`), read from the row on every request
+  and never from the request. No place picker, no other room or speaker.
+  Plays go through `playIn` with all the rooms (grouped like a kitchen play),
+  controls through `controlPlaybackIn` (`placeNow` in `lib/musicControl.ts`:
+  the kitchen's Sonos-or-Spotify rule and pause hold, aimed at the group the
+  rooms are in). It shares the household's music limits and its one Spotify
+  stream (a gym play takes Spotify from wherever it was playing: the owner's
+  call), and explicit stays off through the kitchen's code. A play Spotify
+  can't reach answers `spotify_not_found` in the kitchen's words and the bar
+  offers `KioskSonosFix`. Gym plays pass `wake: false` to `playIn`: never a
+  Sonos Favorite (it can't be checked for explicit songs), never a wake or a
+  move to an old Spotify id, never a borrowed helper room (only the lead room
+  of a group a gym room is already in), and nothing added to the household's
+  failed-wake memory. On Spotify, shuffle and repeat name the gym's speaker
+  like pause and volume do. A volume set at the gym forgets Homie's lowering
+  only in its own rooms (`forgetDuckIn` in `lib/voiceDuck.ts`). Settings
+  lists Sonos's own rooms (`GET /api/household/kiosk-screens/music-rooms`,
+  admins, a fresh cloud answer only), and `PUT …/:id/music-rooms` accepts
+  only those or the saved ones.
+- **Preview** (Settings → Wall screen → Screens → "Preview gym screen",
+  `/gym-preview`, `pages/GymPreview.tsx`, `GymPreviewFrame.tsx`,
+  `lib/gymPreview.ts`; admins, even with no gym screen): draws the real gym
+  screen in a frame at 11" (1280×800) or 8" (962×601) landscape, Open /
+  Locked / Resting, Day / Night, from the signed-in app's own routes (never
+  `/api/kiosk`). Only the screens list's 403 means "not an admin"; a 403 on
+  the workout reads (an admin who isn't a parent, see Workouts) shows the
+  empty Workouts state. Any four digits unlock it locally, and the music is
+  a sample with its buttons off. Dev fake: `dev/kiosk-fake-gym.js`.
+- Before 0148 the gym screen has no lock or music and saving answers 503.
+  The row goes when the screen is removed. Switched to Home it's kept,
+  unused (every gym route needs the workout role), so back as a workout
+  screen it has the same PIN, rooms and wrong tries; any role change locks
+  it at once. Logs carry counts, codes and ms only. Tests: `test:kiosk-gym`
+  (api, integration; and web), `test:gym-screen`, `test:voice-duck`.
 
 ## Hatch alarms (Kids → Alarms)
 
@@ -2674,14 +2732,16 @@ Things to know:
   (`kept_playing` / `paused` / `stopped` / `failed`), so check Railway for
   which happens on real speakers. There is no Sonos or Spotify cloud API that loads a
   Spotify link onto a room Spotify can't see; only Sonos Favorites and Sonos
-  playlists start music on any room (researched 2026-12-11).
+  playlists start music on any room (researched 2026-12-11). Never for the
+  gym screen's plays (`wake: false`): it shows the Fix line instead.
 - **Idle rooms drop out of Spotify Connect.** Every Spotify device list the
   server reads remembers each speaker's id (`lib/spotifySpeakerMemory.ts`,
   saved in `spotify_speakers`, migration 0061, so a deploy doesn't forget
   them; memory only until it's applied). A room Spotify no longer lists is reached by, in order: a
   transfer to its old id (only when nothing plays on another device), then
   waking it with a favorite (Spotify, else a Sonos playlist, else a station;
-  stopped again if it doesn't help). The wall screen's Sonos poll also keeps
+  stopped again if it doesn't help); the gym screen's plays skip both steps
+  (`wake: false`). The wall screen's Sonos poll also keeps
   the room HomeHub last played in ready (`keepRoomsReady`, every 5 minutes at
   most, for an hour after that play): a paused transfer to its old id, only
   when nothing at all is the current Spotify speaker and the room isn't playing
