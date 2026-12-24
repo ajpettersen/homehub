@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import {
   db,
   exerciseLibraryTable,
@@ -31,7 +31,11 @@ import {
 } from "@workspace/api-zod";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
+import {
+  getApprovedHouseholdScope,
+  isApprovedLinkedAdultScope,
+  requireApprovedLinkedAdult,
+} from "../middlewares/requireApprovedHousehold";
 import { parseRecipeImage } from "./ai";
 import {
   AgentSyncNeedsMigration,
@@ -49,6 +53,45 @@ import { isWorkoutAnswer, pushedDate } from "../lib/workoutReminderRules";
 
 const router = Router();
 const muscleGroups = new Set<string>(MUSCLE_GROUPS);
+
+export const WORKOUTS_PARENTS_ONLY = "Workouts are for parents' own accounts";
+
+/**
+ * Workouts are the parents' own (security review, 2026-12-23). Every route in
+ * this file except GET /workout-status starts with this, before anything is
+ * read, checked or written: only an approved family account linked to a
+ * parent record gets past (isApprovedLinkedAdultScope, admin or not), and it
+ * sees the whole household's workouts, both parents' and Together ones, as
+ * before. A cleaner, a kid's login or an adult not linked to a parent gets
+ * 403. Nobody else can take part in a workout to see it: every participant is
+ * a parent (validateAdultIds), a parent with a login can't be made a child
+ * (routes/family.ts), and the scope carries only a parent's link
+ * (lib/propertyAuthorization.ts). Harper's key acts as the owner, a linked
+ * parent, so it passes. test:workout-access calls every route here as each
+ * kind of account and fails on a route that doesn't start with this.
+ */
+export function workoutParentsOnly(_req: Request, res: Response, next: NextFunction): void {
+  if (!isApprovedLinkedAdultScope(getApprovedHouseholdScope(res))) {
+    res.status(403).json({ error: WORKOUTS_PARENTS_ONLY });
+    return;
+  }
+  next();
+}
+
+/**
+ * What a failure log line may say: the error's name and code, never the
+ * error itself. A failed query's message and params (drizzle's
+ * DrizzleQueryError) hold the workout's title, notes and exercises.
+ */
+function failure(err: unknown): { errName?: string; code?: string } {
+  const error = err as { name?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
+  const code = typeof error?.cause?.code === "string" ? error.cause.code
+    : typeof error?.code === "string" ? error.code : undefined;
+  return {
+    ...(typeof error?.name === "string" ? { errName: error.name } : {}),
+    ...(code ? { code } : {}),
+  };
+}
 
 function id(value: unknown): number | null {
   const parsed = Number(value);
@@ -273,7 +316,7 @@ function completedAtFrom(value: unknown): Date | null | "bad" {
   return date;
 }
 
-router.get("/workouts", async (req, res) => {
+router.get("/workouts", workoutParentsOnly, async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
     // ?externalId= looks one workout up by the assistant's own id (0 or 1 results).
@@ -303,13 +346,15 @@ router.get("/workouts", async (req, res) => {
     res.json(await Promise.all(rows.map(row => formatWorkout(row.workout))));
   } catch (err) {
     if (externalIdError(res, err)) return;
-    req.log.error({ err }, "Failed to list workouts");
+    req.log.error(failure(err), "Failed to list workouts");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
 // Whether the signed-in person takes part in any workout: the app hides
-// Workouts from its nav until they do. Yes/no only, about the caller.
+// Workouts from its nav until they do. Yes/no only, about the caller. The one
+// route here without workoutParentsOnly: everyone else gets "no" (never 403,
+// which the nav reads as "not sure" and would show Workouts for).
 router.get("/workout-status", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
@@ -333,7 +378,7 @@ router.get("/workout-status", async (req, res) => {
   }
 });
 
-router.post("/workouts", async (req, res) => {
+router.post("/workouts", workoutParentsOnly, async (req, res) => {
   const parsed = CreateWorkoutBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout", parsed.error.flatten());
   const participantIds = parsed.data.participantIds?.length
@@ -380,12 +425,12 @@ router.post("/workouts", async (req, res) => {
   } catch (err) {
     if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already logged for these participants and date" });
-    req.log.error({ err }, "Failed to create workout");
+    req.log.error(failure(err), "Failed to create workout");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.get("/workouts/:id", async (req, res) => {
+router.get("/workouts/:id", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   if (!workoutId) return badRequest(res, "Invalid workout id");
   try {
@@ -393,12 +438,12 @@ router.get("/workouts/:id", async (req, res) => {
     if (!workout) return res.status(404).json({ error: "Workout not found" });
     res.json(await formatWorkout(workout, true));
   } catch (err) {
-    req.log.error({ err }, "Failed to get workout");
+    req.log.error(failure(err), "Failed to get workout");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.put("/workouts/:id", async (req, res) => {
+router.put("/workouts/:id", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   if (!workoutId) return badRequest(res, "Invalid workout id");
   const parsed = UpdateWorkoutBody.safeParse(req.body);
@@ -482,12 +527,12 @@ router.put("/workouts/:id", async (req, res) => {
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already logged for these participants and date" });
     if ((err as Error).message === "MISSING") return res.status(404).json({ error: "Workout not found" });
     if ((err as Error).message === "INVALID_PARTICIPANTS") return badRequest(res, "Every participant must be a unique active adult in this household");
-    req.log.error({ err }, "Failed to update workout");
+    req.log.error(failure(err), "Failed to update workout");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.delete("/workouts/:id", async (req, res) => {
+router.delete("/workouts/:id", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   if (!workoutId) return badRequest(res, "Invalid workout id");
   try {
@@ -498,12 +543,12 @@ router.delete("/workouts/:id", async (req, res) => {
     await db.delete(workoutsTable).where(eq(workoutsTable.id, workoutId));
     res.status(204).send();
   } catch (err) {
-    req.log.error({ err }, "Failed to delete workout");
+    req.log.error(failure(err), "Failed to delete workout");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.get("/workout-sessions", async (req, res) => {
+router.get("/workout-sessions", workoutParentsOnly, async (req, res) => {
   const weekStart = dateOnly(req.query.weekStart);
   if (!weekStart) return badRequest(res, "weekStart must be a date-only value");
   const memberId = req.query.memberId === undefined ? null : id(req.query.memberId);
@@ -531,12 +576,12 @@ router.get("/workout-sessions", async (req, res) => {
       )).orderBy(asc(sessionDate), asc(workoutsTable.id));
     res.json(await Promise.all(rows.map(row => formatWorkout(row.workout))));
   } catch (err) {
-    req.log.error({ err }, "Failed to list workout sessions");
+    req.log.error(failure(err), "Failed to list workout sessions");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.get("/workout-sessions/overdue", async (req, res) => {
+router.get("/workout-sessions/overdue", workoutParentsOnly, async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
     const [preferences] = await db.select().from(workoutPreferencesTable)
@@ -550,12 +595,12 @@ router.get("/workout-sessions/overdue", async (req, res) => {
       .orderBy(asc(workoutsTable.scheduledDate));
     res.json(await Promise.all(rows.map(row => formatWorkout(row.workout))));
   } catch (err) {
-    req.log.error({ err }, "Failed to list overdue workout sessions");
+    req.log.error(failure(err), "Failed to list overdue workout sessions");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.post("/workout-sessions", async (req, res) => {
+router.post("/workout-sessions", workoutParentsOnly, async (req, res) => {
   const parsed = ScheduleWorkoutSessionBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout session", parsed.error.flatten());
   const scheduledDate = dateOnly(parsed.data.scheduledDate);
@@ -585,12 +630,12 @@ router.post("/workout-sessions", async (req, res) => {
   } catch (err) {
     if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already scheduled for these participants and date" });
-    req.log.error({ err }, "Failed to schedule workout session");
+    req.log.error(failure(err), "Failed to schedule workout session");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.post("/workout-sessions/:id/complete", async (req, res) => {
+router.post("/workout-sessions/:id/complete", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   const parsed = CompleteWorkoutSessionBody.safeParse(req.body);
   if (!workoutId || !parsed.success) return badRequest(res, "Invalid workout completion");
@@ -619,12 +664,12 @@ router.post("/workout-sessions/:id/complete", async (req, res) => {
     }
     res.json(await formatWorkout(updated, true));
   } catch (err) {
-    req.log.error({ err }, "Failed to complete workout session");
+    req.log.error(failure(err), "Failed to complete workout session");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.post("/workout-sessions/:id/status", async (req, res) => {
+router.post("/workout-sessions/:id/status", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   const parsed = UpdateWorkoutSessionStatusBody.safeParse(req.body);
   if (!workoutId || !parsed.success) return badRequest(res, "Invalid workout session status");
@@ -660,12 +705,12 @@ router.post("/workout-sessions/:id/status", async (req, res) => {
     }
     res.json(await formatWorkout(updated, true));
   } catch (err) {
-    req.log.error({ err }, "Failed to update workout session status");
+    req.log.error(failure(err), "Failed to update workout session status");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.post("/workout-sessions/:id/reschedule", async (req, res) => {
+router.post("/workout-sessions/:id/reschedule", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   const parsed = RescheduleWorkoutSessionBody.safeParse(req.body);
   const scheduledDate = parsed.success ? dateOnly(parsed.data.scheduledDate) : null;
@@ -695,7 +740,7 @@ router.post("/workout-sessions/:id/reschedule", async (req, res) => {
     res.json(await formatWorkout(updated, true));
   } catch (err) {
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already scheduled for these participants and date" });
-    req.log.error({ err }, "Failed to reschedule workout session");
+    req.log.error(failure(err), "Failed to reschedule workout session");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -704,7 +749,7 @@ router.post("/workout-sessions/:id/reschedule", async (req, res) => {
 // day picked in the app). Used by the reminder's buttons (the service worker,
 // with the person's own sign-in cookie) and by the page it opens. Only an
 // adult taking part in the workout may answer, and only while it's planned.
-router.post("/workout-reminders/:id/answer", async (req, res) => {
+router.post("/workout-reminders/:id/answer", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   const answer = (req.body as { answer?: unknown } | null)?.answer;
   if (!workoutId || !isWorkoutAnswer(answer)) return badRequest(res, "answer must be done, skipped or pushed");
@@ -764,7 +809,7 @@ router.post("/workout-reminders/:id/answer", async (req, res) => {
 // Unchecks a planned workout (checked off or skipped by mistake). Only
 // workouts that were on the plan (they have a scheduled date) go back to it;
 // a workout that was only ever logged has no plan to return to.
-router.post("/workout-sessions/:id/reopen", async (req, res) => {
+router.post("/workout-sessions/:id/reopen", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   if (!workoutId) return badRequest(res, "Invalid workout");
   try {
@@ -782,12 +827,12 @@ router.post("/workout-sessions/:id/reopen", async (req, res) => {
       .where(and(eq(workoutsTable.id, workoutId), inArray(workoutsTable.sessionStatus, ["completed", "skipped"]))).returning();
     res.json(await formatWorkout(updated ?? existing, true));
   } catch (err) {
-    req.log.error({ err }, "Failed to reopen workout session");
+    req.log.error(failure(err), "Failed to reopen workout session");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.post("/workouts/:id/exercises", async (req, res) => {
+router.post("/workouts/:id/exercises", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   const parsed = AddExerciseBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout exercise", parsed.error.flatten());
@@ -825,12 +870,12 @@ router.post("/workouts/:id/exercises", async (req, res) => {
     });
     res.status(201).json(formatExercise(exercise));
   } catch (err) {
-    req.log.error({ err }, "Failed to add workout exercise");
+    req.log.error(failure(err), "Failed to add workout exercise");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.put("/workouts/:id/exercises/order", async (req, res) => {
+router.put("/workouts/:id/exercises/order", workoutParentsOnly, async (req, res) => {
   const workoutId = id(req.params.id);
   const parsed = ReorderWorkoutExercisesBody.safeParse(req.body);
   if (!workoutId || !parsed.success) {
@@ -877,12 +922,12 @@ router.put("/workouts/:id/exercises/order", async (req, res) => {
     if ((err as Error).message === "EXERCISE_ORDER_MISMATCH") {
       return res.status(409).json({ error: "Exercise list changed; refresh the workout and try again" });
     }
-    req.log.error({ err }, "Failed to reorder workout exercises");
+    req.log.error(failure(err), "Failed to reorder workout exercises");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.delete("/workout-exercises/:id", async (req, res) => {
+router.delete("/workout-exercises/:id", workoutParentsOnly, async (req, res) => {
   const exerciseId = id(req.params.id);
   if (!exerciseId) return badRequest(res, "Invalid exercise id");
   try {
@@ -899,7 +944,7 @@ router.delete("/workout-exercises/:id", async (req, res) => {
     });
     res.status(204).send();
   } catch (err) {
-    req.log.error({ err }, "Failed to delete workout exercise");
+    req.log.error(failure(err), "Failed to delete workout exercise");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -907,7 +952,7 @@ router.delete("/workout-exercises/:id", async (req, res) => {
 // Changes one exercise's sets, reps, weight, time or notes (and, with a new
 // name, which library exercise it is). Only what's sent changes.
 const UpdateExerciseBody = AddExerciseBody.partial();
-router.put("/workout-exercises/:id", async (req, res) => {
+router.put("/workout-exercises/:id", workoutParentsOnly, async (req, res) => {
   const exerciseId = id(req.params.id);
   const parsed = UpdateExerciseBody.safeParse(req.body ?? {});
   if (!exerciseId || !parsed.success) return badRequest(res, "Invalid exercise update", parsed.success ? undefined : parsed.error.flatten());
@@ -948,7 +993,7 @@ router.put("/workout-exercises/:id", async (req, res) => {
     });
     res.json(formatExercise(updated));
   } catch (err) {
-    req.log.error({ err }, "Failed to update workout exercise");
+    req.log.error(failure(err), "Failed to update workout exercise");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -957,7 +1002,7 @@ router.put("/workout-exercises/:id", async (req, res) => {
 // By the assistant's own id (lib/agentSync.ts): look a workout up, or create
 // or replace it in one call, so syncing never makes a duplicate.
 
-router.get("/workout-sessions/by-external-id/:externalId", async (req, res) => {
+router.get("/workout-sessions/by-external-id/:externalId", workoutParentsOnly, async (req, res) => {
   const externalId = cleanExternalId(req.params.externalId);
   if (typeof externalId !== "string") return badRequest(res, EXTERNAL_ID_RULE);
   try {
@@ -968,7 +1013,7 @@ router.get("/workout-sessions/by-external-id/:externalId", async (req, res) => {
     res.json(await formatWorkout(workout, true));
   } catch (err) {
     if (externalIdError(res, err)) return;
-    req.log.error({ err }, "Failed to find a workout by external id");
+    req.log.error(failure(err), "Failed to find a workout by external id");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -981,7 +1026,7 @@ router.get("/workout-sessions/by-external-id/:externalId", async (req, res) => {
  * scheduled one, `scheduledTimezone` / `scheduledTime`. Sending `exercises`
  * replaces them all; leaving it out keeps them.
  */
-router.put("/workout-sessions/by-external-id/:externalId", async (req, res) => {
+router.put("/workout-sessions/by-external-id/:externalId", workoutParentsOnly, async (req, res) => {
   const externalId = cleanExternalId(req.params.externalId);
   if (typeof externalId !== "string") return badRequest(res, EXTERNAL_ID_RULE);
   const parsed = CreateWorkoutBody.safeParse(req.body);
@@ -1061,7 +1106,7 @@ router.put("/workout-sessions/by-external-id/:externalId", async (req, res) => {
   } catch (err) {
     if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout (same date, title and people) already exists without this externalId" });
-    req.log.error({ err }, "Failed to save a workout by external id");
+    req.log.error(failure(err), "Failed to save a workout by external id");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -1076,7 +1121,7 @@ function formatLibrary(item: typeof exerciseLibraryTable.$inferSelect) {
   };
 }
 
-router.get("/exercise-library", async (_req, res) => {
+router.get("/exercise-library", workoutParentsOnly, async (_req, res) => {
   const scope = getApprovedHouseholdScope(res);
   const rows = await db.select().from(exerciseLibraryTable)
     .where(eq(exerciseLibraryTable.householdId, scope.householdId))
@@ -1084,7 +1129,7 @@ router.get("/exercise-library", async (_req, res) => {
   res.json(rows.map(formatLibrary));
 });
 
-router.get("/exercise-library/:id/history", async (req, res) => {
+router.get("/exercise-library/:id/history", workoutParentsOnly, async (req, res) => {
   const exerciseId = id(req.params.id);
   if (!exerciseId) return badRequest(res, "Invalid exercise id");
   try {
@@ -1109,12 +1154,12 @@ router.get("/exercise-library/:id/history", async (req, res) => {
     }));
     res.json({ exerciseId: String(exerciseId), completedAppearanceCount: appearances.length, appearances });
   } catch (err) {
-    req.log.error({ err }, "Failed to retrieve exercise history");
+    req.log.error(failure(err), "Failed to retrieve exercise history");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.post("/exercise-library", async (req, res) => {
+router.post("/exercise-library", workoutParentsOnly, async (req, res) => {
   const parsed = CreateLibraryExerciseBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid exercise", parsed.error.flatten());
   try {
@@ -1133,12 +1178,12 @@ router.post("/exercise-library", async (req, res) => {
     res.status(201).json(formatLibrary(created));
   } catch (err) {
     if ((err as { code?: string }).code === "23505") return res.status(409).json({ error: "Exercise already exists" });
-    req.log.error({ err }, "Failed to create library exercise");
+    req.log.error(failure(err), "Failed to create library exercise");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.put("/exercise-library/:id", async (req, res) => {
+router.put("/exercise-library/:id", workoutParentsOnly, async (req, res) => {
   const exerciseId = id(req.params.id);
   const parsed = UpdateLibraryExerciseBody.safeParse(req.body);
   if (!exerciseId || !parsed.success) return badRequest(res, "Invalid exercise update");
@@ -1158,12 +1203,12 @@ router.put("/exercise-library/:id", async (req, res) => {
     res.json(formatLibrary(updated));
   } catch (err) {
     if ((err as { code?: string }).code === "23505") return res.status(409).json({ error: "Exercise already exists" });
-    req.log.error({ err }, "Failed to update library exercise");
+    req.log.error(failure(err), "Failed to update library exercise");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.delete("/exercise-library/:id", async (req, res) => {
+router.delete("/exercise-library/:id", workoutParentsOnly, async (req, res) => {
   const exerciseId = id(req.params.id);
   if (!exerciseId) return badRequest(res, "Invalid exercise id");
   try {
@@ -1179,7 +1224,7 @@ router.delete("/exercise-library/:id", async (req, res) => {
     await db.delete(exerciseLibraryTable).where(eq(exerciseLibraryTable.id, exerciseId));
     res.status(204).send();
   } catch (err) {
-    req.log.error({ err }, "Failed to delete library exercise");
+    req.log.error(failure(err), "Failed to delete library exercise");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -1252,7 +1297,7 @@ async function householdContext(householdId: number) {
   };
 }
 
-router.post("/ai/workout-draft", async (req, res) => {
+router.post("/ai/workout-draft", workoutParentsOnly, async (req, res) => {
   const parsed = DraftWorkoutBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout draft request", parsed.error.flatten());
   try {
@@ -1266,17 +1311,17 @@ router.post("/ai/workout-draft", async (req, res) => {
     ], draftJsonSchema, "workout_draft");
     const draft = DraftWorkoutResponse.safeParse(raw);
     if (!draft.success) {
-      req.log.warn({ issues: draft.error.issues }, "OpenAI returned invalid workout draft");
+      req.log.warn({ issues: draft.error.issues.length }, "OpenAI returned invalid workout draft");
       return res.status(502).json({ error: "AI returned a malformed workout draft", details: draft.error.flatten() });
     }
     res.json(draft.data);
   } catch (err) {
-    req.log.error({ err }, "Failed to draft workout");
+    req.log.error(failure(err), "Failed to draft workout");
     res.status(502).json({ error: "Unable to generate a valid workout draft" });
   }
 });
 
-router.post("/ai/recommend-workout", async (req, res) => {
+router.post("/ai/recommend-workout", workoutParentsOnly, async (req, res) => {
   const participantId = id(req.body?.memberId);
   if (!participantId) return badRequest(res, "Invalid memberId");
   try {
@@ -1292,7 +1337,7 @@ router.post("/ai/recommend-workout", async (req, res) => {
     if (!draft.success) return res.status(502).json({ error: "AI returned a malformed workout recommendation" });
     res.json({ title: draft.data.title, rationale: draft.data.rationale, exercises: draft.data.exercises });
   } catch (err) {
-    req.log.error({ err }, "Failed to recommend workout");
+    req.log.error(failure(err), "Failed to recommend workout");
     res.status(502).json({ error: "Unable to generate a workout recommendation" });
   }
 });
@@ -1322,7 +1367,7 @@ function householdDates(timezone: string) {
   return { currentLocalDate, currentWeekStart: date.toISOString().slice(0, 10) };
 }
 
-router.get("/workout-preferences", async (_req, res) => {
+router.get("/workout-preferences", workoutParentsOnly, async (_req, res) => {
   const scope = getApprovedHouseholdScope(res);
   const [preferences] = await db.select().from(workoutPreferencesTable)
     .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
@@ -1330,7 +1375,7 @@ router.get("/workout-preferences", async (_req, res) => {
   res.json({ ...value, updatedAt: value.updatedAt.toISOString(), ...householdDates(value.timezone) });
 });
 
-router.put("/workout-preferences", async (req, res) => {
+router.put("/workout-preferences", workoutParentsOnly, async (req, res) => {
   const parsed = UpdateWorkoutPreferencesBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout preferences", parsed.error.flatten());
   try {
@@ -1350,7 +1395,7 @@ router.put("/workout-preferences", async (req, res) => {
   res.json({ ...saved, updatedAt: saved.updatedAt.toISOString(), ...householdDates(saved.timezone) });
 });
 
-router.post("/ai/workout-week-plan", async (req, res) => {
+router.post("/ai/workout-week-plan", workoutParentsOnly, async (req, res) => {
   const parsed = GenerateWorkoutWeekPlanBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid week plan request", parsed.error.flatten());
   const weekStart = dateOnly(parsed.data.weekStart);
@@ -1422,7 +1467,7 @@ router.post("/ai/workout-week-plan", async (req, res) => {
       items: result.data.items.map(item => ({ ...item, workoutDate: dateOnly(item.workoutDate) })),
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to generate workout week plan");
+    req.log.error(failure(err), "Failed to generate workout week plan");
     res.status(502).json({ error: "Unable to generate a valid week plan" });
   }
 });
@@ -1451,7 +1496,7 @@ function takeImportAllowance(householdId: number): boolean {
   return true;
 }
 
-router.post("/ai/workout-import", async (req, res) => {
+router.post("/ai/workout-import", workoutParentsOnly, async (req, res) => {
   const weekStart = exactDateOnlyString(req.body?.weekStart);
   if (!weekStart || new Date(`${weekStart}T00:00:00Z`).getUTCDay() !== 1) return badRequest(res, "weekStart must be a Monday (yyyy-MM-dd)");
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
@@ -1548,7 +1593,7 @@ router.post("/ai/workout-import", async (req, res) => {
   }
 });
 
-router.post("/workout-week-plan/save", async (req, res) => {
+router.post("/workout-week-plan/save", workoutParentsOnly, async (req, res) => {
   const rawWeekStart = exactDateOnlyString((req.body as { weekStart?: unknown } | null)?.weekStart);
   if (!rawWeekStart) return badRequest(res, "weekStart must be an exact real yyyy-MM-dd date");
   const parsed = SaveWorkoutWeekPlanBody.safeParse(req.body);
@@ -1605,7 +1650,7 @@ router.post("/workout-week-plan/save", async (req, res) => {
   } catch (err) {
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "A workout with the same date and title already exists" });
     if ((err as Error).message === "INVALID_DATE") return badRequest(res, "All workout dates must be date-only values");
-    req.log.error({ err }, "Failed to save workout week plan");
+    req.log.error(failure(err), "Failed to save workout week plan");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -1624,7 +1669,7 @@ function formatCoachMessage(message: typeof workoutCoachMessagesTable.$inferSele
   return { id: String(message.id), role: message.role, content: message.content, draft, createdAt: message.createdAt.toISOString() };
 }
 
-router.get("/workout-coach/conversations", async (_req, res) => {
+router.get("/workout-coach/conversations", workoutParentsOnly, async (_req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
     const rows = await db.select().from(workoutCoachMessagesTable)
@@ -1632,12 +1677,12 @@ router.get("/workout-coach/conversations", async (_req, res) => {
       .orderBy(asc(workoutCoachMessagesTable.createdAt)).limit(100);
     res.json({ messages: rows.map(formatCoachMessage) });
   } catch (err) {
-    _req.log.error({ err }, "Failed to retrieve workout coach conversation");
+    _req.log.error(failure(err), "Failed to retrieve workout coach conversation");
     res.status(500).json({ error: "Stored workout coach history could not be validated" });
   }
 });
 
-router.post("/workout-coach/conversations", async (req, res) => {
+router.post("/workout-coach/conversations", workoutParentsOnly, async (req, res) => {
   const parsed = SendWorkoutCoachMessageBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid coach message", parsed.error.flatten());
   try {
@@ -1678,7 +1723,7 @@ router.post("/workout-coach/conversations", async (req, res) => {
       draft: raw.draft,
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to send workout coach message");
+    req.log.error(failure(err), "Failed to send workout coach message");
     res.status(502).json({ error: "Unable to generate a valid coaching response" });
   }
 });

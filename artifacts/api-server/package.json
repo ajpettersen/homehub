@@ -39,6 +39,7 @@
     "test:family-greeting": "node ./test/run-test.mjs family-greeting.test.ts",
     "test:agent-auth": "node ./test/run-test.mjs agent-auth.test.ts",
     "test:agent-api": "node ./test/run-test.mjs agent-api.integration.ts",
+    "test:workout-access": "node ./test/run-test.mjs workout-access.integration.ts",
     "test:store-management": "node ./test/run-test.mjs store-management.test.ts",
     "test:school-morning": "node ./test/run-test.mjs school-morning.test.ts",
     "test:hatch-client": "node ./test/run-test.mjs hatch-client.test.ts",

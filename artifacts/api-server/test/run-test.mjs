@@ -166,6 +166,7 @@ const allowedTests = new Set([
     "voice-cheers.test.ts",
     "agent-auth.test.ts",
     "agent-api.integration.ts",
+    "workout-access.integration.ts",
     "member-avatars.integration.ts",
     "member-avatars.test.ts",
     "reminder-rotations.integration.ts",
