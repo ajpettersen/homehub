@@ -13,7 +13,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Dumbbell, Loader2, Undo2 } from "lucide-react";
 import { CARD_GAP, cardGrid, exerciseParts, peopleText, workoutTimeText, type GymPerson, type GymWorkout } from "@/lib/gymScreen";
-import { FitText } from "./KioskFitText";
+import { FitBlock, FitText } from "./KioskFitText";
 import { KioskAvatar } from "./KioskAvatar";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_TEXT } from "./kioskSizes";
@@ -28,6 +28,13 @@ const CONFIRM_MS = 4_000;
  * beside the buttons and the photos the title would have under 200 px (two cards on an 8" tablet).
  */
 const NARROW_CARD_PX = 440;
+/**
+ * A wide card (one workout across the screen) lists its exercises in columns at least this wide, up to three,
+ * rather than one column down its left side with the rest behind the pager.
+ */
+const EXERCISE_COLUMN_MIN_PX = 340;
+const EXERCISE_COLUMN_GAP_PX = 24;
+const EXERCISE_COLUMNS_MAX = 3;
 
 export function KioskGymWorkouts({ workouts, people, compact, onToggle }: {
   workouts: GymWorkout[];
@@ -102,14 +109,28 @@ function WorkoutCard({ workout, level, onNeed, onToggle }: {
   const measurer = useRef<HTMLOListElement>(null);
   const [listRef, list] = useBoxSize<HTMLDivElement>();
   const room = Math.max(0, list.height - 4);
+  const columns = Math.max(1, Math.min(EXERCISE_COLUMNS_MAX, Math.floor((list.width + EXERCISE_COLUMN_GAP_PX) / (EXERCISE_COLUMN_MIN_PX + EXERCISE_COLUMN_GAP_PX))));
+  const columnWidth = Math.floor((list.width - (columns - 1) * EXERCISE_COLUMN_GAP_PX) / columns);
   // What's measured: the exercises, the card's width and room. Its own step starts again when any changes.
   const content = JSON.stringify([workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()]), list.width, room]);
   const measured = useMeasured(measurer, `${content}|${level}`);
-  const need = useStepNeed(content, level, measured, room);
+  // Columns hold about that many times the room (whole rows each), near enough for whether smaller type would help.
+  const need = useStepNeed(content, level, measured, room * columns);
   useEffect(() => { onNeed(workout.id, need); }, [workout.id, need, onNeed]);
-  const pages = measured ? pagesByHeight(measured.heights, room) : [[0, workout.exercises.length] as [number, number]];
+  // Rows fill a column, then the next; a page is as many columns as the card has.
+  let columnPages = measured ? pagesByHeight(measured.heights, room) : [[0, workout.exercises.length] as [number, number]];
+  if (measured && columns > 1 && measured.heights.length > 0 && columnPages.length <= columns) {
+    // It all fits on one page: share the rows out over the columns (the least room per column that still holds them).
+    let low = Math.min(room, Math.max(...measured.heights)), high = room;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (pagesByHeight(measured.heights, mid).length <= columns) high = mid; else low = mid + 1;
+    }
+    columnPages = pagesByHeight(measured.heights, low);
+  }
+  const pages: Array<Array<[number, number]>> = [];
+  for (let at = 0; at < columnPages.length; at += columns) pages.push(columnPages.slice(at, at + columns));
   const current = Math.min(page, pages.length - 1);
-  const [from, to] = pages[current];
   // A changed workout (Harper replaced it) starts again on its first page.
   useLayoutEffect(() => { setPage(0); }, [workout.id, workout.exercises.length]);
 
@@ -130,14 +151,18 @@ function WorkoutCard({ workout, level, onNeed, onToggle }: {
   const row = (index: number, still: boolean) => {
     const exercise = workout.exercises[index];
     const parts = exerciseParts(exercise);
+    // Taller than the whole list (very long notes): it has a page to itself, and its notes get smaller until they fit.
+    const squeeze = !still && !!exercise.notes && !!measured && (measured.heights[index] ?? 0) > room;
     return (
-      <li key={exercise.id} className="flex items-start gap-3 border-b border-border/50 py-2 last:border-b-0" aria-hidden={still || undefined}>
+      <li key={exercise.id} className="flex items-start gap-3 border-b border-border/50 py-2 last:border-b-0" style={squeeze ? { height: room } : undefined} aria-hidden={still || undefined}>
         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-base font-semibold tabular-nums text-primary">{index + 1}</span>
-        <div className="min-w-0 flex-1">
+        <div className={`min-w-0 flex-1 ${squeeze ? "flex h-full flex-col" : ""}`}>
           {/* The whole name, wrapping between words: never "…". */}
           <p data-fit-text className={`break-words font-semibold ${ROW_TYPE[level]}`}>{exercise.name}</p>
           {parts.length > 0 && <p className="break-words text-base font-medium tabular-nums leading-snug text-foreground/80">{parts.join(" · ")}</p>}
-          {exercise.notes && <p className="break-words text-base leading-snug text-muted-foreground">{exercise.notes}</p>}
+          {exercise.notes && (squeeze
+            ? <FitBlock className="min-h-0 flex-1 text-muted-foreground" max={16} min={12} lineHeight={1.375}>{exercise.notes}</FitBlock>
+            : <p className="break-words text-base leading-snug text-muted-foreground">{exercise.notes}</p>)}
         </div>
       </li>
     );
@@ -177,12 +202,16 @@ function WorkoutCard({ workout, level, onNeed, onToggle }: {
       ) : (
         <div ref={listRef} className="relative min-h-0 flex-1 pt-1">
           {/* Every exercise at this step, unseen, to measure. */}
-          <div className={MEASURER} aria-hidden="true">
+          <div className={MEASURER} aria-hidden="true" style={columns > 1 ? { right: "auto", width: columnWidth } : undefined}>
             <ol ref={measurer} className="flex flex-col">
               {workout.exercises.map((_, index) => row(index, true))}
             </ol>
           </div>
-          <ol className="flex flex-col">{workout.exercises.slice(from, to).map((_, offset) => row(from + offset, false))}</ol>
+          <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${columns},minmax(0,1fr))`, columnGap: EXERCISE_COLUMN_GAP_PX }}>
+            {pages[current].map(([from, to]) => (
+              <ol key={from} className="flex min-w-0 flex-col">{workout.exercises.slice(from, to).map((_, offset) => row(from + offset, false))}</ol>
+            ))}
+          </div>
         </div>
       )}
     </section>
