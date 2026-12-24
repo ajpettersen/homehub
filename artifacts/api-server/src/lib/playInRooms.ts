@@ -15,9 +15,11 @@ import { cleanPlaceName, spokenPlace } from "./musicPlaces";
 //   2. Sonos's groups and Spotify's device list are read together. If Spotify
 //      lists a room, exactly those rooms are grouped under it (no regroup when
 //      they already are) and Spotify plays there.
-//   3. If not: Spotify is asked to move to the room's old id (only when nothing
-//      plays elsewhere), else the room is woken with a favorite (lib/kioskSonos.ts).
-//      Never for a play with `wake: false` (the gym screen's).
+//   3. If not: the room leading its group plays for it, else another idle room
+//      Spotify lists (muted, it hands over and leaves), else Spotify is asked to
+//      move to the room's old id (only when nothing plays elsewhere), else the
+//      room is woken with a favorite (lib/kioskSonos.ts). A play with
+//      `wake: false` (the gym screen's) gets only the first of those.
 //   4. Each outcome is reported (counts, times; never names) for the server log.
 
 export type RoomPlay = Extract<MusicCommand, { kind: "play" | "play_item" }>;
@@ -32,10 +34,12 @@ export interface PlayLinks {
 export interface PlayInOptions {
   /**
    * false: a room Spotify can't see is never woken (no move to its old Spotify id, no Sonos favorite
-   * started on it), so nothing is added to the household's memory of failed wakes, and the reply doesn't
-   * draw on a wake tried elsewhere. For the gym screen's plays (routes/kioskGym.ts), which anyone at that
-   * screen can start: a favorite can't be checked for explicit songs, and a failed wake would hold off
-   * the kitchen's wakes for an hour.
+   * started on it) and never reached through another room (an idle one borrowed, muted, to hand the music
+   * over): only through the room leading a group it's already in. So nothing is added to the household's
+   * memory of failed wakes, and the reply doesn't draw on a wake tried elsewhere. For the gym screen's
+   * plays (routes/kioskGym.ts), which anyone at that screen can start: a favorite can't be checked for
+   * explicit songs, a failed wake would hold off the kitchen's wakes for an hour, and a hand-over that
+   * went wrong could leave the gym's music in a bedroom.
    */
   wake?: boolean;
 }

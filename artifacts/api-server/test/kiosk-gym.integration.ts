@@ -8,7 +8,8 @@
 // rooms, as AJ's "Sport Court" and "Sport Court 2"), a play groups them and
 // the controls reach that group; music routes ignore any room in the request;
 // an explicit song, and a play Spotify can't reach, are answered through the
-// gym's route exactly as through the kitchen's; home and gym screens can't
+// gym's route exactly as through the kitchen's, without waking a room or
+// borrowing an idle one Spotify lists; home and gym screens can't
 // use each other's routes; a HEAD or GET never keeps the workouts unlocked;
 // a volume set at the gym while Homie talks in the kitchen leaves the
 // kitchen's music to come back; switched to Home and back, the screen keeps
@@ -466,6 +467,22 @@ try {
     const again = ok(await call("POST", "/kiosk/gym/music/play", { playlistId: PLAYLIST }, gym), 200, "gym play after the kitchen's wake");
     assert.equal(again.error, unreachable, "the gym's answer is about its own play");
     assert.ok(!sonosSince(mark).some(line => /\/(favorites|playlists)$/.test(line)));
+    // Spotify lists the Kitchen, idle and on its own: a kitchen play would borrow it (muted, grouped with the
+    // sport court rooms, played in, then let go and unmuted) to reach rooms Spotify can't see. The gym never
+    // borrows a room (at gym hours that may be a bedroom): the same plain answer, and the Kitchen untouched.
+    const kitchenGroup = groupOf(KITCHEN) as unknown as { playback: string; track: unknown; playerIds: string[] };
+    kitchenGroup.playback = "PLAYBACK_STATE_IDLE";
+    kitchenGroup.track = null;
+    fresh();
+    assert.deepEqual(kitchenGroup.playerIds, [KITCHEN], "not in a group with the gym's rooms");
+    assert.ok(!sonosState.muted.has(KITCHEN) && spotifyDevices.some(speaker => speaker.id === "sp-kitchen"), "a room a kitchen play could borrow");
+    spotifyCalls.length = 0;
+    mark = sonosState.calls.length;
+    const idleKitchen = ok(await call("POST", "/kiosk/gym/music/play", { playlistId: PLAYLIST }, gym), 200, "gym play with an idle Kitchen Spotify lists");
+    assert.deepEqual([idleKitchen.ok, idleKitchen.problem, idleKitchen.error], [false, "spotify_not_found", unreachable]);
+    assert.ok(!sonosSince(mark).some(line => /playerVolume|modifyGroupMembers|\/favorites$|\/playlists$/.test(line)), `no mute, unmute or regroup: ${sonosSince(mark).join(", ")}`);
+    assert.ok(!spotifyCalls.some(line => line.startsWith("PUT /me/player")), `nothing played or moved: ${spotifyCalls.join(", ")}`);
+    assert.deepEqual([groupOf(KITCHEN).playback, (groupOf(KITCHEN) as unknown as { playerIds: string[] }).playerIds, sonosState.muted.has(KITCHEN)], ["PLAYBACK_STATE_IDLE", [KITCHEN], false], "the Kitchen as it was");
     spotifyDevices = SPEAKERS;
     forgetSpotifyWake(1);
     fresh();

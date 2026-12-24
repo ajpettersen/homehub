@@ -53,8 +53,9 @@ import { forgetDuckIn } from "../lib/voiceDuck";
 // (lib/musicControl.ts controlPlaybackIn), and both share the household's
 // music limits. A play Spotify can't reach answers with the kitchen's own
 // words (problem "spotify_not_found"), and the screen offers the kitchen's
-// "Fix <room>" steps. It never wakes a room (playIn's `wake: false`: no Sonos
-// favorite started, nothing added to the household's memory of failed
+// "Fix <room>" steps. It never wakes a room or borrows another (playIn's
+// `wake: false`: no Sonos favorite started, no idle room muted and grouped in
+// to hand the music over, nothing added to the household's memory of failed
 // wakes). Explicit music stays off through the kitchen's own code
 // (getAllowExplicit, findMusic, and runMusicCommand's or playIn's fresh read
 // of what a play means): nothing the screen says about explicitness is used.
@@ -355,7 +356,8 @@ router.post("/kiosk/gym/music/:action", requireWorkoutScreen, withGymSettings, a
   const what = action.command.kind === "play" ? "playlist" : action.command.item.type;
   // The household's one play path with all of this screen's rooms: it groups them (as a kitchen play in
   // two rooms does) and answers a problem in the kitchen's own words. It never wakes a room Spotify can't
-  // see: that starts one of the household's Sonos favorites, which can't be checked for explicit songs.
+  // see (that starts one of the household's Sonos favorites, which can't be checked for explicit songs) or
+  // borrows another room to reach it (an idle one, maybe a bedroom at gym hours, muted and grouped in).
   const result = await playIn({
     householdId: scope.householdId,
     spotify: { config: spotify, store: spotifyTokenStore },
