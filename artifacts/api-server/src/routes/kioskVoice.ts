@@ -2113,9 +2113,11 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           // Answer-only online lookups: the switch, the caps, and the question without family names.
           lookUpOnline: async raw => {
             // Words from outside text (calendar invites, reminders, chores) only leave if someone said them.
+            // A game question's own words count as said: besides what was said, they're only the team's
+            // full name, which a calendar title ("Minnesota Wild at Dallas") may have too. Family names still go.
             const question = cleanWebQuestion(raw, {
               family: context.family,
-              said: [said, ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
+              said: [said, gameLookup ?? "", ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
               privateTexts: [
                 // Learned wordings (lib/voiceLearned.ts) only leave in a question if said now.
                 ...(context.learned ?? []).flatMap(pair => [pair.said, pair.meant]),

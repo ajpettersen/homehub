@@ -1645,7 +1645,11 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   // A pro or college team's games, scores, standings or TV channel: an online lookup, since the family
   // calendar rarely lists them (lib/voiceGames.ts). Before "one thing at a time" ("who won the Wolves
   // game and what was the score" is one question) and before groceries take "can we get the game on TV".
-  const game = gameQuestion(questionBody(text), typeof raw === "string" ? raw : "", {
+  // Locks, codes, passwords, sign-in, settings, pairing and the family's money keep their refusals
+  // ("what's the garage code for the Wolves game"), as for a word's meaning above, and the
+  // thermostats their own read below ("is the heat on for the Vikings game").
+  const keepsItsOwn = KEEP_REFUSED.test(text) || (MONEY_WORDS.test(text) && aboutUs(text, family)) || parseThermostatPhrase(text) !== null;
+  const game = keepsItsOwn ? null : gameQuestion(questionBody(text), typeof raw === "string" ? raw : "", {
     asks: asksQuestion(text), teams: context.sportsTeams, familyNames: context.familyNames, followUp: context.followUp,
   });
   if (game) return { type: "sports.lookup", question: game };
@@ -1752,7 +1756,8 @@ export function keptRefused(raw: string): boolean {
  */
 export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   // Always the AI step's online lookup (with its caps, filler and moderation), never a fixed answer.
-  if (action.type === "sports.lookup") return true;
+  // Locks, doors, codes, passwords, settings and pairing never reach the AI, whatever game they mention.
+  if (action.type === "sports.lookup") return !KEEP_REFUSED.test(normalizeTranscript(raw));
   // A reminder with no time: ask "What time?" for free, unless it's tied to an event ("30 minutes before practice").
   if (action.type === "not_understood" && action.reply === REMINDER_TIME_REPLY) return /\b(before|after|when|during|until|ahead of)\b/.test(normalizeTranscript(raw));
   if (action.type === "not_understood") return true;

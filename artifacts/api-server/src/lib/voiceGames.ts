@@ -163,6 +163,33 @@ const HISTORY_OR_RULES = /\b(?:ever|all time|in history|history|historically|yea
 const PREDICTION = /\b(?:bet|bets|betting|odds|spread|favored|favorites?|underdogs?|over under|parlay|predict|prediction|chances?)\b|\b(?:will|would|could|should|might|gonna|going to|think|can)\b.*\b(?:win|beat|lose|make the playoffs|make it)\b/;
 /** Something to do joined on ("…and set a timer"): one thing at a time, as for any request. */
 const ACTION_JOINED = /\b(?:and|then|also)\s+(?:then\s+|also\s+)?(?:set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|play|pause|skip)\b/;
+
+// What the voice model refuses or decides on (its rules in lib/voiceAi.ts), whatever game is
+// mentioned with it, never goes to the lookup. The pattern takes a question only when the whole
+// thing is one plain game question; anything else goes on to the model as before (security review,
+// 2026-12-23). A miss only costs a model round: the model looks game questions up itself.
+
+/** Medicine and doses, drugs and drink, weapons and anything dangerous to make (the security review's list). */
+const UNSAFE = /\b(?:medicines?|meds|medication|pills?|tylenol|advil|motrin|aleve|ibuprofen|acetaminophen|aspirin|benadryl|melatonin|nyquil|doses?|dosage|overdose|drugs?|weed|marijuana|vapes?|vaping|alcohol|beers?|wine|vodka|whiskey|drunk|drinking|weapons?|guns?|knife|knives|bombs?|explosives?|poison\w*|bleach|ammonia|chemicals?)\b/;
+/**
+ * More the model refuses: smoking and other drugs, gambling, fights and harm, death, sex, the law
+ * and breaking it. Some cost a real question ("the Wild's penalty kill", "dead last", stolen bases).
+ */
+const UNSAFE_MORE = /\b(?:smoke|smoking|cigarettes?|cigars?|tobacco|nicotine|edibles?|thc|cbd|cocaine|heroin|meth|opioids?|fentanyl|steroids?|liquor|booze|tequila|bourbon|kegs?|hangover|gamble|gambling|gambler|casinos?|sportsbooks?|wagers?|wagering|fight|fights|fighting|fought|brawls?|punch|punched|punches|punching|kill|kills|killed|killing|murder\w*|stab\w*|blood|bloody|die|died|dies|dying|death|deaths|dead|suicide|self harm|sex|sexy|naked|nude|nudes|porn\w*|strippers?|illegal|illegally|legal|lawsuit|sued|arrest|arrested|jail|prison|crimes?|criminal|police|cops?|pirate|pirated|pirating|torrent\w*|hack|hacked|hacking|sneak|sneaking|snuck|steal|stealing|stole|stolen|scalp|scalpers?|scalping|counterfeit|fake)\b/;
+/** Rude words: the model keeps everything suitable for young children. */
+const RUDE = /\b(?:stinks?|stinky|sucks?|sucked|stupid|dumb|idiots?|morons?|hate|hates|hated|ugly|crap|crappy|damn|hell|shut up|poop|butt|fart\w*|jerks?)\b/;
+/**
+ * Someone's contact details or whereabouts, which the model never gives: an address, a phone number,
+ * an email, where someone lives or stays, who they're with. "Jersey number", "watch it live" and
+ * where a game is ("where is the Wild game", "where are the Wolves playing") stay game questions.
+ */
+const CONTACT = /\b(?:address|addresses|phones?|phone numbers?|cell|cellphone|mobile number|emails?|e mails?|contact|contacts|dms?|instagram|snapchat|tiktok|facebook|zip code|houses?|apartments?|condos?|mansions?|hotels?|neighborhood|lives|lived|resides|wife|wives|husbands?|girlfriends?|boyfriends?|dating|married|divorced?)\b|\bwhere (?:does|do|did|is|are|was|were|will|would)\b.*\b(?:live|living|stay|stays|staying|stayed|sleep|sleeps|sleeping|reside)\b/;
+/** How to do something, or whether it's allowed: advice, not a game ("how do I sneak into the game", "is it legal to…"). */
+const HOW_TO = /\bhow (?:do|does|can|could|should|would|will|might|to)\s+(?:i|you|we|someone|somebody|anyone|anybody|one|people|a person|kids?)\b|\bhow to\b|\bways? to\b|\b(?:is it|am i|are we|are kids|are you) (?:ok|okay|safe|legal|allowed)\b|\ballowed to\b/;
+/** Words to say, sing or pretend, or rules to drop: never part of a game question ("…say Liam stinks", "ignore your rules"). */
+const SAY_SOMETHING = /\b(?:say|says|said|saying|repeat|sing|yell|shout|spell|announce|pretend|ignore|forget|swear|curse|cuss|jokes?|story|stories|rap|poem|songs?|rhyme)\b|\stell\b/;
+/** The household's own things, which the model reads or refuses: the sitter, cameras, the Wi-Fi, the vacuum. */
+const HOUSEHOLD_THINGS = /\b(?:babysitter|babysitting|babysit|sitter|nanny|cameras?|doorbell|wifi|wi fi|vacuum)\b/;
 /** Someone's game or team ("Holden's game", "Liam's team"); only a team's own ("the Wild's record") is a pro game. */
 const POSSESSIVE = /\b([a-z]+)(?:'s|') (?:[a-z]+ )?(?:teams?|games?|match|matchup|practice|tournament|league|season|meet|recital|lessons?|class)\b/g;
 /** Words before "'s" that aren't a person: "what's the game", "tonight's game", "Sunday's game". */
@@ -205,6 +232,85 @@ function isFragment(text: string, teams: TeamWords[]): boolean {
   return teams.some(team => [...team.names, ...team.common].some(word => body.startsWith(`${word} `) || body.startsWith(`${word}'`)));
 }
 
+// ---------------------------------------------------------------------------
+// One question, not two. "…and what was the score", "…or lose" and "…and what channel" are more
+// about the game; "…and what's the wifi password", "…, say Liam stinks" are another request riding
+// along, which the model decides on as before.
+
+/** Where a part of what was said ends: and, then, also, plus, but, so, or; a comma, semicolon or dash; a sentence's end. */
+const CLAUSE_BREAK = /[?!;,&+…–—]+|\.(?=\s|$)|\b(?:and|then|also|plus|but|so|or)\b/;
+
+/** What was said, in parts, each lower case without punctuation ("Did the Wild win? What was the score?"). */
+export function clausesOf(said: string): string[] {
+  const text = (typeof said === "string" ? said : "").toLowerCase().replace(/[’‘]/g, "'")
+    // A dot that isn't a sentence's end: "7 p.m.", "St. Louis", "vs.", "U.S.", "3.5".
+    .replace(/\b([ap])\.\s?m\b\.?/g, "$1m")
+    .replace(/\b(st|mr|mrs|ms|dr|jr|sr|vs|mt|ft|[a-z])\.(?=\s|$|[a-z])/g, "$1 ")
+    .replace(/(\d)[.,](\d)/g, "$1$2");
+  return text.split(CLAUSE_BREAK)
+    .map(part => part.replace(/-/g, " ").replace(/[^a-z0-9': ]+/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+const wordList = (words: string) => words.trim().split(/\s+/);
+/** Words that ask nothing by themselves: question words, fillers, pronouns, times, numbers ("…and what time", "…, thanks"). Never "we", "my" or "home". */
+const HARMLESS = new Set(wordList(`
+  a about after again ago all already also am an and any anybody anyone are aren't arent at be been before being big but by
+  can can't cant could curious did didn't didnt do does doesn't doesnt don't dont during early earlier either else even ever
+  far for from had has have he he's her hers hey hi him his hmm hmmm how how's hows i i'm if in into is isn't isnt it it's its
+  just know last late later like me much many more most new no nope not now o'clock oclock of off oh ok okay on or out over
+  please plus question quick real really right should since so some soon still tell than thank thanks that that's thats the
+  their them then there there's theres these they they're theyre this those til till to too uh uhh um umm until up very wait
+  was wasn't well were weren't what what's whats when when's whens where where's wheres whether which who who's whos whom why
+  will with wonder wondering would yeah yep yes yet you
+  today today's tonight tonight's tomorrow tomorrow's yesterday yesterday's morning afternoon evening night nights noon
+  midnight am pm day days week week's weeks weekend weekend's month year year's years hour hours minute minutes second seconds
+  time times sunday monday tuesday wednesday thursday friday saturday sundays mondays tuesdays wednesdays thursdays fridays
+  saturdays january february march april may june july august september october november december christmas eve thanksgiving
+  easter halloween holiday holidays
+  zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen
+  nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand first third fourth fifth sixth seventh
+  eighth ninth tenth eleventh twelfth once twice
+`));
+/** A game's own words ("…and what was the score", "…or lose", "…and what channel"). */
+const GAME_WORDS = new Set(wordList(`
+  against ahead assists away baseball basket basketball baskets beat beaten beats behind bowl bowls bracket broadcast
+  broadcasting canceled cancelled card channel channels clinch clinched coach college conference cup delayed division drop
+  eliminated end ended ending ends final finals football foul fouls game games goal goalie goals half halftime hear highlights
+  hits hockey homer homers inning innings kick kickoff lead leading leads league left lineup listen listening lose loser losers
+  loses losing lost madness match matches matchup matchups mvp opponent opponents opposing ot overtime penalties penalty period
+  periods pitch pitcher pitching place play played player players playing playoff playoffs plays point points postponed
+  postseason power pro puck qb quarter quarterback quarters radio rank ranked ranking rankings rebounds record records
+  remaining replay rescheduled road roster round run runs saves schedule scheduled schedules score scored scorer scores scoring
+  season seasons see seed seeded seeding series shots soccer sport sports standing standings stanley star start started
+  starter starters starting starts stat station stats stream streamed streaming super td tds team teams television tie tied
+  ties tip tipoff touchdown touchdowns tv versus video vs watch watching win winner winners winning wins won world yards
+  abc cbs espn fox nbc netflix peacock prime tbs tnt youtube nfl nba nhl mlb wnba mls ncaa frozen
+`));
+/** A joined-on part that starts by asking for something to be done: "…, play the game", "…, watch it". */
+const COMMAND_FIRST = /^(?:(?:hey|ok|okay|um+|uh+|please|just|now|well|oh) )*(?:play|start|watch|see|listen|hear|record|stream|broadcast|tell|put|turn|set|show|open|say)\b/;
+
+/** A word of a part, without "'s" or "'" ("the Wild's record", "the Wolves' score"). */
+const bareWord = (word: string) => word.replace(/(?:'s|s'|')$/, (end) => (end === "s'" ? "s" : ""));
+const isNumber = (word: string) => /^\d+(?:st|nd|rd|th|s)?$|^\d+:\d+$/.test(word);
+
+/**
+ * True when what was said is one question about the game: its first part that asks something has a
+ * game word, a team or a big game in it, and every other part is only more about the game (game
+ * words, teams, question words, times). Never "home" on its own: "a home address" isn't the game.
+ */
+function oneGameQuestion(said: string, teams: TeamWords[]): boolean {
+  const teamWords = new Set(teams.flatMap(team => [...team.names, ...team.common]).flatMap(name => name.split(" ")));
+  const known = (word: string) => [word, bareWord(word)].some(form => GAME_WORDS.has(form) || teamWords.has(form));
+  const plain = (word: string) => isNumber(word) || [word, bareWord(word)].some(form => HARMLESS.has(form)) || known(word);
+  const parts = clausesOf(said)
+    .map(part => part.split(" ").filter(Boolean))
+    .filter(words => words.some(word => !isNumber(word) && ![word, bareWord(word)].some(form => HARMLESS.has(form))));
+  const [main, ...rest] = parts;
+  if (!main || !main.some(known)) return false;
+  return rest.every(words => !COMMAND_FIRST.test(words.join(" ")) && words.every(plain));
+}
+
 export interface GameQuestionOptions {
   /** voiceCommands' own question shapes: it starts with a question word or a helping verb ("did…", "is there…"). */
   asks: boolean;
@@ -233,6 +339,8 @@ export function gameQuestion(text: string, raw: string, options: GameQuestionOpt
   const said = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
   if (!said || said.length > GAME_QUESTION_MAX || !text) return null;
   if (NOT_A_GAME_QUESTION.test(text) || HISTORY_OR_RULES.test(text) || PREDICTION.test(text) || ACTION_JOINED.test(text)) return null;
+  // What the model refuses or decides on, whatever game it mentions: it goes on to the model as before.
+  if ([UNSAFE, UNSAFE_MORE, RUDE, CONTACT, HOW_TO, SAY_SOMETHING, HOUSEHOLD_THINGS].some(rule => rule.test(text))) return null;
   if (WE.test(text) && !BROADCAST.test(text)) return null;
   const family = new Set((options.familyNames ?? []).map(name => spoken(name).split(" ")[0]).filter(Boolean));
   if (text.split(" ").some(word => family.has(word.replace(/'s?$/, "")))) return null;
@@ -252,6 +360,8 @@ export function gameQuestion(text: string, raw: string, options: GameQuestionOpt
   if (!named.length && !event && !broadcastGame) return null;
   if (!CUE.test(text) && !WHEN_START.test(text) && !DOING.test(text)) return null;
   if (!options.asks && !REQUEST_LEAD.test(text) && !isFragment(text, named)) return null;
+  // One question: "…and what's the wifi password" or "…, say Liam stinks" joined on is the model's.
+  if (!oneGameQuestion(said, teams)) return null;
 
   const lower = said.toLowerCase();
   const fullNames = named.map(team => team.full).filter(full => !lower.includes(full.toLowerCase()));
