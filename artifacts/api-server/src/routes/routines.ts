@@ -4,6 +4,7 @@ import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middle
 import {
   ROUTINES_MAX, ROUTINE_KIDS_MAX, copyRoutine, deleteRoutine, listRoutines, parseRoutineInput, saveRoutine, type SaveResult,
 } from "../lib/kidRoutines";
+import { deleteScore, listBests } from "../lib/kidExerciseScores";
 
 // Kids' routines in the app (Kids → Routines). The family can see them; only a
 // linked parent (or the owner's assistant key, acting as him) can add, change,
@@ -129,6 +130,42 @@ router.delete("/routines/:id", async (req, res) => {
     res.status(204).end();
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to delete routine");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Personal bests at the gym (migration 0155): each kid's bests with their latest scores, and deleting a wrong one
+// (the best is then worked out again from what's left). Parents only (linked adults; the owner's assistant key acts
+// as him). Before 0155 the list is empty. Never logs a score, a name or an exercise.
+router.get("/routines/bests", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ kids: await listBests(db, scope.householdId) });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to list personal bests");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.delete("/routines/bests/scores/:id", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const id = routineIdParam(req.params.id);
+    if (id === null) {
+      res.status(400).json({ error: "Invalid score" });
+      return;
+    }
+    const result = await deleteScore(db, scope.householdId, id);
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "That score is gone." });
+      return;
+    }
+    res.json({ ok: true, best: result.best });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to delete a score");
     res.status(500).json({ error: "Internal server error" });
   }
 });

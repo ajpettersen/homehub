@@ -2440,6 +2440,24 @@ screen) or `workout` (a tablet in the gym). Things to know:
   parents' cards page. `planCards` skips a width where a card's longest word
   won't fit. Before 0151 every routine is a kitchen one and gym saves answer
   503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
+- **Personal bests** (AJ, 2026-12-24; migration 0155,
+  `lib/kidExerciseScores.ts`, `KioskGymNumberPad.tsx`,
+  `settings/KidBestsList.tsx`): a parent sets an exercise's Keep score (Kids →
+  Routines, gym only): off, highest number, fastest time or longest time. The
+  kid's card then shows a trophy and "42" / "0:38", or "+ Score", at the
+  row's right edge, and the whole row opens a number pad. A beaten best is
+  "New best!": never stars (a kid could type their way to them), no sound.
+  Undo works for 15 s, on the same screen, once. Scores are kept by kid + the
+  exercise's normalized words + kind (`exerciseKey`), never by step row, so
+  edits and Harper's daily replace keep them; a save that leaves `keepScore`
+  out keeps that kid's setting for those words, off included
+  (`settleKeepScore`). The best plus the latest 20 are kept. Kiosk routes
+  need `requireWorkoutScreen`, take the step id and check it against today's
+  workout; 20 a minute and 300 a day per household. Parents see and delete
+  scores in Kids → Routines. The kitchen, its summary and Homie never see
+  them; never log a score. Before 0155 reads work and saving a workout that
+  keeps score answers 503. Tests: `test:kiosk-gym-bests`, web
+  `test:kiosk-gym-kids`.
 - **The gym screen's voice** (AJ, 2026-12-24; migration 0152,
   `lib/gymVoice.ts`, `routes/kioskGymSpeech.ts`, `lib/kioskSpeechRoutes.ts`;
   web `lib/gymCheers.ts`, `components/kiosk/useGymCheers.ts`): it says one
