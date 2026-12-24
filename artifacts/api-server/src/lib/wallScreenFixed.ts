@@ -21,8 +21,6 @@ export const FIXED_TABLET_WARN_F = 113;
 export const FIXED_TIMER_ALARM: Readonly<KioskTimerAlarmSettings> = Object.freeze({ sound: "bells", volume: "loud", ringSeconds: 30, sayDone: true });
 /** Verse of the day: shown for this many hours from the end of the night clock (6 to 9 AM). Its on/off stays a setting. */
 export const FIXED_VERSE_HOURS = 3;
-/** Coloring pages a day per household. Its on/off stays a setting. */
-export const FIXED_COLORING_PER_DAY = 10;
 /** Explicit songs: never. */
 export const FIXED_ALLOW_EXPLICIT = false;
 /** Voice: general questions, online lookups and cabin guest arrivals are always on. */

@@ -1,7 +1,7 @@
 /**
  * Every wall-screen tab can be left with its own button. A tab keeps its
- * sub-views (Home's thermostats or message board, a Kids sheet, a Calendar
- * day, a Music page) in its own state, so tapping the tab you're already on
+ * sub-views (Home's thermostats view, a Kids sheet, a Calendar day, a
+ * Music page) in its own state, so tapping the tab you're already on
  * changes nothing unless something resets it: the tab is drawn again from
  * the top (`reset` is part of its key). The idle timer does the same, once
  * per quiet spell, so the screen never sits on a sub-view.
