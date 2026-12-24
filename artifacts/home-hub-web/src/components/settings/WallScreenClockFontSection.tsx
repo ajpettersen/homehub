@@ -17,6 +17,12 @@ function preview(width: number): string {
   return `min(${2.5 / Math.max(width, 0.85)}rem, calc(20cqw / ${width}))`;
 }
 
+/**
+ * Every sample's clock sits in a row as tall as the tallest one (the narrowest face's), so the
+ * words under it line up across the four choices instead of dropping under the taller clock.
+ */
+const CLOCK_ROW = preview(Math.min(...CLOCK_FONTS.map(face => face.width)));
+
 /** What each half shows under the clock: ordinary words, as a chore reads on the wall screen by day and by night. */
 const SAMPLE_WORDS = ["Feed the dog", "Bedtime story"] as const;
 
@@ -65,11 +71,13 @@ export function WallScreenClockFontSection() {
       : <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
   }
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <p className="text-sm text-muted-foreground">
         The lettering for the whole wall screen: big numbers for its clocks and countdowns, and matching letters for everything else.
       </p>
-      <div role="radiogroup" aria-label="Font" className="grid gap-3 sm:grid-cols-2">
+      {/* Two across only when the section itself is wide enough (not the window: beside the
+          sidebar on a tablet, two across squeezed each sample to a word a line). */}
+      <div role="radiogroup" aria-label="Font" className="grid gap-3 @xl:grid-cols-2">
         {CLOCK_FONTS.map(face => {
           const chosen = face.id === font;
           return (
@@ -82,11 +90,12 @@ export function WallScreenClockFontSection() {
               onClick={() => void pick(face.id)}
               className={`flex min-w-0 flex-col gap-2 rounded-2xl border-2 p-3 text-left transition-colors disabled:opacity-60 ${chosen ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
             >
-              <span className="grid grid-cols-2 overflow-hidden rounded-xl" style={{ containerType: "inline-size" }} aria-hidden="true">
+              {/* The hairline keeps the day half's edge on a white card in light mode. */}
+              <span className="grid grid-cols-2 overflow-hidden rounded-xl border border-border" style={{ containerType: "inline-size" }} aria-hidden="true">
                 {/* Light and dark, like the wall screen by day and by night: the clock face, then the text face. */}
                 {SAMPLE_WORDS.map((words, i) => (
                   <span key={words} className={`flex min-h-24 min-w-0 flex-col items-center justify-center gap-1 px-2 py-2 text-center ${i === 0 ? "bg-white text-neutral-900" : "bg-neutral-900 text-white"}`} style={{ fontSynthesis: "none" }}>
-                    <span className="leading-none" style={{ fontFamily: clockFontStack(face.id), fontSize: preview(face.width), fontVariantNumeric: "tabular-nums" }}>3:38</span>
+                    <span className="flex items-center leading-none" style={{ height: CLOCK_ROW, fontFamily: clockFontStack(face.id), fontSize: preview(face.width), fontVariantNumeric: "tabular-nums" }}>3:38</span>
                     <span className="break-words text-sm font-medium leading-tight" style={{ fontFamily: textFontStack(face.id) }}>{words}</span>
                   </span>
                 ))}
