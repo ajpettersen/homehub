@@ -276,7 +276,10 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
   const shapeAt = (card: number, at: number): HeaderShape => {
     if (n === 1) return "wide";
     if (headWhole(card, at, 0) !== headWhole(card, at, 1)) return headWhole(card, at, 1) ? "stacked" : "round";
-    return headHeight(card, at, 1) < headHeight(card, at, 0) ? "stacked" : "round";
+    const stacked = headHeight(card, at, 1), round = headHeight(card, at, 0);
+    // A kid's tie is "stacked": both copies can have the stars beside a set that wrapped, and drawn a little wider the
+    // sets fit one row without them; "round" would then put them beside the name and break it ("Dap hne").
+    return stacked < round || (stacked === round && cards[card].type === "kid") ? "stacked" : "round";
   };
   const plan = measuredHeads && measuredRows && headsOver && rowsOver
     ? planCards({
