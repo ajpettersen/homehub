@@ -104,7 +104,7 @@ function reason(err: unknown): string {
 
 /** The sign-in log's outcome: "held" when HomeHub's own hold answered and nothing reached Roborock. */
 function outcomeOf(err: unknown): string {
-  return err instanceof RoborockError && err.hold && err.code === null ? "held" : reason(err);
+  return err instanceof RoborockError && err.held ? "held" : reason(err);
 }
 
 /** A code hold's length in minutes, for the log. */
@@ -127,6 +127,7 @@ export function roborockProblemMessage(problem: RoborockProblem | "too_many_toda
     case "wrong_code": return "That code didn't work. Check the newest email from Roborock, or ask for a new code.";
     case "too_many_codes": return `Roborock is refusing new codes right now. Try once more ${waitWords(hold)}.`;
     case "too_many_codes_today": return `Roborock won't send any more codes today. Try once more ${waitWords(hold)}.`;
+    case "too_many_requests": return `Roborock asked HomeHub to slow down. Try once more ${waitWords(hold)}.`;
     case "agreement": return "Open the Roborock app and accept its user agreement first, then try again. (A Mi Home account can't be used here.)";
     case "robot_check": return "Roborock wants a robot check that HomeHub can't do. Try again later; HomeHub won't try to get around it.";
     case "login_changed": return "Roborock's sign-in answered in a way HomeHub doesn't understand. It may have changed; try again later.";
@@ -138,9 +139,9 @@ export function roborockProblemMessage(problem: RoborockProblem | "too_many_toda
   }
 }
 
-/** What the browser is told about a hold: why, and when it ends (ISO). */
+/** What an admin's browser is told about a hold: why, and when it ends (ISO, rounded up to the minute). */
 function codeHoldAnswer(hold: RoborockCodeHold): { problem: RoborockCodeHold["problem"]; until: string } {
-  return { problem: hold.problem, until: new Date(hold.until).toISOString() };
+  return { problem: hold.problem, until: new Date(Math.ceil(hold.until / 60_000) * 60_000).toISOString() };
 }
 
 function sendProblem(res: Response, err: unknown): void {
@@ -148,7 +149,7 @@ function sendProblem(res: Response, err: unknown): void {
   const hold = err instanceof RoborockError ? err.hold : null;
   const status = problem === "wrong_code" || problem === "bad_email" ? 401
     : problem === "agreement" || problem === "robot_check" ? 422
-      : problem === "rate_limited" || problem === "too_many_codes" || problem === "too_many_codes_today" ? 429
+      : problem === "rate_limited" || problem === "too_many_codes" || problem === "too_many_codes_today" || problem === "too_many_requests" ? 429
         : 502;
   res.status(status).json({ problem, error: roborockProblemMessage(problem, hold), ...(hold ? { codeHold: codeHoldAnswer(hold) } : {}) });
 }
@@ -166,8 +167,8 @@ router.get("/roborock/connection", async (req, res) => {
       connected: connection !== null,
       needsReconnect: connection?.needsReconnect ?? false,
       vacuums: connection?.vacuums ?? [],
-      // While HomeHub holds off signing in to Roborock (server-wide), and until when.
-      codeHold: hold ? codeHoldAnswer(hold) : null,
+      // While HomeHub holds off signing in to Roborock (server-wide), and until when: for admins, who connect.
+      codeHold: hold && scope.isAdmin ? codeHoldAnswer(hold) : null,
     });
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load Roborock connection");
@@ -197,7 +198,7 @@ router.post("/roborock/connection/code", async (req, res) => {
   // After Roborock refused codes nothing is sent until the hold ends, and this household's tries aren't spent.
   const held = roborockCodeHold();
   if (held) {
-    const err = new RoborockError(held.problem, null, held);
+    const err = new RoborockError(held.problem, null, held, true);
     req.log.info({ outcome: "held", holdMinutes: holdMinutesOf(err) }, "Roborock sign-in");
     sendProblem(res, err);
     return;
@@ -245,7 +246,7 @@ router.post("/roborock/connection", async (req, res) => {
   const held = roborockCodeHold();
   if (held) {
     pending.delete(id);
-    const err = new RoborockError(held.problem, null, held);
+    const err = new RoborockError(held.problem, null, held, true);
     req.log.info({ outcome: "held", holdMinutes: holdMinutesOf(err) }, "Roborock sign-in");
     sendProblem(res, err);
     return;

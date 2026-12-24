@@ -65,9 +65,11 @@ export type RoborockProblem =
   | "too_many_codes"
   /** Roborock won't email any more codes today (3011): HomeHub holds off for a day. */
   | "too_many_codes_today"
+  /** Roborock's own HTTP 429 when asking for or using a code: HomeHub holds off asking (roborockCodeHold). */
+  | "too_many_requests"
   /** The Roborock app's user agreement has to be accepted (again) first, or it's a Mi Home account. */
   | "agreement"
-  /** A captcha, a robot check, or a web page instead of an answer: HomeHub stops here. */
+  /** A captcha, a robot check, or a web page instead of an answer: HomeHub stops here (and, when asking for or using a code, holds off). */
   | "robot_check"
   /** Roborock answered in a way this code doesn't know. */
   | "login_changed"
@@ -75,7 +77,7 @@ export type RoborockProblem =
   | "refused"
   /** Roborock isn't answering (or is busy): try again later. */
   | "unavailable"
-  /** HomeHub's own limit on calls to Roborock. */
+  /** HomeHub's own limit on calls to Roborock (and Roborock's HTTP 429 on any call but the two code calls, code 429). */
   | "rate_limited"
   /** The vacuum didn't answer in time (asleep, offline or out of Wi-Fi). */
   | "no_answer"
@@ -90,14 +92,17 @@ export class RoborockError extends Error {
   readonly problem: RoborockProblem;
   /** Roborock's own numeric code, when it gave one (safe to log). */
   readonly code: number | null;
-  /** After refused codes: HomeHub's hold on signing in. With no `code`, the hold answered and nothing was sent. */
+  /** After refused codes: HomeHub's hold on signing in. */
   readonly hold: RoborockCodeHold | null;
-  constructor(problem: RoborockProblem, code: number | null = null, hold: RoborockCodeHold | null = null) {
+  /** True when the hold itself answered: nothing was sent to Roborock. */
+  readonly held: boolean;
+  constructor(problem: RoborockProblem, code: number | null = null, hold: RoborockCodeHold | null = null, held = false) {
     super(`Roborock: ${problem}${code !== null ? ` (${code})` : ""}`);
     this.name = "RoborockError";
     this.problem = problem;
     this.code = code;
     this.hold = hold;
+    this.held = held;
   }
 }
 
@@ -331,17 +336,20 @@ export function resetRoborockLimits(): void {
 // maintainer says too many login requests can get an address banned (its
 // issue 360), and asking again can stretch a block. So after one, HomeHub
 // sends Roborock no sign-in request at all, neither asking for a code nor
-// using one, until the hold ends: 2 hours after a 9002, doubled by each 9002
-// after a hold ends, up to a day; a day after a 3011. A code sent
-// successfully clears it. Checked before anything is sent and before
-// takeSignIn spends a slot.
+// using one, until the hold ends: 2 hours after a 9002, doubled by each
+// refusal after a hold ends, up to a day; a day after a 3011. Roborock's own
+// slow-downs when a code is asked for or used (its HTTP 429, a robot check)
+// count like a 9002; never at getUrlByEmail. A code sent successfully clears
+// it. Checked before anything is sent and before takeSignIn spends a slot.
 
 export const CODE_HOLD_FIRST_MS = 2 * HOUR;
 export const CODE_HOLD_MAX_MS = DAY;
 
+/** Why HomeHub holds off: Roborock's 9002, its 3011 (no more code emails today), its HTTP 429 or a robot check. */
+export type RoborockHoldProblem = "too_many_codes" | "too_many_codes_today" | "too_many_requests" | "robot_check";
+
 export interface RoborockCodeHold {
-  /** Why: Roborock's 9002 (too many codes) or 3011 (no more code emails today). */
-  problem: "too_many_codes" | "too_many_codes_today";
+  problem: RoborockHoldProblem;
   /** When HomeHub may sign in again (ms). */
   until: number;
   /** How long this hold is (ms). */
@@ -356,29 +364,45 @@ export function roborockCodeHold(now = Date.now()): RoborockCodeHold | null {
 }
 
 /**
- * Starts a hold after Roborock's 9002 or 3011 and returns the one in effect.
+ * Starts a hold after Roborock refused codes and returns the one in effect.
  * Exported for tests; the client calls it on Roborock's own answer.
  */
-export function holdRoborockCodes(roborockCode: 9002 | 3011, now = Date.now()): RoborockCodeHold {
+export function holdRoborockCodes(problem: RoborockHoldProblem, now = Date.now()): RoborockCodeHold {
   const last = codeHold;
-  const held = last !== null && last.until > now;
-  // A refusal already on its way when the hold began doesn't double it.
-  const ms = roborockCode === 3011 ? CODE_HOLD_MAX_MS
-    : held ? last.ms
-      : last ? Math.min(last.ms * 2, CODE_HOLD_MAX_MS) : CODE_HOLD_FIRST_MS;
-  if (!held || now + ms > last.until) {
-    codeHold = { problem: roborockCode === 3011 ? "too_many_codes_today" : "too_many_codes", until: now + ms, ms };
+  if (last && last.until > now) {
+    // A refusal that was already on its way when the hold began: the hold stands (no doubling),
+    // unless Roborock said no more codes today.
+    if (problem === "too_many_codes_today" && now + CODE_HOLD_MAX_MS > last.until) {
+      codeHold = { problem, until: now + CODE_HOLD_MAX_MS, ms: CODE_HOLD_MAX_MS };
+    }
+    return { ...codeHold! };
   }
-  return { ...codeHold! };
+  const ms = problem === "too_many_codes_today" ? CODE_HOLD_MAX_MS : last ? Math.min(last.ms * 2, CODE_HOLD_MAX_MS) : CODE_HOLD_FIRST_MS;
+  const next: RoborockCodeHold = { problem, until: now + ms, ms };
+  codeHold = next;
+  return { ...next };
 }
 
 function refuseWhileHeld(): void {
   const hold = roborockCodeHold();
-  if (hold) throw new RoborockError(hold.problem, null, hold);
+  if (hold) throw new RoborockError(hold.problem, null, hold, true);
 }
 
 function codesRefused(roborockCode: 9002 | 3011): RoborockError {
-  return new RoborockError(roborockCode === 3011 ? "too_many_codes_today" : "too_many_codes", roborockCode, holdRoborockCodes(roborockCode));
+  const problem = roborockCode === 3011 ? "too_many_codes_today" : "too_many_codes";
+  return new RoborockError(problem, roborockCode, holdRoborockCodes(problem));
+}
+
+/**
+ * Asking for or using a code (and only those two calls, never getUrlByEmail):
+ * Roborock's own HTTP 429 or a robot check holds off like a 9002. HomeHub's
+ * own pace (rate_limited with no code) never reaches here.
+ */
+function slowedDown(err: unknown): unknown {
+  if (!(err instanceof RoborockError) || err.hold) return err;
+  if (err.problem === "rate_limited" && err.code === 429) return new RoborockError("too_many_requests", 429, holdRoborockCodes("too_many_requests"));
+  if (err.problem === "robot_check") return new RoborockError("robot_check", err.code, holdRoborockCodes("robot_check"));
+  return err;
 }
 
 // ---------------------------------------------------------------------------
@@ -418,21 +442,28 @@ export async function requestRoborockCode(email: string): Promise<PendingRoboroc
     if (!roborockUrlAllowed("api", url)) throw new RoborockError("login_changed");
     // Again here: a hold may have begun while this was on its way.
     refuseWhileHeld();
-    const { body: sent } = await roborockFetch(url, "/api/v4/email/code/send", {
-      method: "POST",
-      form: { email: address, type: "login", platform: "" },
-      headers: { header_clientid: clientId, header_clientlang: "en" },
-    });
+    const before = codeHold;
+    let sent: Json;
+    try {
+      ({ body: sent } = await roborockFetch(url, "/api/v4/email/code/send", {
+        method: "POST",
+        form: { email: address, type: "login", platform: "" },
+        headers: { header_clientid: clientId, header_clientlang: "en" },
+      }));
+    } catch (err) {
+      throw slowedDown(err);
+    }
     const sentCode = codeOf(sent);
     if (sentCode === 200) {
-      codeHold = null;
+      // Clears only an old hold: one begun while this was on its way stays.
+      if (codeHold === before) codeHold = null;
       return { baseUrl: url, country, countryCode, clientId };
     }
     if (sentCode === 2008) throw new RoborockError("bad_email", sentCode);
     if (sentCode === 9002 || sentCode === 3011) throw codesRefused(sentCode);
     // Roborock: this account lives on another region's server.
     if (sentCode === 3030) continue;
-    throw unexpected(sent);
+    throw slowedDown(unexpected(sent));
   }
   throw new RoborockError("bad_email");
 }
@@ -461,32 +492,37 @@ export async function signInWithRoborockCode(pending: PendingRoborockSignIn, ema
   const agreement = await agreementVersion(pending);
 
   refuseWhileHeld();
-  const { body: login } = await roborockFetch(pending.baseUrl, "/api/v4/auth/email/login/code", {
-    method: "POST",
-    form: {
-      country: pending.country,
-      countryCode: pending.countryCode,
-      email: address,
-      code: digits,
-      majorVersion: String(agreement.major),
-      minorVersion: String(agreement.minor),
-    },
-    headers: {
-      ...clientHeaders,
-      "x-mercy-ks": ks,
-      "x-mercy-k": k,
-      header_clientlang: "en",
-      header_appversion: "4.54.02",
-      header_phonesystem: "iOS",
-      header_phonemodel: "iPhone16,1",
-    },
-  });
+  let login: Json;
+  try {
+    ({ body: login } = await roborockFetch(pending.baseUrl, "/api/v4/auth/email/login/code", {
+      method: "POST",
+      form: {
+        country: pending.country,
+        countryCode: pending.countryCode,
+        email: address,
+        code: digits,
+        majorVersion: String(agreement.major),
+        minorVersion: String(agreement.minor),
+      },
+      headers: {
+        ...clientHeaders,
+        "x-mercy-ks": ks,
+        "x-mercy-k": k,
+        header_clientlang: "en",
+        header_appversion: "4.54.02",
+        header_phonesystem: "iOS",
+        header_phonemodel: "iPhone16,1",
+      },
+    }));
+  } catch (err) {
+    throw slowedDown(err);
+  }
   const loginCode = codeOf(login);
   if (loginCode === 2018) throw new RoborockError("wrong_code", loginCode);
   if (loginCode === 3009 || loginCode === 3006) throw new RoborockError("agreement", loginCode);
   if (loginCode === 3039 || loginCode === 2008) throw new RoborockError("bad_email", loginCode);
   if (loginCode === 9002 || loginCode === 3011) throw codesRefused(loginCode);
-  if (loginCode !== 200) throw unexpected(login);
+  if (loginCode !== 200) throw slowedDown(unexpected(login));
   const data = (login.data ?? {}) as Json;
   const token = typeof data.token === "string" ? data.token : "";
   const rriot = parseRriot(data.rriot);

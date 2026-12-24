@@ -4,9 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { connectionsChanged } from "@/lib/connectionHealth";
 
-/** HomeHub's pause on signing in to Roborock after Roborock refused codes (9002, or 3011 for the day). */
+/** HomeHub's pause on signing in to Roborock after Roborock refused codes (9002, 3011 for the day, its HTTP 429, a robot check). */
 interface CodeHold {
-  problem: "too_many_codes" | "too_many_codes_today";
+  problem: "too_many_codes" | "too_many_codes_today" | "too_many_requests" | "robot_check";
   /** When it ends (ISO). */
   until: string;
 }
@@ -32,8 +32,12 @@ function holdEnds(until: string, now = new Date()): string {
 }
 
 function holdMessage(hold: CodeHold): string {
-  const first = hold.problem === "too_many_codes_today" ? "Roborock won't send any more codes today." : "Roborock is refusing new codes right now.";
-  return `${first} Try once more after ${holdEnds(hold.until)}. If it says this again on the first try, Roborock may be refusing HomeHub's server; HomeHub won't try to get around it.`;
+  const when = holdEnds(hold.until);
+  if (hold.problem === "robot_check") return `Roborock wants a robot check that HomeHub can't do. Try once more after ${when}; HomeHub won't try to get around it.`;
+  const first = hold.problem === "too_many_codes_today" ? "Roborock won't send any more codes today."
+    : hold.problem === "too_many_requests" ? "Roborock asked HomeHub to slow down."
+      : "Roborock is refusing new codes right now.";
+  return `${first} Try once more after ${when}. If it says this again on the first try, Roborock may be refusing HomeHub's server; HomeHub won't try to get around it.`;
 }
 
 /**
