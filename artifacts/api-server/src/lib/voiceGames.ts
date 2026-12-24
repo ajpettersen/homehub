@@ -17,8 +17,9 @@
 // doing", "my team"), fantasy, the family's own plans ("are we going to the
 // Wild game"), or an everyday word ("wild rice", the twins, a board game).
 //
-// PR #295 has another table of these teams' names (TEAM_ALIASES in
-// lib/gameChant.ts). Merge the two into one once both have landed.
+// The wall screen's game chant keeps its own table of these teams' names
+// (TEAM_ALIASES). Merging the two needs a module of its own: voice files must
+// never use the chant's matcher (test:game-chant checks).
 
 import { DEFAULT_TEAMS } from "./kioskTicker";
 

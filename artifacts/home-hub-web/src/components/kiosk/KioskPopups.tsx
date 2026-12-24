@@ -1,23 +1,24 @@
 import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
-import { announce, playChime } from "@/lib/kioskAudio";
+import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
 import { START_WORD } from "@/lib/kioskGameChant";
 import { hypeCardHidden } from "@/lib/kioskGameHype";
-import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
+import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupOrder, popupShowing, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskGameHypeButton } from "./KioskGameHype";
 import { stopGameHype, useGameHype } from "./kioskGameHypePlayer";
 import { KioskRadarButton } from "./KioskRadar";
 import { useScreenShape } from "./kioskLayout";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
-// ── someone at the door, and a game about to start (its hype button and chant) ──
+// ── someone at the door, motion at a camera, and a game about to start (its hype button and chant) ──
 //
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
 // its line) once, can be closed, and closes itself after POPUP_SHOW_MS (or
 // its own showMs: the game's stays until the start). What
 // was said and closed is kept in localStorage, so a reload doesn't repeat it;
-// nothing chimes from 10 pm to 6 am. A pop-up whose thing is over (an alert
+// nothing chimes from 10 pm to 6 am. Motion at a camera is quieter: one soft
+// note, no line, and only when nothing louder came up with it. A pop-up whose thing is over (an alert
 // that cleared, rain that started) leaves the list and closes at once. The
 // lines and the memory rules come from lib/kioskPopups.ts.
 
@@ -69,10 +70,11 @@ export function useOpenPopups(items: PopupItem[], now: Date): PopupItem[] {
   const time = now.getTime();
   const signature = items.map(item => item.key).join("|");
   useEffect(() => { sync(items, time); }, [signature, time]); // eslint-disable-line react-hooks/exhaustive-deps
-  return useMemo(() => items.filter(item => {
+  // Someone at the door, then thermostat alerts, then leaving and the game, then motion, then the rest (popupOrder).
+  return useMemo(() => popupOrder(items.filter(item => {
     const entry = snapshot[item.key];
     return !entry ? true : popupShowing(entry, time);
-  }), [items, snapshot, time]);
+  })), [items, snapshot, time]);
 }
 
 /** Which of these keys' pop-ups are still up (Home hides a pill while its pop-up shows). */
@@ -94,11 +96,20 @@ const TONE: Record<PopupTone, string> = {
   primary: "bg-primary/12 text-primary",
 };
 
+/**
+ * Someone at the door gets a solid badge, like a thermostat alert's, and motion at a camera a lighter title
+ * (below), so side by side the ring reads first and the motion as the calmer one (the same glass, size and
+ * colours otherwise; on a photo the title stays the foreground colour that test:themes proves).
+ */
+function badgeFor(item: PopupItem): string {
+  return item.kind === "doorbell" && !item.soft ? "bg-amber-600 text-white" : TONE[item.tone];
+}
+
 function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "thermostat") return item.key === "thermostat:sign-in" || item.title.includes("isn't reporting") ? WifiOff : AlertTriangle;
   if (item.kind === "routine") return ListChecks;
   if (item.kind === "leave") return Car;
-  if (item.kind === "doorbell") return BellRing;
+  if (item.kind === "doorbell") return item.soft ? Cctv : BellRing;
   if (item.kind === "game") return Megaphone;
   return CloudRain;
 }
@@ -152,8 +163,12 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
     // A silent one (the game-time chant) brings its own sound.
     const loud = toSay.filter(item => !item.silent);
     if (loud.length === 0) return;
+    // Motion at a camera is quieter: when only motion came up (perhaps with a silent game card), the soft note and
+    // nothing said; with anything louder, that one's chime covers it.
+    const chimed = loud.filter(item => !item.soft);
+    if (chimed.length === 0) { playSoftNote(); return; }
     // One chime, then each line (a sign-in notice has none: just the chime).
-    const lines = loud.map(item => item.speak).filter(Boolean).join(" ");
+    const lines = chimed.map(item => item.speak).filter(Boolean).join(" ");
     void (lines ? announce(lines) : playChime("reminder"));
   }, [unsaid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -179,9 +194,12 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
             ) : (
               /* As tall as the card, so a tap anywhere on it counts, not just near the words. */
               <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 self-stretch text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
-                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
-                <span className="min-w-0 flex-1">
-                  <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
+                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${badgeFor(item)}`}><Icon className="h-6 w-6" aria-hidden /></span>
+                {/* Room above and below the words, so a title that wraps (a long camera name, a narrow screen) grows the
+                    card instead of touching its edges; one line still fits the 64 px card. A motion title is in the
+                    regular weight of a row (KIOSK_TEXT), the others in the semibold of a heading. */}
+                <span className="min-w-0 flex-1 py-1.5">
+                  <FitText className={`text-xl leading-tight ${item.soft ? "font-normal" : "font-semibold"}`} min={0.8}>{item.title}</FitText>
                   {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
                 </span>
               </button>
