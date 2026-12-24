@@ -2440,6 +2440,28 @@ screen) or `workout` (a tablet in the gym). Things to know:
   parents' cards page. `planCards` skips a width where a card's longest word
   won't fit. Before 0151 every routine is a kitchen one and gym saves answer
   503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
+- **Kids' gym workouts by the assistant** (owner, 2026-12-24; migration 0154,
+  `lib/gymKidWorkoutsApi.ts`, `routes/gymKidWorkouts.ts`):
+  `/api/gym-kid-workouts` lists, adds, replaces and deletes Kids → Routines
+  gym workouts, plus GET/PUT/DELETE by `externalId`; the same PUT twice
+  changes nothing. One id is one routine per kid, and a later PUT can add or
+  drop kids. A `date` instead of `days` is a one-day workout
+  (`kid_routines.on_date`): once past it doesn't count toward the 40 or show
+  in the list, and it's deleted two weeks on. A weekly and a dated one on the
+  same day both show. Changes keep the day's set taps; exercises are matched
+  by their words, so their settings stay (`keepScore` left out = as it was).
+  A kid is paid at most once a day per external id
+  (`kid_routine_external_days`, carried over when the id changes). Moving one
+  to the kitchen clears its id and date. Gym only; parents or Harper's key
+  write, "via Harper" in Activity. Before 0154 only these routes answer 503;
+  the new columns are read through `to_jsonb` and kept out of the Drizzle
+  table on purpose. Test: `test:gym-kid-workouts-api`.
+- **Exercise pictures** (`lib/routineIconGuess.ts`, the same file on both
+  sides, checked by `test:kid-routines`): household words first, then
+  movement words (squat, lunge, plank, push-up, crawl, jump, hoop, ball…),
+  then stretch / timer; whole words only, never AI. A parent's pick wins; the
+  API guesses only when `icon` is left out. "+ Gym workout" starts with no
+  kid and only today.
 - **Personal bests** (AJ, 2026-12-24; migration 0155,
   `lib/kidExerciseScores.ts`, `KioskGymNumberPad.tsx`,
   `settings/KidBestsList.tsx`): a parent sets an exercise's Keep score (Kids →
