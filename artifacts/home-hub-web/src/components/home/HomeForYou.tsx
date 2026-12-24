@@ -354,7 +354,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
             {stillGoing > 0 ? (
               <span>
                 All caught up ·{" "}
-                <Link href="/activity" className="font-medium underline-offset-2 hover:text-foreground hover:underline" aria-label={`${caughtUpLine(stillGoing)}: open the Archive`}>
+                <Link href="/activity" className="inline-flex min-h-11 items-center font-medium underline-offset-2 sm:min-h-10 hover:text-foreground hover:underline" aria-label={`${caughtUpLine(stillGoing)}: open the Archive`}>
                   {stillGoing} still happening
                 </Link>
               </span>
