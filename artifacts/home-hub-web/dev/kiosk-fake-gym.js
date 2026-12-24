@@ -274,15 +274,15 @@
     { id: "6", name: "Juniper", color: "#6A1B9A", birthDate: "2021-09-30" },
   ];
   const KID_EXERCISES = [
-    ["10 push-ups", "dumbbell"], ["20 jumping jacks", "jump"], ["10 squats", "stretch"], ["30-second plank", "timer"], ["10 lunges each leg", "run"],
-    ["15 sit-ups", "heart"], ["20 high knees", "run"], ["5 burpees", "jump"], ["Bear crawl to the wall and back", "stretch"], ["30-second wall sit", "timer"],
+    ["10 push-ups", "push-up"], ["20 jumping jacks", "jump"], ["10 squats", "squat"], ["30-second plank", "plank"], ["10 lunges each leg", "lunge"],
+    ["15 sit-ups", "sit-up"], ["20 high knees", "run"], ["5 burpees", "jump"], ["Bear crawl to the wall and back", "crawl"], ["30-second wall sit", "squat"],
     ["10 bicycle crunches each side", "bike"], ["1 minute of jump rope", "jump"],
   ];
   const KID_EXERCISES_LONG = [
     ["Jumping jacks with your arms all the way up over your head, twenty of them", "jump"],
     ["Superman holds on your tummy: lift your arms and legs and count slowly to ten", "stretch"],
     ["Shoulder-strengthening resistance-band pull-aparts", "dumbbell"],
-    ["Extraordinarily slow squats, counting to five on the way down", "stretch"],
+    ["Extraordinarily slow squats, counting to five on the way down", "squat"],
     ["Counterclockwise arm circles, then clockwise ones", "heart"],
     ["Plank with a shoulder tap on every count, thirty seconds", "timer"],
     ["Crab walk across the whole sport court and back again", "run"],
@@ -323,8 +323,8 @@
       return [routine(0, "Boys Gym Test – Speed & Strength", 0), routine(1, "Boys Gym Test – Speed & Strength", 0), routine(2, "Daphne's workout", 4)];
     }
     if ((mode() === "real" || mode() === "real-split") && window.__gymFakeKids === undefined) {
-      const boys = [["Sprint to the cone and back", "run"], ["10 squat jumps", "jump"], ["20-second plank", "timer"], ["10 push-ups", "dumbbell"], ["Bear crawl to the wall", "stretch"]];
-      const daphne = [["10 jumping jacks", "jump"], ["5 frog jumps", "jump"], ["Crab walk", "run"], ["10 sit-ups", "heart"], ["Toe touches", "stretch"]];
+      const boys = [["Sprint to the cone and back", "run"], ["10 squat jumps", "jump"], ["20-second plank", "plank"], ["10 push-ups", "push-up"], ["Bear crawl to the wall", "crawl"]];
+      const daphne = [["10 jumping jacks", "jump"], ["5 frog jumps", "jump"], ["Crab walk", "crawl"], ["10 sit-ups", "sit-up"], ["Toe touches", "stretch"]];
       const routine = (k, name, list) => ({
         id: String(201 + k), kid: KIDS[k], name, points: 1, sets: 2,
         steps: list.map(([text, icon], i) => ({ id: String((201 + k) * 100 + i), text, icon, onlyWhen: null })),

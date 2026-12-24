@@ -41,17 +41,8 @@ type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type Executor = Db | Tx;
 
-/** The icons a step may use (names the web maps to pictures). Keep in step with components/kiosk/routineIcons.ts. */
-export const ROUTINE_ICONS = [
-  "sun", "moon", "bed", "toothbrush", "shower", "bath", "shirt", "shoes", "hair",
-  "breakfast", "snack", "dinner", "water", "medicine", "backpack", "homework", "book",
-  "music", "practice", "tidy", "laundry", "dishes", "pet", "plant", "outside", "screen-off", "hug", "star",
-  // Added for chores and rewards (lib/kidPictures.ts); routines may use them too.
-  "trash", "movie", "game", "treat", "gift",
-  // Added for kids' workouts on the gym screen (migration 0151).
-  "dumbbell", "run", "jump", "bike", "stretch", "timer", "heart", "ball", "trophy",
-] as const;
-export type RoutineIcon = typeof ROUTINE_ICONS[number];
+import { ROUTINE_ICONS, type RoutineIcon } from "./routineIconList";
+export { ROUTINE_ICONS, type RoutineIcon };
 
 export const ROUTINE_NAME_MAX = 40;
 export const STEP_TEXT_MAX = 60;
@@ -92,6 +83,14 @@ export interface RoutineInput {
 }
 
 /** What a gym exercise keeps score of (migration 0155): the highest number, the fastest time or the longest time. */
+/**
+ * A routine's name or a step's words as stored: control and format characters (NUL breaks Postgres text; zero-width
+ * ones hide words) become spaces, then runs of space are one.
+ */
+export function cleanRoutineText(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
 export const SCORE_KINDS = ["highest", "fastest", "longest"] as const;
 export type ScoreKind = typeof SCORE_KINDS[number];
 export const isScoreKind = (value: unknown): value is ScoreKind => (SCORE_KINDS as readonly unknown[]).includes(value);
@@ -116,7 +115,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
   if (!memberIds.length || !memberIds.every(id => Number.isInteger(id) && id > 0 && id <= 2_147_483_647)) return { ok: false, error: "Pick a kid" };
   if (memberIds.length > ROUTINE_KIDS_MAX) return { ok: false, error: `Pick up to ${ROUTINE_KIDS_MAX} kids` };
   const memberId = memberIds[0];
-  const name = typeof input.name === "string" ? input.name.replace(/\s+/g, " ").trim() : "";
+  const name = typeof input.name === "string" ? cleanRoutineText(input.name) : "";
   if (!name || name.length > ROUTINE_NAME_MAX) return { ok: false, error: `Name it (up to ${ROUTINE_NAME_MAX} characters)` };
   const days = Number(input.days);
   if (!Number.isInteger(days) || days < 1 || days > 127) return { ok: false, error: "Pick at least one day" };
@@ -138,7 +137,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
   const steps: RoutineInput["steps"] = [];
   for (const raw of input.steps) {
     const step = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-    const text = typeof step.text === "string" ? step.text.replace(/\s+/g, " ").trim() : "";
+    const text = typeof step.text === "string" ? cleanRoutineText(step.text) : "";
     if (!text || text.length > STEP_TEXT_MAX) return { ok: false, error: `Each step needs words (up to ${STEP_TEXT_MAX} characters)` };
     const icon = typeof step.icon === "string" && (ROUTINE_ICONS as readonly string[]).includes(step.icon) ? step.icon as RoutineIcon : null;
     if (!icon) return { ok: false, error: "Pick a picture for each step" };
@@ -147,7 +146,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
     if (onlyWhen === undefined) return { ok: false, error: "That step option isn't one HomeHub knows" };
     const keepScore = !("keepScore" in step) || step.keepScore === undefined ? undefined
       : absent(step.keepScore) ? null : isScoreKind(step.keepScore) ? step.keepScore : "bad";
-    if (keepScore === "bad") return { ok: false, error: "Keep score is off, highest number, fastest time or longest time" };
+    if (keepScore === "bad") return { ok: false, error: "Keep score is off, highest score, fastest time or longest time" };
     // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it. Only gym exercises keep score.
     steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen, keepScore: gym ? keepScore : null });
   }
@@ -175,7 +174,7 @@ export function streakOf(days: number, finished: ReadonlySet<string>, today: str
   return streak;
 }
 
-async function childOf(ex: Executor, householdId: number, memberId: number) {
+export async function childOf(ex: Executor, householdId: number, memberId: number) {
   const [child] = await ex.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
     eq(familyMembersTable.id, memberId),
     eq(familyMembersTable.householdId, householdId),
@@ -218,6 +217,8 @@ async function stepsFor(ex: Executor, routineIds: number[]) {
 const SHOWS_ON = sql<RoutinePlace>`coalesce(to_jsonb(${kidRoutinesTable}) ->> 'shows_on', 'kitchen')`;
 // 3 is ROUTINE_SETS_DEFAULT, written out so it isn't a bound parameter.
 const SETS = sql<number>`coalesce((to_jsonb(${kidRoutinesTable}) ->> 'sets')::int, 3)`;
+/** A one-day gym workout's date (migration 0154), else null: read from the row's JSON, so every database can. */
+const ON_DATE = sql<string | null>`to_jsonb(${kidRoutinesTable}) ->> 'on_date'`;
 const ON_KITCHEN = sql`${SHOWS_ON} = 'kitchen'`;
 const ON_GYM = sql`${SHOWS_ON} = 'gym'`;
 
@@ -232,6 +233,7 @@ const ROUTINE = {
   points: kidRoutinesTable.points,
   showsOn: SHOWS_ON,
   sets: SETS,
+  onDate: ON_DATE,
 };
 /** The same without 0151's: what an insert or update hands back. */
 const ROUTINE_BASE = {
@@ -243,7 +245,31 @@ const ROUTINE_BASE = {
   endsAt: kidRoutinesTable.endsAt,
   points: kidRoutinesTable.points,
 };
-interface RoutineRow { id: number; memberId: number; name: string; days: number; startsAt: string; endsAt: string; points: number; showsOn: RoutinePlace; sets: number }
+interface RoutineRow {
+  id: number; memberId: number; name: string; days: number; startsAt: string; endsAt: string; points: number; showsOn: RoutinePlace; sets: number;
+  /** A one-day workout's date (migration 0154); missing or null = every week on its days. */
+  onDate?: string | null;
+}
+
+/** Whether it's on `day`: one of its weekdays, and its one date if it has one. */
+export function routineOn(routine: { days: number; onDate?: string | null }, day: string): boolean {
+  return runsOn(routine.days, day) && (!routine.onDate || routine.onDate === day);
+}
+
+/**
+ * A one-day workout that's over: before yesterday by the server's (UTC) clock, which is a day of
+ * slack for every household's own today. It no longer counts toward ROUTINES_MAX or shows in the
+ * app's list.
+ */
+export function isPastDate(onDate: string | null | undefined, now = new Date()): boolean {
+  return !!onDate && onDate < addMaintenanceDays(now.toISOString().slice(0, 10), -1);
+}
+
+/** Routines that count toward ROUTINES_MAX: all but one-day workouts that are over. */
+export async function countRoutines(ex: Executor, householdId: number, now = new Date()): Promise<number> {
+  const since = addMaintenanceDays(now.toISOString().slice(0, 10), -1);
+  return ex.$count(kidRoutinesTable, and(eq(kidRoutinesTable.householdId, householdId), sql`(${ON_DATE} IS NULL OR ${ON_DATE} >= ${since})`));
+}
 
 /**
  * kid_routines without migration 0151's columns, for adding a kitchen routine on a database that
@@ -267,6 +293,13 @@ const kidRoutinesBefore0151 = pgTable("kid_routines", {
  * (saves are a parent's, and rare) rather than remembered, so a database migrated while the server
  * runs is seen at once.
  */
+/** Whether migration 0154's external_id and on_date are there. */
+async function hasApiColumns(ex: Executor): Promise<boolean> {
+  const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'kid_routines' AND column_name = 'external_id' LIMIT 1`);
+  return result.rows.length > 0;
+}
+
 async function canWritePlace(ex: Executor): Promise<boolean> {
   const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'kid_routines' AND column_name = 'shows_on' LIMIT 1`);
@@ -299,16 +332,17 @@ function routineJson(routine: RoutineRow, steps: StepRow[]) {
     points: routine.points,
     showsOn: routine.showsOn,
     sets: routine.sets,
+    date: routine.onDate ?? null,
     steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen, keepScore: step.keepScore })),
   };
 }
 export type RoutineJson = ReturnType<typeof routineJson>;
 
-/** Every routine in the household, the kitchen's and the gym's, for the app's editor. */
+/** Every routine in the household, the kitchen's and the gym's, for the app's editor (not one-day workouts that are over). */
 export async function listRoutines(ex: Executor, householdId: number) {
-  const routines = await ex.select(ROUTINE).from(kidRoutinesTable)
+  const routines = (await ex.select(ROUTINE).from(kidRoutinesTable)
     .where(eq(kidRoutinesTable.householdId, householdId))
-    .orderBy(asc(kidRoutinesTable.startsAt), asc(kidRoutinesTable.id));
+    .orderBy(asc(kidRoutinesTable.startsAt), asc(kidRoutinesTable.id))).filter(routine => !isPastDate(routine.onDate));
   const steps = await stepsFor(ex, routines.map(routine => routine.id));
   return routines.map(routine => routineJson(routine, steps.get(routine.id) ?? []));
 }
@@ -350,7 +384,7 @@ function placeOf(fields: Pick<RoutineFields, "showsOn" | "sets">, withPlace: boo
 }
 
 /** Holds the household's routines while one is added, so two saves can't both squeeze past the cap. */
-async function lockHouseholdRoutines(tx: Tx, householdId: number) {
+export async function lockHouseholdRoutines(tx: Tx, householdId: number) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('homehub-kid-routines'), ${householdId})`);
 }
 
@@ -393,7 +427,7 @@ export async function saveRoutine(
     };
     if (args.id === undefined) {
       await lockHouseholdRoutines(tx, args.householdId);
-      const count = await tx.$count(kidRoutinesTable, eq(kidRoutinesTable.householdId, args.householdId));
+      const count = await countRoutines(tx, args.householdId);
       if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
       await remember();
       const made: RoutineJson[] = [];
@@ -412,6 +446,13 @@ export async function saveRoutine(
       .returning(ROUTINE_BASE);
     if (!routine) return { kind: "missing" };
     await remember();
+    // Moved to the kitchen: it stops being a one-day gym workout and the assistant's (migration 0154), so the
+    // assistant's PUT by that id makes a new one instead of answering "taken" forever (security review, 2026-12-24).
+    if (place.showsOn === "kitchen" && (await hasApiColumns(tx))) {
+      await tx.execute(sql`UPDATE kid_routines SET external_id = NULL, on_date = NULL WHERE id = ${routine.id}`);
+    }
+    const onDate = place.showsOn === "gym"
+      ? (await tx.select({ onDate: ON_DATE }).from(kidRoutinesTable).where(eq(kidRoutinesTable.id, routine.id)))[0]?.onDate ?? null : null;
     const old = (await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE })
       .from(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id))
       .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id))).map(step => ({ ...step, keepScore: scoreKindOf(step.keepScore) }));
@@ -435,7 +476,7 @@ export async function saveRoutine(
           step.keepScore = keepScore;
         }
       }
-      return { kind: "ok", routine: routineJson({ ...routine, ...place }, old), copies: [] };
+      return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, old), copies: [] };
     }
     await tx.delete(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id));
     const steps = await tx.insert(kidRoutineStepsTable).values(args.input.steps.map((step, position) => ({
@@ -444,7 +485,7 @@ export async function saveRoutine(
     // Scores are kept by the exercise's words, not these rows: rewriting the steps keeps every best.
     const scored = steps.map((_, i) => ({ keepScore: wantScore(i) }));
     await writeScores(tx, steps, scored);
-    return { kind: "ok", routine: routineJson({ ...routine, ...place }, steps.map((step, i) => ({ ...step, keepScore: scored[i].keepScore }))), copies: [] };
+    return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, steps.map((step, i) => ({ ...step, keepScore: scored[i].keepScore }))), copies: [] };
   });
 }
 
@@ -480,7 +521,7 @@ export async function copyRoutine(
       .map(memberId => ({ memberId: String(memberId), why: memberId === routine.memberId ? "own" as const : "has" as const }));
     const kids = wanted.filter(memberId => !has.has(memberId));
     if (!kids.length) return { kind: "ok", made: [], skipped };
-    const count = await tx.$count(kidRoutinesTable, eq(kidRoutinesTable.householdId, args.householdId));
+    const count = await countRoutines(tx, args.householdId);
     if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
     const steps = ((await stepsFor(tx, [routine.id])).get(routine.id) ?? []).map(step => ({
       text: step.text, icon: step.icon as RoutineIcon, onlyWhen: step.onlyWhen === "snow_or_cold" ? "snow_or_cold" as const : null,
@@ -490,10 +531,16 @@ export async function copyRoutine(
     const withPlace = routine.showsOn !== "kitchen" || await canWritePlace(tx);
     const made: RoutineJson[] = [];
     for (const memberId of kids) {
-      made.push(await insertRoutine(tx, args.householdId, {
+      const copy = await insertRoutine(tx, args.householdId, {
         memberId, name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
         points: routine.points, showsOn: routine.showsOn, sets: routine.sets,
-      }, steps, args.by, withPlace));
+      }, steps, args.by, withPlace);
+      // A one-day workout's copies are for that day too (a dated row shows 0154 is there). Never its assistant id.
+      if (routine.onDate) {
+        await tx.execute(sql`UPDATE kid_routines SET on_date = ${routine.onDate} WHERE id = ${Number(copy.id)}`);
+        copy.date = routine.onDate;
+      }
+      made.push(copy);
     }
     return { kind: "ok", made, skipped };
   });
@@ -557,7 +604,7 @@ export async function kioskRoutines(ex: Executor, householdId: number, today: st
     .innerJoin(familyMembersTable, eq(familyMembersTable.id, kidRoutinesTable.memberId))
     .where(and(eq(kidRoutinesTable.householdId, householdId), ON_KITCHEN))
     .orderBy(asc(kidRoutinesTable.startsAt), asc(familyMembersTable.name), asc(kidRoutinesTable.id));
-  const todays = rows.filter(row => runsOn(row.routine.days, today));
+  const todays = rows.filter(row => routineOn(row.routine, today));
   if (!todays.length) return [];
   const ids = todays.map(row => row.routine.id);
   const [steps, marks, finishedRows, starts] = await Promise.all([
@@ -625,6 +672,15 @@ export interface RoutineMoment extends RoutineDay { minute: number }
 async function finishRoutineDay(tx: Tx, householdId: number, routine: Pick<RoutineRow, "id" | "memberId" | "name" | "points" | "showsOn">, day: string): Promise<number> {
   await tx.insert(kidRoutineDaysTable).values({ routineId: routine.id, day }).onConflictDoNothing();
   if (!(routine.points > 0) || !(await childOf(tx, householdId, routine.memberId))) return 0;
+  // The assistant's workouts (migration 0154): once a day per kid and assistant id, even if the routine row was
+  // dropped and made again since (lib/gymKidWorkoutsApi.ts). A routine without one reads null on every database.
+  const tagged = await tx.execute(sql`SELECT to_jsonb(r) ->> 'external_id' AS external_id FROM kid_routines r WHERE r.id = ${routine.id}`);
+  const externalId = (tagged.rows[0] as { external_id: string | null } | undefined)?.external_id ?? null;
+  if (externalId !== null) {
+    const first = await tx.execute(sql`INSERT INTO kid_routine_external_days (household_id, external_id, member_id, day)
+      VALUES (${householdId}, ${externalId}, ${routine.memberId}, ${day}) ON CONFLICT DO NOTHING RETURNING day`);
+    if (!first.rows.length) return 0;
+  }
   const inserted = await tx.insert(pointTransactionsTable).values({
     householdId,
     memberId: routine.memberId,
@@ -815,7 +871,7 @@ export async function gymKidWorkouts(ex: Executor, householdId: number, today: s
     .where(and(eq(kidRoutinesTable.householdId, householdId), eq(familyMembersTable.role, "child"), ON_GYM))
     // Kids oldest first, as everywhere (KIDS_BY_AGE in lib/chorePoints.ts), then each kid's workouts as made.
     .orderBy(sql`${familyMembersTable.birthDate} ASC NULLS LAST`, asc(familyMembersTable.name), asc(familyMembersTable.id), asc(kidRoutinesTable.id));
-  const todays = rows.filter(row => runsOn(row.routine.days, today));
+  const todays = rows.filter(row => routineOn(row.routine, today));
   if (!todays.length) return [];
   const ids = todays.map(row => row.routine.id);
   const [steps, setRows, finishedRows] = await Promise.all([
@@ -876,7 +932,7 @@ export async function markGymSet(
       eq(kidRoutinesTable.id, args.routineId),
       eq(kidRoutinesTable.householdId, args.householdId),
     )).for("update").limit(1);
-    if (!routine || routine.showsOn !== "gym" || !runsOn(routine.days, args.day)) return { kind: "missing" };
+    if (!routine || routine.showsOn !== "gym" || !routineOn(routine, args.day)) return { kind: "missing" };
     const about = { sets: routine.sets, memberId: routine.memberId, name: routine.name };
     const [already] = await tx.select({ day: kidRoutineDaysTable.day }).from(kidRoutineDaysTable)
       .where(and(eq(kidRoutineDaysTable.routineId, routine.id), eq(kidRoutineDaysTable.day, args.day))).limit(1);

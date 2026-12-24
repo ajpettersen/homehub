@@ -13,6 +13,8 @@ export function agentActivityKind(routePattern: string): ActivityKind {
   const path = routePattern.replace(/^\/api/, "");
   if (/^\/(workouts|workout-sessions|workout-week-plan|workout-exercises|exercise-library)(\/|$)/.test(path)) return "harper.workouts";
   if (/^\/agent\/workout-sessions(\/|$)/.test(path)) return "harper.workouts";
+  // Kids' gym workouts (lib/gymKidWorkoutsApi.ts).
+  if (/^\/gym-kid-workouts(\/|$)/.test(path)) return "harper.workouts";
   if (/^\/(agent\/)?maintenance-tasks(\/|$)/.test(path)) return "harper.maintenance";
   if (/^\/(todo-lists|todo-items|todo-steps)(\/|$)/.test(path)) return "harper.todos";
   return "harper.other";

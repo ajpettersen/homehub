@@ -30,6 +30,10 @@ export const kidRoutinesTable = pgTable(
     showsOn: text("shows_on").notNull().default("kitchen"),
     /** A gym workout's sets (1–5, migration 0151); kitchen routines ignore it. */
     sets: integer("sets").notNull().default(3),
+    // Migration 0154 adds `on_date` (a one-day gym workout) and `external_id` (the owner's assistant's id), plus the
+    // table kid_routine_external_days. They're left out here on purpose: Drizzle names every declared column in an
+    // insert, and the app must keep saving routines before 0154 is applied. Read and written with SQL in
+    // api-server lib/kidRoutines.ts and lib/gymKidWorkoutsApi.ts.
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
