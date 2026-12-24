@@ -1,3 +1,4 @@
+import { ongoingLabel } from "@/lib/homeReadRules";
 import { Link } from "wouter";
 import { formatDistanceToNowStrict } from "date-fns";
 import { ChevronRight, type LucideIcon } from "lucide-react";
@@ -60,6 +61,8 @@ export interface ActivityFeed {
   hasEarlier: boolean;
   /** One item can be marked read on its own (migration 0113 applied). */
   canMarkItems?: boolean;
+  /** Read but still going on (the Archive's "Still happening" group), for the caught-up line. */
+  stillHappening?: number;
 }
 
 export const ACTIVITY_QUERY_KEY = ["household-activity"] as const;
@@ -114,7 +117,7 @@ export function ActivityRow({ item, onOpen }: { item: ActivityItem; onOpen?: () 
       <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
         <span className="font-bold">{item.mine ? "You" : item.actorName}</span>{" "}
         <span className="break-words">{item.text}</span>
-        {item.needsAction && <StillHappening />}
+        {item.needsAction && <StillHappening label={ongoingLabel(item.kind)} />}
       </p>
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
         <time dateTime={item.at} title={new Date(item.at).toLocaleString()}>{timeAgo(item.at)}</time>
@@ -140,18 +143,19 @@ export function ActivityRow({ item, onOpen }: { item: ActivityItem; onOpen?: () 
 }
 
 /**
- * The Archive's quiet mark on something that hasn't ended yet: its own line
+ * The Archive's quiet mark on something that hasn't ended yet ("Still
+ * waiting" or "Still happening", `ongoingLabel`): its own line
  * under the words up to laptop width (so it's always in the same place),
  * after them from there. Its gap is a space, not a margin, so it never
  * starts a line indented.
  */
-export function StillHappening() {
+export function StillHappening({ label }: { label: string }) {
   return (
     <>
       {" "}
       <span className="mt-1 block lg:mt-0 lg:inline">
         <span className="inline-block whitespace-nowrap rounded-full border border-border px-2 py-0.5 align-middle text-[11px] font-semibold text-muted-foreground">
-          Still happening
+          {label}
         </span>
       </span>
     </>

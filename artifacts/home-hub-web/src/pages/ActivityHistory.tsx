@@ -8,8 +8,10 @@ import {
 import { HOME_SNOOZES_KEY, readHomeRow, useNeedsLookRows } from "@/components/home/useNeedsLookRows";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { closePushes } from "@/lib/pushClose";
+import { ongoingLabel } from "@/lib/homeReadRules";
 
-interface HistoryPage { items: ActivityItem[]; next: string | null }
+/** The first page also carries `stillHappening`: everything still going on, however old, listed only there. */
+interface HistoryPage { items: ActivityItem[]; next: string | null; stillHappening?: ActivityItem[] }
 
 async function loadPage(before: string | null): Promise<HistoryPage> {
   const params = new URLSearchParams({ timezone: getResolvedTimeZone() });
@@ -44,7 +46,10 @@ export default function ActivityHistory() {
     initialPageParam: null as string | null,
     getNextPageParam: last => last.next,
   });
-  const items = data?.pages.flatMap(page => page.items) ?? [];
+  const ongoing = data?.pages[0]?.stillHappening ?? [];
+  const ongoingIds = new Set(ongoing.map(item => item.id));
+  // A row that ended or began while paging is still listed once.
+  const items = (data?.pages.flatMap(page => page.items) ?? []).filter(item => !ongoingIds.has(item.id));
   // Home's own rows (overdue maintenance, a home due for its check) aren't activity items: while they're true they're listed first.
   const homeRows = useNeedsLookRows();
   const snoozes = useQuery({ queryKey: HOME_SNOOZES_KEY, queryFn: loadSnoozes, retry: false });
@@ -84,15 +89,29 @@ export default function ActivityHistory() {
               Try again
             </button>
           </div>
-        ) : items.length === 0 && homeRows.length === 0 ? (
-          <p className="p-4 text-sm text-muted-foreground">Nothing in the last 30 days.</p>
+        ) : items.length === 0 && ongoing.length === 0 && homeRows.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">Nothing here yet. Things you’ve read on Home land here.</p>
         ) : (
-          <ul className="divide-y divide-border">
-            {homeRows.map(row => <HomeRowLine key={row.id} row={row} onOpen={() => openRow(row)} />)}
-            {items.map(item => (
-              <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
-            ))}
-          </ul>
+          <>
+            {(homeRows.length > 0 || ongoing.length > 0) && (
+              <section aria-labelledby="archive-ongoing" className="border-b border-border">
+                <h2 id="archive-ongoing" className="px-4 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Still happening</h2>
+                <ul className="divide-y divide-border">
+                  {homeRows.map(row => <HomeRowLine key={row.id} row={row} onOpen={() => openRow(row)} />)}
+                  {ongoing.map(item => (
+                    <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
+                  ))}
+                </ul>
+              </section>
+            )}
+            {items.length > 0 && (
+              <ul className="divide-y divide-border">
+                {items.map(item => (
+                  <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
+                ))}
+              </ul>
+            )}
+          </>
         )}
         {hasNextPage && (
           <button
@@ -109,7 +128,7 @@ export default function ActivityHistory() {
   );
 }
 
-/** One of Home's own rows, while it's still true: its icon, its words, "Still happening" and its link. */
+/** One of Home's own rows, while it's still true: its icon, its words, "Still waiting" and its link. */
 function HomeRowLine({ row, onOpen }: { row: NeedsLookRow; onOpen: () => void }) {
   return (
     <li>
@@ -120,7 +139,7 @@ function HomeRowLine({ row, onOpen }: { row: NeedsLookRow; onOpen: () => void })
           </span>
           <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
             <span className="break-words">{row.text}</span>
-            <StillHappening />
+            <StillHappening label={ongoingLabel(row.id)} />
           </p>
           <span className="w-2.5 shrink-0" aria-hidden />
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />

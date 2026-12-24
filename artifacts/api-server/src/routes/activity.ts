@@ -21,7 +21,7 @@ import {
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import { KEEP_DAYS, LASTING_KINDS, activityText, onActivityError, pruneActivity } from "../lib/householdActivity";
 import {
-  NOTHING_OPEN, decodeCursor, encodeCursor, isActionableKind, isUnread, noticedAt, onHome, parseTime, stillNeedsAction,
+  ACTIONABLE_KINDS, NOTHING_OPEN, decodeCursor, encodeCursor, isActionableKind, isUnread, noticedAt, onHome, parseTime, stillNeedsAction,
   thermostatAlertFor, thermostatLabel, visitCutoff, type OpenThings,
 } from "../lib/activityFeed";
 import { comeBackZone, comesBackDaily, dailyComeBack, tabletItemKey, thermostatItemKey } from "../lib/comeBackRules";
@@ -257,6 +257,8 @@ router.get("/activity", async (req, res) => {
       // Pass back as keepFrom while this visit lasts.
       readAt: (cutoff ?? new Date(0)).toISOString(),
       hasEarlier: rows.length > home.length,
+      // Read but still going on (in the Archive's "Still happening"): Home's caught-up line says how many.
+      stillHappening: rows.filter(row => isActionableKind(row.item.kind) && stillNeedsAction(row.item, open) && !home.includes(row)).length,
       // One item at a time (migration 0113); false until it's applied.
       canMarkItems: reads !== null,
     });
@@ -280,26 +282,34 @@ router.get("/activity/history", async (req, res) => {
       res.status(400).json({ error: "Bad page" });
       return;
     }
-    const [rows, { readAt, myMemberId }] = await Promise.all([
+    const [rows, ongoingRows, { readAt, myMemberId }] = await Promise.all([
       visibleRows(scope, before
         ? sql`(${updatedMs}, ${householdActivityTable.id}) < (${before.at.toISOString()}::timestamptz, ${before.id})`
         : undefined).limit(PAGE_SIZE + 1),
+      // The first page also carries everything still going on, however old (a connection broken two
+      // weeks ago mustn't sit behind "Show older"); visibleRows keeps adults-only things adults-only.
+      before ? Promise.resolve([] as Row[]) : visibleRows(scope, inArray(householdActivityTable.kind, [...ACTIONABLE_KINDS])).limit(SCAN_LIMIT),
       readState(scope),
     ]);
     const page = rows.slice(0, PAGE_SIZE);
     const last = page[page.length - 1];
-    const [reads, open] = await Promise.all([
-      itemReads(scope, page.map(row => row.item.id)),
-      page.some(row => isActionableKind(row.item.kind)) ? openThings(scope.householdId) : NOTHING_OPEN,
+    const open = [...page, ...ongoingRows].some(row => isActionableKind(row.item.kind)) ? await openThings(scope.householdId) : NOTHING_OPEN;
+    const needs = (row: Row) => isActionableKind(row.item.kind) && stillNeedsAction(row.item, open);
+    const ongoing = ongoingRows.filter(needs);
+    // What's still going on is listed once, in its group, never in the pages.
+    const listed = page.filter(row => !needs(row));
+    const [reads, { backs }] = await Promise.all([
+      itemReads(scope, [...ongoing, ...listed].map(row => row.item.id)),
+      comeBacks(scope, myMemberId, ongoing, open, browserZone(req.query.timezone)),
     ]);
-    const { backs } = await comeBacks(scope, myMemberId, page, open, browserZone(req.query.timezone));
+    const shaped = (row: Row) => {
+      const back = backs.get(row.item.id) ?? null;
+      return shape(row, myMemberId, isUnread(row.item, readAt, myMemberId, reads?.get(row.item.id) ?? null, back), needs(row), open, back);
+    };
     res.set("Cache-Control", "no-store");
     res.json({
-      items: page.map(row => {
-        const back = backs.get(row.item.id) ?? null;
-        const needs = isActionableKind(row.item.kind) && stillNeedsAction(row.item, open);
-        return shape(row, myMemberId, isUnread(row.item, readAt, myMemberId, reads?.get(row.item.id) ?? null, back), needs, open, back);
-      }),
+      ...(before ? {} : { stillHappening: ongoing.map(shaped) }),
+      items: listed.map(shaped),
       next: rows.length > PAGE_SIZE && last ? encodeCursor(last.item.updatedAt, last.item.id) : null,
     });
   } catch (err) {

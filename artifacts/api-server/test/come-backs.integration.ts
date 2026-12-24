@@ -130,7 +130,9 @@ try {
   };
   const tz = `timezone=${encodeURIComponent(ZONE)}`;
   const home = async (who = "aj") => ok(await call("GET", `/activity?${tz}`, undefined, who), 200, `${who}'s Home`).items as any[];
-  const archive = async (who = "aj") => ok(await call("GET", `/activity/history?${tz}`, undefined, who), 200, `${who}'s Archive`).items as any[];
+  const archivePage = async (who = "aj") => ok(await call("GET", `/activity/history?${tz}`, undefined, who), 200, `${who}'s Archive`);
+  // The Archive's first page: "Still happening" first, then the rest.
+  const archive = async (who = "aj") => { const page = await archivePage(who); return [...page.stillHappening, ...page.items] as any[]; };
   const ids = (items: any[]) => items.map(item => Number(item.id)).sort((a, b) => a - b);
   const byId = (items: any[], id: number) => items.find(item => Number(item.id) === id);
 
@@ -165,6 +167,16 @@ try {
   assert.deepEqual(ids(past), [askRow, coldRow, hotRow, choreRow].sort((a, b) => a - b), "all in AJ's Archive");
   assert.deepEqual(past.filter(item => item.needsAction).map(item => Number(item.id)).sort((a, b) => a - b), [askRow, coldRow, hotRow].sort((a, b) => a - b), "the Archive marks what's still happening");
   assert.ok(past.every(item => item.unread === false), "read");
+  const page = await archivePage();
+  assert.deepEqual(ids(page.stillHappening), [askRow, coldRow, hotRow].sort((a, b) => a - b), "what's still going on is its own group at the top");
+  assert.deepEqual(ids(page.items), [choreRow], "and not listed twice");
+  assert.equal(ok(await call("GET", `/activity?${tz}`), 200).stillHappening, 3, "Home's caught-up line: 3 still happening");
+  assert.equal(ok(await call("GET", `/activity?${tz}`, undefined, "emily"), 200).stillHappening, 0, "nothing of Emily's is read yet");
+  const kidPage = await archivePage("kid");
+  assert.deepEqual(kidPage.stillHappening, [], "a kid's Archive: no adults-only things");
+  assert.equal(ok(await call("GET", `/activity?${tz}`, undefined, "kid"), 200).stillHappening, 0);
+  const older = ok(await call("GET", `/activity/history?${tz}&before=${encodeURIComponent(page.next ?? "eyJ9")}`), page.next ? 200 : 400);
+  if (page.next) assert.equal(older.stillHappening, undefined, "only the first page carries the group");
 
   // Checking one off is the same as reading it.
   ok(await call("POST", `/activity/${coldRow}/read`, undefined, "emily"), 200, "Emily checks off the cold cabin");

@@ -7,6 +7,8 @@ import {
   type ActivityFeed, type ActivityItem, type NeedsLookRow,
 } from "@/components/activity/HomeActivity";
 import { closePushes } from "@/lib/pushClose";
+import { isSomeoneHere, watchPresence } from "@/lib/presence";
+import { caughtUpLine, checkTapGuard } from "@/lib/homeReadRules";
 import { HOME_SNOOZES_KEY, readHomeRow } from "@/components/home/useNeedsLookRows";
 import { useSetupSuggestions } from "@/components/settings/SettingsSuggestions";
 import { PersonAvatar } from "@/components/PersonAvatar";
@@ -50,6 +52,8 @@ const readNamed = readHomeRow;
 const NOTIFICATIONS_AT_FIRST = 6;
 const SETUP_AT_FIRST = 3;
 const UNDO_MS = 6000;
+/** Seen with nobody at the screen: look again this often until someone is. */
+const PRESENCE_RECHECK_MS = 2000;
 
 interface Snoozes { snoozed: { key: string; until: string }[]; canSnooze: boolean }
 
@@ -157,7 +161,10 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     return next;
   });
 
+  // A double tap on a check: the next row slides up under the finger, so the second tap is ignored.
+  const checkTap = useRef(checkTapGuard());
   const markRead = (item: ActivityItem) => {
+    if (!checkTap.current()) return;
     setRead(item, true);
     addCrossed({ kind: "read", item });
     closePushes([item.pushTag]);
@@ -167,6 +174,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     });
   };
   const markNamedRead = (row: NeedsLookRow) => {
+    if (!checkTap.current()) return;
     setSnoozed(row.id, true);
     addCrossed({ kind: "named", key: row.id });
     closePushes([row.pushTag]);
@@ -292,6 +300,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   const namedKeys = namedToRead.map(row => row.id).join(",");
   const namedRows = useRef<NeedsLookRow[]>([]);
   namedRows.current = namedToRead;
+  useEffect(() => { watchPresence(); }, []);
   useEffect(() => {
     const list = listRef.current;
     const itemsDue = !!newestUnread && !(seenUpTo.current && seenUpTo.current >= newestUnread);
@@ -300,7 +309,9 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
     const observer = new IntersectionObserver(([entry]) => {
       clearTimeout(timer);
       if (!entry?.isIntersecting) return;
-      timer = setTimeout(() => {
+      const read = () => {
+        // A screen nobody is at reads nothing: wait until someone is (visible, focused, touched lately).
+        if (!isSomeoneHere()) { timer = setTimeout(read, PRESENCE_RECHECK_MS); return; }
         const rows = namedRows.current;
         closePushes([...(itemsDue ? seenUnreadItems.current.map(item => item.pushTag) : []), ...rows.map(row => row.pushTag)]);
         if (itemsDue && newestUnread) {
@@ -311,7 +322,8 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
           setKeptNamed(before => new Set([...before, ...rows.map(row => row.id)]));
           for (const row of rows) void readNamed(row.id).catch(() => undefined);
         }
-      }, SEEN_AFTER_MS);
+      };
+      timer = setTimeout(read, SEEN_AFTER_MS);
     }, { threshold: 0.25 });
     observer.observe(list);
     return () => { clearTimeout(timer); observer.disconnect(); };
@@ -324,6 +336,8 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   );
   const undoLine = undo && <UndoLine undo={undo} onUndo={undoAll} />;
   const total = notifications.length + ideas.length + setup.shown.length;
+  // Read but not over: activity in the Archive's "Still happening", and Home's own rows read until they come back.
+  const stillGoing = (feed?.stillHappening ?? 0) + needsLook.filter(row => snoozed.has(row.id)).length;
 
   if (activity.isLoading) {
     return <div className={`hh-bone h-14 rounded-2xl ${className}`} aria-label="Loading" role="status" />;
@@ -336,7 +350,15 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
         {activity.isError && <LoadError onRetry={() => void activity.refetch()} />}
         <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-2xl border border-border/70 bg-card/60 py-1 pl-4 pr-2 text-sm">
           <span className="inline-flex min-h-10 items-center gap-2 text-muted-foreground">
-            <CircleCheck className="h-4 w-4 text-primary" aria-hidden /> All caught up
+            <CircleCheck className="h-4 w-4 text-primary" aria-hidden />
+            {stillGoing > 0 ? (
+              <span>
+                All caught up ·{" "}
+                <Link href="/activity" className="font-medium underline-offset-2 hover:text-foreground hover:underline" aria-label={`${caughtUpLine(stillGoing)}: open the Archive`}>
+                  {stillGoing} still happening
+                </Link>
+              </span>
+            ) : caughtUpLine(0)}
           </span>
           {historyLink}
         </div>
