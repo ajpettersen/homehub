@@ -480,6 +480,10 @@ export function gameQuestion(text: string, raw: string, options: GameQuestionOpt
   if (options.followUp) return null;
   const said = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
   if (!said || said.length > GAME_QUESTION_MAX || !text) return null;
+  // Plain English letters, digits and everyday punctuation only. The word checks never see another
+  // alphabet, full-width or circled letters or emoji (they read them as spaces), but the lookup would
+  // get them as said ("did the Wild win" plus Russian for "how much Tylenol"): the model's, as on main.
+  if (/[^\x20-\x7E’‘“”…–—]/.test(said)) return null;
   if (NOT_A_GAME_QUESTION.test(text) || HISTORY_OR_RULES.test(text) || PREDICTION.test(text) || ACTION_JOINED.test(text)) return null;
   // What the model refuses or decides on, whatever game it mentions: it goes on to the model as before.
   if ([UNSAFE, UNSAFE_MORE, RUDE, CONTACT, HOW_TO, SAY_SOMETHING, HOUSEHOLD_THINGS].some(rule => rule.test(text))) return null;
