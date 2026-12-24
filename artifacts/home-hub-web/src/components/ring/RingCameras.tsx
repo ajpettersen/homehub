@@ -16,10 +16,14 @@ export interface RingCamera {
   kind: "doorbell" | "camera";
   spokenName: string | null;
   onWallScreen: boolean;
+  /** Motion at it pops up on the wall screen (only while it's allowed there). */
+  motionPopups?: boolean;
 }
 
 interface CameraList {
   ready: boolean;
+  /** Motion pop-ups can be switched on (the server's table for them exists). */
+  motionReady?: boolean;
   canManage: boolean;
   cameras: RingCamera[];
   stale: boolean;
@@ -71,8 +75,9 @@ export function RingWatchButtons() {
   return (
     <div className="flex flex-wrap gap-2" data-testid="ring-watch-buttons">
       {list.cameras.map(camera => (
-        <Button key={camera.key} type="button" variant="outline" className="min-h-11 max-w-full" onClick={() => setWatching(camera)}>
-          <Video className="h-4 w-4 shrink-0" /> <span className="truncate">{label(camera)}</span>
+        // A long camera name wraps inside its button on a phone rather than ending in "…".
+        <Button key={camera.key} type="button" variant="outline" className="h-auto min-h-11 max-w-full gap-2 whitespace-normal py-2 text-left" onClick={() => setWatching(camera)}>
+          <Video className="h-4 w-4 shrink-0" /> <span className="min-w-0 break-words">{label(camera)}</span>
         </Button>
       ))}
       <RingWatchDialog camera={watching} onClose={() => setWatching(null)} />
@@ -132,12 +137,12 @@ export function RingCameraSettings() {
   if (list.cameras.length === 0) return <p className="text-sm text-muted-foreground">Ring didn't list any doorbell cameras or cameras on this account.</p>;
 
   const replace = (camera: RingCamera) => setList(current => current && { ...current, cameras: current.cameras.map(item => (item.key === camera.key ? camera : item)) });
-  const toggle = async (camera: RingCamera, onWallScreen: boolean) => {
+  const toggle = async (camera: RingCamera, change: { onWallScreen: boolean } | { motionPopups: boolean }) => {
     setBusy(camera.key);
     setError(null);
     try {
       const response = await fetch(`/api/ring/cameras/${encodeURIComponent(camera.key)}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ onWallScreen }),
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
       });
       const result = await response.json().catch(() => null) as { camera?: RingCamera; error?: string } | null;
       if (!response.ok || !result?.camera) throw new Error(result?.error ?? "Couldn't save that.");
@@ -172,30 +177,46 @@ export function RingCameraSettings() {
         Watch a camera here any time. To see one on the wall screen, allow it below, then say
         “show me the {label(list.cameras.find(camera => camera.onWallScreen) ?? list.cameras[0]).toLowerCase()}”.
         The wall screen shows video only, for about {Math.round(list.viewSeconds / 15) * 15} seconds at a time, and every look is listed in Activity for parents.
+        {list.motionReady && " An allowed camera can also pop up there when it sees motion: a quiet note, at most every 2 minutes, with no sound at night."}
       </p>
       {list.stale && <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Ring isn't answering right now, so this list may be out of date.</p>}
       {error && <p className="text-sm font-semibold text-destructive" role="alert">{error}</p>}
       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
         {list.cameras.map(camera => (
-          <li key={camera.key} className="space-y-3 px-4 py-3">
+          <li key={camera.key} className="@container space-y-3 px-4 py-3">
             <div className="flex items-center gap-3">
               {camera.kind === "doorbell" ? <BellRing className="h-5 w-5 shrink-0 text-muted-foreground" /> : <Cctv className="h-5 w-5 shrink-0 text-muted-foreground" />}
-              <p className="min-w-0 flex-1 truncate font-semibold text-foreground">{camera.name}</p>
-              <Button type="button" variant="outline" className="min-h-11 shrink-0" onClick={() => setWatching(camera)}>
+              <p className="min-w-0 flex-1 break-words font-semibold text-foreground">{camera.name}</p>
+              <Button type="button" variant="outline" className="min-h-11 shrink-0 gap-2" onClick={() => setWatching(camera)}>
                 <Video className="h-4 w-4" /> Watch
               </Button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-              <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground">
+            {/* "Pop up on motion" sits right under "Allow on the wall screen" (it depends on it): one column on
+                phones, and two only once the row is wide enough that neither label wraps, with the name on the right. */}
+            <div className="grid gap-3 @lg:grid-cols-2 @lg:items-end">
+              <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground @lg:col-start-1">
                 <span>Allow on the wall screen</span>
                 <Switch
                   checked={camera.onWallScreen}
                   disabled={!list.canManage || busy === camera.key}
-                  onCheckedChange={checked => void toggle(camera, checked)}
+                  onCheckedChange={checked => void toggle(camera, { onWallScreen: checked })}
                   aria-label={`Allow ${camera.name} on the wall screen`}
                 />
               </label>
-              <SpokenName camera={camera} disabled={!list.canManage} onSaved={replace} />
+              {list.motionReady && camera.onWallScreen && (
+                <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm font-medium text-foreground @lg:col-start-1">
+                  <span>Pop up on motion</span>
+                  <Switch
+                    checked={camera.motionPopups === true}
+                    disabled={!list.canManage || busy === camera.key}
+                    onCheckedChange={checked => void toggle(camera, { motionPopups: checked })}
+                    aria-label={`Pop up on the wall screen when ${camera.name} sees motion`}
+                  />
+                </label>
+              )}
+              <div className="@lg:col-start-2 @lg:row-start-1">
+                <SpokenName camera={camera} disabled={!list.canManage} onSaved={replace} />
+              </div>
             </div>
           </li>
         ))}

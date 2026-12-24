@@ -7,8 +7,8 @@ import { ringTokenStore } from "../lib/ringConnection";
 import { RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopRingView } from "../lib/ringLiveView";
 import { noteCameraShown } from "../lib/voiceCameraMemory";
 import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
-import { doorbellForScreen } from "../lib/kioskDoorbell";
-import { peekRecentRings } from "../lib/parentAlertsRing";
+import { DOOR_POLL_MS, answerDoor } from "../lib/kioskDoorWait";
+import { allowedDoorCameras } from "../lib/kioskDoorCameras";
 
 // The wall screen looking at a Ring camera. The screen has no sign-in and
 // kids use it, so this is as narrow as it can be:
@@ -75,26 +75,35 @@ router.get("/kiosk/ring/cameras", requireKioskPairing, async (req, res) => {
   }
 });
 
+// ── someone at the door, and motion ──────────────────────────────────────────
+
 /**
- * GET /api/kiosk/ring/doorbell — a doorbell ring from the last 2 minutes, for
- * the "Someone's at the door" pop-up (lib/kioskDoorbell.ts), or null. Never
- * calls Ring: it reads what the parents' doorbell watch already noticed. The
- * camera key and name come only for a doorbell allowed on the wall screen.
+ * GET /api/kiosk/ring/doorbell?v=<tag> — what the door pop-ups show
+ * (lib/kioskDoorbell.ts): a ring at a doorbell allowed on the wall screen,
+ * and motion at an allowed camera whose motion pop-ups a parent turned on.
+ * Never calls Ring: it reads the memory Ring's push and the parents'
+ * doorbell watch fill. With `v` (the tag of what the screen shows) it waits
+ * up to 25 s for that to change (lib/kioskDoorWait.ts), so a ring or motion
+ * reaches the screen the moment it's noted. Without `v` (pages from before)
+ * it answers at once, as before.
  */
 router.get("/kiosk/ring/doorbell", requireKioskPairing, async (req, res) => {
   res.set("Cache-Control", "no-store");
-  const scope = getKioskScope(res);
-  const rings = peekRecentRings(scope.householdId);
-  if (!rings.length) {
-    res.json({ doorbell: null });
-    return;
-  }
+  const householdId = getKioskScope(res).householdId;
+  const seen = typeof req.query.v === "string" && /^[\w-]{1,16}$/.test(req.query.v) ? req.query.v : null;
+  // The screen went away while waiting: stop waiting for it.
+  const gone = new AbortController();
+  const onClose = () => gone.abort();
+  res.on("close", onClose);
   try {
-    res.json({ doorbell: doorbellForScreen(rings, await wallScreenCameras(scope.householdId)) });
+    const answer = await answerDoor(householdId, seen, allowedDoorCameras, gone.signal);
+    if (answer) res.json(answer);
   } catch (err) {
-    // The table couldn't be read: no pop-up (only allowed doorbells may show one).
-    req.log.warn({ reason: reason(err) }, "Couldn't check the doorbell for the wall screen");
-    res.json({ doorbell: null });
+    // The table couldn't be read: no pop-up (only allowed cameras may show one).
+    req.log.warn({ reason: reason(err) }, "Couldn't check the door for the wall screen");
+    if (!res.headersSent) res.json({ doorbell: null, events: [], v: "none", waitMs: DOOR_POLL_MS });
+  } finally {
+    res.off("close", onClose);
   }
 });
 

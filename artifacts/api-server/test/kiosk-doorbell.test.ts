@@ -46,10 +46,13 @@ peeked[0].at = 0;
 assert.equal(peekRecentRings(7, now + 1_000)[0].at, now - 20_000, "a copy");
 assert.deepEqual(peekRecentRings(8, now), [], "only its own household");
 
-// The route never calls Ring or the watch's reading function.
+// The route never calls Ring or the watch's reading function: it answers from the memory of recent
+// rings and motion (lib/kioskDoorWait.ts, which test:ring-push and test:ring-live-view pin down).
 const route = readFileSync(new URL("../src/routes/kioskRing.ts", import.meta.url), "utf8");
 const doorbellRoute = route.slice(route.indexOf('"/kiosk/ring/doorbell"'), route.indexOf('router.post("/kiosk/ring/view"'));
-assert.ok(doorbellRoute.includes("peekRecentRings"));
-assert.ok(!/recentRings\(|fetchRing|ringTokenStore/.test(doorbellRoute.replace(/peekRecentRings/g, "")), "no Ring reads from the doorbell route");
+assert.ok(doorbellRoute.includes("answerDoor("));
+assert.ok(!/recentRings\(|peekRecentRings|fetchRing|ringTokenStore|ringPush/.test(doorbellRoute), "no Ring reads from the doorbell route");
+// The tag a screen sends back is a short word, never passed on as anything else.
+assert.ok(/typeof req\.query\.v === "string" && \/\^\[\\w-\]\{1,16\}\$\/\.test\(req\.query\.v\) \? req\.query\.v : null/.test(doorbellRoute));
 
 console.log("kiosk-doorbell tests passed");

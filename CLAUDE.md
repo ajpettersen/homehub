@@ -517,15 +517,31 @@ swallowed for
   comes back pops up again. The bus/leave countdown is still the full-screen
   `DepartureTakeover`. The old "now" strip (`lib/kioskHomeNow.ts`) shows
   nothing now (`HOME_NOW_SOURCES` is empty).
-  **Someone at the door** (`GET /api/kiosk/ring/doorbell`,
-  `lib/kioskDoorbell.ts`, `useKioskDoorbell`, asked every 20 s): it reads the
-  parents' doorbell watch memory (`peekRecentRings` in
-  `lib/parentAlertsRing.ts`), never Ring, so it works only while a parent
-  has doorbell pushes on. Only a doorbell allowed on the wall screen pops up
-  (the cabin's never do, and a failed camera read shows nothing): the newest
-  ring of the last 2 minutes as an opaque id, the camera key and spoken
-  name, never a history. A tap opens that doorbell's live view through the
-  usual view route. Test: `test:kiosk-doorbell`.
+  **Someone at the door, and motion** (`GET /api/kiosk/ring/doorbell?v=<tag>`,
+  `lib/kioskDoorbell.ts`, `lib/kioskDoorWait.ts`, `lib/kioskDoorCameras.ts`,
+  `useKioskDoorbell`; migration 0150 `ring_motion_popups`):
+  - **Reads the memory of recent rings and motion, never Ring.** Push and the
+    parents' doorbell watch fill it.
+  - **Long poll:** the screen sends the tag of what it shows, and the server
+    answers when that changes or after 25 s (4 waiting per household, 40 per
+    server; at least 1 s between asks; no tag means the old 20 s answer). It
+    reads the allowed cameras on every ask, so an answer's timing says nothing
+    about other cameras.
+  - **Rings:** only a doorbell allowed on the wall screen pops up, for 2
+    minutes.
+  - **Motion:** only at an allowed camera a parent switched to "Pop up on
+    motion" (Settings → Ring, off by default; the switch only lands on a
+    camera still allowed). It is quieter: a soft note, nothing said, at most
+    one per camera every 2 minutes, 60 s, at most 2, not while that camera's
+    ring shows.
+  - **What the screen gets:** an opaque id, the camera key, the spoken name,
+    ring or motion, and the time; never a history.
+  - **Order:** two show side by side; rings first, then thermostat alerts,
+    then leaving and the game, then motion, then routines and rain
+    (`popupOrder`). The game card stays ahead of motion because a hype stops
+    when its card is pushed out (`hypeCardHidden`).
+  - **A tap** opens that camera's live view through the usual view route.
+  - Tests: `test:kiosk-doorbell`, `test:ring-push`, web `test:kiosk-popups`.
 - **Game-time chant** (AJ, 2026-12-23: "When games are about to start and
   we are going to be home for it you could do a chant"; server
   `lib/gameChant.ts`, `routes/kiosk.ts`; screen `lib/kioskGameChant.ts`,
@@ -3212,7 +3228,8 @@ record) on every route; connecting and disconnecting need a household admin
   the parent to remove "HomeHub" in the Ring app to cut it off there.
 - **Ring's token can't be limited to reading** (it is a full app login), so
   the code is the limit: it POSTs only to the token endpoint,
-  `clients_api/session` and the live-view ticket, and GETs only
+  `clients_api/session` and the live-view ticket, PATCHes only
+  `clients_api/device` (the push token, below), and GETs only
   `clients_api/ring_devices`, `clients_api/doorbots/{id}/history` and a
   camera's latest still (`snapshots/next/{id}`, never forced). No recordings,
   sirens, lights, settings, talking through a camera or intercom unlock, and
@@ -3220,6 +3237,41 @@ record) on every route; connecting and disconnecting need a household admin
   that changes. Anything more (sound, recordings, a doorbell notice on the
   wall screen, anything about cameras that aren't allowed there) needs the owner's explicit yes
   and `kiosk-security-reviewer` first.
+- **Push: rings and motion within seconds** (`lib/ringPushListener.ts`,
+  `lib/ringPushClient.ts`, `lib/ringPushEvents.ts`, `lib/ringPushStart.ts`,
+  `lib/ringDoorEvents.ts`; owner's decision on PR #303). Like
+  python-ring-doorbell and ring-client-api, the server registers with Google's
+  push service as a Chrome browser inside Ring's Firebase project
+  (`ring-17770`, the public values in Ring's Android app). That is four POSTs
+  (`android.clients.google.com/checkin` with time zone "UTC",
+  `/c2dm/register3`, `firebaseinstallations.googleapis.com`,
+  `fcmregistrations.googleapis.com`), then one TLS connection to
+  `mtalk.google.com:5228`. It tells Ring the token with one `PATCH
+  clients_api/device`, again after each new session and every 12 hours, and
+  makes no per-camera subscribe calls.
+  - **Ring then sends every alert the family's phones get**: every camera, the
+    cabin's included. Google can read them, since Ring hands them over
+    readable and only the last leg is encrypted to the server's keys. Rings
+    and motion are kept in memory only (`lib/ringDoorEvents.ts`: keyed camera
+    hash, name, kind, time; 26 h, 300 per household). Everything else is
+    dropped as it arrives.
+  - **Only for households with a working login (the token decrypts) and at
+    least one camera allowed on the wall screen.** With none, nothing runs: no
+    Google, Firebase or Ring call, and no lock. The last camera switched off,
+    or Ring disconnected, stops the listener and drops its keys. Ring may keep
+    sending to the abandoned registration until it forgets the token.
+  - **One server listens:** a Postgres advisory lock on its own connection
+    (`newDatabaseClient`), with time limits.
+  - **Bounds:** at most 4 Google registrations an hour and 24 a day per
+    household (in memory, so a restart adds one). A refused login is left
+    alone until its row changes, a reconnect, or 6 h. A refused token waits 6
+    h, doubling to a day. Logs carry event codes and numbers only.
+  - `RING_PUSH`: on in production unless `off`/`false`/`0`/`no`; off elsewhere
+    unless `on`. `RING_PUSH_GOOGLE_URL` / `RING_PUSH_MCS_URL` point at the
+    fake Google (`test/fakeRingPush.mjs`), ignored in production.
+  - **Fallback:** if push is down, everything is as before it, with the
+    doorbell watch's minute reads and Home's 2-minute reads. Motion pop-ups
+    need push. Test: `test:ring-push`.
 - **Live view** (`lib/ringLiveView.ts`, `lib/ringCameras.ts`,
   `lib/ringViewLimits.ts`, `routes/kioskRing.ts`, `lib/voiceCameras.ts`,
   `components/ring/RingLiveView.tsx`, `components/kiosk/KioskCameraView.tsx`,
@@ -3309,10 +3361,12 @@ record) on every route; connecting and disconnecting need a household admin
     the tablet's WebView, and STUN-only video on the home network.
 - Only names, kinds, battery, online and event time/kind leave the server:
   never Ring ids, MAC addresses, the street address, coordinates, the owner's
-  name or email, or recording ids. Read at most every 2 minutes, and only
+  name or email, or recording ids. Read at most every 2 minutes (5 while push is live), and only
   while a parent has Home or Settings open, plus the doorbell watch and the
   battery watch for parents' phone alerts (see Phone alerts; AJ's yes
-  2026-12-15 and 2026-12-18). Every device list HomeHub reads is remembered
+  2026-12-15 and 2026-12-18) and Ring's push (above). Home's card is one
+  line per camera with its latest event and today's count, rings first, the
+  full list behind "See all" (`lib/ringLines.ts`, `test:ring-lines`). Every device list HomeHub reads is remembered
   in server memory (`lib/ringDeviceList.ts`, Ring ids server-side only; a
   list read across a reconnect is dropped), so the background watches reuse
   it instead of asking again; that module also holds their shared cap of 300
@@ -4406,13 +4460,15 @@ in `notification_delivery` (`parent.*`); "back to normal" only goes to
 devices that got the alert. Words are plain: no account names, a kid's first
 name only, never what they typed. Log kinds and counts only.
 
-- **The doorbell watch** (`lib/parentAlertsRing.ts`) is the one background
-  Ring read (AJ's yes, 2026-12-15): only while a parent has doorbell pushes on
-  and isn't in quiet hours, each doorbell's history at most once a minute (2
-  doorbells), the device list every 15 minutes, 300 Ring reads an hour
-  server-wide, through ringClient's session and its two GETs. Ring has no
-  push for us, so a ring arrives up to about a minute late. The wall
-  screen's "someone at the door" pop-up reads the same memory (see Pop-ups).
+- **The doorbell watch** (`lib/parentAlertsRing.ts`) is the fallback to Ring's
+  push (see Ring): only while a parent has doorbell pushes on and isn't in
+  quiet hours, and only for doorbells push doesn't cover yet (not live, no
+  ring of that doorbell delivered on this registration, or one missed). It
+  reads each such doorbell's history at most once a minute (2 doorbells), a
+  covered one every 10 minutes to catch a missed ring, the device list every
+  15 minutes, and 300 Ring reads an hour server-wide, through ringClient's
+  session and its two GETs. A pushed ring reaches parents' phones at once
+  (`kickParentAlerts`). The wall screen's pop-ups read the same memory.
 - **Ring camera batteries** (`lib/ringBatteryRules.ts`,
   `lib/ringBatteryWatch.ts`, migration 0138 `parent_alert_settings.ring_battery`,
   on by default; AJ's ask 2026-12-18). A battery camera at 20% or less starts

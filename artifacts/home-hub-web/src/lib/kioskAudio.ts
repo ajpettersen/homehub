@@ -168,6 +168,35 @@ export function playHeardCue(): void {
 export const HEARD_CUE_MS = 150;
 
 /**
+ * Motion at a camera (components/kiosk/KioskPopups.tsx): one soft, low bell
+ * note, about 0.8 s, far quieter than the reminder chime and lower and longer
+ * than the "got it" note, so it reads as "have a look" rather than "someone's
+ * at the door". The caller keeps it out of quiet hours (10 PM–6 AM); it counts
+ * as the screen's own sound, so the wake listener ignores it. Silent while
+ * sound is locked.
+ */
+export function playSoftNote(): void {
+  const ctx = audioContext();
+  if (!ctx || ctx.state !== "running") return;
+  const at = ctx.currentTime + 0.02;
+  // The note and a quiet octave above it, like a small bell.
+  for (const [frequency, level] of [[587.33, 0.1], [1174.66, 0.025]] as const) {
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(level, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + SOFT_NOTE_MS / 1000);
+    oscillator.connect(gain).connect(ctx.destination);
+    oscillator.start(at);
+    oscillator.stop(at + SOFT_NOTE_MS / 1000 + 0.02);
+  }
+  soundFor(SOFT_NOTE_MS + 300);
+}
+export const SOFT_NOTE_MS = 800;
+
+/**
  * "Everyone's ready!" (components/kiosk/KioskReadyCelebration.tsx): a short,
  * bright fanfare, about 1.4 s. A rising major arpeggio and a held chord,
  * triangle waves at a moderate level, synthesized here (no files). The caller

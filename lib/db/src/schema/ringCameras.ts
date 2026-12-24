@@ -26,3 +26,15 @@ export const ringWallSettingsTable = pgTable("ring_wall_settings", {
   dailyViews: integer("daily_views").notNull().default(40),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Cameras whose motion pops up on the wall screen (Settings → Ring, "Pop up
+ * on motion"; 2026-12-23). Only for a camera that is also allowed on the wall
+ * screen; off (no row) until a household admin turns it on. A separate table
+ * so reading `ring_cameras` never depends on this migration.
+ */
+export const ringMotionPopupsTable = pgTable("ring_motion_popups", {
+  householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+  cameraKey: text("camera_key").notNull().references(() => ringCamerasTable.cameraKey, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [primaryKey({ columns: [table.householdId, table.cameraKey] })]);

@@ -160,13 +160,17 @@ ws.onclose = () => { status.textContent = "Lost the fake Ring. Reload this page.
 </script>`;
 
 /**
- * @param {{ port?: number, mode?: () => string }} [options]
+ * @param {{ port?: number, mode?: () => string, push?: (token: string, deviceId: string, kind: string, name: string) => boolean }} [options]
+ * `push`: with a pretend push service (test/fakeRingPush.mjs), POST
+ * /fake/push?device=1001&kind=ding (or motion) sends that event to the push
+ * token Ring was last told (local work only; never part of Ring's API).
  * mode() is read on every request:
  *   "ok", "down" (500 everywhere), "rate" (429 everywhere),
  *   "too_many" (no more codes), "no_refresh" (a token answer without a refresh token),
  *   "revoked" (refresh tokens are refused), "history_down" (camera 2001's history fails),
  *   "camera_asleep" (a live view is never answered), "camera_refuses" (Ring closes the live view),
- *   "no_still" (no still picture).
+ *   "no_still" (no still picture), "push_refused" (Ring won't take a push token),
+ *   "push_unauthorized" (Ring answers the push token with 401, even on a fresh access token).
  */
 export async function startFakeRing(options = {}) {
   const mode = options.mode ?? (() => "ok");
@@ -183,6 +187,10 @@ export async function startFakeRing(options = {}) {
     /** One per live view: { camera, methods: [...], offer, audio, userAgent, open }. */
     views: [],
     stills: [],
+    /** Every push token Ring was told (PATCH clients_api/device), newest last. */
+    pushTokens: [],
+    /** The hardware id each was told with. */
+    pushHardwareIds: [],
   };
   let cameraPage = null;
   const issue = () => {
@@ -237,6 +245,15 @@ export async function startFakeRing(options = {}) {
       return json(400, { error: "unsupported_grant_type" });
     }
 
+    if (url.pathname === "/fake/push" && req.method === "POST") {
+      const token = state.pushTokens.at(-1);
+      const deviceId = url.searchParams.get("device") ?? "1001";
+      const kind = url.searchParams.get("kind") === "motion" ? "motion" : "ding";
+      const device = [...fakeRingDevices().doorbots, ...fakeRingDevices().stickup_cams].find(found => String(found.id) === deviceId);
+      if (!options.push || !token || !device) return json(409, { error: "no push token yet, or no such device" });
+      return json(200, { sent: options.push(token, deviceId, kind, device.description.trim()) });
+    }
+
     if (url.pathname === "/camera" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return res.end(CAMERA_PAGE);
@@ -262,6 +279,21 @@ export async function startFakeRing(options = {}) {
       if (url.pathname === "/clients_api/session" && req.method === "POST") {
         state.sessions.push(body?.device ?? null);
         return json(200, { profile: { id: 9, email: "owner@example.com" } });
+      }
+      // Telling Ring where to push (the one write HomeHub makes besides signing in): 204, as Ring answers.
+      if (url.pathname === "/clients_api/device" && req.method === "PATCH") {
+        const device = body?.device;
+        const token = device?.push_notification_token;
+        if (device?.os !== "android" || device?.metadata?.pn_service !== "fcm" || device?.metadata?.api_version !== "11"
+          || device?.metadata?.pn_dict_version !== "2.0.0" || typeof token !== "string" || Object.keys(body).length !== 1) {
+          return json(400, { error: "bad device" });
+        }
+        if (current === "push_refused") return json(422, { error: "push token refused" });
+        if (current === "push_unauthorized") return json(401, { error: "unauthorized" });
+        state.pushTokens.push(token);
+        state.pushHardwareIds.push(String(req.headers.hardware_id ?? ""));
+        res.writeHead(204);
+        return res.end();
       }
       if (req.method !== "GET") return json(405, { error: "this fake only reads" });
       if (url.pathname === "/clients_api/ring_devices") return json(200, fakeRingDevices(current));

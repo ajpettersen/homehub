@@ -119,7 +119,8 @@ export function RingSection() {
       <p className="text-sm text-muted-foreground">
         Shows your Ring doorbells, cameras and chimes with their batteries, and recent rings and motion, here and on Home, for parents only.
         Parents can watch a camera live. A camera you allow below can also be opened on the wall screen, by a tap or by voice.
-        Video only, nothing is recorded or saved, and the wall screen never shows doorbell rings or motion.
+        Video only, nothing is recorded or saved. A doorbell you allow pops up on the wall screen when it rings, and a camera set to “Pop up on motion” when it sees motion.
+        While any camera is allowed there, Ring sends HomeHub the same ring and motion alerts as your phones, for every camera on the account; HomeHub keeps them in memory for a day.
       </p>
 
       <div className="space-y-3 rounded-xl border border-border p-4" data-testid="ring-connect">
@@ -216,7 +217,8 @@ export function RingSection() {
           {(showing.events.length > 0 || !showing.problemMessage) && (
             <div className="space-y-2">
               <h3 className="font-semibold text-foreground">Recent rings and motion</h3>
-              <RingEventList events={showing.events} />
+              {/* The newest 40: Home has every one behind "See all". */}
+              <RingEventList events={showing.events} limit={40} />
               {showing.eventsPartial && <p className="text-xs text-muted-foreground">Ring didn't answer for every camera, so some may be missing.</p>}
             </div>
           )}

@@ -56,10 +56,25 @@ for (const dir of ["routes", "lib"]) {
     const text = read(`${dir}/${file}`);
     if (file === "kioskRing.ts") continue;
     if (file === "kioskDoorbell.ts") {
-      // The doorbell pop-up: the watch's memory and the allowed list's names, never Ring itself.
-      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["ringCameraNames", "parentAlertsRing"]);
+      // The door pop-ups: the memory of recent rings and motion and the allowed list's names, never Ring itself.
+      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["ringCameraNames", "parentAlertsRing", "ringDoorEvents"]);
       assert.ok(/import \{ deviceKey, type Ring \} from "\.\/parentAlertsRing"/.test(text));
-      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits)\b|recentRings\(/.test(text));
+      assert.ok(/import \{ MOTION_BURST_MS, type DoorEvent \} from "\.\/ringDoorEvents"/.test(text));
+      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits|Push\w*)\b|recentRings\(/.test(text));
+      continue;
+    }
+    if (file === "kioskDoorWait.ts") {
+      // The wall screen's wait for a ring or motion: memory only, never Ring or the push listener.
+      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["kioskDoorbell", "ringDoorEvents"]);
+      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits|Push\w*)\b|recentRings\(|fetch\(/.test(text));
+      continue;
+    }
+    if (file === "kioskDoorCameras.ts") {
+      // Which cameras the door pop-ups may show: HomeHub's own table of allowed cameras and motion switches, never Ring.
+      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["kioskDoorWait", "ringCameras"]);
+      assert.ok(/import type \{ DoorAllowed \} from "\.\/kioskDoorWait"/.test(text));
+      assert.ok(/import \{ motionPopupState, wallScreenCameras \} from "\.\/ringCameras"/.test(text));
+      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits|Push\w*)\b|recentRings\(|fetch\(/.test(text));
       continue;
     }
     if (file === "kioskVoice.ts") {

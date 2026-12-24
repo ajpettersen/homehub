@@ -3,14 +3,18 @@ import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middle
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import { RingError, fetchRingStill, forgetRingSession, rememberRingSession, ringProblemMessage, ringSignIn } from "../lib/ringClient";
 import {
-  DEFAULT_DAILY_VIEWS, MAX_DAILY_VIEWS, MIN_DAILY_VIEWS, clampDailyViews, cleanSpokenName, deleteRingCameras, findRingCamera,
-  forgetRingCameraList, getDailyViews, isMissingRingCameras, listRingCameras, publicCamera, setDailyViews, updateRingCamera,
+  DEFAULT_DAILY_VIEWS, MAX_DAILY_VIEWS, MIN_DAILY_VIEWS, clampDailyViews, cleanSpokenName, clearMotionPopups, deleteRingCameras, findRingCamera,
+  forgetRingCameraList, getDailyViews, isMissingRingCameras, listRingCameras, motionPopupState, publicCamera, setDailyViews, setMotionPopup,
+  updateRingCamera, type RingCameraTarget,
 } from "../lib/ringCameras";
 import { RING_VIEW_MS, RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopAllRingViews, stopRingView } from "../lib/ringLiveView";
 import { APP_DAILY_VIEWS, allowView, viewLimitMessage } from "../lib/ringViewLimits";
 import { deleteRingConnection, getRingConnectionInfo, ringHardwareIdFor, ringTokenStore, saveRingConnection } from "../lib/ringConnection";
 import { forgetRingCache, getRingSnapshot } from "../lib/ringStatus";
 import { clearRingBatteries } from "../lib/ringBatteryWatch";
+import { forgetDoorEvents } from "../lib/ringDoorEvents";
+import { restartRingPush, ringPushCamerasChanged, ringPushLive, stopRingPush } from "../lib/ringPushListener";
+import { forgetDoorCameras } from "../lib/kioskDoorCameras";
 
 // The household's Ring doorbells and cameras in the signed-in app: connect
 // with the Ring email, password and two-step code, then read the device list
@@ -157,6 +161,10 @@ router.post("/ring/connection", async (req, res) => {
     rememberRingSession(scope.householdId, result.tokens, hardwareId);
     forgetRingCache(scope.householdId);
     forgetRingCameraList(scope.householdId);
+    // Ring's push starts over for this login (another account's events are forgotten).
+    forgetDoorEvents(scope.householdId);
+    forgetDoorCameras(scope.householdId);
+    restartRingPush(scope.householdId);
     // A different Ring account may have been connected: bring the cameras in line now, so none of the old ones stays allowed on the wall screen.
     stopAllRingViews(scope.householdId);
     await listRingCameras(scope.householdId, ringTokenStore).catch(() => undefined);
@@ -174,8 +182,15 @@ router.delete("/ring/connection", async (req, res) => {
   if (!scope) return;
   try {
     stopAllRingViews(scope.householdId);
+    // Push stops now and its credentials are dropped; nothing more is registered or told for this household.
+    stopRingPush(scope.householdId);
+    forgetDoorEvents(scope.householdId);
     await deleteRingConnection(scope.householdId);
     await deleteRingCameras(scope.householdId);
+    forgetDoorCameras(scope.householdId);
+    // A minute's look that read the list before the delete may have started a listener again: look once more now
+    // (it runs right after any look already under way), so none outlives the disconnect.
+    ringPushCamerasChanged(scope.householdId);
     // No camera is low once Ring is gone: Home's "Needs a look" rows go too.
     await clearRingBatteries(scope.householdId);
     forgetRingSession(scope.householdId);
@@ -205,7 +220,8 @@ router.get("/ring/events", async (req, res) => {
   if (!scope) return;
   try {
     const { connected, events, eventsPartial, problem, problemMessage, readAt } = await getRingSnapshot(scope.householdId, ringTokenStore);
-    res.set("Cache-Control", "no-store").json({ connected, events, eventsPartial, problem, problemMessage, readAt });
+    // `live`: Ring's push is bringing new events, so the page may ask more often (it costs no Ring read).
+    res.set("Cache-Control", "no-store").json({ connected, events, eventsPartial, problem, problemMessage, readAt, live: connected && ringPushLive(scope.householdId) });
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to read Ring events");
     res.status(500).json({ error: "Internal server error" });
@@ -223,15 +239,19 @@ router.get("/ring/cameras", async (req, res) => {
   const limits = { defaultDailyViews: DEFAULT_DAILY_VIEWS, minDailyViews: MIN_DAILY_VIEWS, maxDailyViews: MAX_DAILY_VIEWS, viewSeconds: RING_VIEW_MS / 1000 };
   try {
     if (!(await getRingConnectionInfo(scope.householdId))) {
-      res.json({ ready: true, canManage: scope.isAdmin, cameras: [], stale: false, dailyViews: DEFAULT_DAILY_VIEWS, ...limits });
+      res.json({ ready: true, motionReady: false, canManage: scope.isAdmin, cameras: [], stale: false, dailyViews: DEFAULT_DAILY_VIEWS, ...limits });
       return;
     }
     const { cameras, stale } = await listRingCameras(scope.householdId, ringTokenStore);
-    res.json({ ready: true, canManage: scope.isAdmin, cameras: cameras.map(publicCamera), stale, dailyViews: await getDailyViews(scope.householdId), ...limits });
+    const motion = await motionPopupState(scope.householdId);
+    res.json({
+      ready: true, motionReady: motion.ready, canManage: scope.isAdmin, cameras: cameras.map(camera => withMotion(camera, motion.keys)), stale,
+      dailyViews: await getDailyViews(scope.householdId), ...limits,
+    });
   } catch (err) {
     // Before migration 0089: no live view yet.
     if (isMissingRingCameras(err)) {
-      res.json({ ready: false, canManage: scope.isAdmin, cameras: [], stale: false, dailyViews: DEFAULT_DAILY_VIEWS, ...limits });
+      res.json({ ready: false, motionReady: false, canManage: scope.isAdmin, cameras: [], stale: false, dailyViews: DEFAULT_DAILY_VIEWS, ...limits });
       return;
     }
     req.log.error({ reason: reason(err) }, "Failed to list Ring cameras");
@@ -239,11 +259,18 @@ router.get("/ring/cameras", async (req, res) => {
   }
 });
 
-// Allow a camera on the wall screen (or not), and what the family calls it.
+/** A camera as the app sees it, plus whether its motion pops up on the wall screen. */
+function withMotion(camera: RingCameraTarget, motionKeys: Set<string>) {
+  return { ...publicCamera(camera), motionPopups: camera.onWallScreen && motionKeys.has(camera.key) };
+}
+
+// Allow a camera on the wall screen (or not), what the family calls it, and
+// whether its motion pops up there (only for a camera allowed on it).
 router.put("/ring/cameras/:key", async (req, res) => {
   const scope = requireAdmin(res);
   if (!scope) return;
   const change: { onWallScreen?: boolean; spokenName?: string | null } = {};
+  const motionPopups = typeof req.body?.motionPopups === "boolean" ? req.body.motionPopups as boolean : undefined;
   if (typeof req.body?.onWallScreen === "boolean") change.onWallScreen = req.body.onWallScreen;
   if (req.body?.spokenName !== undefined) {
     const spokenName = cleanSpokenName(req.body.spokenName);
@@ -253,22 +280,53 @@ router.put("/ring/cameras/:key", async (req, res) => {
     }
     change.spokenName = spokenName;
   }
-  if (Object.keys(change).length === 0) {
+  if (Object.keys(change).length === 0 && motionPopups === undefined) {
     res.status(400).json({ error: "Nothing to change." });
     return;
   }
+  const key = String(req.params.key);
   try {
-    const camera = await updateRingCamera(scope.householdId, String(req.params.key), change);
+    if (motionPopups === true && change.onWallScreen !== true) {
+      const found = await findRingCamera(scope.householdId, key, false);
+      if (found && (!found.onWallScreen || change.onWallScreen === false)) {
+        res.status(400).json({ error: "Allow this camera on the wall screen first." });
+        return;
+      }
+    }
+    if (motionPopups !== undefined && !(await motionPopupState(scope.householdId)).ready) {
+      res.status(503).json({ notReady: true, error: "Motion pop-ups aren't switched on yet. Ask the person who runs HomeHub to finish the update." });
+      return;
+    }
+    // Taken off the wall screen: its motion switch goes first, then again after (a motion switch saved in
+    // between can only land on a camera still allowed: setMotionPopup checks), so turning it back on starts quiet.
+    if (change.onWallScreen === false) await clearMotionPopups(scope.householdId, [key]);
+    const camera = Object.keys(change).length > 0
+      ? await updateRingCamera(scope.householdId, key, change)
+      : await findRingCamera(scope.householdId, key, false);
     if (!camera) {
       res.status(404).json({ error: "That camera isn't on this Ring account anymore." });
       return;
     }
-    // Taken off the wall screen: whatever it is showing ends now.
-    if (change.onWallScreen === false) stopRingView(scope.householdId, "wall");
-    res.json({ camera: publicCamera(camera) });
+    if (change.onWallScreen === false) {
+      // Whatever it is showing ends now, and its motion no longer pops up there.
+      stopRingView(scope.householdId, "wall");
+      await clearMotionPopups(scope.householdId, [camera.key]);
+    } else if (motionPopups !== undefined) {
+      await setMotionPopup(scope.householdId, camera.key, motionPopups);
+    }
+    res.json({ camera: withMotion(camera, (await motionPopupState(scope.householdId)).keys) });
   } catch (err) {
+    if (motionPopups !== undefined && isMissingRingCameras(err)) {
+      res.status(503).json({ notReady: true, error: "Motion pop-ups aren't switched on yet. Ask the person who runs HomeHub to finish the update." });
+      return;
+    }
     req.log.error({ reason: reason(err) }, "Failed to change a Ring camera");
     res.status(500).json({ error: "Couldn't save that. Please try again." });
+  } finally {
+    // Whatever was saved (even if a later step failed), the wall screen's door pop-ups read it at once, and
+    // Ring's push starts (a first camera allowed) or stops (the last one switched off) without waiting a minute.
+    forgetDoorCameras(scope.householdId);
+    if (change.onWallScreen !== undefined) ringPushCamerasChanged(scope.householdId);
   }
 });
 
