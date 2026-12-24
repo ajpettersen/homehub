@@ -1,8 +1,8 @@
 // Personal bests for the kids' gym exercises end to end, through the real app
-// (AJ, 2026-12-24: "Build personal bests"; migration 0154). A parent switches
+// (AJ, 2026-12-24: "Build personal bests"; migration 0155). A parent switches
 // "Keep score" on for an exercise in Kids → Routines; the gym screen shows the
 // best and saves scores; Undo and the app's delete put the right best back.
-// Covers: before 0154 reads work and a workout that keeps score answers 503;
+// Covers: before 0155 reads work and a workout that keeps score answers 503;
 // only parents switch it on, and only on gym exercises; the gym screen's own
 // routes, working while locked; whole numbers and times checked; the household
 // is the screen's; only an exercise that keeps score, in today's workout of
@@ -30,7 +30,7 @@ const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl) throw new Error("DATABASE_URL must point at a development database");
 const schema = `kiosk_gym_bests_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = (name: string) => readFile(path.resolve(process.cwd(), `../../lib/db/migrations/${name}`), "utf8");
-const [m0144, m0148, m0151, m0154] = await Promise.all(["0144_kid_routine_starts.sql", "0148_gym_screen_settings.sql", "0151_gym_kid_workouts.sql", "0154_kid_exercise_bests.sql"].map(migration));
+const [m0144, m0148, m0151, m0155] = await Promise.all(["0144_kid_routine_starts.sql", "0148_gym_screen_settings.sql", "0151_gym_kid_workouts.sql", "0155_kid_exercise_bests.sql"].map(migration));
 
 const PAIRING_KEY = `gym-bests-test-key-${crypto.randomBytes(8).toString("hex")}`;
 const ZONE = "America/Chicago";
@@ -151,22 +151,22 @@ try {
   ];
   const workout = { memberIds: [3], name: "Hoops", days: EVERY_DAY, showsOn: "gym", steps };
 
-  // --- Before 0154: reads work, nothing keeps score, saving one that does answers 503 -------------
-  const plain = ok(await call("POST", "/routines", { ...workout, steps: steps.map(({ keepScore: _, ...step }) => step) }), 201, "a gym workout without scores before 0154");
-  ok(await call("POST", "/routines", workout), 503, "one that keeps score before 0154");
+  // --- Before 0155: reads work, nothing keeps score, saving one that does answers 503 -------------
+  const plain = ok(await call("POST", "/routines", { ...workout, steps: steps.map(({ keepScore: _, ...step }) => step) }), 201, "a gym workout without scores before 0155");
+  ok(await call("POST", "/routines", workout), 503, "one that keeps score before 0155");
   {
     const kids = await kidsAt();
-    assert.deepEqual(kids.map(kid => kid.exercises.map(exercise => exercise.score ?? null)), [[null, null, null]], "no scores before 0154");
-    const listed = ok(await call("GET", "/routines"), 200, "the app's list before 0154");
+    assert.deepEqual(kids.map(kid => kid.exercises.map(exercise => exercise.score ?? null)), [[null, null, null]], "no scores before 0155");
+    const listed = ok(await call("GET", "/routines"), 200, "the app's list before 0155");
     assert.deepEqual(listed[0].steps.map((step: { keepScore: unknown }) => step.keepScore), [null, null, null]);
-    assert.deepEqual(ok(await call("GET", "/routines/bests"), 200, "bests before 0154"), { kids: [] });
-    ok(await call("POST", `/kiosk/gym/kids/${plain.id}/exercises/${plain.steps[0].id}/score`, { timezone: ZONE, value: 5 }, gym), 404, "a score before 0154");
-    const summary = ok(await call("GET", `/kiosk/summary?timezone=${ZONE}`, undefined, home), 200, "the kitchen's summary before 0154");
+    assert.deepEqual(ok(await call("GET", "/routines/bests"), 200, "bests before 0155"), { kids: [] });
+    ok(await call("POST", `/kiosk/gym/kids/${plain.id}/exercises/${plain.steps[0].id}/score`, { timezone: ZONE, value: 5 }, gym), 404, "a score before 0155");
+    const summary = ok(await call("GET", `/kiosk/summary?timezone=${ZONE}`, undefined, home), 200, "the kitchen's summary before 0155");
     assert.ok(summary, "the kitchen still reads routines");
   }
   ok(await call("DELETE", `/routines/${plain.id}`), 204, "tidy up");
-  await admin.query(m0154);
-  await admin.query(m0154); // safe to run twice
+  await admin.query(m0155);
+  await admin.query(m0155); // safe to run twice
 
   // --- Kids → Routines: parents switch it on, gym exercises only ----------------------------------
   ok(await call("POST", "/routines", workout, "kid"), 403, "a kid's account can't");
@@ -175,6 +175,7 @@ try {
   assert.deepEqual(made.steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", "fastest", null]);
   assert.deepEqual(made.copies[0].steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", "fastest", null], "copies keep it");
   const holden = made.id as string;
+  let holdenNow = holden;
   const brody = made.copies[0].id as string;
   const kitchen = ok(await call("POST", "/routines", { memberId: 5, name: "Morning", days: EVERY_DAY, startsAt: "06:30", endsAt: "07:30", steps: [{ text: "Brush teeth", icon: "toothbrush", keepScore: "highest" }] }), 201, "a kitchen routine");
   assert.equal(kitchen.steps[0].keepScore, null, "a kitchen step never keeps score");
@@ -271,19 +272,34 @@ try {
     const moved = ok(await call("PUT", `/routines/${daphne}`, { memberIds: [5], name: "Hoops", days: EVERY_DAY, showsOn: "kitchen", startsAt: "15:00", endsAt: "16:00", steps }), 200, "moved to the kitchen");
     assert.deepEqual(moved.steps.map((step: { keepScore: unknown }) => step.keepScore), [null, null, null]);
   }
-  const throwsNow = (await exerciseOf(holden, "make 10 FREE-throws!")).id;
+  // --- A replace that doesn't mention Keep score keeps it (Harper replaces the kids' workouts daily) -----------
+  {
+    const unsaid = [{ text: "Make 10 free throws", icon: "star" }, { text: "Sprint to the cone and back", icon: "outside" }, { text: "Burpees", icon: "jump" }];
+    const replaced = ok(await call("PUT", `/routines/${holden}`, { ...workout, memberIds: [3], name: "Hoops!", steps: unsaid }), 200, "replaced without keepScore");
+    assert.deepEqual(replaced.steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", "fastest", null], "same words keep their setting; new ones are off");
+    // Deleted and made again: the kid's scores remember what those words kept.
+    ok(await call("DELETE", `/routines/${holden}`), 204, "Holden's workout deleted");
+    const again = ok(await call("POST", "/routines", { ...workout, memberIds: [3], name: "Hoops!", steps: unsaid }), 201, "made again without keepScore");
+    assert.deepEqual(again.steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", "fastest", null], "from the kid's scores");
+    // Said explicitly: off is off.
+    const said = ok(await call("PUT", `/routines/${again.id}`, { ...workout, memberIds: [3], name: "Hoops!", steps: unsaid.map((step, i) => ({ ...step, keepScore: i === 0 ? "highest" : null })) }), 200, "said");
+    assert.deepEqual(said.steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", null, null]);
+    assert.deepEqual((await exerciseOf(again.id, "Make 10 free throws")).score?.best, 8, "the best survived the full replace");
+    holdenNow = again.id;
+  }
+  const throwsNow = (await exerciseOf(holdenNow, "Make 10 free throws")).id;
 
   // --- Bounded: the best plus the latest 20; the limit per minute ------------------------------------
   resetScoreMemory();
-  for (let i = 0; i < SCORES_PER_MINUTE; i++) ok(await score(holden, throwsNow, 1), 200, `a low score ${i}`);
-  ok(await score(holden, throwsNow, 1), 429, "the limit per minute");
+  for (let i = 0; i < SCORES_PER_MINUTE; i++) ok(await score(holdenNow, throwsNow, 1), 200, `a low score ${i}`);
+  ok(await score(holdenNow, throwsNow, 1), 429, "the limit per minute");
   resetScoreMemory();
-  for (let i = 0; i < 5; i++) ok(await score(holden, throwsNow, 2), 200, `more ${i}`);
+  for (let i = 0; i < 5; i++) ok(await score(holdenNow, throwsNow, 2), 200, `more ${i}`);
   {
     const rows = await admin.query(`SELECT value FROM kid_exercise_scores WHERE member_id = 3 AND kind = 'highest' ORDER BY created_at DESC, id DESC`);
     assert.equal(rows.rows.length, SCORES_KEPT + 1, "the latest 20 plus the best");
     assert.ok(rows.rows.some((row: { value: number }) => row.value === 8), "the best is kept");
-    assert.deepEqual((await exerciseOf(holden, "make 10 FREE-throws!")).score?.best, 8);
+    assert.deepEqual((await exerciseOf(holdenNow, "Make 10 free throws")).score?.best, 8);
   }
 
   // --- The app's list and delete: parents only ---------------------------------------------------------
@@ -301,7 +317,7 @@ try {
     ok(await call("DELETE", `/routines/bests/scores/${bestRow.id}`, undefined, "neighbor"), 404, "another household's");
     const deleted = ok(await call("DELETE", `/routines/bests/scores/${bestRow.id}`), 200, "delete the 8");
     assert.equal(deleted.best, 2, "the best is worked out again");
-    assert.deepEqual((await exerciseOf(holden, "make 10 FREE-throws!")).score?.best, 2);
+    assert.deepEqual((await exerciseOf(holdenNow, "Make 10 free throws")).score?.best, 2);
     ok(await call("DELETE", `/routines/bests/scores/${bestRow.id}`), 404, "gone");
     assert.deepEqual(ok(await call("GET", "/routines/bests", undefined, "neighbor"), 200, "the neighbor's list").kids, [], "nothing of ours");
   }

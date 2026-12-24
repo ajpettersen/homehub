@@ -108,7 +108,7 @@ router.post("/kiosk/gym/kids/:id/sets/:set", requireWorkoutScreen, async (req, r
   }
 });
 
-// ── Personal bests (migration 0154) ────────────────────────────────────────────
+// ── Personal bests (migration 0155) ────────────────────────────────────────────
 // A kid types a score for an exercise that keeps one (a parent switched "Keep score" on in Kids → Routines):
 // its highest number or fastest time, in whole seconds. The server checks the exercise is in this household's gym
 // workout on today, for a kid, and keeps score; the household is always the screen's. No stars, ever (a kid could

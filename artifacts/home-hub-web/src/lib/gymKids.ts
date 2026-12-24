@@ -11,7 +11,7 @@
 
 import { CARD_ACROSS_PX, GYM_KINDS, cardsGeometry, shownKind, type GymWorkoutKind } from "./gymScreen.ts";
 
-/** What an exercise keeps score of (Kids → Routines → Keep score, migration 0154): the highest number, or the fastest time. */
+/** What an exercise keeps score of (Kids → Routines → Keep score, migration 0155): the highest number, or the fastest time. */
 export type ScoreKind = "highest" | "fastest";
 
 /**
@@ -244,7 +244,7 @@ export function kidsRowAt(kid: boolean[], width: number, height: number): number
 }
 
 
-// ── Personal bests (AJ, 2026-12-24: "Build personal bests"; routes/kioskGymKids.ts, migration 0154) ──────────
+// ── Personal bests (AJ, 2026-12-24: "Build personal bests"; routes/kioskGymKids.ts, migration 0155) ──────────
 // An exercise that keeps score shows a chip on its row ("Best 42", "Best 0:38", or "Add score" before the first);
 // tapping it opens the number pad (components/kiosk/KioskGymNumberPad.tsx). A beaten best is "New best!" in the
 // congratulations' style; any other score still saves, with the best to beat. No stars, ever, and nothing said.

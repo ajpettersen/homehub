@@ -134,9 +134,9 @@ router.delete("/routines/:id", async (req, res) => {
   }
 });
 
-// Personal bests at the gym (migration 0154): each kid's bests with their latest scores, and deleting a wrong one
+// Personal bests at the gym (migration 0155): each kid's bests with their latest scores, and deleting a wrong one
 // (the best is then worked out again from what's left). Parents only (linked adults; the owner's assistant key acts
-// as him). Before 0154 the list is empty. Never logs a score, a name or an exercise.
+// as him). Before 0155 the list is empty. Never logs a score, a name or an exercise.
 router.get("/routines/bests", async (req, res) => {
   try {
     const scope = requireApprovedLinkedAdult(res);

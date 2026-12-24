@@ -71,7 +71,7 @@ const STARTERS: Starter[] = [
   ] },
 ];
 
-/** Personal bests on the gym screen (migration 0154): an exercise keeps no score, the highest number, or the fastest time. */
+/** Personal bests on the gym screen (migration 0155): an exercise keeps no score, the highest number, or the fastest time. */
 type KeepScore = "highest" | "fastest";
 const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
   { value: null, label: "Off" }, { value: "highest", label: "Highest number" }, { value: "fastest", label: "Fastest time" },
