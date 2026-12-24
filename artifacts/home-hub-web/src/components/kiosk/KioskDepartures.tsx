@@ -1,4 +1,4 @@
-import { FitText } from "./KioskFitText";
+import { FitPillText, FitText } from "./KioskFitText";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bus, CalendarClock, X } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
@@ -198,10 +198,12 @@ export function useDeparturePillShowing(departures: KioskDeparture[], today: str
   return !!active && dismissed;
 }
 
-export function DeparturePill({ departures, today, now, glass, inline = false }: {
+export function DeparturePill({ departures, today, now, glass, inline = false, compact = false }: {
   departures: KioskDeparture[]; today: string; now: Date; glass: string;
   /** Home: just the pill, among the clock's other pills (no row of its own). */
   inline?: boolean;
+  /** Home in a short window: the bar can't grow, and the pill may share a row with another. */
+  compact?: boolean;
 }) {
   const active = activeDeparture(departures, now);
   const dismissed = useDismissed(today, active?.key ?? null);
@@ -216,7 +218,10 @@ export function DeparturePill({ departures, today, now, glass, inline = false }:
         aria-label={`${departureText(active)}: show the countdown`}
       >
         <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-        <FitText min={0.8}>{active.departure.name}</FitText>
+        {/* A long name gets smaller, then wraps, and the pill grows with it. Not in a short window's bar, which
+            can't grow: there it's fitted to the pill like the clock's other pills (a long name made the pill
+            taller than the bar, cutting "8 min" off, and a squeezed one broke "School" in two). */}
+        {compact ? <FitPillText text={active.departure.name} tall /> : <FitText min={0.8}>{active.departure.name}</FitText>}
         <span className="shrink-0 tabular-nums">{active.state === "now" ? "now!" : `${active.minutesLeft} min`}</span>
       </button>
     );

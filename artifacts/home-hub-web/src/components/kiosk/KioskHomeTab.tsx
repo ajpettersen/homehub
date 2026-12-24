@@ -200,12 +200,12 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const departureShowing = useDeparturePillShowing(summary.departures ?? [], today, now);
   const [leaveUp, routineUp, thermostatUp, gameUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey, gamePillItem?.popupKey], now);
   const pillList = [
-    thermostatPillItem && !thermostatUp && <HomePillButton key="thermostat" pill={thermostatPillItem} now={now} glass={GLASS} onTap={() => setSheet("thermostats")} />,
-    departureShowing && <DeparturePill key="departure" inline departures={summary.departures ?? []} today={today} now={now} glass={GLASS} />,
-    leavePillItem && !leaveUp && <HomePillButton key="leave" pill={leavePillItem} now={now} glass={GLASS} onTap={() => onOpenTarget("calendar")} />,
+    thermostatPillItem && !thermostatUp && <HomePillButton key="thermostat" pill={thermostatPillItem} now={now} glass={GLASS} tall={compact} onTap={() => setSheet("thermostats")} />,
+    departureShowing && <DeparturePill key="departure" inline compact={compact} departures={summary.departures ?? []} today={today} now={now} glass={GLASS} />,
+    leavePillItem && !leaveUp && <HomePillButton key="leave" pill={leavePillItem} now={now} glass={GLASS} tall={compact} onTap={() => onOpenTarget("calendar")} />,
     // Ahead of a routine's: it's there at most fifteen minutes, and it's the only way back to the hype button.
-    gamePillItem && !gameUp && <HomePillButton key="game" pill={gamePillItem} now={now} glass={GLASS} onTap={() => reopenPopup(gamePillItem.popupKey!)} />,
-    routinePillItem && !routineUp && <HomePillButton key="routine" pill={routinePillItem} now={now} glass={GLASS} onTap={() => onOpenTarget("kids/routines")} />,
+    gamePillItem && !gameUp && <HomePillButton key="game" pill={gamePillItem} now={now} glass={GLASS} tall={compact} onTap={() => reopenPopup(gamePillItem.popupKey!)} />,
+    routinePillItem && !routineUp && <HomePillButton key="routine" pill={routinePillItem} now={now} glass={GLASS} tall={compact} onTap={() => onOpenTarget("kids/routines")} />,
   ].filter(Boolean).slice(0, HOME_PILLS_MAX);
   const pills = pillList.length > 0 ? <>{pillList}</> : undefined;
 

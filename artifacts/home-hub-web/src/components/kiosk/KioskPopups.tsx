@@ -1,4 +1,4 @@
-import { FitBlock, FitText } from "./KioskFitText";
+import { FitPillText, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
@@ -200,7 +200,11 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
 const PILL_ICON: Record<HomePill["kind"] | "departure", LucideIcon> = { thermostat: Thermometer, routine: ListChecks, leave: Car, game: Megaphone, departure: Bus };
 
 /** A small pill on Home's clock: something still going on after its pop-up closed. */
-export function HomePillButton({ pill, now, glass, onTap }: { pill: HomePill; now: Date; glass: string; onTap: () => void }) {
+export function HomePillButton({ pill, now, glass, onTap, tall = false }: {
+  pill: HomePill; now: Date; glass: string; onTap: () => void;
+  /** In a short window's bar, sharing a row with another pill: its words may take four lines (FitPillText). */
+  tall?: boolean;
+}) {
   const waiting = usePopupShowing(pill.popupKey, now);
   if (waiting) return null;
   const Icon = PILL_ICON[pill.kind];
@@ -208,9 +212,9 @@ export function HomePillButton({ pill, now, glass, onTap }: { pill: HomePill; no
   return (
     <button type="button" onClick={onTap} aria-label={pill.label} className={`flex min-h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
       <Icon className="h-5 w-5 shrink-0" aria-hidden />
-      {/* Smaller and on two lines rather than "…" ("Morning · Holden & Daphne" names who's still going), never
-          taller than the pill, so the clock's row keeps its height. */}
-      <FitBlock className="max-h-12 min-w-0 tabular-nums" max={18} min={11} lineHeight={1.2}>{pill.text}</FitBlock>
+      {/* Smaller and on more lines rather than "…" ("Morning · Holden & Daphne" names who's still going), never
+          taller than the clock's row has room for. */}
+      <FitPillText text={pill.text} tall={tall} />
     </button>
   );
 }

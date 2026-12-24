@@ -4,8 +4,8 @@
 // 2026-12-17: nothing on the wall screen is cut off). For lists whose rows can
 // grow, see kioskTextFit.ts.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useFontsReady } from "./useTextFit";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { textWidth, useBoxSize, useFontsReady } from "./useTextFit";
 
 interface Fit { scale: number; wrap: boolean; natural: number }
 
@@ -103,3 +103,37 @@ export function FitBlock({ children, className = "", max, min, lineHeight = 1.2,
     </div>
   );
 }
+
+/**
+ * A Home pill's words (the clock's pills; the bus pill only in a short window's bar, where nothing can grow):
+ * smaller and on more lines rather than "…", never taller than the clock's row has room for.
+ * - Its box asks for the words' width at full size (measured on a canvas in the wall screen's font), not for what
+ *   they take at the size they're drawn, like FitText: a pill sized by its words otherwise got narrower as they
+ *   shrank, which started FitBlock over at full size, forever (React's "Maximum update depth" took Home down in a
+ *   short window's bar, where two pills share one row).
+ * - It never starts bigger than the size at which its longest word fits the line, so a narrow pill shows
+ *   "School / bus", not "Schoo / l bus" (FitBlock only looks at height). A word still breaks at `min`, last.
+ * - `tall`: a short window's bar, where two pills share a row and each has half its width: room for four lines
+ *   at the smallest size (the longest name a departure can have, 40 letters, needed four).
+ */
+export function FitPillText({ text, tall = false }: { text: string; tall?: boolean }) {
+  const fonts = useFontsReady();
+  const [box, size] = useBoxSize<HTMLSpanElement>();
+  // Figures are tabular here (each about as wide as a 0), plus a few px for where the canvas and the page differ.
+  // A line may also break after a hyphen ("Maximilian-" / "Alexander"), so that's where a word ends.
+  const [natural, longest] = useMemo(() => {
+    const at = (words: string) => textWidth(words.replace(/\d/g, "0"), PILL_TEXT.max, 500);
+    return [Math.ceil(at(text)) + 4, Math.max(0, ...text.split(/\s+|(?<=-)/).map(at))];
+  }, [text, fonts]);
+  const max = size.width > 0 && longest > 0
+    ? Math.max(PILL_TEXT.min, Math.min(PILL_TEXT.max, Math.floor((PILL_TEXT.max * (size.width - 2)) / longest)))
+    : PILL_TEXT.max;
+  return (
+    <span ref={box} className="block min-w-0 max-w-full" style={{ width: natural }}>
+      <FitBlock className={`${tall ? "max-h-[3.375rem]" : "max-h-12"} tabular-nums`} max={max} min={PILL_TEXT.min} lineHeight={1.2}>{text}</FitBlock>
+    </span>
+  );
+}
+
+/** A pill's words: 18 px (the pill's text-lg) down to 11 px. */
+const PILL_TEXT = { max: 18, min: 11 } as const;
