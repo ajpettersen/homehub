@@ -283,6 +283,12 @@ function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
     // In the list's order, as the server keeps them.
     onSave(options.filter(item => next.some(chosen => chosen.id === item.id)));
   };
+  // Why no rooms are listed: beside the refresh button when there's nothing to tick, else under the rooms.
+  const note = list && "error" in list
+    ? <p role="alert" className="text-xs text-destructive">{list.error}</p>
+    : list && "rooms" in list && list.problem
+      ? <p className="text-xs text-amber-700 dark:text-amber-300">{ROOMS_PROBLEM[list.problem] ?? "No rooms found."}</p>
+      : null;
   return (
     <div className="space-y-2 border-t border-border pt-3">
       <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Music className="h-3.5 w-3.5" /> Music rooms</p>
@@ -307,6 +313,7 @@ function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
         {list === null && options.length === 0 && (
           <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Finding rooms…</span>
         )}
+        {options.length === 0 && note}
         <button type="button" onClick={onRefresh} disabled={list === null} aria-label="Look for rooms again"
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted md:h-10 md:w-10">
           {list === null ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -315,8 +322,7 @@ function GymMusicRooms({ screen, busy, list, onSave, onRefresh }: {
       {saved.length === 0 && list !== null && options.length > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-300">Tick at least one room, or the screen's music has nowhere to play.</p>
       )}
-      {list && "error" in list && <p role="alert" className="text-xs text-destructive">{list.error}</p>}
-      {list && "rooms" in list && list.problem && <p className="text-xs text-amber-700 dark:text-amber-300">{ROOMS_PROBLEM[list.problem] ?? "No rooms found."}</p>}
+      {options.length > 0 && note}
     </div>
   );
 }
