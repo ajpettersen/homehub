@@ -14,6 +14,9 @@ export type SaveOutcome<T> = { ok: true; kept: T | null } | { ok: false; error: 
 export class WeightQueue<T extends WeightTarget> {
   private waitingItems: T[] = [];
   private onTheirWay = new Map<string, Promise<PutResult>>();
+  // Removed on the server but not yet re-read: still hidden, so the old number doesn't flash back ("+ Add", "80 lb",
+  // "+ Add"). Cleared by a successful read (`read`) or a new weight saved there.
+  private removedUnread = new Set<string>();
 
   private readonly put: (body: WeightPut) => Promise<PutResult>;
   private readonly changed: () => void;
@@ -26,7 +29,7 @@ export class WeightQueue<T extends WeightTarget> {
   /** Hidden in the view: waiting behind Undo, or a removal on its way. */
   hides(target: WeightTarget): boolean {
     const key = weightTargetKey(target);
-    return this.onTheirWay.has(key) || this.waitingItems.some(item => weightTargetKey(item) === key);
+    return this.onTheirWay.has(key) || this.removedUnread.has(key) || this.waitingItems.some(item => weightTargetKey(item) === key);
   }
 
   /** A removal behind Undo; false when that one already waits. */
@@ -67,7 +70,15 @@ export class WeightQueue<T extends WeightTarget> {
     const before = this.onTheirWay.get(key);
     const removed = before ? (await before).ok : false;
     const result = await this.send(body);
+    if (result.ok && this.removedUnread.delete(key)) this.changed();
     return result.ok ? { ok: true, kept } : { ok: false, error: result.error, kept, removed };
+  }
+
+  /** The workout's weights were read again: what was removed is gone from them, so it needn't be hidden any more. */
+  read(workoutId: string): void {
+    let any = false;
+    for (const key of [...this.removedUnread]) if (key.startsWith(`${workoutId}|`)) { this.removedUnread.delete(key); any = true; }
+    if (any) this.changed();
   }
 
   private send(body: WeightPut): Promise<PutResult> {
@@ -77,7 +88,8 @@ export class WeightQueue<T extends WeightTarget> {
     const request = previous.then(() => this.put(body)).catch((): PutResult => ({ ok: false, error: "Couldn't reach HomeHub. Try again." }));
     if (body.lbs === null) this.onTheirWay.set(key, request);
     this.changed();
-    void request.then(() => {
+    void request.then(result => {
+      if (body.lbs === null && result.ok) this.removedUnread.add(key);
       if (this.onTheirWay.get(key) === request) this.onTheirWay.delete(key);
       this.changed();
     });

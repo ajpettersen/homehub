@@ -70,7 +70,11 @@ export function useWeightRemovals() {
   if (!queueRef.current) queueRef.current = new WeightQueue<Removal>(putWeight, () => setVersion(v => v + 1));
   const queue = queueRef.current;
 
-  const refresh = useCallback((workoutIds: Iterable<string>) => Promise.all([...new Set(workoutIds)].map(id => queryClient.invalidateQueries({ queryKey: key(id) }))).catch(() => undefined), [queryClient]);
+  // Re-reads each workout's weights; only a read that worked lets a removed weight stop being hidden.
+  const refresh = useCallback((workoutIds: Iterable<string>) => Promise.all([...new Set(workoutIds)].map(async id => {
+    await queryClient.invalidateQueries({ queryKey: key(id) }).catch(() => undefined);
+    if (queryClient.getQueryState(key(id))?.status === "success") queue.read(id);
+  })), [queryClient, queue]);
   const flush = useCallback(() => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;

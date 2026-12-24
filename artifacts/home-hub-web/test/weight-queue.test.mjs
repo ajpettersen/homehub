@@ -82,4 +82,49 @@ function fakeServer() {
   await queue.flush();
   assert.deepEqual(server.log, []);
 }
+// A removal that went through stays hidden until the list is read again (no flash of the old number), even if that
+// read fails; a new weight saved meanwhile shows at once.
+{
+  const server = fakeServer();
+  const queue = new WeightQueue(server.put);
+  const a = { workoutId: "9", exerciseId: "a", memberId: "1" };
+  queue.remove(t("a"));
+  await queue.flush();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(queue.hides(a), true, "answered, not yet re-read: still hidden");
+  queue.read("8");
+  assert.equal(queue.hides(a), true, "another workout's read changes nothing");
+  queue.read("9");
+  assert.equal(queue.hides(a), false, "read again: the list itself no longer has it");
+
+  queue.remove(t("a"));
+  await queue.flush();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(queue.hides(a), true, "a failed read (no read call) keeps it hidden, never shown as still saved");
+  const saved = await queue.save({ ...a, lbs: 80 });
+  assert.equal(saved.ok, true);
+  assert.equal(queue.hides(a), false, "a new weight saved meanwhile shows at once");
+}
+
+// The removal succeeds, then the save fails: the words say it was removed, and it stays hidden (it is gone).
+{
+  const server = fakeServer();
+  const queue = new WeightQueue(server.put);
+  const a = { workoutId: "9", exerciseId: "a", memberId: "1" };
+  queue.remove(t("a"));
+  server.holdOn();
+  const flushing = queue.flush();
+  const saving = queue.save({ ...a, lbs: 75 });
+  await new Promise(resolve => setTimeout(resolve, 5)); // the removal is at the server, held
+  assert.deepEqual(server.log, ["start a:1=null"]);
+  server.release(); // the removal answers ok here, synchronously
+  server.failNext(); // so the next request, the save, is the one that fails
+  await flushing;
+  const saved = await saving;
+  assert.equal(saved.ok, false);
+  assert.equal(saved.removed, true, "it says the old weight was removed");
+  assert.equal(saved.kept, null);
+  assert.equal(queue.hides(a), true, "and doesn't show it as if still saved");
+  assert.deepEqual(server.log, ["start a:1=null", "end a:1=null", "start a:1=75", "end a:1=75"]);
+}
 console.log("weight queue tests passed");
