@@ -22,6 +22,13 @@ assert.equal(text("vacuum.paused", 1), "paused the vacuum");
 assert.equal(text("vacuum.sent_home", 1, null, "Rosie"), "sent Rosie home");
 assert.equal(text("vacuum.sent_home", 2), "sent the vacuum home 2 times");
 assert.equal(text("chore.done", 1, "Feed the dog", "at the wall screen"), "did “Feed the dog” · at the wall screen");
+// A home task's title is in curly quotes like any other title, so it reads apart from the words around it.
+assert.equal(text("maintenance.kid_job", 1, "Change the furnace filter", "at the wall screen"), "did the home job “Change the furnace filter” for stars · at the wall screen");
+assert.equal(text("maintenance.kid_job", 1), "did a home job for stars");
+assert.equal(text("maintenance.kid_job", 2, "Rake the leaves"), "did 2 home jobs for stars");
+assert.equal(text("maintenance.done", 1, "Change the furnace filter", "Home"), "marked “Change the furnace filter” done · Home");
+assert.equal(text("maintenance.undone", 1, "Change the furnace filter", "Cabin"), "undid marking “Change the furnace filter” done · Cabin");
+assert.equal(text("maintenance.done", 3, "Test the smoke alarms", "Home"), "marked 3 home tasks done · Home");
 assert.equal(text("points.given", 10, "Helped a neighbor", null, "Brody"), "gave Brody 10 stars for “Helped a neighbor”");
 assert.equal(text("wallet.added", 500, "Birthday", null, "Brody"), "added $5 to Brody's wallet · Birthday");
 assert.equal(text("wallet.taken", 250, null, null, "Ava"), "took $2.50 from Ava's wallet");

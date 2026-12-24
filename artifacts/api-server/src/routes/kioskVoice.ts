@@ -839,6 +839,10 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null, "assignee", today);
   if (result.kind === "missing") return { ok: false as const, reply: `${chore.title} is already done.` };
   if (result.kind === "conflict") {
+    // A home job any kid can do needs their name: that's a tap on the wall screen (lib/maintenanceKidJobs.ts).
+    if ("code" in result && result.code === "pickKid") {
+      return { ok: false as const, reply: `Tap Done on ${chore.title} on the wall screen and pick who did it.` };
+    }
     return {
       ok: false as const,
       reply: result.error === "That chore is already done"
@@ -2083,7 +2087,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           // More of the app, read-only (lib/voiceHouseholdReads.ts lists what, and what never).
           readHousehold: (topic, name) => {
             if (topic === "vacuum") readVacuum = true;
-            return readHouseholdTopic(scope, topic, name, today);
+            return readHouseholdTopic(scope, topic, name, today, timeZone);
           },
           // Answer-only online lookups: the switch, the caps, and the question without family names.
           lookUpOnline: async raw => {

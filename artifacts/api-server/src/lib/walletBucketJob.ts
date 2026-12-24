@@ -2,7 +2,9 @@
  * The wallet buckets' background work (lib/walletBuckets.ts): Invest
  * interest every day (migration 0137; credited after each midnight UTC, one
  * wallet row per kid), the Give match of wall-screen splits once their Undo
- * window has passed, and stars turned into money at the level a parent set.
+ * window has passed, stars turned into money at the level a parent set, and
+ * (migration 0146) each kid's yearly tax once the household's Dec 31 has
+ * ended (lib/walletYearTax.ts; once per kid per year, a unique index).
  * All are safe to run on two servers at once or after a restart: each lot's
  * paid days move on with the lot locked (and (lot, day) is a unique index),
  * and stars are worked out with the kid's row locked from what's left.
@@ -14,7 +16,9 @@
  */
 import { db } from "@workspace/db";
 import { recordActivity } from "./householdActivity";
+import { householdZones } from "./parentAlerts";
 import { SCREEN_MATCH_DELAY_MS, bucketsMissing, convertStarsAuto, payInterestDue, settleScreenMatches } from "./walletBuckets";
+import { billFinishedYears } from "./walletYearTax";
 
 type Log = { info: (data: object, message: string) => void; warn: (data: object, message: string) => void };
 
@@ -27,10 +31,20 @@ export async function runWalletJob(log: Log, now = new Date()): Promise<void> {
     const matched = await settleScreenMatches(db, now, undefined, log);
     const converted = await convertStarsAuto(db, undefined, now, log);
     for (const item of converted) await recordStars(item);
-    if (paid.length || matched.length || converted.length) {
+    const billed = await billFinishedYears(db, householdZones, now, log);
+    for (const item of billed) {
+      // An adults-only Activity line ("Holden paid $10.50 in 2027 taxes from Spend"); a bill of $0 isn't news.
+      if (item.cents > 0) {
+        await recordActivity({
+          householdId: item.householdId, kind: "money.tax", actor: { memberId: item.memberId, label: null },
+          count: item.cents, target: String(item.year),
+        });
+      }
+    }
+    if (paid.length || matched.length || converted.length || billed.length) {
       log.info({
         interestKids: paid.length, interestLots: paid.reduce((sum, item) => sum + item.lots, 0),
-        matchedSplits: matched.length, starsKids: converted.length,
+        matchedSplits: matched.length, starsKids: converted.length, taxBills: billed.length,
       }, "Wallet buckets job");
     }
   } catch (err) {

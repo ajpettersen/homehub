@@ -14,6 +14,11 @@
  *   last of them (accrualStart).
  * - Give gets the parents' match on money a kid puts in; the match itself is
  *   never matched again.
+ * - Taxes (migration 0146; money is a record only, a tax pays nobody): opened
+ *   Invest money moving to Spend pays `investTaxPct` of the growth in it
+ *   (growthShare, growthTax), never of the deposit; moving it to Give is
+ *   tax-free. Each year (from INCOME_TAX_FIRST_YEAR) a kid pays
+ *   `incomeTaxPct` of what they earned less their own donations (yearTax).
  */
 
 /** The old interest period (migration 0131): still how far back a lot's paid marks reach. */
@@ -35,10 +40,20 @@ export interface BucketSettings {
   giveMatchPct: number;
   /** Every N stars a kid can spend become money; null = never automatically. */
   starsEvery: number | null;
+  /** Tax on the growth in opened Invest money moved to Spend, whole percent (0 = none; migration 0146). */
+  investTaxPct: number;
+  /** The yearly tax on what a kid earned, less their own donations, whole percent (0 = none; migration 0146). */
+  incomeTaxPct: number;
 }
 
-/** 0.32% a day is the old default of 10% per 30 days, compounded daily (migration 0137's column default). */
-export const BUCKET_DEFAULTS: BucketSettings = { investDailyBp: 32, investLockDays: 30, giveMatchPct: 100, starsEvery: null };
+/**
+ * 0.32% a day is the old default of 10% per 30 days, compounded daily
+ * (migration 0137's column default); both taxes 25% (the owner's choice,
+ * 2026-12-23, migration 0146's column defaults).
+ */
+export const BUCKET_DEFAULTS: BucketSettings = {
+  investDailyBp: 32, investLockDays: 30, giveMatchPct: 100, starsEvery: null, investTaxPct: 25, incomeTaxPct: 25,
+};
 
 /** The daily rate a parent can pick: 0% to 2% a day, in steps of 0.01%. */
 export const DAILY_BP_MAX = 200;
@@ -47,6 +62,8 @@ export const SETTING_LIMITS = {
   investLockDays: [1, 365],
   giveMatchPct: [0, 300],
   starsEvery: [1, 100_000],
+  investTaxPct: [0, 100],
+  incomeTaxPct: [0, 100],
 } as const;
 
 /** When mark `k` (1, 2, …) of a lot deposited at `depositedAt` fell (the old 30-day interest). */
@@ -285,7 +302,9 @@ export function checkSettings(body: Record<string, unknown>, current: BucketSett
   const error = daily()
     ?? whole("investLockDays", "Days locked")
     ?? whole("giveMatchPct", "The Give match")
-    ?? whole("starsEvery", "Stars per payout");
+    ?? whole("starsEvery", "Stars per payout")
+    ?? whole("investTaxPct", "The tax on growth")
+    ?? whole("incomeTaxPct", "The yearly tax");
   return error ? { ok: false, error } : { ok: true, settings: next };
 }
 
@@ -297,4 +316,157 @@ export function splitTarget(split: Partial<SplitInput>): string {
     (split.invest ?? 0) > 0 ? `Invest ${money(split.invest ?? 0)}` : null,
     (split.give ?? 0) > 0 ? `Give ${money(split.give ?? 0)}` : null,
   ].filter(Boolean).join(" · ");
+}
+
+// ── Taxes (migration 0146) ──────────────────────────────────────────────────
+
+/**
+ * The growth in a lot now: the interest it earned less the growth already
+ * moved out of it, never more than what's in it. Moves made before 0146
+ * wrote no growth, so they count as deposit first: the lot's growth stays
+ * in it and is taxed when it leaves for Spend (a little more than sharing
+ * it out would have; only lots that had money moved out before 0146).
+ */
+export function growthIn(lot: { amountCents: number; interestCents: number; growthOut: number }): number {
+  return Math.max(0, Math.min(lot.amountCents, lot.interestCents - lot.growthOut));
+}
+
+/**
+ * How much of `take` cents out of a lot holding `amount` (of which `growth`
+ * is growth) is growth: its share, rounded down to the cent, so the deposit
+ * goes first by a fraction. Taking the rest of a lot takes all its growth,
+ * so over a lot's life every cent of growth is counted exactly once.
+ */
+export function growthShare(take: number, amount: number, growth: number): number {
+  if (take <= 0 || amount <= 0 || growth <= 0) return 0;
+  if (take >= amount) return Math.min(growth, amount);
+  return Math.floor((growth * take) / amount);
+}
+
+/**
+ * The tax on `growth` cents at `pct` percent, plus the fraction of a cent
+ * the lot still owes (`carry`, in CARRY_UNITS): whole cents now, the rest
+ * carried. Nothing (and the carry kept) when there's no growth or the rate is 0.
+ */
+export function growthTax(growth: number, pct: number, carry: number): { cents: number; carry: number } {
+  if (growth <= 0 || pct <= 0) return { cents: 0, carry };
+  const units = growth * pct * (CARRY_UNITS / 100) + carry;
+  const cents = Math.floor(units / CARRY_UNITS);
+  return { cents, carry: units - cents * CARRY_UNITS };
+}
+
+/** An Invest lot as a move out of it sees it. */
+export interface TaxLot extends LotNow { interestCents: number; growthOut: number; taxCarry: number }
+
+export interface MovePart { lotId: number; cents: number; growth: number; tax: number; carry: number }
+
+/**
+ * Takes `cents` out of unlocked lots, oldest first (takeFromLots), with each
+ * part's growth and, at `taxPct`, its tax. Null when the unlocked lots don't
+ * cover it. `taxPct` 0 (a move to Give) still says each part's growth, so
+ * it's never counted again.
+ */
+export function planInvestMove(lots: TaxLot[], cents: number, now: Date, taxPct: number):
+  { parts: MovePart[]; growth: number; tax: number } | null {
+  const taken = takeFromLots(lots, cents, now);
+  if (!taken) return null;
+  const byId = new Map(lots.map(lot => [lot.id, lot]));
+  let growth = 0;
+  let tax = 0;
+  const parts = taken.map(part => {
+    const lot = byId.get(part.lotId)!;
+    const share = growthShare(part.cents, lot.amountCents, growthIn(lot));
+    const owed = growthTax(share, taxPct, lot.taxCarry);
+    growth += share;
+    tax += owed.cents;
+    return { lotId: part.lotId, cents: part.cents, growth: share, tax: owed.cents, carry: owed.carry };
+  });
+  return { parts, growth, tax };
+}
+
+/**
+ * The lots after these moves, in order (waiting asks, oldest first): what a
+ * later move would take from. Lots a move can't cover are left as they are.
+ */
+export function afterMoves(lots: TaxLot[], moves: number[], now: Date, taxPct: number): TaxLot[] {
+  let current = lots.map(lot => ({ ...lot }));
+  for (const cents of moves) {
+    const plan = planInvestMove(current, cents, now, taxPct);
+    if (!plan) continue;
+    current = current.map(lot => {
+      const part = plan.parts.find(p => p.lotId === lot.id);
+      return part ? { ...lot, amountCents: lot.amountCents - part.cents, growthOut: lot.growthOut + part.growth, taxCarry: part.carry } : lot;
+    });
+  }
+  return current;
+}
+
+/** The first year whose earnings are taxed (the owner: "starts with income from Jan 1, 2027"). */
+export const INCOME_TAX_FIRST_YEAR = 2027;
+
+/**
+ * Wallet rows that count as a kid's earnings: an approved paid chore and
+ * stars turned into money. Not interest (taxed as growth when it moves to
+ * Spend), not a parent's own credits, debits or adjustments (gifts, fixes,
+ * allowance a parent types), not Give's match, not donations or taxes.
+ */
+export const EARNED_TYPES = ["chore_reward", "points"] as const;
+
+/** One change to a kid's Give, oldest first: money a kid put in, the parents' match, an undo, or a donation. */
+export type GiveChange = { at: Date; kind: "own" | "match" | "out"; cents: number };
+
+/**
+ * The kid's own share of donations from Give between `from` and `to`. Give
+ * holds the kid's own money and the parents' match; a donation takes from
+ * both in proportion (the match's share rounded down, so the kid's own share
+ * gets the odd cent). An undo (kind "own", negative) takes back what a kid
+ * just put in, before any match.
+ */
+export function ownDonations(changes: GiveChange[], from: Date, to: Date): number {
+  const sorted = [...changes].sort((a, b) => a.at.getTime() - b.at.getTime());
+  let own = 0;
+  let match = 0;
+  let donated = 0;
+  for (const change of sorted) {
+    if (change.kind === "own") own = Math.max(0, own + change.cents);
+    else if (change.kind === "match") match += change.cents;
+    else {
+      const out = Math.min(-change.cents, own + match);
+      if (out <= 0) continue;
+      const fromMatch = Math.floor((out * match) / (own + match));
+      const fromOwn = out - fromMatch;
+      own -= fromOwn;
+      match -= fromMatch;
+      if (change.at.getTime() >= from.getTime() && change.at.getTime() < to.getTime()) donated += fromOwn;
+    }
+  }
+  return donated;
+}
+
+export interface YearTax { earned: number; donated: number; taxable: number; ratePct: number; cents: number }
+
+/**
+ * A year's tax: `ratePct` of what was earned less the kid's own donations,
+ * never below zero, rounded down to the cent. No tax for a year before
+ * INCOME_TAX_FIRST_YEAR.
+ */
+export function yearTax(year: number, earned: number, donated: number, ratePct: number): YearTax {
+  const taxable = Math.max(0, earned - donated);
+  const cents = year < INCOME_TAX_FIRST_YEAR || ratePct <= 0 ? 0 : Math.floor((taxable * ratePct) / 100);
+  return { earned, donated, taxable, ratePct, cents };
+}
+
+/** "2027 taxes: 25% of $48.00 earned, less $6.00 donated": the history line for a year's bill. */
+export function yearTaxText(year: number, tax: YearTax): string {
+  const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+  return `${year} taxes: ${tax.ratePct}% of ${money(tax.earned)} earned${tax.donated > 0 ? `, less ${money(tax.donated)} donated` : ""}`;
+}
+
+/** The calendar year of `at` on `timeZone`'s clock (an unknown zone counts as UTC). */
+export function yearIn(at: Date, timeZone: string): number {
+  try {
+    return Number(new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric" }).format(at));
+  } catch {
+    return at.getUTCFullYear();
+  }
 }

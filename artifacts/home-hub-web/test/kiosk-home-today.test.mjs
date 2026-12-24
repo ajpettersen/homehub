@@ -178,8 +178,8 @@ assert.match(page, /homeToday: readySummary\.homeToday[^}]*schoolDay: schoolToda
 assert.match(page, /everyoneHome=\{home\.everyone\}/);
 assert.match(page, /readySummary && !home\.everyone \? schoolMorningWindow\(\{[\s\S]*?departures: schoolDepartures \?\? \[\]/);
 assert.match(page, /activeDeparture\(schoolDepartures \?\? \[\], now\)/);
-assert.match(page, /routinePopups\(summaryRoutinesForSchool\(readySummary\.routines, home\)/);
-assert.match(page, /departures: schoolDepartures \};/);
+assert.match(page, /routinePopups\(summaryRoutinesForSchool\(withStartedAt\(readySummary\.routines, routines\.routines\), home\)/);
+assert.match(page, /departures: schoolDepartures, routines: withStartedAt\(state\.summary\.routines, routines\.routines\) \};/);
 assert.match(page, /<HomeTab [^\n]*summary=\{homeSummary\}/);
 assert.match(page, /<SchoolMorningView [^>]*home=\{home\}[^>]*routines=\{schoolRoutines\}/s);
 assert.match(page, /<ReadyCelebration [^>]*allDone=\{allMorningRoutinesDone\(schoolRoutines\.routines\)\}/);

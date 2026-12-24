@@ -113,10 +113,14 @@ only those cameras' names; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), ticking a
 step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
-its points once a day, no approval: the owner chose that), tapping
+its points once a day, no approval: the owner chose that), starting a
+kid's morning routine on a day off (Kids → Routines → Start,
+`POST /api/kiosk/routines/:id/start`; see "When a routine is open"), tapping
 Done on today's reminder, making a coloring page to print (Kids → Coloring,
 owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
-pages" below), controlling music playback, and, by voice only,
+pages" below), controlling music playback, marking a home maintenance task
+done on the Maintenance tab (owner-approved 2026-12-23; never a supply count;
+a kids' job waits for a parent; see "Maintenance tab"), and, by voice only,
 adding a one-off reminder for a family member or everyone, for today or any
 of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
@@ -375,6 +379,46 @@ waiting for one counts as use. Taps are swallowed for
   `aria-modal` overlay (the bus) or a camera keeps it awake, and their end
   counts as a touch. 10 PM–6 AM the night clock is the resting screen, and a
   picture frame with idle timing wins over it. Test: `test:kiosk-idle-clock`.
+- **Maintenance tab** (owner, 2026-12-23: "a maintenance tab should exist
+  for house and cabin maintenance on the wall screen"; he chose "anyone can
+  check off"; PR #292; `components/kiosk/KioskMaintenanceTab.tsx`,
+  `kioskMaintenance.ts`, `routes/kioskMaintenance.ts`,
+  `lib/maintenanceWallRules.ts`): each home's tasks overdue or due within 14
+  days (`WALL_MAINTENANCE_AHEAD_DAYS`), main home first, then cabins;
+  **vehicles never** (they're the app's Vehicles tab). Shown only while the
+  household has home maintenance tasks (`summary.maintenanceTab`), after
+  Music. One column per home: side by side in landscape (three across from
+  380 px each), stacked in portrait with the height shared in whole rows; a
+  lone home on a wide screen splits into two halves. Titles wrap and step
+  down, then page. Only titles, due dates and a kids' job's stars/kid/waiting
+  reach the screen: never descriptions, costs, supplies, assignees,
+  turnovers or home checks (`test:kiosk-maintenance`). **Done** (`POST
+  /api/kiosk/maintenance/:id/done`, "Sure?" first) marks a task done as "Wall
+  screen" exactly like the app but never changes a supply count; only tasks
+  the tab shows; 10 a minute, 30 a day per household, 300 server-wide; Undo
+  for 15 s, once, this screen's own (`lib/kioskMaintenanceUndo.ts`, only
+  while the row still shows what that Done set). Activity
+  `maintenance.done` / `.undone`, adults only. A mistaken Done is visible
+  only in Activity after the Undo (a repeating task moves a full interval).
+- **Kids' home jobs** (owner, 2026-12-23: "Could we ear mark some house
+  maintenance as things kids could do to receive stars?"; he chose "parent
+  approves"; migration 0147, `lib/maintenanceKidJobs.ts`,
+  `routes/maintenanceKidJobs.ts`, `components/maintenance/KidJobControls.tsx`):
+  a parent ticks "Kids can do this" on a task (stars 0–1000, one kid or any
+  kid; parents only). It becomes a once-chore (no money, due = the task's
+  next due, starts 14 days before) linked in `maintenance_kid_job_chores`,
+  one open per task, kept in step with the task (`syncKidJob`, run by the
+  summary and the tab). A kid's Done waits for a parent like a paid chore (no
+  stars, no wall Undo); an any-kid job asks "Who did it?"
+  (`KioskWhoDidIt.tsx`, a `data-kiosk-overlay`), and voice sends them to the
+  screen. Approve pays the stars once (point type `chore`) and marks the task
+  done from the kid's day (capped at approval day); decline reopens it. A
+  job's chore is never up for grabs or for every kid (`PUT /chores/:id`
+  400s), and grabs, drops and run-outs never touch one
+  (`test:maintenance-kid-jobs`). Needs a look: `maintenance.kid_job`, adults
+  only. The chores complete, approve and reject routes log the error's name
+  and code only. Merge moves jobs (`REFS`). Before 0147: no jobs, saving
+  answers 503.
 - **Star values** (`components/kiosk/StarBadge.tsx`): every chore row shows a
   fixed-width "★ 10" before Done, and each routine its worth once in its
   header (nothing for 0). Titles wrap; the badge never wraps. Use it for
@@ -399,7 +443,21 @@ waiting for one counts as use. Taps are swallowed for
   hours, only when sound works. `/voice/speak` skips moderation only for
   `isCheerLine` shapes with the household's children's first names (cached
   30 s). Keep the web and server word lists equal (`test:voice-cheers`,
-  `test:kiosk-cheers`).
+  `test:kiosk-cheers`). **Hype cheers** (Homie's style set to Hype, see
+  Voice) come from fixed, original sets ending "!" ("Skol! Touchdown,
+  Holden! Ten stars!"): a holiday's set in its window (`HOLIDAY_CHEERS`
+  over `holidaysIn`: Christmas from 5 days before, Halloween 4, …), else
+  one set per sport the household's Sports news teams have in season by
+  month (`lib/sportsSeasons.ts`; "Skol!" only with the Vikings while the
+  NFL plays; none with the Sports switch off), taking turns, else a general
+  set (`lib/voiceCheerSeason.ts`; never AI, no ESPN calls). The screen gets
+  only set ids, with `tablet`, `style` and `sound`, from `GET
+  /api/kiosk/voice/speech?timezone=`, never teams. `isCheerLine` takes a
+  hype line exactly as strictly as a calm one (a fixed opener, the
+  children's first names or "everyone", optionally a number of stars):
+  keep it that strict, and `HYPE_CHEER_SETS` equal on both sides
+  (`test:voice-cheers`, `test:kiosk-cheers`, `test:voice-cheer-season`).
+  No real broadcaster's or player's catchphrases, no song lyrics.
 - **Photo backgrounds** use lighter glass (`PHOTO_GLASS` in
   `lib/kioskGlass.ts`); `test:themes` proves foreground, muted and primary
   text at 4.5:1 on it. Don't put destructive-red text on photo cards.
@@ -408,6 +466,44 @@ waiting for one counts as use. Taps are swallowed for
   top with every step as a picture tile to tick (a second tap unticks), only
   when a card row still fits below; the others stay as cards, compact when
   that gains a row.
+- **When a routine is open** (owner, 2026-12-23: "No morning routine
+  notification on non school days, maybe ability to turn it on once
+  awake?" / "First hatch triggers morning routine"; PR #291). One rule,
+  `lib/routineWindowRules.ts` on the server and the byte-identical
+  `lib/routineWindow.ts` on the screen (`test:routine-window`,
+  `test:kiosk-routine-window`). A morning routine is one whose set start is
+  before noon.
+  - **School day:** the set window, opened early by the first kid's Hatch
+    wake-up (no earlier than 3 h before the set start).
+  - **Day off** (scheduled, no school: the screen's `isSchoolDay` says so,
+    or the server's school calendar or Calendar's one-tap "No school today"
+    does; either is enough, and a screen can only ever turn a school day
+    into a day off): nothing at the set time. It opens with the first kid's
+    Hatch wake-up, or when a kid taps **Start** on Kids → Routines, for the
+    set window's length, never past noon; a Start never pops up.
+  - **Start** (`POST /api/kiosk/routines/:id/start`): home screens only, 6
+    a minute and 30 a day per household. Offered from 3 h before the set
+    start until noon whenever the routine isn't open; opens it for every
+    kid with a same-name morning routine that day. Tapping while open
+    changes nothing; once its window closes any kid can Start it again (so
+    an early tap can't lock a sibling out), and a Start whose window closed
+    before the Hatch went off doesn't stop the Hatch opening it.
+    `kid_routine_starts` (**migration 0144**, additive), one row per routine
+    a day holding the latest Start; before 0144 Start answers 503 and a day
+    off with no Hatch stays closed. Stars are still paid once per routine
+    per day.
+  - **Ticks:** the server refuses a morning routine's tick outside its
+    window (2 min early, 5 min late), except on a school day, where it
+    takes them from 3 h before the set start until noon (the School morning
+    view can open before the routine and runs until the bus). After-school
+    and bedtime routines take ticks any time, as before; the screen still
+    closes their view at the window's end.
+  - The summary's `routineDay` is `{schoolDay, hatchWake: "HH:MM"}` from the
+    cached `hatchWakeToday` (no new Hatch calls; never a device name, id or
+    MAC), and each routine carries `startedAt`.
+  - **Homie** (the `routines` read) uses only the server's school-day
+    verdict, so a "no school" event on the family calendar alone isn't
+    seen by voice.
 - **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
   a thermostat alert, a routine starting, leaving for an event and rain
   coming each appear once at the top, chime once (never 10 pm–6 am), can be
@@ -1585,6 +1681,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   and counting a word that may still grow isn't safe, so it was left as is
   (2026-12-17). The real ordering shows as `gateMs` on the "Wall screen
   speech" log line.
+- **Homie's style** (Settings → Voice → Homie's style, AJ 2026-12-23;
+  `kiosk_voice_settings.speech_style`, migration 0149; `PUT
+  /api/household/kiosk-voice/style`, admins only; before 0149 every
+  household reads as calm and saving answers 503): "Calm" (the default) or
+  "Hype announcer", an **original**, excited, kid-friendly
+  sports-announcer delivery. **Never imitate a real person** or describe a
+  voice as sounding like one: AJ asked for a player's voice and it was
+  declined (no prompt naming or describing a real person, no voice
+  cloning). Hype changes only the last line of the Realtime instructions
+  (`readAloudRules`): the read-exactly rules, the transcript gate and
+  `SPEECH_SPEED` are unchanged, and calm's instructions are the same bytes
+  as before (tested). The style is a fixed `calm` / `hype` everywhere it's
+  read. The server's cache, in-flight sharing, speak-ahead and
+  `X-Speech-Voice` key on voice and style (`speechSoundId`: "marin",
+  "marin+hype"), so the screen's kept lines never cross styles. The
+  tablet's own voice has no styles: there only the cheers' words change
+  (see "Homie cheers"). An excited read may stray from the text more often;
+  those lines go to the backup voice, so watch `reason: drifted` on "Wall
+  screen speech". Tests: `test:voice-style`, `test:voice-style-db`,
+  `test:voice-speech`.
 - **Tablet's own voice** (2026-12-17; Settings → Voice → Homie's voice,
   stored as `speech_voice = 'tablet'`, no migration; `lib/deviceSpeech.ts`,
   `lib/wallAppSpeech.ts`, `TabletVoice.java` / `TabletSpeech.java` in the
@@ -1765,7 +1881,7 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   say), `maxChunkGapMs` (the longest wait for a 20 ms piece to reach the
   page in the last 5 minutes), `workerGapMs` (the same at the listener, last
   30 s), `tab` (0 Home, 1 Calendar, 2 Chores, 3 Meals, 4 Music, 5 Teams,
-  6 Sitter) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
+  6 Sitter, 7 Maintenance) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
   voice's own plays and pauses, and what lowering the music for Talk found),
   and on wake turns `voiceBestRatio`, `voiceFirstRatio`, `voiceMargin`
   (taught voices' closeness, ratios only, never a voiceprint) and
@@ -3179,8 +3295,8 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   database, `lib/walletBucketJob.ts`, Kids → Wallet in the app,
   `components/kiosk/KioskMoney.tsx` and `routes/kioskMoney.ts` on the wall
   screen). "To split" is whatever of a kid's wallet isn't in a bucket; a kid
-  splits it at the wall screen (or moves Spend into Invest or Give), with an
-  Undo for 15 s. Invest is lots, locked for the household's days (default
+  splits it at the wall screen (or moves Spend into Invest or Give, or opened
+  Invest money into Give), with an Undo for 15 s. Invest is lots, locked for the household's days (default
   30) after each goes in; a kid asks to move opened money to Spend and a
   parent approves. Give gets the parents' match (default 100%) on every
   dollar put in, never matched again, and leaves only as a donation. Stars
@@ -3216,6 +3332,41 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
     `wallet_screen_splits`), though the match is only written after the 20 s
     Undo; the screen checks again every 5 s until it lands. Dates and "Mom &
     Dad" never break across lines (`keepTogether`).
+  - **Taxes** (migration 0146, `lib/walletYearTax.ts`, tax math in
+    `lib/walletBucketMath.ts`, `taxPreview` in the web's `lib/moneySplit.ts`;
+    AJ 2026-12-23: "25% cap gains, donations are a write off" and "at the
+    end of the year, kids have to plan for taxes, tax rate should be 25% on
+    ordinary income as well"; he chose "Tax growth; Give is tax-free" and
+    "Bill Dec 31, from 2027"; PR #293). Two parent rates in Kids → Wallet →
+    Change (whole percent, 0 = off, both 25 by default; never from the
+    wall). **Growth tax**: opened Invest money moved to Spend pays the rate
+    on the growth in it, per lot oldest first, partial moves proportional
+    (`growthShare`, rounded down; a lot's last take takes all its growth),
+    whole cents with the lot's `tax_carry`; its own `tax` wallet row and
+    entry, one per ask (every move to Spend has an ask row now; a parent's
+    own is an approved `app` one; the database allows one tax per move,
+    negative and no bigger than it). The wall shows the tax where the kid
+    decides; the server works it out again on approval. **Invest → Give**
+    (`POST /api/kiosk/money/:memberId/invest-to-give`) is tax-free and
+    matched, at the wall (same 15 s Undo, and the same daily wall-move
+    allowance and exit-PIN rule as moves from Spend: `movedAtWallRecently`
+    counts both) and in the app; only opened money no ask is waiting on.
+    Nothing lets money leave Give but a donation. **Yearly tax** from 2027:
+    the rate of a kid's `chore_reward` and `points` money that year less
+    their own donations (not the match), floored at 0 and rounded down,
+    billed by the wallet job once the household's Dec 31 ends (the
+    household's own zone, never the screen's), for the last finished year
+    only, one `wallet_tax_bills` row per kid per year (unique), from Spend,
+    which may go negative, with an adults-only Activity item (`money.tax`;
+    `money.invest_given` likewise). A parent's later take-back of earned
+    money isn't subtracted. Bills never change (a guard trigger), except a
+    member merge moving or dropping one. The wall's Spend note says "Taxes
+    so far: $X · keep it in Spend" (only above $0) or "Owes $X in taxes";
+    Invest calls out "↗ $X earned" and "Growing 0.75% a day" in green ("+$X"
+    in narrow columns). A kid who owes can still move opened Invest into
+    Give. Before 0146 there's no tax and the Give move answers 503; running
+    0131, 0132 or 0137 again needs 0146 again after them. Test:
+    `test:wallet-tax`.
 - On the wall screen the points line shows each kid's goal as that reward's
   picture and a bar, green once it's reached, and rewards are picture tiles
   (big picture, name, cost in stars, Ask or "N to go"), so a kid who can't

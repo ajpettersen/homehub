@@ -114,6 +114,8 @@ for (const [method, url] of [
   ["GET", "/workout-health"], ["PUT", "/workout-reminder"], ["POST", "/workout-reminders/3/answer"],
   ["PUT", "/parent-alerts"], ["POST", "/web-push/subscriptions"], ["POST", "/push-tokens"],
   ["GET", "/household/kiosk-screens"], ["PUT", "/household/kiosk-voice"], ["GET", "/admin/users/x/password-links"],
+  // Homie's style (Calm / Hype), an ordinary household voice setting like the one above.
+  ["PUT", "/household/kiosk-voice/style"],
 ]) {
   assert.ok(!denied(method, url), `${method} ${url} should be allowed`);
 }
@@ -159,6 +161,7 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "POST /wallets/:memberId/transactions": "kids' wallet records",
   "POST /wallet-buckets/:memberId/split": "kids' Spend, Invest and Give (a record only)",
   "POST /wallet-buckets/:memberId/invest-to-spend": "kids' Spend, Invest and Give (a record only)",
+  "POST /wallet-buckets/:memberId/invest-to-give": "kids' Spend, Invest and Give (a record only)",
   "POST /wallet-buckets/:memberId/donate": "kids' Spend, Invest and Give (a record only)",
   "POST /wallet-buckets/:memberId/move-from-spend": "kids' Spend, Invest and Give (a record only)",
   "POST /invest-requests/:id/approve": "a parent approving a kid's ask to move Invest money to Spend (a record only, like other wallet routes)",

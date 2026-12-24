@@ -23,6 +23,11 @@ export interface KioskChore {
   id: string; title: string; icon?: string; assigneeName: string | null; assigneeColor: string | null;
   assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
   /**
+   * A kids' home job (Maintenance → "Kids can do this", migration 0147): Done waits for a parent's OK, and
+   * with no one assigned ("any kid") Done asks who did it. Missing from older servers.
+   */
+  kidJob?: boolean;
+  /**
    * Only on a kid's own "up for grabs" copy, for Drop (api-server lib/choreGrabs.ts): until when dropping it is
    * free (ISO; null once that's passed), what it costs after (half its stars, 0 when let off) and why it's let
    * off (stars already taken for this one today, or twice today already). Missing from older servers.
@@ -94,15 +99,23 @@ export interface KioskSummary {
   upForGrabs?: KioskPosting[];
   /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */
   routines?: unknown[];
+  /**
+   * When morning routines open today (lib/routineWindow.ts): `schoolDay` is the server's verdict (the school
+   * calendar and Calendar's one-tap "No school today"), which the screen ANDs with its own isSchoolDay;
+   * `hatchWake` the kids' first Hatch wake-up today, "HH:MM" or null. Missing from older servers.
+   */
+  routineDay?: { schoolDay?: boolean; hatchWake?: string | null } | null;
   /** The web build this server serves (production only, else null): a new one makes the screen reload when idle (lib/kioskVersionReload.ts). */
   buildId?: string | null;
   /** Home's Tomorrow tile: tomorrow's first morning departure ("HH:MM") and garbage night. Missing from older servers. */
   tomorrow?: { morningDeparture: string | null; pickup: "trash" | "trash_recycling" | null } | null;
   /** Birthdays, the anniversary and holidays in the next 3 days: first names and the occasion only. */
   occasions?: KioskOccasion[];
+  /** The Maintenance tab shows: the household has home (not vehicle) maintenance tasks. Missing from older servers. */
+  maintenanceTab?: boolean;
 }
 
 export interface KioskOccasion { id: string; kind: "birthday" | "anniversary" | "holiday"; text: string; daysAway: number; names: string[] }
 
 // Kids holds chores, the kids' fantasy teams and grocery asks, as sections (components/kiosk/KioskKids.tsx).
-export type Tab = "home" | "sitter" | "calendar" | "kids" | "meals" | "music";
+export type Tab = "home" | "sitter" | "calendar" | "kids" | "meals" | "music" | "maintenance";

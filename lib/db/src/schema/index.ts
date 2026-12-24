@@ -89,6 +89,7 @@ export * from "./settingsSuggestions";
 export * from "./homeSnoozes";
 export * from "./kioskTicker";
 export * from "./maintenanceSupplies";
+export * from "./maintenanceKidJobs";
 export * from "./kioskWeatherEffects";
 export * from "./kioskNightDim";
 export * from "./workoutHealth";

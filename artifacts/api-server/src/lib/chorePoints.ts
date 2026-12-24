@@ -28,6 +28,7 @@ import {
   rewardRequestsTable,
   rewardsTable,
 } from "@workspace/db";
+import { kidJobForChore } from "./maintenanceKidJobs";
 import { restartGrabWindowIfCopy } from "./choreGrabs";
 
 type Db = typeof db;
@@ -252,7 +253,9 @@ export async function takeBackChorePoints(
         chore.rewardCents === 0 &&
         chore.status === "approved" &&
         chore.completedAt &&
-        occurrenceKeyFor(chore.completedAt) === original.occurrenceKey
+        occurrenceKeyFor(chore.completedAt) === original.occurrenceKey &&
+        // A kids' maintenance job marked its task done when it was approved, and the next job is out already.
+        !await kidJobForChore(tx, chore.id)
       ) {
         await tx.update(choresTable).set({
           status: "open",

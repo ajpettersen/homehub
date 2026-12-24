@@ -83,5 +83,23 @@ export const kidRoutineDaysTable = pgTable(
   table => [primaryKey({ columns: [table.routineId, table.day] })],
 );
 
+/**
+ * A morning routine a kid started at the wall screen on a day off (migration
+ * 0144): the screen's local "HH:MM" it opened. One per routine per day.
+ */
+export const kidRoutineStartsTable = pgTable(
+  "kid_routine_starts",
+  {
+    routineId: integer("routine_id").notNull().references(() => kidRoutinesTable.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    startedAt: text("started_at").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    primaryKey({ columns: [table.routineId, table.day] }),
+    check("kid_routine_starts_time_format", sql`${table.startedAt} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+  ],
+);
+
 export type KidRoutine = typeof kidRoutinesTable.$inferSelect;
 export type KidRoutineStep = typeof kidRoutineStepsTable.$inferSelect;

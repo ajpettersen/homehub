@@ -36,8 +36,6 @@ const ALLOWED = {
   "src/components/kiosk/KioskSportsNews.tsx": { count: 1, why: "a headline's description under the whole headline" },
   // The old "now" strip shows nothing (HOME_NOW_SOURCES is empty); `truncate` there is overflow-hidden for a flex box.
   "src/components/kiosk/KioskHomeNow.tsx": { count: 3, why: "the empty now strip" },
-  // The tab bar's fixed one-word labels, which fit; one agent at a time edits Kiosk.tsx.
-  "src/pages/Kiosk.tsx": { count: 1, why: "tab bar labels" },
 };
 
 const CUT = /\b(truncate|line-clamp-\d|text-ellipsis)\b/;

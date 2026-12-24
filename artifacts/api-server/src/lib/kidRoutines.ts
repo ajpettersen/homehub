@@ -14,13 +14,16 @@ import {
   db,
   familyMembersTable,
   kidRoutineDaysTable,
+  kidRoutineStartsTable,
   kidRoutineStepMarksTable,
   kidRoutineStepsTable,
   kidRoutinesTable,
   pointTransactionsTable,
   type KidRoutine,
 } from "@workspace/db";
+import { isMissingTable } from "./dbErrors";
 import { addMaintenanceDays } from "./maintenanceDates";
+import { canStartAt, isMorningRoutine, openSpanAt, routineClock, routineWindow, tickAllowedAt, type RoutineDay } from "./routineWindowRules";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -237,8 +240,29 @@ export interface KioskRoutine {
   points: number;
   streak: number;
   finished: boolean;
+  /** When a kid tapped Start on it today ("HH:MM", the screen's clock; a morning routine on a day off), else null. */
+  startedAt: string | null;
   /** Today's steps only: a snowy-or-cold-days step is left out on a day that isn't one. */
   steps: { id: string; text: string; icon: string; done: boolean; onlyWhen?: StepCondition }[];
+}
+
+/**
+ * Today's Start times by routine id (migration 0144). Empty before the
+ * migration; inside a transaction the read runs in a savepoint, so the
+ * missing table can't abort the caller's transaction.
+ */
+export async function routineStarts(ex: Executor, routineIds: number[], day: string): Promise<Map<number, string>> {
+  if (!routineIds.length) return new Map();
+  const read = (q: Executor) => q.select({ routineId: kidRoutineStartsTable.routineId, startedAt: kidRoutineStartsTable.startedAt })
+    .from(kidRoutineStartsTable)
+    .where(and(inArray(kidRoutineStartsTable.routineId, routineIds), eq(kidRoutineStartsTable.day, day)));
+  try {
+    const rows = ex === db ? await read(db) : await ex.transaction(tx => read(tx));
+    return new Map(rows.map(row => [row.routineId, row.startedAt]));
+  } catch (err) {
+    if (isMissingTable(err)) return new Map();
+    throw err;
+  }
 }
 
 /**
@@ -258,7 +282,7 @@ export async function kioskRoutines(ex: Executor, householdId: number, today: st
   const todays = rows.filter(row => runsOn(row.routine.days, today));
   if (!todays.length) return [];
   const ids = todays.map(row => row.routine.id);
-  const [steps, marks, finishedRows] = await Promise.all([
+  const [steps, marks, finishedRows, starts] = await Promise.all([
     stepsFor(ex, ids),
     ex.select({ routineId: kidRoutineStepMarksTable.routineId, stepId: kidRoutineStepMarksTable.stepId })
       .from(kidRoutineStepMarksTable)
@@ -266,6 +290,7 @@ export async function kioskRoutines(ex: Executor, householdId: number, today: st
     ex.select({ routineId: kidRoutineDaysTable.routineId, day: kidRoutineDaysTable.day })
       .from(kidRoutineDaysTable)
       .where(and(inArray(kidRoutineDaysTable.routineId, ids), gte(kidRoutineDaysTable.day, addMaintenanceDays(today, -STREAK_LOOKBACK_DAYS)))),
+    routineStarts(ex, ids, today),
   ]);
   const doneSteps = new Set(marks.map(mark => `${mark.routineId}:${mark.stepId}`));
   const finishedBy = new Map<number, Set<string>>();
@@ -286,6 +311,7 @@ export async function kioskRoutines(ex: Executor, householdId: number, today: st
       points: routine.points,
       streak: streakOf(routine.days, finished, today),
       finished: finished.has(today),
+      startedAt: starts.get(routine.id) ?? null,
       steps: (steps.get(routine.id) ?? []).filter(step => stepShowsToday(step.onlyWhen, snowOrCold)).map(step => ({
         id: String(step.id), text: step.text, icon: step.icon, done: doneSteps.has(`${routine.id}:${step.id}`),
         ...(step.onlyWhen === "snow_or_cold" ? { onlyWhen: "snow_or_cold" as const } : {}),
@@ -298,7 +324,15 @@ export type MarkResult =
   | { kind: "ok"; finished: boolean; justFinished: boolean; pointsEarned: number }
   | { kind: "missing" }
   | { kind: "notToday" }
+  | { kind: "closed" }
   | { kind: "finished" };
+
+/**
+ * When a tick happens and what the day is, for the window check
+ * (lib/routineWindowRules.ts): the minute on the screen's clock, whether it's
+ * a school day, and today's first kids' Hatch wake-up.
+ */
+export interface RoutineMoment extends RoutineDay { minute: number }
 
 /**
  * A kid marks one step done (or not done) at the wall screen, for the
@@ -310,7 +344,11 @@ export type MarkResult =
  */
 export async function markRoutineStep(
   ex: Executor,
-  args: { householdId: number; routineId: number; stepId: number; day: string; done: boolean; snowOrCold?: boolean | null },
+  args: {
+    householdId: number; routineId: number; stepId: number; day: string; done: boolean; snowOrCold?: boolean | null;
+    /** The wall screen's route always passes it: a morning routine's tick outside its window today is refused ("closed"). */
+    at?: RoutineMoment;
+  },
 ): Promise<MarkResult> {
   return ex.transaction(async tx => {
     const [routine] = await tx.select().from(kidRoutinesTable).where(and(
@@ -319,6 +357,11 @@ export async function markRoutineStep(
     )).for("update").limit(1);
     if (!routine) return { kind: "missing" };
     if (!runsOn(routine.days, args.day)) return { kind: "notToday" };
+    if (args.at) {
+      const startedAt = (await routineStarts(tx, [routine.id], args.day)).get(routine.id) ?? null;
+      const window = routineWindow({ startsAt: routine.startsAt, endsAt: routine.endsAt, startedAt }, args.at);
+      if (!tickAllowedAt(window, args.at.minute)) return { kind: "closed" };
+    }
     // Today's steps: a snowy-or-cold-days step doesn't count (or take a tick) on a day that isn't one.
     const steps = (await tx.select({ id: kidRoutineStepsTable.id, onlyWhen: kidRoutineStepsTable.onlyWhen }).from(kidRoutineStepsTable)
       .where(eq(kidRoutineStepsTable.routineId, routine.id))).filter(step => stepShowsToday(step.onlyWhen, args.snowOrCold ?? null));
@@ -360,6 +403,100 @@ export async function markRoutineStep(
     }
     return { kind: "ok", finished: true, justFinished: true, pointsEarned };
   });
+}
+
+/** A routine's set start ("HH:MM") if it's this household's, else null: whether a tick needs today's school day and Hatch. */
+export async function routineSetStart(ex: Executor, householdId: number, routineId: number): Promise<string | null> {
+  const [row] = await ex.select({ startsAt: kidRoutinesTable.startsAt }).from(kidRoutinesTable)
+    .where(and(eq(kidRoutinesTable.id, routineId), eq(kidRoutinesTable.householdId, householdId))).limit(1);
+  return row?.startsAt ?? null;
+}
+
+export type StartResult =
+  | { kind: "ok"; startedAt: string; started: number }
+  | { kind: "open" }
+  | { kind: "missing" }
+  | { kind: "notToday" }
+  | { kind: "notMorning" }
+  | { kind: "schoolDay" }
+  | { kind: "tooEarly" }
+  | { kind: "tooLate" }
+  | { kind: "needsMigration" };
+
+/**
+ * A kid taps Start on a morning routine on a day off (wall screen → Kids →
+ * Routines): it opens for every kid whose morning routine has the same name
+ * and is on today, from now for as long as its set window (never past noon).
+ * While a Start's window is open, a second tap (or another kid's) answers with
+ * that time and changes nothing. Once it has closed, Start opens it again and
+ * the row keeps the latest time, so an early or accidental tap can't lock a
+ * brother or sister out for the day (`allowRoutineStart` caps the taps; stars
+ * are paid once a routine a day whatever happens here). Refused on a school
+ * day (it opens by itself), before three hours ahead of the set start, from
+ * noon, and while the first Hatch wake-up has it open.
+ */
+export async function startRoutine(
+  ex: Executor,
+  args: { householdId: number; routineId: number; day: string; at: RoutineMoment },
+): Promise<StartResult> {
+  try {
+    return await ex.transaction(async tx => {
+      const [routine] = await tx.select().from(kidRoutinesTable).where(and(
+        eq(kidRoutinesTable.id, args.routineId),
+        eq(kidRoutinesTable.householdId, args.householdId),
+      )).limit(1);
+      if (!routine) return { kind: "missing" };
+      if (!runsOn(routine.days, args.day)) return { kind: "notToday" };
+      if (!isMorningRoutine(routine.startsAt)) return { kind: "notMorning" };
+      if (args.at.schoolDay) return { kind: "schoolDay" };
+      // One start at a time per household, so two kids tapping at once record one time.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('homehub-kid-routine-start'), ${args.householdId})`);
+      const startedAt = (await routineStarts(tx, [routine.id], args.day)).get(routine.id) ?? null;
+      const window = routineWindow({ startsAt: routine.startsAt, endsAt: routine.endsAt, startedAt }, args.at);
+      if (!canStartAt(window, args.at.minute)) {
+        const open = openSpanAt(window, args.at.minute);
+        // A double tap, or a brother's, while a Start has it open: the same time, nothing changed.
+        if (open?.by === "start" && startedAt) return { kind: "ok", startedAt, started: 0 };
+        if (open) return { kind: "open" };
+        return args.at.minute < (window.startFrom ?? 0) ? { kind: "tooEarly" } : { kind: "tooLate" };
+      }
+      // Every kid in it: today's morning routines with the same name.
+      const group = (await tx.select({ id: kidRoutinesTable.id, days: kidRoutinesTable.days, startsAt: kidRoutinesTable.startsAt })
+        .from(kidRoutinesTable)
+        .where(and(eq(kidRoutinesTable.householdId, args.householdId), eq(kidRoutinesTable.name, routine.name))))
+        .filter(row => runsOn(row.days, args.day) && isMorningRoutine(row.startsAt));
+      const at = routineClock(args.at.minute);
+      // One row per routine a day, holding the latest Start.
+      const saved = await tx.insert(kidRoutineStartsTable)
+        .values(group.map(row => ({ routineId: row.id, day: args.day, startedAt: at })))
+        .onConflictDoUpdate({ target: [kidRoutineStartsTable.routineId, kidRoutineStartsTable.day], set: { startedAt: at } })
+        .returning({ routineId: kidRoutineStartsTable.routineId });
+      return { kind: "ok", startedAt: at, started: saved.length };
+    });
+  } catch (err) {
+    if (isMissingTable(err)) return { kind: "needsMigration" };
+    throw err;
+  }
+}
+
+/** Starts one household's screen may make: a few a minute, and a day's worth (one routine a day is the use). */
+export const ROUTINE_STARTS_PER_MINUTE = 6;
+export const ROUTINE_STARTS_PER_DAY = 30;
+const startTimes = new Map<number, number[]>();
+
+/** In-memory limit on Start per household; true = allowed (and counted). */
+export function allowRoutineStart(householdId: number, now = Date.now()): boolean {
+  const dayAgo = now - 24 * 60 * 60 * 1000;
+  const recent = (startTimes.get(householdId) ?? []).filter(at => at > dayAgo);
+  const lastMinute = recent.filter(at => at > now - 60_000).length;
+  if (lastMinute >= ROUTINE_STARTS_PER_MINUTE || recent.length >= ROUTINE_STARTS_PER_DAY) {
+    startTimes.set(householdId, recent);
+    return false;
+  }
+  recent.push(now);
+  startTimes.set(householdId, recent);
+  if (startTimes.size > 1000) for (const [key, times] of startTimes) if (!times.some(at => at > dayAgo)) startTimes.delete(key);
+  return true;
 }
 
 /** Step changes one household's screen may make per hour (a busy morning with three kids is ~50). */

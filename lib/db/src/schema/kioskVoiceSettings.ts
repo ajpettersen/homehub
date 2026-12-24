@@ -10,6 +10,9 @@ export const kioskVoiceSettingsTable = pgTable("kiosk_voice_settings", {
   generalQuestions: boolean("general_questions").notNull().default(true),
   // The voice the screen speaks in (lib/voiceSpeech.ts SPEECH_VOICES); null means the default. Migration 0054.
   speechVoice: text("speech_voice"),
+  // Homie's style (api-server lib/voiceSpeech.ts SPEECH_STYLES): null means calm. Migration 0149.
+  // Read and written with plain SQL (lib/kioskVoiceSettings.ts), so a deploy before 0149 still reads.
+  speechStyle: text("speech_style"),
   // Whether voice may look things up online (lib/voiceWebLookup.ts). Migration 0100.
   webLookups: boolean("web_lookups").notNull().default(true),
   // Whether voice may say when rental guests arrive (cabin_stays). Migration 0117.

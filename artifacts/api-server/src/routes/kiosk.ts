@@ -50,6 +50,9 @@ import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
 import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
+import { hasWallMaintenance } from "./kioskMaintenance";
+import { kidJobChoreIds, syncKidJobsIn } from "../lib/maintenanceKidJobs";
+import { parseKidJobMember } from "../lib/maintenanceWallRules";
 import { SCREEN_CHORE_LIMIT, choreOnScreenBy, screenChoreOrder } from "../lib/kioskChores";
 import { choreIsOverdue } from "../lib/choreRecurrence";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
@@ -64,6 +67,7 @@ import { loadAnniversary } from "../lib/anniversary";
 import { upcomingOccasions } from "../lib/occasions";
 import { homeTodayIds } from "../lib/kidHomeToday";
 import { homeTodayCounts } from "../lib/kidHomeTodayRules";
+import { isMorningRoutine } from "../lib/routineWindowRules";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
 import { hasSchool, offDaysOf, screenRotationDay } from "../lib/schoolRotation";
@@ -191,8 +195,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // today's chore again from midnight, even if nobody has opened the app's
     // chore list since. Started first and awaited just before chores are
     // read, so it overlaps the other lookups.
-    const reopened = noProperties ? Promise.resolve() : reopenDueChoresIn(scope.propertyIds, timeZone, (data, message) => req.log.warn(data, message))
-      .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
+    const reopened = noProperties ? Promise.resolve() : Promise.all([
+      reopenDueChoresIn(scope.propertyIds, timeZone, (data, message) => req.log.warn(data, message))
+        .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); }),
+      // Kids' maintenance jobs follow their tasks (a task done in the app moves its job on; lib/maintenanceKidJobs.ts).
+      syncKidJobsIn(scope.householdId, scope.propertyIds)
+        .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't bring kids' home jobs up to date"); }),
+    ]);
+    // Whether the Maintenance tab shows: a home task that isn't finished (routes/kioskMaintenance.ts).
+    const maintenanceTab = hasWallMaintenance(scope.propertyIds)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't check for home maintenance"); return false; });
 
     const feeds = await getKioskFeedConfig(scope.householdId);
     // National Weather Service alerts for the weather place (lib/weatherAlerts.ts, cached; the screen
@@ -271,12 +283,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const nightDim = getNightDim(scope.householdId).catch(() => ({ ...NIGHT_DIM_DEFAULTS }));
     // The resting clock (Settings → Wall screen → Resting clock): minutes awake after the last touch. A number only.
     const idleClock = getIdleClockSettings(scope.householdId).catch(() => ({ awakeMinutes: IDLE_CLOCK_DEFAULT_MINUTES }));
+    // Today's earliest kids' Hatch wake-up, read at most once per summary (the School morning view's start,
+    // and a morning routine's opening: lib/routineWindowRules.ts). Cached for hours (hatchWakeToday).
+    let hatchRead: Promise<string | null> | null = null;
+    const hatchWakeOnce = () => (hatchRead ??= hatchWakeToday(scope.householdId, today).catch(() => null));
     const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
       .then(async settings => {
         if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
         const schoolMenus = (await school)?.settings.menus ?? [];
         const [hatchWake, breakfasts] = await Promise.all([
-          weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
+          weekday ? hatchWakeOnce() : null,
           weekday && schoolMenus.length ? getScreenBreakfasts(schoolMenus, today).catch(() => []) : [],
         ]);
         return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
@@ -287,13 +303,17 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
     // Kids' routines today, for Home's "now" strip (lib/kioskNowRoutines.ts on the
     // screen): progress only; Kids → Routines loads the steps itself.
+    // `startedAt`: when a kid tapped Start on a day off ("HH:MM"), else null.
     const routines = snowOrColdToday(scope.householdId, today).then(snowOrCold => kioskRoutines(db, scope.householdId, today, snowOrCold))
       .then(list => list.map(routine => ({
         id: routine.id, name: routine.name, kidName: routine.kidName,
-        startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
+        startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished, startedAt: routine.startedAt,
         done: routine.steps.filter(step => step.done).length, total: routine.steps.length,
       })))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' routines"); return []; });
+    // When today's morning routines open (lib/routineWindowRules.ts): the kids' first Hatch wake-up, read
+    // only when a morning routine is on today ("HH:MM" only, never a device name, id or MAC).
+    const routineHatchWake = routines.then((list: Array<{ startsAt: string }>) => list.some(routine => isMorningRoutine(routine.startsAt)) ? hatchWakeOnce() : null);
     // Bonus chores a kid can take (lib/choreGrabs.ts).
     const upForGrabs = openPostings(scope.propertyIds, today)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
@@ -405,10 +425,18 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       source: "calendar" as const,
     }));
 
+    // A school day by the server's lights: a weekday, not a day off on the school calendar, not Calendar's
+    // one-tap "No school today" (homeTodayCounts). Home today and the routines' window both read it.
+    const serverSchoolDay = homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today });
     const memberById = new Map(members.map(member => [member.id, member]));
-    // Drop on a kid's own grabbed copy: free until when, and what it costs after (lib/choreGrabs.ts; none before 0145).
-    const grabInfo = await screenGrabInfo(scope.householdId, chores)
-      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load bonus chore drops"); return new Map<number, ScreenGrabInfo>(); });
+    const [kidJobChores, grabInfo] = await Promise.all([
+      // Which chores are kids' maintenance jobs: Done asks which kid when it's for any kid, and waits for a parent.
+      kidJobChoreIds(db, chores.map(chore => chore.id))
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' home jobs"); return new Set<number>(); }),
+      // Drop on a kid's own grabbed copy: free until when, and what it costs after (lib/choreGrabs.ts; none before 0145).
+      screenGrabInfo(scope.householdId, chores)
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load bonus chore drops"); return new Map<number, ScreenGrabInfo>(); }),
+    ]);
     // Which meals have a cookbook recipe to cook step by step (wall screen → Meals → Cook).
     const cookable = await cookableMeals(scope.propertyIds, meals)
       .catch(() => new Set<string>());
@@ -426,11 +454,15 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       })),
       // Which of those kids are home from school today (a parent's switch in the app), by id.
       // Only on a school day: none on a weekend, a school day off or Calendar's one-tap "No school today" (homeTodayCounts).
-      homeToday: homeTodayCounts({ calendarSchoolDay: schoolDayOn(schoolDays, today).school, departures: departureRows, departureRules: schoolRules, today })
+      homeToday: serverSchoolDay
         ? await homeToday.then(ids => ids.filter(id => members.some(member => member.id === id && member.role === "child")).map(String))
         : [],
       upForGrabs: (await upForGrabs).map(posting => ({ ...posting, icon: pictureFor(pictureChoices, "chore", posting.title) })),
       routines: await routines,
+      // When morning routines open today (lib/routineWindowRules.ts, the same rule on the screen):
+      // `schoolDay` is the server's verdict (school calendar and Calendar's one-tap "No school today"),
+      // which the screen ANDs with its own isSchoolDay; `hatchWake` is "HH:MM" or null.
+      routineDay: { schoolDay: serverSchoolDay, hatchWake: await routineHatchWake },
       // The message board, and who a note can be from (the household's people, oldest first; never pets).
       notes: {
         ...(await notes),
@@ -505,10 +537,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
           isOverdue: choreIsOverdue(chore, today),
           points: chore.points,
           awaitingApproval: chore.status === "pending",
+          // A kids' maintenance job (lib/maintenanceKidJobs.ts): checking it off always waits for a parent.
+          ...(kidJobChores.has(chore.id) && { kidJob: true }),
           // Only on a kid's grabbed copy, once migration 0145 is applied: { freeUntil, cost }.
           grab: grabInfo.get(chore.id) ?? null,
         };
       }),
+      // The Maintenance tab shows (a yes/no; its list is GET /api/kiosk/maintenance).
+      maintenanceTab: await maintenanceTab,
       maintenance: maintenance.map(task => ({
         id: String(task.id),
         title: task.title,
@@ -599,14 +635,20 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(400).json({ error: "Invalid timezone" });
       return;
     }
+    // A kids' maintenance job for any kid: who did it (picked at the screen; lib/maintenanceKidJobs.ts).
+    const doer = parseKidJobMember(req.body?.memberId);
+    if (doer === "bad") {
+      res.status(400).json({ error: "Invalid kid" });
+      return;
+    }
     const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null, "assignee",
-      choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined);
+      choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined, doer);
     if (result.kind === "missing") {
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
     }
     if (result.kind === "conflict") {
-      res.status(409).json({ error: result.error });
+      res.status(409).json({ error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) });
       return;
     }
     // A plain chore can be undone from this screen for a few seconds (lib/kioskChoreUndo.ts); a paid one waits for a parent.

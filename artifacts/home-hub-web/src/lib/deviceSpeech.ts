@@ -11,6 +11,8 @@
 // (/api/kiosk/voice/speech) while the app has a voice to speak with.
 
 import { appChannel, onAppMessage } from "@/lib/wallAppBridge";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { noteSpeechChoice } from "@/lib/kioskSpeechStyle";
 import { isWallScreenApp } from "@/lib/wallScreen";
 import { APP_SPEECH_HELLO, APP_SPEECH_STOP, parseAppSpeech, speakMessage } from "@/lib/wallAppSpeech";
 
@@ -142,17 +144,28 @@ const CHOICE_EVERY_MS = 60_000;
 let chosen = false;
 let watching = false;
 
-/** Asks the server what Settings → Voice chose (every minute while the app can speak, and on coming back into view). */
+/**
+ * Asks the server what Settings → Voice chose (every minute on the paired
+ * screen, and on coming back into view): the tablet's own voice, and Homie's
+ * style (lib/kioskSpeechStyle.ts; hype cheers' sets go by the screen's own
+ * date, so its time zone goes with it).
+ */
 export async function readSpeechChoice(): Promise<void> {
   if (document.visibilityState === "hidden") return;
   try {
-    const response = await fetch("/api/kiosk/voice/speech", { cache: "no-store" });
+    const response = await fetch(`/api/kiosk/voice/speech?timezone=${encodeURIComponent(getResolvedTimeZone())}`, { cache: "no-store" });
     if (!response.ok) return;
-    const body = await response.json() as { tablet?: unknown };
+    const body = await response.json() as { tablet?: unknown; style?: unknown; cheers?: unknown; sound?: unknown };
     chosen = body.tablet === true;
+    noteSpeechChoice(body);
   } catch {
     // Keep the last answer; the next minute asks again.
   }
+}
+
+/** Starts asking what Settings → Voice chose (the paired wall screen calls it; safe to call again). */
+export function watchSpeechChoice(): void {
+  watchChoice();
 }
 
 function watchChoice(): void {

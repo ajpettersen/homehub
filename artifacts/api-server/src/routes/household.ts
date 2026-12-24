@@ -12,6 +12,7 @@ import {
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { requireWallScreenAdmin } from "../lib/wallScreenAdmin";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { DefaultPlaceNeedsMigration, cleanPlaceName, getDefaultPlace, saveDefaultPlace } from "../lib/voiceDefaultPlace";
 import { forgetPlaylistList, getMusicState } from "../lib/kioskMusic";
@@ -28,7 +29,7 @@ import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { clearNotes, deleteNote, listNotes, notesEnabled, notesNeedMigration, setNotesEnabled } from "../lib/kioskNotes";
 import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
-import { SAMPLE_LINE, SPEECH_VOICES, TABLET_VOICE, isSpeechChoice, isSpeechVoice } from "../lib/voiceSpeech";
+import { DEFAULT_SPEECH_STYLE, SAMPLE_LINE, SPEECH_STYLES, SPEECH_VOICES, TABLET_VOICE, isSpeechChoice, isSpeechStyle, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
 import { sendSpeech, speakLine } from "./kioskSpeech";
 import { WakeSettingsNeedMigration, getWakeSettings, saveWakeSettings } from "../lib/kioskWakeSettings";
@@ -326,15 +327,6 @@ const CALENDAR_PROBLEM_MESSAGES: Record<CalendarProblem, string> = {
   unreachable: "HomeHub couldn't reach that calendar's site. Check the link and try again.",
   failed: "Couldn't read that calendar. Check you copied the whole iCal link.",
 };
-
-function requireWallScreenAdmin(res: Response) {
-  const scope = getApprovedHouseholdScope(res);
-  if (scope.role !== "family" || !scope.isAdmin) {
-    res.status(403).json({ error: "Only a household admin can change the wall screen." });
-    return null;
-  }
-  return scope;
-}
 
 /** Calendar links are secret, so Settings only ever sees where they point. */
 function describeCalendar(source: { label: string; url: string; kind?: unknown }) {
@@ -703,11 +695,12 @@ router.delete("/household/kiosk-notes", async (req, res) => {
 
 /**
  * What Settings → Voice shows: `speechVoice` is the choice (an OpenAI voice or
- * "tablet", the wall screen app's own voice), `voices` the OpenAI ones.
+ * "tablet", the wall screen app's own voice), `voices` the OpenAI ones,
+ * `speechStyle` Homie's style (`styles`; saved by PUT /household/kiosk-voice/style).
  */
 function voiceChoices(settings: Awaited<ReturnType<typeof getVoiceSettings>>) {
   const { speechChoice, ...rest } = settings;
-  return { ...rest, speechVoice: speechChoice, voices: SPEECH_VOICES, tabletVoice: TABLET_VOICE };
+  return { ...rest, speechVoice: speechChoice, voices: SPEECH_VOICES, tabletVoice: TABLET_VOICE, styles: SPEECH_STYLES };
 }
 
 /** GET /api/household/kiosk-voice — the wall screen's voice choices. */
@@ -836,17 +829,21 @@ router.put("/household/kiosk-wake", async (req, res) => {
   }
 });
 
-/** POST /api/household/kiosk-voice/sample {voice} — a fixed sample line in that voice, as WAV (admin only). */
+/**
+ * POST /api/household/kiosk-voice/sample {voice, style?} — a fixed sample line
+ * in that voice and style (calm when left out), as WAV (admin only).
+ */
 router.post("/household/kiosk-voice/sample", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const voice = req.body?.voice;
-    if (!isSpeechVoice(voice)) {
-      res.status(400).json({ error: "Send { voice: one of the listed voices }." });
+    const style = req.body?.style ?? DEFAULT_SPEECH_STYLE;
+    if (!isSpeechVoice(voice) || !isSpeechStyle(style)) {
+      res.status(400).json({ error: "Send { voice: one of the listed voices, style?: \"calm\" or \"hype\" }." });
       return;
     }
-    const outcome = await speakLine(scope.householdId, SAMPLE_LINE, voice, { checked: true, limits: SPEECH_SAMPLE_LIMITS });
+    const outcome = await speakLine(scope.householdId, SAMPLE_LINE, { voice, style }, { checked: true, limits: SPEECH_SAMPLE_LIMITS });
     if (outcome.ok) req.log.info({ ms: outcome.ms, cached: outcome.cached, outputTokens: outcome.outputTokens }, "Wall screen voice sample");
     else req.log.warn({ ms: outcome.ms, reason: outcome.reason }, "Wall screen voice sample failed");
     sendSpeech(res, outcome);

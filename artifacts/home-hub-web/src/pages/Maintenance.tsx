@@ -23,7 +23,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2, Clock, AlertTriangle, Plus, Trash2, X, Check,
   TreePine, Home, CalendarDays, Repeat, Wrench, Droplets,
-  Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil, Car
+  Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil, Car, Star
 } from "lucide-react";
 import { addDays, format, parseISO } from "date-fns";
 import { daysUntilDate, dueDayLabel } from "@/lib/dueDayLabel";
@@ -36,6 +36,8 @@ import {
   SuppliesSection, SupplyDoneDialog, SupplySuggestionPrompt, TaskSupplyControls, supplyNotice,
 } from "@/components/maintenance/MaintenanceSupplies";
 import { SupplyApiError, suppliesApi, useMaintenanceSupplies, type SupplyUpdate } from "@/lib/maintenanceSupplies";
+import { useKidJobs } from "@/lib/maintenanceKidJobs";
+import { KidJobControls } from "@/components/maintenance/KidJobControls";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
 // ── category config ────────────────────────────────────────────────────────────
@@ -136,6 +138,8 @@ function TaskCard({
   updatingDueDate,
   busy,
   supplyControls,
+  kidJobControls,
+  kidJobStars,
   suggestion,
 }: {
   task: any;
@@ -149,6 +153,10 @@ function TaskCard({
   busy: boolean;
   /** "Uses supply" in the details (Maintenance → Supplies). */
   supplyControls?: React.ReactNode;
+  /** "Kids can do this" in the details (parents only; components/maintenance/KidJobControls.tsx). */
+  kidJobControls?: React.ReactNode;
+  /** A kids' job's stars, shown beside the schedule (parents only). */
+  kidJobStars?: number | null;
   /** "Count filters for this?" under the title. */
   suggestion?: React.ReactNode;
 }) {
@@ -185,11 +193,19 @@ function TaskCard({
 
         <div className="flex-1 min-w-0">
           <p className="font-semibold text-sm text-foreground leading-snug">{task.title}</p>
-          <div className="flex items-center gap-3 mt-1">
+          {/* Wraps whole pieces onto a second line on a phone, never a word at a time. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
             {dueBadge}
             <span className="text-xs text-muted-foreground">
               {task.scheduleType === "one-time" ? "One-time task" : `Every ${task.frequencyDays}d`}
             </span>
+            {kidJobStars != null && (
+              // The app's star badge (Kids → Chores), so it reads as stars, not as another due-soon warning.
+              // -my-0.5 keeps the row as tall as a task without one.
+              <span className="-my-0.5 inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300" title="Kids can do this">
+                Kids · <Star className="h-3 w-3" aria-hidden="true" />{kidJobStars}<span className="sr-only"> stars</span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -261,7 +277,8 @@ function TaskCard({
               <button
                 onClick={() => onAssign(null)}
                 disabled={busy}
-                className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all ${
+                // 44 px tall on phones like "Kids can do this" below (components/maintenance/KidJobControls.tsx).
+                className={`inline-flex min-h-11 items-center px-2.5 rounded-full text-xs font-bold border transition-all md:min-h-0 md:py-1 ${
                   !task.assigneeId
                     ? "bg-foreground text-background border-foreground"
                     : "border-border text-muted-foreground hover:border-foreground/40"
@@ -277,7 +294,7 @@ function TaskCard({
                     onClick={() => onAssign(m.id)}
                     disabled={busy}
                     data-testid={`button-assign-${task.id}-${m.id}`}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all ${
+                    className={`inline-flex min-h-11 items-center px-2.5 rounded-full text-xs font-bold border transition-all md:min-h-0 md:py-1 ${
                       active ? "border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"
                     }`}
                     style={active ? personStyle(m.color) : undefined}
@@ -290,6 +307,8 @@ function TaskCard({
           </div>
 
           {supplyControls}
+
+          {kidJobControls}
 
           <div onClick={e => e.stopPropagation()}>
             <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Next due date</p>
@@ -743,6 +762,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const [deletingTask, setDeletingTask] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const supplies = useMaintenanceSupplies();
+  const kidJobs = useKidJobs(isParent);
   // Marking a task that uses a supply done asks "how many now?" first.
   const [countingTask, setCountingTask] = useState<{ id: string; title: string } | null>(null);
   const [countPending, setCountPending] = useState(false);
@@ -764,6 +784,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
     queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }),
     // New or renamed tasks can bring a "count filters for this?" suggestion.
     supplies.reload(),
+    // A task done, moved or deleted moves its kids' job with it.
+    kidJobs.reload(),
   ]);
 
   const handleComplete = (id: string) => {
@@ -979,6 +1001,16 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         updatingDueDate={updatingDueDateId === task.id}
         busy={pendingTaskId === task.id}
         supplyControls={<TaskSupplyControls taskId={task.id} propertyId={task.propertyId} data={supplies.data} reload={supplies.reload} />}
+        kidJobStars={kidJobs.jobs?.get(String(task.id))?.points ?? null}
+        kidJobControls={isParent && (kidJobs.jobs || kidJobs.notReady) ? (
+          <KidJobControls
+            taskId={String(task.id)}
+            job={kidJobs.jobs?.get(String(task.id))}
+            kids={(members ?? []).filter(m => m.role === "child")}
+            notReady={kidJobs.notReady}
+            reload={kidJobs.reload}
+          />
+        ) : null}
         suggestion={(() => {
           const offer = supplies.data?.suggestions.find(s => s.taskId === task.id);
           return offer ? <SupplySuggestionPrompt suggestion={offer} propertyId={task.propertyId} reload={supplies.reload} /> : null;

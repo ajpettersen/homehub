@@ -6,6 +6,9 @@ import { build } from "esbuild";
 
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
+  "voice-style.test.ts",
+  "voice-style.integration.ts",
+  "voice-cheer-season.test.ts",
   "music-clean-version.test.ts",
   "sonos-state-limits.test.ts",
   "grocery-category-guess.test.ts",
@@ -15,6 +18,7 @@ const allowedTests = new Set([
   "chore-recurrence.test.ts",
   "chore-grab-expiry.integration.ts",
   "kid-routines.integration.ts",
+  "routine-window.test.ts",
   "reward-goals.integration.ts",
   "weather-wear.test.ts",
   "kiosk-radar.test.ts",
@@ -133,6 +137,7 @@ const allowedTests = new Set([
   "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "wallet-buckets.integration.ts",
+    "wallet-tax.integration.ts",
     "wallet-bucket-math.test.ts",
     "kiosk-chores.integration.ts",
     "kiosk-chore-undo.integration.ts",
@@ -170,6 +175,8 @@ const allowedTests = new Set([
     "reminder-rotations.integration.ts",
     "kid-home-today.test.ts",
     "kid-home-today.integration.ts",
+    "kiosk-maintenance.test.ts",
+    "maintenance-kid-jobs.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

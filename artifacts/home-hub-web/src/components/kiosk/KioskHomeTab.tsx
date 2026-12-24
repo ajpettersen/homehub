@@ -19,6 +19,7 @@ import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/Kiosk
 import { choresWaitUntil, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
 import { HomePillButton, usePopupsShowing } from "@/components/kiosk/KioskPopups";
 import { leavePill, routinePill, thermostatPill } from "@/lib/kioskPopups";
+import type { RoutineDay } from "@/lib/routineWindow";
 import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
@@ -72,8 +73,10 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 export const HOME_FEEDS_WAIT_MS = 10_000;
 
-export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0, everyoneHome = false }: {
+export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid, choresSetAside = 0, everyoneHome = false, routineDay }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
+  /** When morning routines open today (lib/routineWindow.ts): the routine pill follows it. */
+  routineDay?: RoutineDay;
   /** While the School morning window lasts (and the view was left): its tile, in place of the School today card. */
   schoolMorningTile?: { open: () => void; line: string } | null;
   /** Today's School morning window (start and end), for the time tile; null on a day without one. */
@@ -185,7 +188,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const forecastHeight = todayWeatherHeight();
 
   // Small pills on the clock for what's still going on after its pop-up closed.
-  const routinePillItem = routinePill((summary as { routines?: unknown }).routines, now, today);
+  const routinePillItem = routinePill((summary as { routines?: unknown }).routines, now, today, routineDay);
   const leavePillItem = leavePill(summary.calendar.events, now);
   const thermostatPillItem = thermostatPill(thermostats);
   // At most two, most urgent first (a cold cabin, the bus, leaving, a routine): the clock stays the main thing,

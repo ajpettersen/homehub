@@ -11,11 +11,14 @@
 // first let audio out (the difference is what the gate costs the first
 // word), and how long playback started at the first release would have
 // waited for audio the gate was still holding (stalls mid-line).
+// SIM_STYLE=hype runs it in Homie's hype style (the same gate; the fake's
+// audio doesn't change with the delivery note, real OpenAI's does).
 
 import { openRealtimeLink } from "@workspace/integrations-openai-ai-server";
-import { synthesizeSpeech, type ConnectRealtime } from "../src/lib/voiceSpeech";
+import { isSpeechStyle, synthesizeSpeech, type ConnectRealtime } from "../src/lib/voiceSpeech";
 
 const RUNS = Number(process.env.SIM_RUNS ?? 5);
+const STYLE = isSpeechStyle(process.env.SIM_STYLE) ? process.env.SIM_STYLE : "calm";
 const LINES = [
   "Soccer practice is at four today.",
   "Timer set for 10 minutes.",
@@ -43,7 +46,7 @@ async function once(line: string): Promise<Sample> {
   };
   const releases: Array<{ at: number; bytes: number }> = [];
   let total = 0;
-  await synthesizeSpeech(connect, line, "marin", undefined, pcm => {
+  await synthesizeSpeech(connect, line, { voice: "marin", style: STYLE }, undefined, pcm => {
     total += pcm.length;
     releases.push({ at: performance.now() - t0, bytes: total });
   });

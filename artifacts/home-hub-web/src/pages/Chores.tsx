@@ -376,7 +376,8 @@ function ChoreCard({
                 disabled={updating}
                 className="flex-1 sm:flex-none flex items-center justify-center whitespace-nowrap min-h-[44px] gap-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground font-bold hover:bg-primary/90 transition-colors shadow-md hover:shadow-lg hover:-translate-y-0.5 disabled:opacity-50"
               >
-                <Check className="w-4 h-4" /> Approve & Pay
+                {/* A kids' home job (Maintenance → "Kids can do this") is worth stars only; approving also marks the task done. */}
+                <Check className="w-4 h-4" /> {chore.rewardCents > 0 ? "Approve & Pay" : "Approve"}
               </button>
               <button
                 onClick={onReject}
