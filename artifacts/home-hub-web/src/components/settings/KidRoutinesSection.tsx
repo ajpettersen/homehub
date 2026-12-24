@@ -245,24 +245,24 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     const things = gym ? "exercise" : "step";
     return (
       <li key={routine.id} className="px-3 py-3 sm:px-4">
-        {/* On a phone the buttons go under the name rather than squeezing it. */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
-          <PersonAvatar memberId={kid?.id} name={kid?.name ?? "?"} color={kid?.color} label={kid ? kid.name.charAt(0) : "?"} lettersOnly={!kid} className="h-8 w-8 shrink-0 text-xs font-bold" decorative />
-          <div className="min-w-0 flex-[1_1_14rem]">
+        {/* Until there's room for one line, the buttons share the pictures' line under the name rather than squeezing it. */}
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 sm:gap-x-3">
+          <PersonAvatar memberId={kid?.id} name={kid?.name ?? "?"} color={kid?.color} label={kid ? kid.name.charAt(0) : "?"} lettersOnly={!kid} className="h-8 w-8 shrink-0 self-start text-xs font-bold lg:row-span-2 lg:self-center" decorative />
+          <div className="col-span-2 min-w-0 lg:col-span-1">
             <p className="break-words font-semibold text-foreground">{routine.name}{kid ? ` · ${kid.name}` : ""}</p>
             <p className="text-xs text-muted-foreground">
               {gym
                 ? `${daysLabel(routine.days)} · ${routine.sets ?? SETS_DEFAULT} set${(routine.sets ?? SETS_DEFAULT) === 1 ? "" : "s"}`
                 : `${timeLabel(routine.startsAt)}–${timeLabel(routine.endsAt)} · ${daysLabel(routine.days)}`}
               {` · ${routine.steps.length} ${things}${routine.steps.length === 1 ? "" : "s"}`}
-              {routine.points > 0 ? ` · ${routine.points} ★` : ""}
+              {routine.points > 0 ? ` · ${routine.points}\u00a0★` : ""}
             </p>
-            <div className="mt-1 flex gap-1 text-muted-foreground">
-              {routine.steps.slice(0, 10).map(step => { const Icon = routineIcon(step.icon); return <Icon key={step.id} className="h-3.5 w-3.5" aria-hidden="true" />; })}
-            </div>
+          </div>
+          <div className="col-start-2 row-start-2 flex flex-wrap gap-1 text-muted-foreground lg:mt-1">
+            {routine.steps.slice(0, 10).map(step => { const Icon = routineIcon(step.icon); return <Icon key={step.id} className="h-3.5 w-3.5" aria-hidden="true" />; })}
           </div>
           {canEdit && (
-            <div className="ml-auto flex shrink-0 items-center">
+            <div className="col-start-3 row-start-2 flex shrink-0 items-center lg:row-span-2 lg:row-start-1">
               {gym && others.length > 0 && (
                 <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
                   aria-label={`Copy ${routine.name} to other kids`} aria-expanded={copyFor === routine.id}
@@ -294,7 +294,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                 return (
                   <button key={id} type="button" disabled={already} aria-pressed={on}
                     onClick={() => setCopyKids(on ? copyKids.filter(kidId => kidId !== id) : [...copyKids, id])}
-                    className={`flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold disabled:opacity-50 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}>
+                    className={`flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm md:min-h-9 font-semibold disabled:opacity-50 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}>
                     {on && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
                     {other.name.split(" ")[0]}{already ? " · has it" : ""}
                   </button>
@@ -302,11 +302,11 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
               })}
             </div>
             <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={busy || copyKids.length === 0} onClick={() => void copy(routine)}>
+              <Button type="button" size="sm" className="h-11 md:h-9" disabled={busy || copyKids.length === 0} onClick={() => void copy(routine)}>
                 {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Copy
               </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => { setCopyFor(null); setCopyKids([]); }}>Cancel</Button>
+              <Button type="button" size="sm" variant="outline" className="h-11 md:h-9" onClick={() => { setCopyFor(null); setCopyKids([]); }}>Cancel</Button>
             </div>
           </div>
         )}
@@ -349,10 +349,10 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
         <form className="space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-4" onSubmit={event => { event.preventDefault(); void save(); }}>
           <div className="space-y-1">
             <p className="text-sm font-semibold" id="routine-shows-on">Shows on</p>
-            <div className="grid grid-cols-2 gap-1.5 sm:max-w-md" role="radiogroup" aria-labelledby="routine-shows-on">
+            <div className="grid grid-cols-[4fr_3fr] gap-1.5 sm:max-w-md sm:grid-cols-2" role="radiogroup" aria-labelledby="routine-shows-on">
               {([["kitchen", "Kitchen wall screen"], ["gym", "Gym screen"]] as const).map(([place, label]) => (
                 <button key={place} type="button" role="radio" aria-checked={draft.showsOn === place} onClick={() => moveTo(place)}
-                  className={`min-h-10 rounded-lg border px-3 text-sm font-semibold ${draft.showsOn === place ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
+                  className={`min-h-11 rounded-lg border px-2 text-sm md:min-h-10 font-semibold ${draft.showsOn === place ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
                   {label}
                 </button>
               ))}
@@ -370,7 +370,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     return (
                       <button key={id} type="button" aria-pressed={on}
                         onClick={() => setDraft({ ...draft, memberIds: on ? draft.memberIds.filter(kidId => kidId !== id) : [...draft.memberIds, id] })}
-                        className={`flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}>
+                        className={`flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 md:min-h-10 text-sm font-semibold ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground"}`}>
                         {on && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
                         {kid.name}
                       </button>
@@ -383,48 +383,48 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
               </div>
             ) : (
               <label className="space-y-1 text-sm font-semibold">
-                <span>Kid</span>
+                <span className="block">Kid</span>
                 <NativeSelect value={draft.memberId} onChange={event => setDraft({ ...draft, memberId: event.target.value })} className="w-full md:h-10">
                   {kids.map(kid => <option key={kid.id} value={String(kid.id)}>{kid.name}</option>)}
                 </NativeSelect>
               </label>
             )}
             <label className="space-y-1 text-sm font-semibold">
-              <span>Name</span>
+              <span className="block">Name</span>
               <Input value={draft.name} maxLength={40} placeholder={gymDraft ? "Workout" : "Morning"} onChange={event => setDraft({ ...draft, name: event.target.value })} />
             </label>
           </div>
           {gymDraft ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
               <div className="space-y-1 text-sm font-semibold">
                 <p id="routine-sets">Sets</p>
                 <div className="flex gap-1.5" role="radiogroup" aria-labelledby="routine-sets">
                   {SETS.map(count => (
                     <button key={count} type="button" role="radio" aria-checked={draft.sets === count} aria-label={`${count} set${count === 1 ? "" : "s"}`}
                       onClick={() => setDraft({ ...draft, sets: count })}
-                      className={`h-10 w-10 rounded-lg text-sm font-bold ${draft.sets === count ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
+                      className={`h-11 w-11 rounded-lg text-sm md:h-10 md:w-10 font-bold ${draft.sets === count ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
                       {count}
                     </button>
                   ))}
                 </div>
               </div>
               <label className="space-y-1 text-sm font-semibold">
-                <span>Stars for every set done</span>
-                <Input type="number" inputMode="numeric" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
+                <span className="block">Stars for every set done</span>
+                <Input type="number" inputMode="numeric" className="w-28" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
               </label>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <label className="space-y-1 text-sm font-semibold">
-                <span>From</span>
+                <span className="block">From</span>
                 <Input type="time" value={draft.startsAt} required onChange={event => setDraft({ ...draft, startsAt: event.target.value })} />
               </label>
               <label className="space-y-1 text-sm font-semibold">
-                <span>Until</span>
+                <span className="block">Until</span>
                 <Input type="time" value={draft.endsAt} required onChange={event => setDraft({ ...draft, endsAt: event.target.value })} />
               </label>
               <label className="col-span-2 space-y-1 text-sm font-semibold sm:col-span-1">
-                <span>Stars for finishing</span>
+                <span className="block">Stars for finishing</span>
                 <Input type="number" inputMode="numeric" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value, pointsSet: true })} />
               </label>
             </div>
@@ -447,7 +447,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             <div className="flex flex-wrap gap-1.5">
               {PRESETS.map(preset => (
                 <button key={preset.label} type="button" onClick={() => setDraft({ ...draft, days: preset.days })}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold ${draft.days === preset.days ? "border-primary text-primary" : "border-border text-muted-foreground"}`}>
+                  className={`min-h-9 rounded-full border px-3 py-1 text-xs md:min-h-0 font-semibold ${draft.days === preset.days ? "border-primary text-primary" : "border-border text-muted-foreground"}`}>
                   {preset.label}
                 </button>
               ))}
@@ -461,23 +461,26 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                 const Icon = routineIcon(step.icon);
                 return (
                   <li key={index} className="space-y-2 rounded-lg border border-border bg-background p-2">
-                    <div className="flex items-center gap-2">
+                    {/* Where it's narrow the words get the first line to themselves; moving and removing go beside the cold-day tick. */}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <button type="button" onClick={() => setIconFor(iconFor === index ? null : index)} aria-label={`Picture: ${ROUTINE_ICON_SET[step.icon]?.label ?? step.icon}. Change`} aria-expanded={iconFor === index}
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40">
                         <Icon className="h-5 w-5" />
                       </button>
-                      <Input value={step.text} maxLength={60} placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
-                      <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
-                      <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
-                      <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label={gymDraft ? "Remove exercise" : "Remove step"} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
+                      <Input value={step.text} maxLength={60} className="w-auto min-w-0 flex-[1_1_calc(100%-3.25rem)] lg:flex-1" placeholder={gymDraft ? "10 push-ups" : "Brush teeth"} aria-label={`${gymDraft ? "Exercise" : "Step"} ${index + 1}`} onChange={event => setStep(index, { text: event.target.value })} />
+                      <div className="order-last flex shrink-0 items-center lg:order-none lg:gap-2">
+                        <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="Move up" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
+                        <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
+                        <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label={gymDraft ? "Remove exercise" : "Remove step"} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
+                      </div>
+                      <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 pl-1 text-sm leading-tight text-muted-foreground lg:min-h-9 lg:basis-full">
+                        <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={step.onlyWhen === "snow_or_cold"}
+                          onChange={event => setStep(index, { onlyWhen: event.target.checked ? "snow_or_cold" : null })} />
+                        <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        Only on snowy or cold days
+                        <span className="hidden text-xs lg:inline">(snow, snow on the ground, or a low under 32°F)</span>
+                      </label>
                     </div>
-                    <label className="flex min-h-9 cursor-pointer items-center gap-2 pl-1 text-sm text-muted-foreground">
-                      <input type="checkbox" className="h-4 w-4 accent-primary" checked={step.onlyWhen === "snow_or_cold"}
-                        onChange={event => setStep(index, { onlyWhen: event.target.checked ? "snow_or_cold" : null })} />
-                      <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      Only on snowy or cold days
-                      <span className="hidden text-xs sm:inline">(snow, snow on the ground, or a low under 32°F)</span>
-                    </label>
                     {iconFor === index && (
                       <div className="grid grid-cols-7 gap-1 sm:grid-cols-10" role="group" aria-label="Pictures">
                         {ROUTINE_ICON_KEYS.map(key => {
@@ -497,35 +500,36 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
               })}
             </ol>
             {draft.steps.length < STEPS_MAX && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { text: "", icon: "star" }] })}>
+              <Button type="button" variant="outline" size="sm" className="h-11 md:h-9" onClick={() => setDraft({ ...draft, steps: [...draft.steps, { text: "", icon: "star" }] })}>
                 <Plus className="mr-1 h-4 w-4" /> {gymDraft ? "Add an exercise" : "Add a step"}
               </Button>
             )}
           </div>
 
           <div className="flex gap-2">
-            <Button type="submit" disabled={busy || !valid}>
+            <Button type="submit" className="h-11 md:h-10" disabled={busy || !valid}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {editingId ? "Save" : gymDraft ? (draft.memberIds.length > 1 ? `Add for ${draft.memberIds.length} kids` : "Add workout") : "Add routine"}
             </Button>
-            <Button type="button" variant="outline" onClick={() => { setDraft(null); setEditingId(null); setError(null); }}>Cancel</Button>
+            <Button type="button" variant="outline" className="h-11 md:h-10" onClick={() => { setDraft(null); setEditingId(null); setError(null); }}>Cancel</Button>
           </div>
         </form>
       )}
 
+      {notice && <p role="status" className="text-sm font-semibold text-foreground">{notice}</p>}
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+
       {canEdit && !draft && kids.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {STARTERS.map(starter => (
-            <Button key={starter.name} type="button" variant="outline" onClick={() => start(starter)}>
+            <Button key={starter.name} type="button" variant="outline" className="h-11 md:h-10" onClick={() => start(starter)}>
               {starter.showsOn === "gym" ? <Dumbbell className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />} {starter.label ?? starter.name}
             </Button>
           ))}
         </div>
       )}
       {!canEdit && <p className="text-xs text-muted-foreground">Only a parent with a linked account can change routines.</p>}
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Flame className="h-3.5 w-3.5" /> A streak counts the days in a row a routine was finished; a missed day starts it over.</p>
-      {notice && <p role="status" className="text-sm font-semibold text-foreground">{notice}</p>}
-      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Flame className="h-3.5 w-3.5 shrink-0" /> A streak counts the days in a row a routine was finished; a missed day starts it over.</p>
     </div>
   );
 }
