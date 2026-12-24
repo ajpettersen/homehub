@@ -245,7 +245,7 @@ export function kidsRowAt(kid: boolean[], width: number, height: number): number
 
 
 // ── Personal bests (AJ, 2026-12-24: "Build personal bests"; routes/kioskGymKids.ts, migration 0155) ──────────
-// An exercise that keeps score shows a chip on its row ("Best 42", "Best 0:38", or "Add score" before the first);
+// An exercise that keeps score shows a chip on its row (a trophy and "42" or "0:38", or "+ Score" before the first);
 // tapping it opens the number pad (components/kiosk/KioskGymNumberPad.tsx). A beaten best is "New best!" in the
 // congratulations' style; any other score still saves, with the best to beat. No stars, ever, and nothing said.
 
@@ -260,9 +260,24 @@ export function scoreText(kind: ScoreKind, value: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** The chip's words: "Best 42" or "Add score". */
+/** The chip's words, beside its trophy or plus: "42", "0:38", or "Score" before the first. */
 export function scoreChipText(score: NonNullable<GymKidExercise["score"]>): string {
-  return score.best === null ? "Add score" : `Best ${scoreText(score.kind, score.best)}`;
+  return score.best === null ? "Score" : scoreText(score.kind, score.best);
+}
+
+/** A finger's height for a row that keeps score, px. */
+export const SCORE_ROW_PX = 44;
+/**
+ * How tall the rows that keep score are drawn (at least), px, from the height a column has left: up to a finger's,
+ * the same for all of them, never so tall that the column no longer fits. Null: as they were measured. Worked out
+ * after the type is chosen, so it never makes the words smaller.
+ */
+export function scoreRowMinPx(heights: number[], scored: boolean[], room: number): number | null {
+  for (let px = SCORE_ROW_PX; px > 0; px--) {
+    if (!heights.some((height, i) => scored[i] && height < px)) return null;
+    if (heights.reduce((sum, height, i) => sum + (scored[i] ? Math.max(height, px) : height), 0) <= room) return px;
+  }
+  return null;
 }
 
 /**

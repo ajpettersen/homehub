@@ -107,17 +107,23 @@ export function KidCardHeader({ workout, type, shape = "after", width = null, mi
   );
 }
 
-/** One exercise: its picture and its words, the whole of them. */
-export function KidExerciseRow({ workout, exercise, type, step, still = false }: { workout: GymKidWorkout; exercise: GymKidExercise; type: GymType; step: number; still?: boolean }) {
+/**
+ * One exercise: its picture and its words, the whole of them. One that keeps score ends in its chip, at the row's
+ * right edge, and the whole row takes the tap (a finger's target however small the type; neighbours never overlap).
+ * `minHeight`: the card's spare height shared out to these rows (scoreRowMinPx), px.
+ */
+export function KidExerciseRow({ workout, exercise, type, step, minHeight, still = false }: {
+  workout: GymKidWorkout; exercise: GymKidExercise; type: GymType; step: number; minHeight?: number; still?: boolean;
+}) {
   const Icon = routineIcon(exercise.icon);
   const openScore = useContext(GymScoreContext);
   return (
-    <li className={`flex items-start border-b border-border/50 last:border-b-0 ${at(ROW_SPACE, step)}`} aria-hidden={still || undefined}>
+    <li className={`relative flex border-b border-border/50 last:border-b-0 ${minHeight ? "items-center" : "items-start"} ${at(ROW_SPACE, step)}`}
+      style={minHeight ? { minHeight } : undefined} aria-hidden={still || undefined}>
       <span className={`flex shrink-0 items-center justify-center bg-primary/12 text-primary ${at(PICTURE, step)}`} aria-hidden="true"><Icon /></span>
-      <p className={`min-w-0 flex-1 self-center break-words font-semibold ${type.name}`}>
+      {/* flow-root: the chip floats to the right edge of the words' last line, or just under it when it can't fit there. */}
+      <p className={`flow-root min-w-0 flex-1 self-center break-words font-semibold ${type.name}`}>
         <span data-fit-text>{exercise.text}</span>
-        {/* Personal best: a chip ending the words' last line (on a line of its own only when it can't fit there). It
-            looks small but takes a finger: its tap area reaches past it, never making the row taller. */}
         {exercise.score && (
           <>{" "}<ScoreChip score={exercise.score} still={still || !openScore} label={`${workout.kidName}'s ${exercise.text}`}
             onOpen={() => openScore?.(workout, exercise)} /></>
@@ -127,18 +133,19 @@ export function KidExerciseRow({ workout, exercise, type, step, still = false }:
   );
 }
 
+/** The best to beat (a trophy and the number), or "+ Score" before the first. Never under 11 px: kids read it. */
 function ScoreChip({ score, still, label, onOpen }: { score: NonNullable<GymKidExercise["score"]>; still: boolean; label: string; onOpen: () => void }) {
   const first = score.best === null;
   const words = scoreChipText(score);
   return (
     <button type="button" onClick={onOpen} tabIndex={still ? -1 : undefined} disabled={still}
-      aria-label={first ? `Add a score for ${label}` : `${label}: ${words}. Tap to add a score`}
+      aria-label={first ? `Add a score for ${label}` : `${label}: best ${words}. Tap to add a score`}
       data-testid="gym-score-chip"
-      className={`relative inline-flex translate-y-[-0.05em] items-center gap-[0.15em] whitespace-nowrap rounded-full px-[0.35em] py-[0.1em] align-middle text-[0.72em] font-semibold leading-none
-        before:absolute before:-inset-x-1.5 before:-inset-y-3.5 before:content-[''] disabled:cursor-default
-        ${first ? "border border-dashed border-primary/60 text-primary" : "bg-amber-100 text-amber-900 dark:bg-amber-500/25 dark:text-amber-100"}`}>
-      {first ? <Plus className="h-[1em] w-[1em] shrink-0" aria-hidden="true" /> : <Trophy className="h-[1em] w-[1em] shrink-0" aria-hidden="true" />}
-      <span className="tabular-nums">{first ? "Add score" : words}</span>
+      className={`float-right ml-1 inline-flex h-[1.4em] items-center gap-[0.25em] whitespace-nowrap rounded-full px-[0.5em] text-[max(11px,0.92em)] font-bold leading-none
+        before:absolute before:inset-x-0 before:-bottom-px before:top-0 before:content-[''] disabled:cursor-default
+        ${first ? "bg-primary/12 text-primary" : "bg-amber-200 text-amber-950 dark:bg-amber-500/30 dark:text-amber-100"}`}>
+      {first ? <Plus className="h-[1em] w-[1em] shrink-0" strokeWidth={3} aria-hidden="true" /> : <Trophy className="h-[1em] w-[1em] shrink-0" strokeWidth={2.5} aria-hidden="true" />}
+      <span className="tabular-nums">{words}</span>
     </button>
   );
 }

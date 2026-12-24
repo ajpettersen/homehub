@@ -38,7 +38,7 @@ import {
   workoutTimeText,
   type GymPerson, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
-import { STACK_ROW_GAP_PX, cardGroupSizes, kidsRowAt, scoreChipText, type GymKidWorkout } from "@/lib/gymKids";
+import { STACK_ROW_GAP_PX, SCORE_ROW_PX, cardGroupSizes, kidsRowAt, scoreChipText, scoreRowMinPx, type GymKidWorkout } from "@/lib/gymKids";
 import { FitBlock } from "./KioskFitText";
 import { KidCardHeader, KidExerciseRow, KidNoExercises, type OnKidSet } from "./KioskGymKidParts";
 import { KioskAvatar } from "./KioskAvatar";
@@ -242,6 +242,9 @@ function CardGroups({ cards, compact, onToggle, onKidSet }: { cards: GymCard[]; 
   );
 }
 
+/** The last step of the type (13 px) at which a kid's rows that keep score are always a finger tall. */
+const SCORE_ROW_LAST_STEP = 6;
+
 /** Cards shown together: measured at every ladder width, then drawn as planCards lays them out (see the top). */
 function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
   cards: GymCard[]; width: number; height: number; compact: boolean; onToggle: OnToggle; onKidSet: OnKidSet;
@@ -305,10 +308,13 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
   const laidOut = plan && plan.kind !== "smaller" && plan.cards.length === n ? plan : null;
   const type = GYM_ROW_TYPE[step];
 
-  const row = (card: GymCard, index: number, still: boolean, squeezeRoom = 0) => {
+  const row = (card: GymCard, index: number, still: boolean, squeezeRoom = 0, scoreRow: number | null = null) => {
     if (card.type === "kid") {
       const move = card.workout.exercises[index];
-      return move ? <KidExerciseRow key={move.id} workout={card.workout} exercise={move} type={type} step={step} still={still} /> : <KidNoExercises key="none" type={type} still={still} />;
+      // A finger's height for one that keeps score, measured in while the type is 13 px or more; smaller, only from
+      // the height that's left (scoreRow), so it never adds a pager.
+      const least = !move?.score ? undefined : step <= SCORE_ROW_LAST_STEP ? SCORE_ROW_PX : scoreRow ?? undefined;
+      return move ? <KidExerciseRow key={move.id} workout={card.workout} exercise={move} type={type} step={step} still={still} minHeight={least} /> : <KidNoExercises key="none" type={type} still={still} />;
     }
     const exercise = card.workout.exercises[index];
     if (!exercise) {
@@ -378,11 +384,16 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
               <div className="min-h-0 flex-1 pt-1">
                 <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${drawn},minmax(0,1fr))`, columnGap: g.columnGap }}
                   data-testid="gym-exercises" data-step={step} data-columns={drawn} data-pages={pages.length}>
-                  {pages[page].map(([from, to]) => (
-                    <ol key={from} className="flex min-w-0 flex-col">
-                      {Array.from({ length: to - from }, (_, offset) => row(card, from + offset, false, squeezeAt(from + offset)))}
-                    </ol>
-                  ))}
+                  {pages[page].map(([from, to]) => {
+                    // The column's spare height goes to a kid's rows that keep score, up to a finger's each.
+                    const scoreRow = card.type === "kid" && rows && placed
+                      ? scoreRowMinPx(rows.slice(from, to), card.workout.exercises.slice(from, to).map(exercise => !!exercise.score), placed.room) : null;
+                    return (
+                      <ol key={from} className="flex min-w-0 flex-col">
+                        {Array.from({ length: to - from }, (_, offset) => row(card, from + offset, false, squeezeAt(from + offset), scoreRow))}
+                      </ol>
+                    );
+                  })}
                 </div>
               </div>
               {pages.length > 1 && (inside >= PAGER_BOTH_PX ? (
