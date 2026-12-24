@@ -37,6 +37,11 @@ const TABS: Array<KioskTabItem<GymTab>> = [
 ];
 /** How often the screen checks whether it's time to rest. */
 const REST_CHECK_MS = 15_000;
+/**
+ * A window shorter than this while a text box has the focus has the on-screen keyboard up: typing a search on the
+ * 8" tablet in landscape leaves about 300 px (533 without it).
+ */
+const KEYBOARD_UP_MAX_H = 420;
 
 export interface GymScreenState {
   look: GymLook;
@@ -77,6 +82,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const [resting, setResting] = useState(startResting);
   const lastTouch = useRef(Date.now());
   const isDark = useDark(state.look);
+  const keyboardUp = useKeyboardUp();
   const quickMusic = useQuickMusic(resting, music);
   const workoutsToday = state.today?.workouts.length ?? 0;
 
@@ -134,9 +140,11 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
         <KioskGymRest music={quickMusic} compact={shape.compact} onWake={wake} onOpenMusic={openMusic} />
       ) : (
         <>
-          <KioskModeBar exitHint={canExit} />
-          <GymClock compact={shape.compact} />
-          <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
+          {/* The label sits at the clock's right end, not the top centre, where a short screen's date runs under it.
+              With the keyboard up the clock and the tab bar step aside, so Music keeps rows of results above the keys
+              (any tap on a button there closes the keyboard, and they come back). */}
+          {!keyboardUp && <GymClock compact={shape.compact} trailing={<div className="shrink-0"><KioskModeBar exitHint={canExit} inHero="inline" /></div>} />}
+          <main className={`min-h-0 flex-1 overflow-hidden px-4 pb-3 ${keyboardUp ? "pt-3" : ""}`}>
             <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
                 state.locked
@@ -148,7 +156,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
-          <KioskTabBar tabs={TABS} active={tab} onPick={pick} compact={shape.compact} trailing={lockButton} />
+          {!keyboardUp && <KioskTabBar tabs={TABS} active={tab} onPick={pick} compact={shape.compact} trailing={lockButton} />}
         </>
       )}
     </div>
@@ -160,9 +168,37 @@ function backdropSummary(look: GymLook): Pick<KioskSummary, "background" | "phot
   return { background: (look.background ?? undefined) as KioskSummary["background"], photoVersion: look.photoVersion, theme: look.theme ?? undefined };
 }
 /** The slim clock and date, with its own minute tick so nothing else is drawn again. */
-function GymClock({ compact }: { compact: boolean }) {
+function GymClock({ compact, trailing }: { compact: boolean; trailing: React.ReactNode }) {
   const now = useNow(15_000);
-  return <TopBar now={now} size={compact ? "compact" : "normal"} />;
+  return <TopBar now={now} size={compact ? "compact" : "normal"} trailing={trailing} />;
+}
+
+/** True while a text box has the focus in a short window: an on-screen keyboard is up (it makes the window shorter). */
+function useKeyboardUp(): boolean {
+  const [up, setUp] = useState(false);
+  useEffect(() => {
+    let frame = 0;
+    const check = () => {
+      const active = document.activeElement;
+      const typing = active instanceof HTMLTextAreaElement
+        || (active instanceof HTMLInputElement && !["button", "checkbox", "radio", "range", "submit", "reset", "color", "file"].includes(active.type))
+        || (active instanceof HTMLElement && active.isContentEditable);
+      setUp(typing && window.innerHeight < KEYBOARD_UP_MAX_H);
+    };
+    // Focus has moved on only after focusout: look again a frame later.
+    const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(check); };
+    check();
+    window.addEventListener("resize", later);
+    document.addEventListener("focusin", later);
+    document.addEventListener("focusout", later);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", later);
+      document.removeEventListener("focusin", later);
+      document.removeEventListener("focusout", later);
+    };
+  }, []);
+  return up;
 }
 
 /** Light or dark for the household's rule, checked once a minute; the screen is drawn again only when it flips. */
