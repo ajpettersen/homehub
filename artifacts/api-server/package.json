@@ -101,6 +101,7 @@
     "test:calendar-people": "node ./test/run-test.mjs calendar-people.test.ts",
     "test:calendar-who": "node ./test/run-test.mjs calendar-who.test.ts",
     "test:game-chant": "node ./test/run-test.mjs game-chant.test.ts",
+    "test:game-hype-speech": "node ./test/run-test.mjs game-hype-speech.test.ts",
     "test:sonos-client": "node ./test/run-test.mjs sonos-client.test.ts",
     "test:voice-sonos": "node ./test/run-test.mjs voice-sonos.test.ts",
     "test:music-places": "node ./test/run-test.mjs music-places.test.ts",

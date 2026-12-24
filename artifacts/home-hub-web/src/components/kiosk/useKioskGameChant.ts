@@ -3,16 +3,18 @@ import { kioskAudioLocked, kioskMakingSound, playClaps, speak, stopClaps, stopSp
 import { overlayUp } from "@/lib/kioskCelebrate";
 import { isQuietHour, type PopupItem } from "@/lib/kioskPopups";
 import {
-  CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, chantedLately, gamePopup,
+  CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, chantedLately,
   readChantMemory, type ChantMemory,
 } from "@/lib/kioskGameChant";
+import { HYPE_LEAD_MS, arrivedLately, hypeArrived, hypeMemoryAfterArrival, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame } from "@/lib/kioskGameHype";
 import { kioskCameraOpen } from "./KioskCameraView";
+import { gameHypePlaying, publishGameHype, readHypeMemoryNow, stopGameHype, useGameHype, writeHypeMemory } from "./kioskGameHypePlayer";
 
 /** Who the chant's line belongs to in the speech queue, so closing the pop-up stops only it. */
 const OWNER = "chant";
-/** While something else is going on, look again this often (the chant waits, inside its five minutes). */
+/** While something else is going on, look again this often (the pop-up and the chant wait, inside their windows). */
 const RETRY_MS = 1_000;
-/** While it runs, a camera view or a full-screen overlay (the bus countdown) coming up stops it within this long. */
+/** While it runs, a camera view or a full-screen overlay (the bus countdown) stops it within this long. */
 const WATCH_MS = 1_000;
 
 function readMemory(): ChantMemory {
@@ -28,71 +30,101 @@ function writeMemory(memory: ChantMemory): void {
 }
 
 /**
- * The game-time chant (lib/kioskGameChant.ts) on the paired wall screen.
- * `game` is summary.game; `busy` is true while Talk is open, a timer rings,
- * cooking or a PIN pad is up (it also waits behind any `data-kiosk-overlay`,
- * a camera, the screen's own sound, quiet hours and locked sound). Returns
- * the pop-up to show, from the moment the chant starts until the game does,
- * and `stop` for when someone closes it.
+ * The game pop-up, its hype button (lib/kioskGameHype.ts) and the game-time
+ * chant (lib/kioskGameChant.ts) on the paired wall screen. `game` is
+ * summary.game; `busy` is true while Talk is open, a timer rings, cooking or
+ * a PIN pad is up.
+ *
+ * The pop-up arrives fifteen minutes before the start, once per game, by the
+ * chant's guard (never twice for a team within two hours, at most three a
+ * day), and waits for a quiet moment: never over Talk, a ringing timer,
+ * cooking, a PIN pad, any `data-kiosk-overlay`, a camera or the screen's own
+ * sound, never 10 PM–6 AM, only while the page shows. It stays until the
+ * start (or while a hype it started still plays); closed, Home's pill brings
+ * it back. Five minutes before the start the chant plays once (only when
+ * sound works), unless a hype played for this game or in the last ten
+ * minutes. Returns the pop-up to show and `stop` (the pop-up's X, and
+ * anything that makes the screen busy): it stops the chant and the hype.
  */
 export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean): { popup: PopupItem | null; stop: () => void } {
-  const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown } | null | undefined;
+  const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown } | null | undefined;
   const parsed = useMemo(
-    () => chantGame(raw ? { teamShort: raw.teamShort, sport: raw.sport, startsAt: raw.startsAt } : null),
-    [raw?.teamShort, raw?.sport, raw?.startsAt], // eslint-disable-line react-hooks/exhaustive-deps
+    () => chantGame(raw ? { teamShort: raw.teamShort, sport: raw.sport, startsAt: raw.startsAt, skol: raw.skol } : null),
+    [raw?.teamShort, raw?.sport, raw?.startsAt, raw?.skol], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const item = useMemo(() => (parsed ? gamePopup(parsed) : null), [parsed]);
+  const item = useMemo(() => (parsed ? hypePopup(parsed) : null), [parsed]);
   const busyRef = useRef(busy);
   busyRef.current = busy;
-  /** The game whose chant has started (here, or before a reload): its pop-up shows until the start. */
-  const [started, setStarted] = useState<string | null>(null);
+  /** The game whose pop-up has arrived (here, or before a reload): it shows until the start. */
+  const [arrived, setArrived] = useState<string | null>(null);
   const [, setTick] = useState(0);
   /** Bumped to stop a chant under way (closed, or something else started). */
   const run = useRef(0);
+  const hype = useGameHype();
 
   const stop = useCallback(() => {
     run.current++;
     stopClaps();
     stopSpeaking(OWNER);
+    stopGameHype();
   }, []);
 
-  // Talk, a ringing timer, cooking or a PIN pad starting mid-chant: it stops there (no closing claps).
+  // Talk, a ringing timer, cooking or a PIN pad starting mid-chant or mid-hype: it stops there (no closing claps).
   useEffect(() => { if (busy) stop(); }, [busy, stop]);
+
+  // Up from its arrival until the start; a hype started before the start keeps it up (with its Stop) until it ends.
+  // (useGameHype draws this again when the hype ends.)
+  const playingHere = !!item && hype.playing === item.key;
+  const upNow = !!(enabled && parsed && item && arrived === item.key && (Date.now() < parsed.at || playingHere));
+  const shown = upNow && Date.now() < parsed!.at ? parsed : null;
+  // The button and Home's pill read the game from here (kioskGameHypePlayer.ts).
+  useEffect(() => { publishGameHype(shown, busy); }, [shown, busy]);
+  // Leaving the wall screen: nothing keeps playing, and no button is left behind.
+  useEffect(() => () => { stop(); publishGameHype(null, false); }, [stop]);
 
   useEffect(() => {
     if (!enabled || !parsed) return;
     let timer: number | null = null;
     let cancelled = false;
     const later = (ms: number) => { timer = window.setTimeout(look, Math.max(50, Math.min(ms, 2 ** 31 - 1))); };
-    const waiting = () => busyRef.current || overlayUp() || kioskCameraOpen() || kioskMakingSound()
-      || isQuietHour(new Date()) || kioskAudioLocked() || document.visibilityState === "hidden";
+    const somethingElse = () => busyRef.current || overlayUp() || kioskCameraOpen() || kioskMakingSound()
+      || isQuietHour(new Date()) || document.visibilityState === "hidden";
     function look() {
       timer = null;
       if (cancelled) return;
       const now = Date.now();
-      const phase = chantWindow(parsed!, now);
       // Over: draw once more, so the pop-up goes as the game starts.
-      if (phase === "over") { setTick(n => n + 1); return; }
-      const memory = readMemory();
-      if (chantSaid(memory, parsed!)) {
-        setStarted(chantKey(parsed!));
-        later(parsed!.at - now + 50);
-        return;
+      if (now >= parsed!.at) { setTick(n => n + 1); return; }
+      const hypeMemory = readHypeMemoryNow();
+      if (!hypeArrived(hypeMemory, parsed!)) {
+        if (hypeWindow(parsed!, now) === "before") { later(parsed!.at - HYPE_LEAD_MS - now + 50); return; }
+        // The same team in the last two hours, or three games today already: no pop-up, button, pill or chant for this one.
+        if (arrivedLately(hypeMemory, parsed!, now)) { later(parsed!.at - now + 50); return; }
+        if (somethingElse()) { later(RETRY_MS); return; }
+        // Remembered as it arrives, so a reload shows it again but never counts it twice.
+        writeHypeMemory(hypeMemoryAfterArrival(hypeMemory, parsed!, now));
       }
-      if (phase === "before") { later(parsed!.at - CHANT_LEAD_MS - now + 50); return; }
-      // The same team chanted in the last two hours, or three chants today already: none for this one.
+      setArrived(chantKey(parsed!));
+
+      // The chant, five minutes before.
+      const memory = readMemory();
+      if (chantSaid(memory, parsed!)) { later(parsed!.at - now + 50); return; }
+      if (chantWindow(parsed!, now) === "before") { later(parsed!.at - CHANT_LEAD_MS - now + 50); return; }
       if (chantedLately(memory, parsed!, now)) { later(parsed!.at - now + 50); return; }
-      if (waiting()) { later(RETRY_MS); return; }
+      // A hype for this game (any time before): no chant. Another game's hype in the last ten minutes: not yet.
+      const hyped = readHypeMemoryNow();
+      if (hypeQuietsChant(hyped, parsed!, now)) { later(hypedThisGame(hyped, parsed!) ? parsed!.at - now + 50 : RETRY_MS); return; }
+      if (somethingElse() || kioskAudioLocked()) { later(RETRY_MS); return; }
       // Remembered before any sound, so a reload mid-chant never says it twice.
       writeMemory(chantMemoryAfter(memory, parsed!, now));
-      setStarted(chantKey(parsed!));
       const token = ++run.current;
       // Talk, a ringing timer, cooking or a PIN pad stop it through `busy`; a camera or the bus countdown here.
       const watch = window.setInterval(() => {
         if (run.current !== token) window.clearInterval(watch);
         else if (overlayUp() || kioskCameraOpen()) stop();
       }, WATCH_MS);
-      void chant(chantLine(parsed!, now, memory.turn), () => run.current !== token || busyRef.current || overlayUp() || kioskCameraOpen())
+      // A hype started meanwhile stops the chant's line; it adds no claps after it.
+      void chant(chantLine(parsed!, now, memory.turn), () => run.current !== token || busyRef.current || overlayUp() || kioskCameraOpen() || gameHypePlaying())
         .finally(() => window.clearInterval(watch));
       later(parsed!.at - now + 50);
     }
@@ -100,8 +132,7 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
     return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer); };
   }, [enabled, parsed, stop]);
 
-  const popup = enabled && parsed && item && started === item.key && Date.now() < parsed.at ? item : null;
-  return { popup, stop };
+  return { popup: upNow ? item : null, stop };
 }
 
 /** Claps, the line (asked for while the claps play), claps again unless it was stopped. */

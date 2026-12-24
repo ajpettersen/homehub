@@ -47,6 +47,7 @@
     "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs",
     "test:kiosk-popups": "node ./test/kiosk-popups.test.mjs",
     "test:kiosk-game-chant": "node ./test/kiosk-game-chant.test.mjs",
+    "test:kiosk-game-hype": "node ./test/kiosk-game-hype.test.mjs",
     "test:kiosk-routine-window": "node ./test/kiosk-routine-window.test.mjs",
     "test:kiosk-home-today": "node ./test/kiosk-home-today.test.mjs",
     "test:kiosk-time-tile": "node ./test/kiosk-time-tile.test.mjs",

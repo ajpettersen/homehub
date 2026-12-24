@@ -212,6 +212,43 @@ const game = (family: FamilyEventLike[], schedules: FamilyEventLike[] = [], now 
   assert.equal(gameToday({ teams: [], family: [wolves], schedules: [scheduled], now: NOW, timeZone: ZONE }), null, "no teams, no game");
 }
 
+// "Skol!" (the game hype's last word) only for a Vikings football game while the NFL is in season by the
+// household's month: the same rule as the hype cheers' (lib/voiceCheerSeason.ts), sent as one flag.
+{
+  const vikings = timed("Vikings vs Packers", "2026-12-23T19:00:00", "2026-12-23T22:00:00");
+  assert.deepEqual(game([vikings]), { teamShort: "Vikings", sport: "football", startsAt: at("2026-12-23T19:00:00"), skol: true });
+  assert.deepEqual(game([], [timed("Minnesota Vikings at Detroit Lions", "2026-12-23T19:00:00", null)])?.skol, true, "from a game schedule too");
+  // August (preseason) isn't one of the NFL's months; the household's month counts, not the server's.
+  const august = (local: string) => new Date(`${local}-05:00`).toISOString(); // CDT
+  const preseason = gameToday({
+    teams: MINNESOTA, schedules: [], timeZone: ZONE, now: new Date(august("2026-08-20T12:00:00")),
+    family: [{ title: "Vikings vs Broncos", start: august("2026-08-20T19:00:00"), end: null, allDay: false, kind: "family" }],
+  });
+  assert.equal(preseason?.teamShort, "Vikings");
+  assert.equal(preseason?.skol, undefined, "not out of season");
+  // 11:30 PM on August 31st in Minneapolis is already September 1st in UTC: still August at home.
+  const lastNight = gameToday({
+    teams: MINNESOTA, schedules: [], timeZone: ZONE, now: new Date(august("2026-08-31T22:00:00")),
+    family: [{ title: "Vikings vs Broncos", start: august("2026-08-31T23:30:00"), end: null, allDay: false, kind: "family" }],
+  });
+  assert.equal(lastNight?.teamShort, "Vikings");
+  assert.equal(lastNight?.skol, undefined, "by the household's date");
+  // Only the Vikings (ESPN's NFL team 16), and only football.
+  assert.deepEqual(game([timed("Gophers football vs Badgers", "2026-12-23T19:00:00", null)]),
+    { teamShort: "Gophers", sport: "football", startsAt: at("2026-12-23T19:00:00") }, "another football team");
+  assert.equal(game([timed("Wolves vs Lakers", "2026-12-23T19:00:00", null)])?.skol, undefined);
+  const otherVikings = gameToday({
+    teams: [{ league: "college-football", id: "2502", name: "Portland State Vikings" }], family: [timed("Vikings vs Eagles", "2026-12-23T19:00:00", null)],
+    schedules: [], now: NOW, timeZone: ZONE,
+  });
+  assert.equal(otherVikings?.teamShort, "Vikings");
+  assert.equal(otherVikings?.skol, undefined, "another league's Vikings");
+  assert.equal(gameToday({ teams: [{ league: "nfl", name: "Minnesota Vikings" }], family: [vikings], schedules: [], now: NOW, timeZone: ZONE })?.skol, undefined,
+    "a team without ESPN's id isn't known to be them");
+  // Still nothing else from the title.
+  assert.deepEqual(Object.keys(game([{ ...vikings, title: "Vikings vs Packers (tickets, section 104)" }]) ?? {}).sort(), ["skol", "sport", "startsAt", "teamShort"]);
+}
+
 // Once a game starts, a copy of it isn't a new game (security review of #295): games that started in
 // the last two hours still absorb the same team's later events, and only a game still ahead is sent.
 {

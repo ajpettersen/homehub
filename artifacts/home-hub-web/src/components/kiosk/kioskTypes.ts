@@ -122,7 +122,11 @@ export interface KioskSummary {
 }
 
 export type KioskGameSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
-export interface KioskGame { teamShort: string; sport: KioskGameSport; startsAt: string }
+export interface KioskGame {
+  teamShort: string; sport: KioskGameSport; startsAt: string;
+  /** A Vikings football game in the NFL's months: the game hype (lib/kioskGameHype.ts) may end "Skol!". Missing otherwise. */
+  skol?: boolean;
+}
 
 export interface KioskOccasion { id: string; kind: "birthday" | "anniversary" | "holiday"; text: string; daysAway: number; names: string[] }
 

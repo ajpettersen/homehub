@@ -53,11 +53,13 @@
 // (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), the Notes board (window.__kioskFakeNotes = "off"
 // switches it off, "empty" has no notes), and school.menuWeek (a school breakfast menu, Monday to
 // Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast fills in).
-// window.__kioskFakeGame (summary.game, the game-time chant; lib/kioskGameChant.ts): "soon" (the Wolves, tip-off 4 minutes
-// from the first load: the pop-up, claps and chant once the screen's sound works; a tap unlocks it), "hockey" (the Wild,
-// puck drop in 4 minutes), "long" (a 24-character team name, the most the server sends), "later" (tip-off in 20 minutes: nothing
-// yet) or unset/"off" (no game). The start stays put across refreshes; chanted games are remembered in localStorage
-// (homehub.kiosk.gameChant; clear it, and homehub.kiosk.popups, to see one again).
+// window.__kioskFakeGame (summary.game: the game pop-up, its hype button and the chant; lib/kioskGameChant.ts and
+// lib/kioskGameHype.ts): "soon" (the Wolves, tip-off 4 minutes from the first load: the pop-up, claps and chant once the
+// screen's sound works; a tap unlocks it), "hype" (the Wolves in 12 minutes: the pop-up and its "Hype us up!" button, no chant
+// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "hockey" (the Wild, puck drop in 4 minutes),
+// "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet)
+// or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
+// (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
 // (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
 // window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
@@ -671,13 +673,14 @@
     if (!gameMode || gameMode === "off") window.__fakeGame = null;
     else if (!window.__fakeGame || window.__fakeGame.mode !== gameMode) {
       // On the minute, so the pop-up's "at 7:00" reads like a real start; the same start on every refresh.
-      const lead = gameMode === "later" ? 20 : 4;
+      const lead = { later: 20, hype: 12, long: 12, vikings: 10 }[gameMode] ?? 4;
       window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString() };
     }
     const game = window.__fakeGame && {
-      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : "Wolves",
-      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : "basketball",
+      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" ? "Vikings" : "Wolves",
+      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" ? "football" : "basketball",
       startsAt: window.__fakeGame.startsAt,
+      ...(gameMode === "vikings" ? { skol: true } : {}),
     };
     const money = window.__kioskFakeMoney !== "off";
     const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, notes, tomorrow: tomorrowInfo, game: game || null, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],

@@ -17,7 +17,9 @@ import { forecastNotable } from "@/components/kiosk/forecastPlan";
 import { schoolMorning } from "@/components/kiosk/schoolMorning";
 import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/KioskSchoolMorning";
 import { choresWaitUntil, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
-import { HomePillButton, usePopupsShowing } from "@/components/kiosk/KioskPopups";
+import { HomePillButton, reopenPopup, usePopupsShowing } from "@/components/kiosk/KioskPopups";
+import { useGameHype } from "@/components/kiosk/kioskGameHypePlayer";
+import { gamePill } from "@/lib/kioskGameHype";
 import { leavePill, routinePill, thermostatPill } from "@/lib/kioskPopups";
 import type { RoutineDay } from "@/lib/routineWindow";
 import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
@@ -191,14 +193,19 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const routinePillItem = routinePill((summary as { routines?: unknown }).routines, now, today, routineDay);
   const leavePillItem = leavePill(summary.calendar.events, now);
   const thermostatPillItem = thermostatPill(thermostats);
+  // The game pop-up, closed before the start: its pill brings it (and the hype button) back.
+  const gameHype = useGameHype();
+  const gamePillItem = gameHype.game && now.getTime() < gameHype.game.at ? gamePill(gameHype.game) : null;
   // At most two, most urgent first (a cold cabin, the bus, leaving, a routine): the clock stays the main thing,
   // and a short hero beside the clock has room for two rows at most, one of them shared with the Radar button.
   const departureShowing = useDeparturePillShowing(summary.departures ?? [], today, now);
-  const [leaveUp, routineUp, thermostatUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey], now);
+  const [leaveUp, routineUp, thermostatUp, gameUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey, gamePillItem?.popupKey], now);
   const pillList = [
     thermostatPillItem && !thermostatUp && <HomePillButton key="thermostat" pill={thermostatPillItem} now={now} glass={GLASS} onTap={() => setSheet("thermostats")} />,
     departureShowing && <DeparturePill key="departure" inline departures={summary.departures ?? []} today={today} now={now} glass={GLASS} />,
     leavePillItem && !leaveUp && <HomePillButton key="leave" pill={leavePillItem} now={now} glass={GLASS} onTap={() => onOpenTarget("calendar")} />,
+    // Ahead of a routine's: it's there at most fifteen minutes, and it's the only way back to the hype button.
+    gamePillItem && !gameUp && <HomePillButton key="game" pill={gamePillItem} now={now} glass={GLASS} onTap={() => reopenPopup(gamePillItem.popupKey!)} />,
     routinePillItem && !routineUp && <HomePillButton key="routine" pill={routinePillItem} now={now} glass={GLASS} onTap={() => onOpenTarget("kids/routines")} />,
   ].filter(Boolean).slice(0, HOME_PILLS_MAX);
   const pills = pillList.length > 0 ? <>{pillList}</> : undefined;

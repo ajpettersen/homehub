@@ -2,15 +2,17 @@ import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
-import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
+import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
+import { KioskGameHypeButton } from "./KioskGameHype";
 import { KioskRadarButton } from "./KioskRadar";
 import { useScreenShape } from "./kioskLayout";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
-// ── someone at the door, and a game about to start (the game-time chant) ──
+// ── someone at the door, and a game about to start (its hype button and chant) ──
 //
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
-// its line) once, can be closed, and closes itself after POPUP_SHOW_MS. What
+// its line) once, can be closed, and closes itself after POPUP_SHOW_MS (or
+// its own showMs: the game's stays until the start). What
 // was said and closed is kept in localStorage, so a reload doesn't repeat it;
 // nothing chimes from 10 pm to 6 am. A pop-up whose thing is over (an alert
 // that cleared, rain that started) leaves the list and closes at once. The
@@ -46,6 +48,12 @@ export function closePopup(key: string): void {
   if (entry && !entry.closed) write({ ...memory, [key]: { ...entry, closed: true } });
 }
 
+/** Brings a closed pop-up back, already said (Home's game pill). */
+export function reopenPopup(key: string): void {
+  const next = popupMemoryReopened(memory, key, Date.now());
+  if (next) write(next);
+}
+
 /** Keeps the memory in step with what's active now and returns the pop-ups to show. */
 function sync(items: PopupItem[], now: number): void {
   const next = popupMemoryAfter(memory, items, now);
@@ -60,25 +68,20 @@ export function useOpenPopups(items: PopupItem[], now: Date): PopupItem[] {
   useEffect(() => { sync(items, time); }, [signature, time]); // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => items.filter(item => {
     const entry = snapshot[item.key];
-    return !entry ? true : !entry.closed && time - entry.seen <= POPUP_SHOW_MS;
+    return !entry ? true : popupShowing(entry, time);
   }), [items, snapshot, time]);
 }
 
-/** Whether the pop-up with this key is showing (Home's pill waits while it is). */
 /** Which of these keys' pop-ups are still up (Home hides a pill while its pop-up shows). */
 export function usePopupsShowing(keys: Array<string | undefined>, now: Date): boolean[] {
   const snapshot = useSyncExternalStore(subscribe, () => memory);
-  return keys.map(key => {
-    const entry = key ? snapshot[key] : undefined;
-    return !!entry && !entry.closed && now.getTime() - entry.seen <= POPUP_SHOW_MS;
-  });
+  return keys.map(key => popupShowing(key ? snapshot[key] : undefined, now.getTime()));
 }
 
+/** Whether the pop-up with this key is showing (Home's pill waits while it is). */
 export function usePopupShowing(key: string | undefined, now: Date): boolean {
   const snapshot = useSyncExternalStore(subscribe, () => memory);
-  if (!key) return false;
-  const entry = snapshot[key];
-  return !!entry && !entry.closed && now.getTime() - entry.seen <= POPUP_SHOW_MS;
+  return popupShowing(key ? snapshot[key] : undefined, now.getTime());
 }
 
 const TONE: Record<PopupTone, string> = {
@@ -101,7 +104,9 @@ function iconFor(item: PopupItem): LucideIcon {
  * The pop-ups, pinned above the tab. `onOpen` is what tapping one does
  * (open the thermostats or the routines); closing never needs a tap through.
  * `onClose` hears every close by a tap (the X, or a tap on the pop-up itself),
- * so the game-time chant can stop.
+ * so the game's chant and hype can stop. The game's pop-up isn't one button:
+ * its "Hype us up!" button sits in it, so only the X closes it (a tap that
+ * just misses the button mustn't).
  */
 export function KioskPopups({ items, now, short = false, glass, onOpen, onClose }: {
   items: PopupItem[]; now: Date; short?: boolean; glass: string;
@@ -138,14 +143,28 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
         const Icon = iconFor(item);
         return (
           <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
-            {/* As tall as the card, so a tap anywhere on it counts, not just near the words. */}
-            <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 self-stretch text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
-              <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
-              <span className="min-w-0 flex-1">
-                <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
-                {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
-              </span>
-            </button>
+            {item.kind === "game" ? (
+              // The words, then the big button; the button wraps under them when the card is narrow.
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 self-stretch py-2">
+                <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-4">
+                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
+                  <span className="min-w-0 flex-1">
+                    <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
+                    {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
+                  </span>
+                </div>
+                <KioskGameHypeButton popupKey={item.key} now={now} />
+              </div>
+            ) : (
+              /* As tall as the card, so a tap anywhere on it counts, not just near the words. */
+              <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 self-stretch text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
+                <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
+                <span className="min-w-0 flex-1">
+                  <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
+                  {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
+                </span>
+              </button>
+            )}
             {item.kind === "rain" && <KioskRadarButton show />}
             <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); }} aria-label={`Close: ${item.title}`} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted">
               <X className="h-6 w-6" aria-hidden />
@@ -157,7 +176,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
   );
 }
 
-const PILL_ICON: Record<HomePill["kind"] | "departure", LucideIcon> = { thermostat: Thermometer, routine: ListChecks, leave: Car, departure: Bus };
+const PILL_ICON: Record<HomePill["kind"] | "departure", LucideIcon> = { thermostat: Thermometer, routine: ListChecks, leave: Car, game: Megaphone, departure: Bus };
 
 /** A small pill on Home's clock: something still going on after its pop-up closed. */
 export function HomePillButton({ pill, now, glass, onTap }: { pill: HomePill; now: Date; glass: string; onTap: () => void }) {

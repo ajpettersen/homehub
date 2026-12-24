@@ -1,0 +1,236 @@
+import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport } from "./kioskGameChant.ts";
+import type { HomePill, PopupItem } from "./kioskPopups.ts";
+
+// ── The game hype (AJ, 2026-12-23) ──────────────────────────────────────────
+//
+// "I want the hype voice to do a 1 minute hype that is activated by a button
+// between 15 minutes prior to a game and tip off." The game pop-up (the
+// game-time chant's, lib/kioskGameChant.ts) now arrives when that window
+// opens and carries a "Hype us up!" button; a tap plays about a minute of
+// hype in Homie's voice and the household's style, with claps at the start
+// and the end (components/kiosk/kioskGameHypePlayer.ts). The pop-up arrives
+// once per game, by the chant's own guard (never twice for a team within two
+// hours, at most three a day: strangers' calendar invitations can't make it
+// pop up more), never 10 PM–6 AM; a pill on Home brings it back until the
+// start. At most three plays per game on this screen; the server caps hype
+// speech per household a day too (api-server lib/voiceLimits.ts). The
+// five-minute chant is skipped for a game that was hyped, and while any hype
+// played in the last ten minutes.
+//
+// The scripts are our own, fixed here: only the team's short name goes in
+// (never a calendar title, the opponent or a player), no real broadcaster's,
+// team's or player's catchphrases, no song lyrics, kid-friendly. "Skol!" ends
+// a football script only when the server says the Vikings rule holds
+// (summary.game.skol). They never say "stop" (or words like it: "spot",
+// "top", "drop"), "turn" or "home": the wake listener hears the room while
+// the hype plays, and "stop" ends it.
+//
+// Pure (no React or browser), so test/kiosk-game-hype.test.mjs runs it as is.
+
+/** The button is there from this long before the start until the start. */
+export const HYPE_LEAD_MS = 15 * 60_000;
+/** Plays of one game's hype on this screen. */
+export const HYPE_PLAYS_PER_GAME = 3;
+/** The five-minute chant is skipped when a hype played this recently. */
+export const HYPE_QUIETS_CHANT_MS = 10 * 60_000;
+/** localStorage: which games' pop-ups arrived, and when each was hyped. */
+export const GAME_HYPE_KEY = "homehub.kiosk.gameHype";
+/** Longest line handed to speak() at a time (it splits it again: first sentence, then the rest). */
+export const HYPE_LINE_MAX = 200;
+/**
+ * The game pop-up's own time up: the window, plus room for a hype started
+ * just before the start to finish with its Stop button showing (it leaves at
+ * the start otherwise).
+ */
+export const HYPE_POPUP_SHOW_MS = HYPE_LEAD_MS + 3 * 60_000;
+
+/** Before the fifteen minutes, in them, or over (the game has started). */
+export function hypeWindow(game: ChantGame, now: number): "before" | "open" | "over" {
+  if (now >= game.at) return "over";
+  return now >= game.at - HYPE_LEAD_MS ? "open" : "before";
+}
+
+// ── The scripts ─────────────────────────────────────────────────────────────
+
+/**
+ * About a minute each (150 to 180 words with the team's name), two per sport,
+ * picked by the game's date so games on back-to-back days differ. {team} is
+ * the team's short name; {skol} is " Skol!" or nothing (football only).
+ */
+export const HYPE_SCRIPTS: Readonly<Record<ChantSport, readonly string[]>> = {
+  basketball: [
+    "Hello, everybody in this kitchen! It is game time, and the {team} are getting ready to play! Find a seat, grab a snack, and warm up your loudest cheering voice. Tip-off is almost here! Let's hear it for the {team}! Now clap with me. Clap, clap, clap! Louder! The players are stretching, the sneakers are squeaking, and the ball is ready to bounce. This game is all about teamwork. Share the ball, find the open player, and hustle back on defense. Every player has a job, and so do we. When the {team} make a great pass, we cheer. When they grab a big rebound, we cheer even louder. And when that ball swishes through the net, this whole kitchen is going to shake! Are you ready? I said, are you ready? That's what I like to hear! Everybody give me your best cheer on three. One, two, three! Let's go, {team}! Tip-off is moments away. Get comfy, get loud, and let's have a great game!",
+    "Attention, all fans in the kitchen! The {team} play soon, and it is almost time for tip-off! Let's get this room buzzing. First, everybody take a deep breath. Now let it out with a big cheer! Wow, that was loud! I bet the neighbors heard that one. Here is the game plan. The {team} run the floor, share the ball, and never give up on a play. Our job is just as important. We cheer for every rebound, every steal, and every smart pass. If a shot misses, we cheer anyway, because great fans never quit. Let me hear a drumroll on the table. Faster, faster! Nice rhythm! Now clap along with me. Clap, clap, clap! Who are we cheering for? The {team}! I can't hear you! The {team}! That's more like it! The best fans cheer from the very first basket to the final buzzer. Tip-off is right around the corner, so find your favorite seat and get comfy. Let's go, {team}!",
+  ],
+  football: [
+    "Hello, football fans! The {team} take the field soon, and kickoff is almost here! Grab your snacks, find your seat, and get those cheering voices ready. Let me hear some noise! Oh, you can do better than that. Let me hear some real noise! Now that's a football crowd! The {team} are going to block, run, catch, and play with everything they've got. The offense is going to move down the field, one first down at a time. The defense is going to hold the line and make every play count. Great fans cheer on every down, whether the team is ahead or behind. And when the {team} reach the end zone, I want to hear the loudest touchdown cheer this kitchen has ever heard. Let's practice it right now. Touchdown! Wonderful! I think they heard that at the stadium! Now everybody wave your arms like a big team flag. Higher! Wave it proud! Kickoff is just moments away. Settle in, cheer loud, and let's go, {team}!{skol}",
+    "Calling all football fans! It is game day for the {team}, and kickoff is coming up fast! Everybody find a seat, because this is going to be a big one. Let's warm up those voices. Say {team}! Louder! Say {team}! There it is! Here is what we want to see. We want long runs, great catches, and a defense that never gives up. Every time the {team} make a big play, we jump up and cheer. Every time they need a lift, we cheer even louder. Real fans cheer the whole game, win or lose. Now pat your knees twice and clap. Pat, pat, clap! Pat, pat, clap! You sound like a whole stadium! Let's practice the first down cheer. Point down the field and say, first down! Perfect! The players are lacing up their cleats and buckling their chin straps right now. Kickoff is almost here, so grab one more snack and get comfortable. Let's go, {team}!{skol}",
+  ],
+  hockey: [
+    "Hello, hockey fans! The {team} hit the ice soon, and the opening faceoff is almost here! Grab a blanket, grab a snack, and get ready to cheer. The ice is fresh, the skates are sharp, and the players are ready to fly. Let me hear you! Louder! That's the spirit! Here is what we want to see. Quick passes, fast skating, and great saves in goal. Hockey is fast, so keep your eyes on the puck and your voice ready. When the {team} race up the ice, we cheer. When the goalie makes a big save, we cheer twice as loud. And when the puck lands in the back of the net, this kitchen is going to sound like a packed arena! Let's practice our goal cheer together. Goal! Fantastic! Now everybody tap your feet like skates on the ice. Faster, faster! You're quick! Remember, real fans cheer every shift and every period. The faceoff is moments away. Let's go, {team}! Let's go, {team}!",
+    "It's hockey time for the {team}! Everybody gather round, because the opening faceoff is coming up soon! Let's get loud and get this kitchen ready. First, let me hear the whole family cheer. Wow, that rattled the windows! Here is our game plan. The {team} skate hard, pass the puck, and work together on every shift. Hockey players get tired fast, so they swap lines every minute or so. That means fresh legs and fresh cheers! We bring the noise from right here in the kitchen. When they win a faceoff, we clap. When they block a shot, we cheer. When they score, we celebrate like champions! Let me hear the goal horn. Honk, honk! That's perfect! Now let's try a chant. Clap, clap, {team}! Clap, clap, {team}! Excellent! Great fans keep cheering even when the game gets tough, because that's what teammates do. The faceoff is almost here. Find a seat, get comfy, and let's go, {team}!",
+  ],
+  baseball: [
+    "Welcome, baseball fans! The {team} play soon, and the first pitch is almost here! Grab your glove, grab a snack, and find a good seat. The ballpark is buzzing, and so is this kitchen. Let me hear a cheer for the {team}! Great! Now even louder! Fantastic! Here is what we want to see. Strong pitching, smart base running, and big swings. When the pitcher throws a strike, we cheer. When the {team} get a hit, we cheer louder. And when somebody hits one way back, over the fence and out of the park, this kitchen is going to roar! Let's practice our big hit cheer. Out of the park! Wonderful! Every pitch is a new chance, so stay ready and keep watching. Now everybody stretch like a ballplayer, even though it's early. Reach up high! Now wiggle! Great job! Baseball is a long game, so great fans cheer every inning. The first pitch is just moments away. Let's go, {team}! Let's go, {team}!",
+    "Batter up, everybody! It's baseball time for the {team}, and the first pitch is coming up soon! Let's get this kitchen ready for nine great innings. Everybody stand up and stretch like a ballplayer. Reach for the sky! Touch your toes! Now give me your loudest cheer for the {team}! Wow, I think they heard that at the ballpark! Here's the plan. The {team} play great defense, make smart throws, and swing for the fences. We cheer for every strike, every catch, and every runner who rounds the bases. If they make an out, we clap anyway, because good fans stay positive. Let's practice our rally cheer. Clap, clap, clap! Let's go, {team}! Clap, clap, clap! Let's go, {team}! You've got the rhythm! In baseball, one big swing can change everything, so keep cheering. Anything can happen until the very last out. The first pitch is moments away. Grab your snack, get comfy, and let's go, {team}!",
+  ],
+  soccer: [
+    "Hello, soccer fans! The {team} are about to take the field, and kickoff is almost here! Grab a seat, grab a snack, and get your cheering voice ready. Let's hear it for the {team}! That was good! Now even louder! Excellent! Here's what we want to see. Quick passes, smart runs, and a goalkeeper who saves everything. When the {team} move the ball up the field, we cheer. When they win the ball back, we cheer louder. And when they score a goal, this whole kitchen celebrates together! Let's practice our goal celebration. Everybody throw your arms up high and shout, goal! Amazing! Now let's make some stadium noise. Clap your hands over your head. Clap, clap, clap! Keep it going! A soccer match is a long run for the players, so they need our energy the whole way. Great fans cheer from the first minute to the last. Kickoff is moments away. Find your seat, stay loud, and let's go, {team}!",
+    "Soccer time, everybody! The {team} play soon, and kickoff is coming up fast! Let's get the whole family ready to cheer. First, everybody wave like you're holding a team scarf. Higher! Wave it proud! Now give me a cheer for the {team}! Brilliant! Here's the game plan. The {team} pass the ball, move as a team, and never give up on a chase. Our job is to bring the noise from right here in the kitchen. We cheer for every great pass, every big save, and every corner kick. If they get tired, we cheer extra loud to lift them up. Let's try a chant together. Clap, clap, {team}! Clap, clap, {team}! Beautiful! Remember, a soccer match can change in one second, so great fans never look away. Keep your eyes on the ball and your voices ready. Kickoff is moments away. Get comfortable, keep cheering, and let's go, {team}! This is going to be fun!",
+  ],
+  other: [
+    "Hello, sports fans! The {team} play soon, and game time is almost here! Grab a seat, grab a snack, and get your cheering voice ready. Let me hear some noise for the {team}! Great! Now let's make it even louder! Fantastic! Here's what this game is all about. Hard work, great teamwork, and never giving up. When the {team} make a great play, we cheer. When they need a lift, we cheer even louder. And when they score, this whole kitchen celebrates together! Let's practice our biggest cheer. On the count of three, everybody shout, go, {team}! One, two, three! Go, {team}! Wonderful! Now give me a clap and a cheer. Clap, clap, hooray! Clap, clap, hooray! You sound amazing! The players are warming up, and so are we. Remember, the best fans cheer for the whole game, win or lose. Game time is just moments away. Find your favorite seat, get comfy, and let's go, {team}!",
+    "Calling all fans in the kitchen! It's game day for the {team}, and the start is almost here! Let's get this room ready. Everybody take a big breath, and let it out with a cheer! Wow, that was terrific! Here's our game plan. The {team} work hard, think fast, and play as one. We bring the energy from right here. Every great play gets a cheer. Every tough moment gets an even bigger cheer, because that's what great fans do. Let's warm up with a wave. Everybody raise your arms, one after another, all the way around the table. Beautiful wave! Now let me hear your best team chant. Let's go, {team}! Let's go, {team}! That gave me goosebumps! The players are ready, the fans are ready, and this kitchen is definitely ready. Win or lose, we're proud of our team and proud of each other. The game starts in just a few moments. Get comfy, cheer loud, and let's go, {team}!",
+  ],
+};
+
+/** Days since 1970 by the game's local date: the same game always gets the same script. */
+function localDay(at: number): number {
+  const start = new Date(at);
+  return Math.floor(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()) / 86_400_000);
+}
+
+/** The whole script for this game: picked by its date, the team's short name in, "Skol!" only when the server said so. */
+export function hypeScript(game: ChantGame): string {
+  const scripts = HYPE_SCRIPTS[game.sport];
+  const script = scripts[((localDay(game.at) % scripts.length) + scripts.length) % scripts.length];
+  const skol = game.sport === "football" && game.skol === true ? " Skol!" : "";
+  return script.replace(/\{team\}/g, game.teamShort).replace(/\{skol\}/g, skol);
+}
+
+/** Words, as a person counts them ("tip-off" is one). */
+export function hypeWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+/** The sentences, each with its end mark. */
+export function hypeSentences(script: string): string[] {
+  return script.match(/[^.!?]+[.!?]+/g)?.map(sentence => sentence.trim()).filter(Boolean) ?? [];
+}
+
+/** The script in lines of whole sentences, each at most HYPE_LINE_MAX characters (a longer sentence alone). */
+export function hypeLines(script: string): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const sentence of hypeSentences(script)) {
+    if (line && line.length + 1 + sentence.length > HYPE_LINE_MAX) {
+      lines.push(line);
+      line = sentence;
+    } else {
+      line = line ? `${line} ${sentence}` : sentence;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// ── The pop-up and the pill ─────────────────────────────────────────────────
+
+/** The game pop-up, up from its arrival until the start (unless closed): silent, like the chant's. */
+export function hypePopup(game: ChantGame): PopupItem {
+  return { ...gamePopup(game), showMs: HYPE_POPUP_SHOW_MS };
+}
+
+/** Home's pill once the pop-up was closed: "Wolves 7:00"; a tap brings the pop-up back. */
+export function gamePill(game: ChantGame): HomePill {
+  const clock = startClock(game);
+  return {
+    key: "game",
+    kind: "game",
+    tone: "primary",
+    text: `${game.teamShort} ${clock}`,
+    label: `${game.teamShort}, ${START_WORD[game.sport]} at ${clock}. Open the Hype us up button.`,
+    popupKey: chantKey(game),
+  };
+}
+
+// ── What the screen remembers ───────────────────────────────────────────────
+
+export interface HypeMemory {
+  /** Games whose pop-up arrived, and when. */
+  arrived: Record<string, number>;
+  /** Each game's hype plays on this screen (start times). */
+  plays: Record<string, number[]>;
+}
+
+export function readHypeMemory(raw: string | null | undefined): HypeMemory {
+  const memory: HypeMemory = { arrived: {}, plays: {} };
+  try {
+    const value = JSON.parse(raw ?? "null") as { arrived?: unknown; plays?: unknown } | null;
+    if (!value || typeof value !== "object") return memory;
+    if (value.arrived && typeof value.arrived === "object" && !Array.isArray(value.arrived)) {
+      for (const [key, at] of Object.entries(value.arrived as Record<string, unknown>)) {
+        if (key.startsWith("game:") && typeof at === "number" && Number.isFinite(at) && at > 0) memory.arrived[key] = at;
+      }
+    }
+    if (value.plays && typeof value.plays === "object" && !Array.isArray(value.plays)) {
+      for (const [key, list] of Object.entries(value.plays as Record<string, unknown>)) {
+        if (!key.startsWith("game:") || !Array.isArray(list)) continue;
+        const times = list.filter((at): at is number => typeof at === "number" && Number.isFinite(at) && at > 0);
+        if (times.length) memory.plays[key] = times.slice(-HYPE_PLAYS_PER_GAME);
+      }
+    }
+  } catch {
+    // Anything odd is no memory.
+  }
+  return memory;
+}
+
+/** Whether this game's pop-up already arrived (so a reload shows it again rather than counting it anew). */
+export function hypeArrived(memory: HypeMemory, game: ChantGame): boolean {
+  return chantKey(game) in memory.arrived;
+}
+
+/**
+ * The chant's guard, for the pop-up's arrival: none within two hours of the
+ * same team's last one, at most three in any 24 hours (a copy of a game at
+ * another time, or anyone's run of game-shaped invitations, is otherwise a
+ * new game each time). The guarded game gets no pop-up, button, pill or chant.
+ */
+export function arrivedLately(memory: HypeMemory, game: ChantGame, now: number): boolean {
+  return chantedLately({ said: memory.arrived, turn: 0 }, game, now);
+}
+
+function kept<T>(entries: Record<string, T>, newest: (value: T) => number, now: number): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(entries)) if (now - newest(value) < CHANT_KEEP_MS) out[key] = value;
+  return out;
+}
+
+/** The memory once this game's pop-up arrives (old games dropped). */
+export function hypeMemoryAfterArrival(memory: HypeMemory, game: ChantGame, now: number): HypeMemory {
+  const arrived = kept(memory.arrived, at => at, now);
+  arrived[chantKey(game)] = now;
+  return { arrived, plays: kept(memory.plays, times => Math.max(...times), now) };
+}
+
+/** Plays left for this game on this screen. */
+export function hypePlaysLeft(memory: HypeMemory, game: ChantGame): number {
+  return Math.max(0, HYPE_PLAYS_PER_GAME - (memory.plays[chantKey(game)]?.length ?? 0));
+}
+
+/** The memory once a play starts (counted at the start, so a reload or a stop mid-play still counts it). */
+export function hypeMemoryAfterPlay(memory: HypeMemory, game: ChantGame, now: number): HypeMemory {
+  const plays = kept(memory.plays, times => Math.max(...times), now);
+  plays[chantKey(game)] = [...(plays[chantKey(game)] ?? []), now].slice(-HYPE_PLAYS_PER_GAME);
+  return { arrived: kept(memory.arrived, at => at, now), plays };
+}
+
+/** A hype (any game's) started in the last ten minutes. */
+export function hypedLately(memory: HypeMemory, now: number): boolean {
+  return Object.values(memory.plays).some(times => times.some(at => now - at >= 0 && now - at < HYPE_QUIETS_CHANT_MS));
+}
+
+/** This game was hyped on this screen. */
+export function hypedThisGame(memory: HypeMemory, game: ChantGame): boolean {
+  return (memory.plays[chantKey(game)]?.length ?? 0) > 0;
+}
+
+/**
+ * The five-minute chant gives way to the hype: none for a game that was
+ * hyped (its hype comes in the ten minutes before the chant's window, or
+ * during it), nor while any hype played in the last ten minutes.
+ */
+export function hypeQuietsChant(memory: HypeMemory, game: ChantGame, now: number): boolean {
+  return hypedThisGame(memory, game) || hypedLately(memory, now);
+}

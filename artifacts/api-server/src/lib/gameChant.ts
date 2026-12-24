@@ -14,10 +14,12 @@
 // or "No school" isn't being away, and a trip usually has its own times.
 //
 // The screen gets { teamShort, sport, startsAt } for today's next game: never a title, an
-// opponent, a calendar or a link. Never log titles or which team matched.
+// opponent, a calendar or a link (plus `skol: true` for a Vikings football game in the NFL's
+// months, for the game hype's last word). Never log titles or which team matched.
 //
 // Pure: no database, no fetching (routes/kiosk.ts passes the events in), so tests run it as is.
 import { dateInMaintenanceTimeZone } from "./maintenanceDates";
+import { leaguesInSeasonInMonth } from "./sportsSeasons";
 
 export type GameSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
 
@@ -28,6 +30,17 @@ export interface GameToday {
   sport: GameSport;
   /** ISO time of the start. */
   startsAt: string;
+  /**
+   * Only for a Vikings football game while the NFL is in season by the household's month (the
+   * hype cheers' "Skol!" rule, lib/voiceCheerSeason.ts): the game hype (lib/kioskGameHype.ts on
+   * the web) may then end "Skol!". Missing otherwise.
+   */
+  skol?: true;
+}
+
+/** The Minnesota Vikings, by ESPN's team id (the same test as lib/voiceCheerSeason.ts's). */
+function isVikings(team: { league: string; id?: string }): boolean {
+  return team.league === "nfl" && team.id === "16";
 }
 
 /**
@@ -161,9 +174,15 @@ export function teamWords(teamName: string): TeamWords | null {
   return { short, strong: [key], weak: [normalizeTitle(short)] };
 }
 
-interface TeamGroup extends TeamWords { sports: GameSport[]; order: number }
+interface TeamGroup extends TeamWords { sports: GameSport[]; order: number; vikings: boolean }
 
-export interface TeamMatch { short: string; sport: GameSport; order: number }
+export interface TeamMatch {
+  short: string;
+  sport: GameSport;
+  order: number;
+  /** The Vikings, playing football (only then present). */
+  vikings?: true;
+}
 
 /**
  * A matcher for the household's teams (in Settings' order), or null with none. It names the
@@ -171,7 +190,7 @@ export interface TeamMatch { short: string; sport: GameSport; order: number }
  * A full name or a nickname that's only a team ("Timberwolves") beats an everyday-word nickname
  * ("Wild"); then the team listed first wins.
  */
-export function teamMatcher(teams: Array<{ league: string; name: string }>): ((title: string) => TeamMatch | null) | null {
+export function teamMatcher(teams: Array<{ league: string; name: string; id?: string }>): ((title: string) => TeamMatch | null) | null {
   const groups: TeamGroup[] = [];
   for (const team of teams) {
     const words = teamWords(team.name);
@@ -181,9 +200,10 @@ export function teamMatcher(teams: Array<{ league: string; name: string }>): ((t
     const same = groups.find(group => group.short === words.short && group.strong.join("|") === words.strong.join("|"));
     if (same) {
       if (sport && !same.sports.includes(sport)) same.sports.push(sport);
+      same.vikings ||= isVikings(team);
       continue;
     }
-    groups.push({ ...words, sports: sport ? [sport] : [], order: groups.length });
+    groups.push({ ...words, sports: sport ? [sport] : [], order: groups.length, vikings: isVikings(team) });
   }
   if (groups.length === 0) return null;
   return (title: string) => {
@@ -197,7 +217,8 @@ export function teamMatcher(teams: Array<{ league: string; name: string }>): ((t
       if (strength > (best?.strength ?? 0)) best = { group, strength };
     }
     if (!best) return null;
-    return { short: best.group.short, sport: sportFor(best.group, text), order: best.group.order };
+    const sport = sportFor(best.group, text);
+    return { short: best.group.short, sport, order: best.group.order, ...(best.group.vikings && sport === "football" ? { vikings: true as const } : {}) };
   };
 }
 
@@ -225,7 +246,7 @@ export const SAME_GAME_MS = 2 * 60 * 60_000;
  * three a day (lib/kioskGameChant.ts chantedLately on the web), whatever this sends.
  */
 export function gameToday(input: {
-  teams: Array<{ league: string; name: string }>;
+  teams: Array<{ league: string; name: string; id?: string }>;
   /** The wall screen's own calendar (family events only, or family and work: work is ignored). Never a game schedule. */
   family: FamilyEventLike[];
   /** Game schedule calendars' events (Settings → "Game schedule"). */
@@ -271,5 +292,8 @@ export function gameToday(input: {
 
   // Only a game still ahead: one that started (with any copies merged into it) is over for the chant.
   const next = games.filter(game => game.at > nowMs && home(game.at)).sort((a, b) => a.at - b.at || a.order - b.order)[0];
-  return next ? { teamShort: next.short, sport: next.sport, startsAt: new Date(next.at).toISOString() } : null;
+  if (!next) return null;
+  // "Skol!" only under the hype cheers' rule: the NFL's months (the household's), and only for the Vikings' own game.
+  const skol = next.vikings === true && leaguesInSeasonInMonth(Number(today.slice(5, 7)) - 1).has("nfl");
+  return { teamShort: next.short, sport: next.sport, startsAt: new Date(next.at).toISOString(), ...(skol ? { skol: true as const } : {}) };
 }

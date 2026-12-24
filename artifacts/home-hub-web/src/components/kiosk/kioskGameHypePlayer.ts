@@ -1,0 +1,160 @@
+import { useSyncExternalStore } from "react";
+import { holdKioskSound, kioskAudioReady, kioskSpeechStoppedAll, playClaps, speak, stopClaps, stopSpeaking } from "@/lib/kioskAudio";
+import { overlayUp } from "@/lib/kioskCelebrate";
+import { tabletVoiceInUse } from "@/lib/deviceSpeech";
+import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
+import {
+  GAME_HYPE_KEY, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeScript, hypeWindow, readHypeMemory, type HypeMemory,
+} from "@/lib/kioskGameHype";
+import { isQuietHour } from "@/lib/kioskPopups";
+import { kioskCameraOpen } from "./KioskCameraView";
+
+// ── The game hype's player (lib/kioskGameHype.ts) ───────────────────────────
+//
+// One store for the wall screen: useKioskGameChant publishes the game whose
+// pop-up is up (and whether Talk, a ringing timer, cooking or a PIN pad is
+// going), the pop-up's "Hype us up!" button starts and stops the hype, Home's
+// pill and the wake listener ("stop") read it. While it plays the screen
+// counts as making sound (holdKioskSound): no cheer, chant or follow-up
+// listen starts in a gap between lines. It stops at once on Stop, the X, a
+// plain "stop" heard by the wake listener, Talk, a ringing timer, cooking, a
+// PIN pad (all through the hook's stop), a camera view or any
+// `data-kiosk-overlay` (the bus countdown, a ringing timer's overlay: the
+// watch below).
+
+/** Who the hype's lines belong to in the speech queue, so stopping it drops only them. */
+export const HYPE_OWNER = "hype";
+/** While it plays, a camera view or a full-screen overlay coming up stops it within this long. */
+const WATCH_MS = 500;
+
+export interface GameHypeState {
+  /** Today's game while its pop-up is up (it arrived and the game hasn't started), else null. */
+  game: ChantGame | null;
+  /** Talk, a ringing timer, cooking or a PIN pad: a hype doesn't start. */
+  busy: boolean;
+  /** The game (its pop-up key) whose hype is playing now. */
+  playing: string | null;
+  /** Hype plays left for `game` on this screen. */
+  playsLeft: number;
+}
+
+let state: GameHypeState = { game: null, busy: false, playing: null, playsLeft: 0 };
+const listeners = new Set<() => void>();
+
+function set(next: Partial<GameHypeState>): void {
+  const merged = { ...state, ...next };
+  if ((Object.keys(merged) as Array<keyof GameHypeState>).every(key => merged[key] === state[key])) return;
+  state = merged;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function readHypeMemoryNow(): HypeMemory {
+  try {
+    return readHypeMemory(window.localStorage.getItem(GAME_HYPE_KEY));
+  } catch {
+    return readHypeMemory(null);
+  }
+}
+
+export function writeHypeMemory(memory: HypeMemory): void {
+  try { window.localStorage.setItem(GAME_HYPE_KEY, JSON.stringify(memory)); } catch { /* private mode: this page only */ }
+}
+
+/** The hook's word on which game's pop-up is up, and whether the screen is busy. */
+export function publishGameHype(game: ChantGame | null, busy: boolean): void {
+  const same = game && state.game && chantKey(game) === chantKey(state.game) && game.skol === state.game.skol;
+  set({ game: same ? state.game : game, busy, playsLeft: game ? hypePlaysLeft(readHypeMemoryNow(), game) : 0 });
+}
+
+export function useGameHype(): GameHypeState {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+export function gameHypePlaying(): boolean {
+  return state.playing !== null;
+}
+
+/** Bumped to stop a hype under way. */
+let run = 0;
+let release: (() => void) | null = null;
+
+/** Stops the hype at once (no closing claps). */
+export function stopGameHype(): void {
+  run++;
+  if (state.playing === null && !release) return;
+  stopSpeaking(HYPE_OWNER);
+  stopClaps();
+  release?.();
+  release = null;
+  set({ playing: null });
+}
+
+/**
+ * The "Hype us up!" button: claps, about a minute of hype in Homie's voice
+ * (each line asked for while the one before plays), claps again. Call it in
+ * the tap, so sound that was held back until a touch can start. A play counts
+ * when it starts (so a stop or a reload still counts it); none starts while
+ * the screen is busy, outside the fifteen minutes, in quiet hours or with no
+ * plays left.
+ */
+export async function startGameHype(): Promise<void> {
+  const game = state.game;
+  if (!game || state.playing !== null || state.busy) return;
+  if (hypeWindow(game, Date.now()) !== "open" || isQuietHour(new Date())) return;
+  if (hypePlaysLeft(readHypeMemoryNow(), game) <= 0) return;
+  const token = ++run;
+  // Stop shows at once; sound may need a moment to be allowed.
+  set({ playing: chantKey(game) });
+  const ready = await kioskAudioReady();
+  if (run !== token) return;
+  if (!ready && !tabletVoiceInUse()) {
+    set({ playing: null });
+    return;
+  }
+  const memory = hypeMemoryAfterPlay(readHypeMemoryNow(), game, Date.now());
+  writeHypeMemory(memory);
+  set({ playsLeft: hypePlaysLeft(memory, game) });
+  // The chant gives way (its own stop check sees the hype playing, so it adds no claps).
+  stopSpeaking("chant");
+  stopClaps();
+  release = holdKioskSound();
+  // Talk starting stops every line at once, a moment before the hook hears it's busy: that ends the hype too.
+  const allStops = kioskSpeechStoppedAll();
+  const stopped = () => run !== token || kioskSpeechStoppedAll() !== allStops;
+  const watch = window.setInterval(() => {
+    if (stopped()) window.clearInterval(watch);
+    else if (overlayUp() || kioskCameraOpen()) stopGameHype();
+  }, WATCH_MS);
+  try {
+    await playHype(hypeLines(hypeScript(game)), stopped);
+  } finally {
+    window.clearInterval(watch);
+    // Over, or everything was stopped: let go (a stopGameHype in between already did).
+    if (run === token) stopGameHype();
+  }
+}
+
+/** Claps, each line queued as the one before starts (so its audio is made meanwhile), then claps twice. */
+async function playHype(lines: string[], stopped: () => boolean): Promise<void> {
+  const said: Promise<void>[] = [];
+  const queued = new Set<number>();
+  const queue = (index: number, after?: Promise<unknown>) => {
+    if (index >= lines.length || queued.has(index) || stopped()) return;
+    queued.add(index);
+    // The next line is queued at this one's first sound, or when it ends if it never made one.
+    const done = speak(lines[index], HYPE_OWNER, () => queue(index + 1), { prefetch: true, purpose: "hype", after });
+    said.push(done);
+    void done.then(() => queue(index + 1));
+  };
+  queue(0, playClaps());
+  for (let i = 0; i < said.length; i++) await said[i];
+  if (stopped()) return;
+  await playClaps();
+  if (stopped()) return;
+  await playClaps();
+}
