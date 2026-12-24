@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Delete, Loader2, X } from "lucide-react";
 import { GLASS } from "./kioskLayout";
 import { useKioskPinPad } from "./useKioskPinPad";
+import { padSaveReady } from "@/lib/gymScreen";
 
 /** How a pad reads what's typed: the display for the digits, and the number they make (null: not one yet). */
 export interface PadFormat {
@@ -25,7 +26,7 @@ export interface PadFormat {
 /** The pad closes itself after this long untouched. */
 export const NUMBER_PAD_IDLE_MS = 30_000;
 
-export function KioskGymNumberPad({ label, heading, aside, format, initial = "", compact, wide, onSave, onClose }: {
+export function KioskGymNumberPad({ label, heading, aside, format, initial = "", settleMs = 0, compact, wide, onSave, onClose }: {
   /** For screen readers: "Holden's score for Make 10 free throws". */
   label: string;
   /** Who and what, above the display. */
@@ -35,6 +36,8 @@ export function KioskGymNumberPad({ label, heading, aside, format, initial = "",
   format: PadFormat;
   /** What the display starts with (a person's last weight). Typing replaces it. */
   initial?: string;
+  /** Save is held (shown inactive) this long after the pad appears: the weight pad moving on to the next person. */
+  settleMs?: number;
   /** A short window: slimmer keys. */
   compact: boolean;
   /** Landscape: the words beside the keys. */
@@ -45,6 +48,13 @@ export function KioskGymNumberPad({ label, heading, aside, format, initial = "",
 }) {
   useKioskPinPad();
   const [digits, setDigits] = useState(initial);
+  const openedAt = useRef(Date.now());
+  const [settled, setSettled] = useState(settleMs <= 0);
+  useEffect(() => {
+    if (settled) return;
+    const timer = window.setTimeout(() => setSettled(true), settleMs);
+    return () => window.clearTimeout(timer);
+  }, [settled, settleMs]);
   // The first digit typed replaces a prefilled value; the quick keys work on it.
   const fresh = useRef(initial !== "");
   const [busy, setBusy] = useState(false);
@@ -74,7 +84,8 @@ export function KioskGymNumberPad({ label, heading, aside, format, initial = "",
     });
   };
   const save = async () => {
-    if (busy || value === null) return;
+    // A tap meant for the last person's Save must not save this one (checked by the clock too, not only the state).
+    if (busy || value === null || !settled || !padSaveReady(openedAt.current, Date.now(), settleMs)) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -119,7 +130,7 @@ export function KioskGymNumberPad({ label, heading, aside, format, initial = "",
             <Delete className="h-7 w-7" />
           </button>
           <button type="button" className={key} disabled={busy} onClick={() => press("0")}>0</button>
-          <button type="button" onClick={() => void save()} disabled={value === null || busy} aria-label="Save"
+          <button type="button" onClick={() => void save()} disabled={value === null || busy || !settled} aria-label="Save" data-settling={settled ? undefined : ""}
             className={`flex ${keyHeight} items-center justify-center gap-1 rounded-3xl bg-primary text-xl font-semibold text-primary-foreground active:bg-primary/90 disabled:opacity-40`}>
             {busy ? <Loader2 className="h-7 w-7 animate-spin" /> : <><Check className="h-7 w-7" /> Save</>}
           </button>

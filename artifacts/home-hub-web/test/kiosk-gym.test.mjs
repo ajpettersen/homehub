@@ -4,7 +4,7 @@
 // preview in the app makes of its reads (src/lib/gymPreview.ts).
 import assert from "node:assert/strict";
 import { pagesByHeight } from "../src/components/kiosk/kioskTextFit.ts";
-import { WEIGHT_PAD, weightInitials, weightOf, weightText } from "../src/lib/gymScreen.ts";
+import { PAD_SETTLE_MS, WEIGHT_PAD, padSaveReady, weightInitials, weightOf, weightText } from "../src/lib/gymScreen.ts";
 import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
   GYM_KINDS, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS, cardsAcross, cardsGeometry, columnLadder, columnWidthIn,
@@ -447,5 +447,12 @@ assert.equal(minus.apply("22.5"), "17.5");
 assert.equal(half.apply("22"), "22.5");
 assert.equal(half.apply("22.5"), "22");
 assert.equal(half.apply(""), "0.5");
+
+// Moving on to the next person holds Save, so a double tap can't log last time's weight as today's.
+assert.equal(PAD_SETTLE_MS, 700);
+assert.equal(padSaveReady(1000, 1000 + 300), false, "a quick second tap is ignored");
+assert.equal(padSaveReady(1000, 1000 + 699), false);
+assert.equal(padSaveReady(1000, 1000 + 700), true, "then Save works");
+assert.equal(padSaveReady(1000, 1000, 0), true, "a pad opened from the row isn't held");
 
 console.log("kiosk gym tests passed");

@@ -615,3 +615,14 @@ export const WEIGHT_PAD = {
 function weightNumber(digits: string): number { return Number(digits) || 0; }
 /** A weight as the pad's digits. */
 export function weightDigits(lbs: number): string { return weightText(lbs); }
+
+/**
+ * After the weight pad moves to the next person, Save is held this long (the owner's layout review, 2026-12-24):
+ * the next person's last weight is already filled in and Save sits where the finger just was, so a double tap would
+ * log last time's weight as today's. The pad shows Save inactive meanwhile.
+ */
+export const PAD_SETTLE_MS = 700;
+/** Whether Save may take a tap yet, `openedAt` being when this person's pad appeared. */
+export function padSaveReady(openedAt: number, now: number, settleMs = PAD_SETTLE_MS): boolean {
+  return now - openedAt >= settleMs;
+}

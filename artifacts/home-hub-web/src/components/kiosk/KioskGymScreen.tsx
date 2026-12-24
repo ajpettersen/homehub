@@ -31,8 +31,9 @@ import { Dumbbell, LogOut, Loader2, Lock, Music, X } from "lucide-react";
 import { kioskIsDark } from "@/lib/kioskTheme";
 import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
+import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import {
-  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab, WEIGHT_PAD, weightDigits,
+  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab, PAD_SETTLE_MS, WEIGHT_PAD, weightDigits,
   type GymExercise, type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
 import {
@@ -144,7 +145,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const [saved, setSaved] = useState<{ id: number; workout: GymKidWorkout; exercise: GymKidExercise; scoreId: string; line: string; problem?: string } | null>(null);
   const savedCount = useRef(0);
   // The weight pad: a tab per person taking part, each prefilled with their weight today, else their last.
-  const [weighing, setWeighing] = useState<{ workout: GymWorkout; exercise: GymExercise; memberId: string } | null>(null);
+  // `moved`: reached by Save on the person before, so this pad holds Save a moment (PAD_SETTLE_MS).
+  const [weighing, setWeighing] = useState<{ workout: GymWorkout; exercise: GymExercise; memberId: string; moved?: boolean } | null>(null);
   const openWeight = useCallback((workout: GymWorkout, exercise: GymExercise) => {
     const first = workout.participants.find(person => exercise.weights?.some(weight => weight.memberId === person.id));
     if (first) setWeighing({ workout, exercise, memberId: first.id });
@@ -159,7 +161,9 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     // Saved: on to the next person, closing after the last.
     const at = weighPeople.findIndex(person => person.id === weighing.memberId);
     const next = weighPeople[at + 1];
-    setWeighing(next ? { ...weighing, memberId: next.id } : null);
+    // Closing after the last person: a second tap on the closing pad lands on nothing underneath.
+    if (!next) swallowGhostTaps(document);
+    setWeighing(next ? { ...weighing, memberId: next.id, moved: true } : null);
     return null;
   };
   const kids = state.kids ?? [];
@@ -339,7 +343,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
                         const theirs = weightOf(entry.id);
                         return (
                           <button key={entry.id} type="button" role="tab" aria-selected={on}
-                            onClick={() => setWeighing({ ...weighing, memberId: entry.id })}
+                            onClick={() => setWeighing({ ...weighing, memberId: entry.id, moved: false })}
                             className={`flex h-12 items-center gap-2 rounded-2xl px-3 text-lg font-semibold ${on ? "bg-primary/15 ring-2 ring-primary" : "bg-muted/60"}`}>
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base" style={personStyle(entry.color)}>{entry.name.slice(0, 1).toUpperCase()}</span>
                             <span className="break-words">{entry.name.split(/\s+/)[0]}</span>
@@ -355,6 +359,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
                 )}
                 format={WEIGHT_PAD}
                 initial={last !== null ? weightDigits(last) : ""}
+                settleMs={weighing.moved ? PAD_SETTLE_MS : 0}
                 compact={shape.compact} wide={shape.wide}
                 onSave={saveWeight} onClose={() => setWeighing(null)} />
             );
