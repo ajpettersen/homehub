@@ -371,32 +371,19 @@ function GymVoice({ screen, busy, options, onSave }: {
           ? "It congratulates the kids when they finish a workout. The tablet's own voice plays on the tablet only (wall screen app 12 or later)."
           : "It congratulates the kids when they finish a workout."}
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="min-w-0 space-y-1">
+      {/* Test plays the voice in the style, so it comes after both; each list keeps the width its choices need. */}
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-[1_1_16rem] space-y-1">
           <label htmlFor={voiceId} className="block text-xs font-semibold text-muted-foreground">Voice</label>
-          <div className="flex items-center gap-2">
-            <NativeSelect id={voiceId} className="min-w-0 flex-1" value={voice ?? ""} disabled={busy}
-              onChange={event => choose({ voice: event.target.value || null })}>
-              <option value="">Same as the kitchen ({voiceName(options.kitchen.voice)})</option>
-              {voices.map(choice => (
-                <option key={choice} value={choice}>{voiceName(choice)}{choice === options.voices[0] ? " (recommended)" : ""}</option>
-              ))}
-            </NativeSelect>
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11 w-24 shrink-0 gap-1.5 px-3"
-              disabled={tablet}
-              onClick={() => void test()}
-              aria-label={sample === "loading" ? "Cancel the sample" : sample === "playing" ? "Stop the sample"
-                : tablet ? "Test (plays on the tablet only)" : `Test ${voiceName(voiceNow)}, ${styleName(styleNow)}`}
-            >
-              {sample === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : sample === "playing" ? <Square className="h-3.5 w-3.5" /> : <Play className="h-4 w-4" />}
-              {sample === "loading" ? "Cancel" : sample === "playing" ? "Stop" : "Test"}
-            </Button>
-          </div>
+          <NativeSelect id={voiceId} className="w-full" value={voice ?? ""} disabled={busy}
+            onChange={event => choose({ voice: event.target.value || null })}>
+            <option value="">Same as the kitchen ({voiceName(options.kitchen.voice)})</option>
+            {voices.map(choice => (
+              <option key={choice} value={choice}>{voiceName(choice)}{choice === options.voices[0] ? " (recommended)" : ""}</option>
+            ))}
+          </NativeSelect>
         </div>
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 flex-[1_1_16rem] space-y-1">
           <label htmlFor={styleId} className="block text-xs font-semibold text-muted-foreground">Style</label>
           <NativeSelect id={styleId} className="w-full" value={style ?? ""} disabled={busy}
             onChange={event => choose({ style: event.target.value || null })}>
@@ -404,6 +391,18 @@ function GymVoice({ screen, busy, options, onSave }: {
             {styles.map(choice => <option key={choice} value={choice}>{styleName(choice)}</option>)}
           </NativeSelect>
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-24 shrink-0 gap-1.5 px-3"
+          disabled={tablet}
+          onClick={() => void test()}
+          aria-label={sample === "loading" ? "Cancel the sample" : sample === "playing" ? "Stop the sample"
+            : tablet ? "Test (plays on the tablet only)" : `Test ${voiceName(voiceNow)}, ${styleName(styleNow)}`}
+        >
+          {sample === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : sample === "playing" ? <Square className="h-3.5 w-3.5" /> : <Play className="h-4 w-4" />}
+          {sample === "loading" ? "Cancel" : sample === "playing" ? "Stop" : "Test"}
+        </Button>
       </div>
       {sampleError && <p role="alert" className="text-xs text-destructive">{sampleError}</p>}
     </div>
