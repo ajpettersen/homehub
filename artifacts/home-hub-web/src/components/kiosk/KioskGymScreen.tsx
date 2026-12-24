@@ -18,7 +18,9 @@
 // Workout after the parents', done in sets, and open while the parents' are
 // locked: then a compact locked card stands for the parents' and opens the
 // keypad over the screen. A kid finishing gets their stars and a short
-// "Great job!" (KioskGymCelebrations, mounted once here).
+// "Great job!" (KioskGymCelebrations, mounted once here). An exercise that
+// keeps score has a chip; it opens the number pad (KioskGymNumberPad) for
+// that kid's score, then a line with Undo for 15 s, or "New best!".
 //
 // pages/WorkoutScreen.tsx feeds it from /api/kiosk/*; the signed-in preview
 // (pages/GymPreview.tsx) feeds it from the app's own routes, with nothing
@@ -33,11 +35,16 @@ import {
   gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab,
   type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
-import { kindsWithKids, shownKindWithKids, type GymKidWorkout } from "@/lib/gymKids";
+import {
+  announceKidBest, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
+  type GymKidExercise, type GymKidWorkout, type ScoreAnswer,
+} from "@/lib/gymKids";
 import { workoutKindIcon } from "./gymKindIcon";
 import { Backdrop, backdropIsPhoto } from "./KioskBackdrop";
 import { KioskGymCelebrations } from "./KioskGymCongrats";
-import type { OnKidSet } from "./KioskGymKidParts";
+import { GymScoreContext, type OnKidSet } from "./KioskGymKidParts";
+import { KioskGymNumberPad } from "./KioskGymNumberPad";
+import { KioskAvatar } from "./KioskAvatar";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
 import { KioskGymWorkouts } from "./KioskGymWorkouts";
@@ -81,7 +88,14 @@ export interface GymScreenState {
   weather?: GymWeather | null;
 }
 
-export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onTouch, onRest }: {
+/** A kid's score saved (answer) or undone (the best after), for the screen to show. */
+export type OnKidScore = (workout: GymKidWorkout, exercise: GymKidExercise, value: number) => Promise<ScoreAnswer>;
+export type OnUndoScore = (workout: GymKidWorkout, exercise: GymKidExercise, scoreId: string) => Promise<string | null>;
+
+/** How long Undo stays for a score just saved (the server allows 15 s; this leaves room for the round trip). */
+const SCORE_UNDO_SHOW_MS = 13_000;
+
+export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onKidScore, onUndoScore, onTouch, onRest }: {
   state: GymScreenState;
   /** Where Music reads and sends: the gym routes, or the preview's sample. */
   music: MusicSource;
@@ -96,6 +110,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null>;
   /** A kid's set done (true) or taken back (false); resolves to the server's answer. */
   onKidSet: OnKidSet;
+  /** A kid's score for an exercise that keeps one; resolves to the server's answer. */
+  onKidScore: OnKidScore;
+  /** Takes back the score this screen just saved; resolves to null, else what to say. */
+  onUndoScore: OnUndoScore;
   /** Any touch: keeps the workouts open (the server's ten minutes start again). */
   onTouch: () => void;
   /** The screen went to rest: lock the workouts now if there's a PIN. */
@@ -117,7 +135,36 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const quickMusic = useQuickMusic(resting, music);
   // The keypad over the screen, opened from the locked card while kids' workouts show.
   const [keypad, setKeypad] = useState(false);
+  // The number pad for a kid's score, and the line after a save (with Undo).
+  const [scoring, setScoring] = useState<{ workout: GymKidWorkout; exercise: GymKidExercise } | null>(null);
+  const [saved, setSaved] = useState<{ id: number; workout: GymKidWorkout; exercise: GymKidExercise; scoreId: string; line: string; problem?: string } | null>(null);
+  const savedCount = useRef(0);
   const kids = state.kids ?? [];
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(current => current?.id === saved.id ? null : current), SCORE_UNDO_SHOW_MS);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+  const openScore = useCallback((workout: GymKidWorkout, exercise: GymKidExercise) => setScoring({ workout, exercise }), []);
+  const saveScore = async (value: number): Promise<string | null> => {
+    if (!scoring) return null;
+    const { workout, exercise } = scoring;
+    const answer = await onKidScore(workout, exercise, value);
+    if (!answer.ok) return answer.problem;
+    setScoring(null);
+    const id = ++savedCount.current;
+    // A beaten best: "New best!" over the screen (after the pad's gone). A first score or any other: a line.
+    if (answer.newBest && answer.previousBest !== null) {
+      announceKidBest({ name: workout.kidName, kidColor: workout.kidColor, exercise: exercise.text, value: scoreText(answer.kind, answer.value) });
+    }
+    setSaved({ id, workout, exercise, scoreId: answer.scoreId, line: scoreSavedLine(answer, workout.kidName) });
+    return null;
+  };
+  const undoScore = async () => {
+    if (!saved) return;
+    const problem = await onUndoScore(saved.workout, saved.exercise, saved.scoreId);
+    setSaved(current => current?.id === saved.id ? (problem ? { ...current, problem } : null) : current);
+  };
 
   // A tab per kind once they're open and there are some (Workout too for a kid's, open or locked); until then one
   // Workouts tab stands for them all.
@@ -138,6 +185,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const rest = useCallback(() => {
     setResting(true);
     setKeypad(false);
+    setScoring(null);
+    setSaved(null);
     onRest();
   }, [onRest]);
   useEffect(() => {
@@ -206,6 +255,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               keyboard up the tab bar steps aside, so Music keeps rows of results above the keys (any tap on a button
               there closes the keyboard, and it comes back). */}
           <KioskModeBar exitHint={false} />
+          <GymScoreContext.Provider value={openScore}>
           <main className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-3">
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
@@ -224,6 +274,43 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
+          </GymScoreContext.Provider>
+          {saved && (
+            // Over the bottom of the cards, above the tab bar: the line and Undo, never moving anything.
+            <div className="pointer-events-none fixed inset-x-0 bottom-[5.5rem] z-30 flex justify-center px-4" data-testid="gym-score-saved">
+              <div role="status" className="pointer-events-auto flex max-w-[40rem] items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl">
+                <p className="min-w-0 break-words text-lg font-medium leading-snug">{saved.problem ?? saved.line}</p>
+                {!saved.problem && (
+                  <button type="button" onClick={() => void undoScore()} className="h-11 shrink-0 rounded-xl bg-background/15 px-4 text-lg font-semibold active:bg-background/25">
+                    Undo
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {scoring && (
+            <KioskGymNumberPad
+              label={`${scoring.workout.kidName}'s score for ${scoring.exercise.text}`}
+              heading={(
+                <div className={`flex min-w-0 items-center gap-3 ${shape.wide ? "" : "justify-center"}`}>
+                  <KioskAvatar memberId={null} name={scoring.workout.kidName} initials={null} color={scoring.workout.kidColor} className="h-12 w-12 shrink-0 text-xl font-bold" />
+                  <div className="min-w-0 text-left">
+                    <p className="break-words text-2xl font-semibold leading-tight">{scoring.workout.kidName}</p>
+                    <p className="break-words text-lg leading-snug text-muted-foreground">{scoring.exercise.text}</p>
+                  </div>
+                </div>
+              )}
+              aside={scoring.exercise.score?.best != null && (
+                <p className="mt-2 text-lg font-medium leading-snug">
+                  Best to beat: <span className="font-bold tabular-nums">{scoreText(scoring.exercise.score.kind, scoring.exercise.score.best)}</span>
+                </p>
+              )}
+              format={scoring.exercise.score?.kind === "fastest"
+                ? { maxDigits: 4, display: digits => padDisplay("fastest", digits), value: digits => padValue("fastest", digits), hint: "Minutes and seconds: 1 3 8 is 1:38" }
+                : { maxDigits: 4, display: digits => padDisplay("highest", digits), value: digits => padValue("highest", digits) }}
+              compact={shape.compact} wide={shape.wide}
+              onSave={saveScore} onClose={() => setScoring(null)} />
+          )}
           {!keyboardUp && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={trailing} />}
           {keypad && state.locked && (
             // The parents' keypad over the kids' cards; the X, or the right PIN, closes it.

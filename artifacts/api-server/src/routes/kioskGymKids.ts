@@ -2,6 +2,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { getKioskScope, requireWorkoutScreen } from "../lib/kioskAccess";
 import { allowGymSetTap, gymKidWorkouts, markGymSet } from "../lib/kidRoutines";
+import { allowScore, deleteScore, rememberScore, saveScore, takeUndo } from "../lib/kidExerciseScores";
 import { recordActivity } from "../lib/householdActivity";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { snowOrColdToday } from "../lib/routineWeather";
@@ -103,6 +104,91 @@ router.post("/kiosk/gym/kids/:id/sets/:set", requireWorkoutScreen, async (req, r
     res.json({ ok: true, sets: result.sets, setsDone: result.setsDone, finished: result.finished, justFinished: result.justFinished, pointsEarned: result.pointsEarned });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to mark a gym set");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ── Personal bests (migration 0154) ────────────────────────────────────────────
+// A kid types a score for an exercise that keeps one (a parent switched "Keep score" on in Kids → Routines):
+// its highest number or fastest time, in whole seconds. The server checks the exercise is in this household's gym
+// workout on today, for a kid, and keeps score; the household is always the screen's. No stars, ever (a kid could
+// type their way to them), no Activity item, no speech. Undo takes back only the score this same screen saved in
+// the last 15 s. Never logs a score, a name or an exercise.
+
+/** Who a screen is for its Undo: its id (a gym screen always has one). */
+function screenKey(res: Parameters<typeof getKioskScope>[0]): string {
+  const scope = getKioskScope(res);
+  return scope.screen?.id ?? `household-${scope.householdId}`;
+}
+
+// Body: { timezone, value } (a whole number; seconds for a fastest time).
+router.post("/kiosk/gym/kids/:id/exercises/:step/score", requireWorkoutScreen, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const id = idParam(req.params.id);
+    const step = idParam(req.params.step);
+    if (id === null || step === null) {
+      res.status(400).json({ error: "Invalid exercise" });
+      return;
+    }
+    const day = screenDay(req.body?.timezone);
+    if (!day) {
+      res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    if (typeof req.body?.value !== "number") {
+      res.status(400).json({ error: "Type a number" });
+      return;
+    }
+    if (!allowScore(scope.householdId)) {
+      res.status(429).json({ error: "That's a lot of scores. Try again in a bit." });
+      return;
+    }
+    const result = await saveScore(db, { householdId: scope.householdId, routineId: id, stepId: step, day, value: req.body.value });
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "That exercise doesn't keep score today." });
+      return;
+    }
+    if (result.kind === "invalid") {
+      res.status(400).json({ error: "That number won't fit. Try again." });
+      return;
+    }
+    if (result.kind === "needsMigration") {
+      res.status(503).json({ error: "Personal bests aren't switched on yet." });
+      return;
+    }
+    rememberScore(result.scoreId, screenKey(res), scope.householdId);
+    res.json({
+      ok: true, scoreId: String(result.scoreId), kind: result.scoreKind, value: result.value,
+      previousBest: result.previousBest, best: result.best, newBest: result.newBest,
+    });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save a gym score");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Undo: the score this screen just saved, within 15 s, once.
+router.post("/kiosk/gym/kids/scores/:id/undo", requireWorkoutScreen, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const id = idParam(req.params.id);
+    if (id === null) {
+      res.status(400).json({ error: "Invalid score" });
+      return;
+    }
+    if (!takeUndo(id, screenKey(res), scope.householdId)) {
+      res.status(409).json({ error: "It's too late to undo that. A parent can fix it in the app." });
+      return;
+    }
+    const result = await deleteScore(db, scope.householdId, id);
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "That score is gone." });
+      return;
+    }
+    res.json({ ok: true, kind: result.scoreKind, best: result.best });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to undo a gym score");
     res.status(500).json({ error: "Internal server error" });
   }
 });

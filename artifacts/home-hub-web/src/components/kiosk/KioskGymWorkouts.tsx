@@ -38,7 +38,7 @@ import {
   workoutTimeText,
   type GymPerson, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
-import { STACK_ROW_GAP_PX, cardGroupSizes, kidsRowAt, type GymKidWorkout } from "@/lib/gymKids";
+import { STACK_ROW_GAP_PX, cardGroupSizes, kidsRowAt, scoreChipText, type GymKidWorkout } from "@/lib/gymKids";
 import { FitBlock } from "./KioskFitText";
 import { KidCardHeader, KidExerciseRow, KidNoExercises, type OnKidSet } from "./KioskGymKidParts";
 import { KioskAvatar } from "./KioskAvatar";
@@ -111,7 +111,7 @@ const cardTitle = (card: GymCard) => (card.type === "kid" ? `${card.workout.kidN
  */
 const cardContent = (card: GymCard) => (card.type === "kid"
   ? [card.workout.id, card.workout.kidName, card.workout.name, card.workout.sets, card.workout.points,
-    card.workout.exercises.map(exercise => [exercise.id, exercise.text, exercise.icon])]
+    card.workout.exercises.map(exercise => [exercise.id, exercise.text, exercise.icon, exercise.score ? scoreChipText(exercise.score) : ""])]
   : [card.workout.id, card.workout.title, metaText(card.workout), card.workout.planned, card.workout.participants.map(person => person.id),
     card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()])]);
 /** Its rows: one per exercise, or the one line saying there are none. */
@@ -305,7 +305,7 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
   const row = (card: GymCard, index: number, still: boolean, squeezeRoom = 0) => {
     if (card.type === "kid") {
       const move = card.workout.exercises[index];
-      return move ? <KidExerciseRow key={move.id} exercise={move} type={type} step={step} still={still} /> : <KidNoExercises key="none" type={type} still={still} />;
+      return move ? <KidExerciseRow key={move.id} workout={card.workout} exercise={move} type={type} step={step} still={still} /> : <KidNoExercises key="none" type={type} still={still} />;
     }
     const exercise = card.workout.exercises[index];
     if (!exercise) {

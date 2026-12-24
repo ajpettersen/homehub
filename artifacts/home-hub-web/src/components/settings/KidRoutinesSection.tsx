@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, Dumbbell, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, X } from "lucide-react";
+import { KidBestsList } from "./KidBestsList";
+import { ArrowDown, ArrowUp, Check, Copy, Dumbbell, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, Trophy, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -29,7 +30,7 @@ interface Routine {
   /** Missing from a server before this change: the kitchen's. */
   showsOn?: Place;
   sets?: number;
-  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null }[];
+  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null }[];
 }
 /** "snow_or_cold": the wall screen shows the step only on a snowy or cold day (snow, snow on the ground, or a low under 32°F). */
 type OnlyWhen = "snow_or_cold";
@@ -70,7 +71,12 @@ const STARTERS: Starter[] = [
   ] },
 ];
 
-type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null };
+/** Personal bests on the gym screen (migration 0154): an exercise keeps no score, the highest number, or the fastest time. */
+type KeepScore = "highest" | "fastest";
+const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
+  { value: null, label: "Off" }, { value: "highest", label: "Highest number" }, { value: "fastest", label: "Fastest time" },
+];
+type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null };
 type Draft = {
   memberId: string;
   /** Who a new routine is for: one routine each. A change is for `memberId` alone. */
@@ -177,7 +183,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setDraft({
       memberId: routine.memberId, memberIds: [routine.memberId], name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
       points: String(routine.points), pointsSet: true, showsOn: placeOf(routine), sets: routine.sets ?? SETS_DEFAULT,
-      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null })),
+      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, keepScore: step.keepScore ?? null })),
     });
   };
   /** Kitchen or gym: the stars follow the place's default until the parent types some; a gym workout is on all day. */
@@ -202,7 +208,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       name: draft.name, days: draft.days,
       ...(gym ? ALL_DAY : { startsAt: draft.startsAt, endsAt: draft.endsAt }),
       points: Number(draft.points || 0), showsOn: draft.showsOn, sets: draft.sets,
-      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null })),
+      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null, keepScore: gym ? step.keepScore ?? null : null })),
     };
     const reply = editingId
       ? await send(`/api/routines/${encodeURIComponent(editingId)}`, "PUT", body)
@@ -384,6 +390,20 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                     Only on snowy or cold days
                     <span className="hidden text-xs lg:inline">(snow, snow on the ground, or a low under 32°F)</span>
                   </label>}
+                  {gymDraft && (
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 pl-1 text-sm lg:basis-full" role="radiogroup" aria-label={`Keep score for exercise ${index + 1}`}>
+                      <span className="flex items-center gap-1 text-muted-foreground"><Trophy className="h-4 w-4" aria-hidden="true" /> Keep score</span>
+                      {KEEP_SCORE_CHOICES.map(choice => {
+                        const on = (step.keepScore ?? null) === choice.value;
+                        return (
+                          <button key={choice.label} type="button" role="radio" aria-checked={on} onClick={() => setStep(index, { keepScore: choice.value })}
+                            className={`min-h-11 rounded-lg border px-2.5 text-sm font-medium md:min-h-9 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
+                            {choice.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 {iconFor === index && (
                   <div className="grid grid-cols-7 gap-1 sm:grid-cols-10" role="group" aria-label="Pictures">
@@ -523,6 +543,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
           <ul className="divide-y divide-border rounded-xl border border-border">{gymRoutines.map(row)}</ul>
         </div>
       )}
+
+      {canEdit && gymRoutines.length > 0 && <KidBestsList refreshKey={routines} />}
 
       {draft && !editingId && form(draft)}
 

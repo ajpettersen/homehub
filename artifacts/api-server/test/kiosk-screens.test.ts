@@ -73,6 +73,8 @@ const OTHER_GATES: Record<string, string> = {
   // Kids' workouts on the gym screen (routes/kioskGymKids.ts): kitchen routines never answer here.
   "GET /kiosk/gym/kids": "requireWorkoutScreen",
   "POST /kiosk/gym/kids/:id/sets/:set": "requireWorkoutScreen",
+  "POST /kiosk/gym/kids/:id/exercises/:step/score": "requireWorkoutScreen",
+  "POST /kiosk/gym/kids/scores/:id/undo": "requireWorkoutScreen",
 };
 // The gym screen's PIN guards its workouts (lib/gymScreen.ts): every
 // workout-screen route needs the screen unlocked, except these, which are
@@ -99,6 +101,8 @@ const OPEN_GYM_ROUTES: Record<string, string | null> = {
   "POST /kiosk/gym/voice/speak-stream": null,
   "GET /kiosk/gym/kids": null,
   "POST /kiosk/gym/kids/:id/sets/:set": null,
+  "POST /kiosk/gym/kids/:id/exercises/:step/score": null,
+  "POST /kiosk/gym/kids/scores/:id/undo": null,
 };
 const UNGATED = new Set(["POST /kiosk/pair"]);
 let seen = 0;

@@ -11,8 +11,14 @@
 
 import { CARD_ACROSS_PX, GYM_KINDS, cardsGeometry, shownKind, type GymWorkoutKind } from "./gymScreen.ts";
 
-/** One exercise: a routine step's words and picture (components/kiosk/routineIcons.ts). */
-export interface GymKidExercise { id: string; text: string; icon: string }
+/** What an exercise keeps score of (Kids → Routines → Keep score, migration 0154): the highest number, or the fastest time. */
+export type ScoreKind = "highest" | "fastest";
+
+/**
+ * One exercise: a routine step's words and picture (components/kiosk/routineIcons.ts), and `score` when a parent
+ * switched "Keep score" on for it: its kind and the kid's best so far (null before the first).
+ */
+export interface GymKidExercise { id: string; text: string; icon: string; score?: { kind: ScoreKind; best: number | null } }
 
 /** A kid's workout today, as GET /api/kiosk/gym/kids sends it (first names only, no ids of people). */
 export interface GymKidWorkout {
@@ -235,4 +241,125 @@ export function kidsRowAt(kid: boolean[], width: number, height: number): number
   if (cardGroupSizes(kid, width, 0).length === 1) return null;
   const fits = (part: boolean[]) => cardGroupSizes(part, width, 0).length === 1;
   return fits(kid.slice(0, first)) && fits(kid.slice(first)) ? first : null;
+}
+
+
+// ── Personal bests (AJ, 2026-12-24: "Build personal bests"; routes/kioskGymKids.ts, migration 0154) ──────────
+// An exercise that keeps score shows a chip on its row ("Best 42", "Best 0:38", or "Add score" before the first);
+// tapping it opens the number pad (components/kiosk/KioskGymNumberPad.tsx). A beaten best is "New best!" in the
+// congratulations' style; any other score still saves, with the best to beat. No stars, ever, and nothing said.
+
+/** A highest score: 0–9999. A fastest one: whole seconds, 0:01–59:59 (the server checks the same). */
+export const SCORE_HIGHEST_MAX = 9999;
+export const SCORE_FASTEST_MAX = 59 * 60 + 59;
+
+/** A score as the card shows it: "42", or a time "0:38" / "12:05". */
+export function scoreText(kind: ScoreKind, value: number): string {
+  if (kind === "highest") return String(Math.round(value));
+  const seconds = Math.max(0, Math.round(value));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** The chip's words: "Best 42" or "Add score". */
+export function scoreChipText(score: NonNullable<GymKidExercise["score"]>): string {
+  return score.best === null ? "Add score" : `Best ${scoreText(score.kind, score.best)}`;
+}
+
+/**
+ * The digits typed on the pad as a score, or null when it isn't one yet. A number is the digits (at most 4). A time
+ * fills from the right like a microwave: "38" is 0:38, "138" is 1:38, "1205" is 12:05 (at most 4 digits, seconds
+ * under 60, at least 0:01).
+ */
+export function padValue(kind: ScoreKind, digits: string): number | null {
+  if (!/^\d{1,4}$/.test(digits)) return null;
+  if (kind === "highest") {
+    const value = Number(digits);
+    return value <= SCORE_HIGHEST_MAX ? value : null;
+  }
+  const padded = digits.padStart(4, "0");
+  const minutes = Number(padded.slice(0, 2));
+  const seconds = Number(padded.slice(2));
+  if (seconds > 59) return null;
+  const value = minutes * 60 + seconds;
+  return value >= 1 && value <= SCORE_FASTEST_MAX ? value : null;
+}
+
+/** The pad's display for the digits typed: "42", or a time "1:38" (with "0:00" before any digit). */
+export function padDisplay(kind: ScoreKind, digits: string): string {
+  if (kind === "highest") return digits || "0";
+  const padded = digits.padStart(3, "0");
+  return `${Number(padded.slice(0, -2))}:${padded.slice(-2)}`;
+}
+
+/** Whether a score beats the best (the first always does; a tie never). The server's rule. */
+export function beatsBest(kind: ScoreKind, value: number, best: number | null): boolean {
+  return best === null || (kind === "highest" ? value > best : value < best);
+}
+
+/** What the server said to a score (POST /api/kiosk/gym/kids/:id/exercises/:step/score). */
+export type ScoreAnswer =
+  | { ok: true; scoreId: string; kind: ScoreKind; value: number; previousBest: number | null; best: number; newBest: boolean }
+  | { ok: false; problem: string; reload: boolean };
+
+export function scoreAnswerOf(status: number, body: unknown): ScoreAnswer {
+  const reply = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  if (status >= 200 && status < 300 && reply.ok === true && typeof reply.scoreId === "string" && (reply.kind === "highest" || reply.kind === "fastest")
+    && number(reply.value) !== null && number(reply.best) !== null) {
+    return {
+      ok: true, scoreId: reply.scoreId, kind: reply.kind, value: number(reply.value)!, previousBest: number(reply.previousBest),
+      best: number(reply.best)!, newBest: reply.newBest === true,
+    };
+  }
+  if (status === 404) return { ok: false, problem: "That exercise doesn't keep score today.", reload: true };
+  if (status === 429) return { ok: false, problem: "That's a lot of scores. Try again in a bit.", reload: false };
+  if (status === 400) return { ok: false, problem: "That number won't fit. Try again.", reload: false };
+  if (status === 503) return { ok: false, problem: "Personal bests aren't switched on yet.", reload: false };
+  return { ok: false, problem: "Couldn't save that. Try again.", reload: false };
+}
+
+/** The signed-in preview's answer, worked out here (it sends nothing anywhere). */
+export function scoreAnswerHere(kind: ScoreKind, value: number, best: number | null, id: string): ScoreAnswer {
+  const newBest = beatsBest(kind, value, best);
+  return { ok: true, scoreId: id, kind, value, previousBest: best, best: newBest ? value : best!, newBest };
+}
+
+/** The kids' workouts with one exercise's best changed (after a save or an Undo). */
+export function withBest<T extends GymKidWorkout>(workouts: T[], workoutId: string, exerciseId: string, best: number | null): T[] {
+  return workouts.map(workout => workout.id !== workoutId ? workout : {
+    ...workout,
+    exercises: workout.exercises.map(exercise => exercise.id === exerciseId && exercise.score ? { ...exercise, score: { ...exercise.score, best } } : exercise),
+  });
+}
+
+/** The friendly line after a score that didn't beat the best (or a first one). */
+export function scoreSavedLine(answer: Extract<ScoreAnswer, { ok: true }>, kidName: string): string {
+  const name = kidName.trim().split(/\s+/)[0] || "";
+  const value = scoreText(answer.kind, answer.value);
+  if (answer.previousBest === null) return `${name ? `${name}'s` : "A"} first score: ${value}. Now beat it!`;
+  if (answer.newBest) return `New best: ${value}!`;
+  return `Saved ${value}. Nice try! The best to beat is ${scoreText(answer.kind, answer.best)}.`;
+}
+
+// "New best!": the congratulations (KioskGymCongrats) listens here too.
+export interface KidBest {
+  name: string;
+  kidColor: string | null;
+  /** The exercise's words. */
+  exercise: string;
+  /** "42" or "0:38". */
+  value: string;
+}
+type BestListener = (best: KidBest) => void;
+const bestListeners = new Set<BestListener>();
+
+export function announceKidBest(best: KidBest): void {
+  for (const listener of [...bestListeners]) {
+    try { listener(best); } catch { /* one listener's trouble never stops the others */ }
+  }
+}
+
+export function onKidBest(listener: BestListener): () => void {
+  bestListeners.add(listener);
+  return () => { bestListeners.delete(listener); };
 }

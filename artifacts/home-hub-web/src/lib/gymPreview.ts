@@ -17,7 +17,7 @@ interface Member { id: string | number; name: string; role: string; color: strin
 export interface AppRoutine {
   id: string | number; memberId: string | number; name: string; days: number; points: number;
   showsOn?: string; sets?: number;
-  steps: Array<{ id: string | number; text: string; icon: string; onlyWhen?: string | null }>;
+  steps: Array<{ id: string | number; text: string; icon: string; onlyWhen?: string | null; keepScore?: string | null }>;
 }
 
 export interface GymPreviewData {
@@ -109,6 +109,10 @@ export function kidWorkoutsFromApp(routines: AppRoutine[], members: Member[], da
       sets: Math.max(1, routine.sets ?? 3),
       setsDone: 0,
       finished: false,
-      exercises: routine.steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon })),
+      // An exercise that keeps score shows its chip ("Add score": the preview reads no scores and saves none).
+      exercises: routine.steps.map(step => ({
+        id: String(step.id), text: step.text, icon: step.icon,
+        ...(step.keepScore === "highest" || step.keepScore === "fastest" ? { score: { kind: step.keepScore, best: null } } : {}),
+      })),
     }));
 }

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Loader2, Plus, Trophy } from "lucide-react";
 import {
-  announceKidFinished, setLooks, setTap, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
+  announceKidFinished, scoreChipText, setLooks, setTap, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
 } from "@/lib/gymKids";
 import { starsChipName } from "@/lib/kioskCelebrate";
 import { KioskAvatar } from "./KioskAvatar";
@@ -19,6 +19,12 @@ import { StarBadge, starBadgeFitPx } from "./StarBadge";
 
 /** A step of the gym cards' type (GYM_ROW_TYPE in kioskTextFit.ts). */
 export interface GymType { title: string; name: string; detail: string }
+
+/**
+ * Opens the number pad for a kid's exercise that keeps score (components/kiosk/KioskGymScreen.tsx provides it).
+ * Null (the measuring copies, or a screen without scores): the chips are drawn but take no tap.
+ */
+export const GymScoreContext = createContext<((workout: GymKidWorkout, exercise: GymKidExercise) => void) | null>(null);
 
 /** What tapping a set asks for; resolves to the server's answer. */
 export type OnKidSet = (workout: GymKidWorkout, set: number, done: boolean) => Promise<SetAnswer>;
@@ -97,13 +103,38 @@ export function KidCardHeader({ workout, type, shape = "after", width = null, mi
 }
 
 /** One exercise: its picture and its words, the whole of them. */
-export function KidExerciseRow({ exercise, type, step, still = false }: { exercise: GymKidExercise; type: GymType; step: number; still?: boolean }) {
+export function KidExerciseRow({ workout, exercise, type, step, still = false }: { workout: GymKidWorkout; exercise: GymKidExercise; type: GymType; step: number; still?: boolean }) {
   const Icon = routineIcon(exercise.icon);
+  const openScore = useContext(GymScoreContext);
   return (
     <li className={`flex items-start border-b border-border/50 last:border-b-0 ${at(ROW_SPACE, step)}`} aria-hidden={still || undefined}>
       <span className={`flex shrink-0 items-center justify-center bg-primary/12 text-primary ${at(PICTURE, step)}`} aria-hidden="true"><Icon /></span>
-      <p data-fit-text className={`min-w-0 flex-1 self-center break-words font-semibold ${type.name}`}>{exercise.text}</p>
+      <p className={`min-w-0 flex-1 self-center break-words font-semibold ${type.name}`}>
+        <span data-fit-text>{exercise.text}</span>
+        {/* Personal best: a chip ending the words' last line (on a line of its own only when it can't fit there). It
+            looks small but takes a finger: its tap area reaches past it, never making the row taller. */}
+        {exercise.score && (
+          <>{" "}<ScoreChip score={exercise.score} still={still || !openScore} label={`${workout.kidName}'s ${exercise.text}`}
+            onOpen={() => openScore?.(workout, exercise)} /></>
+        )}
+      </p>
     </li>
+  );
+}
+
+function ScoreChip({ score, still, label, onOpen }: { score: NonNullable<GymKidExercise["score"]>; still: boolean; label: string; onOpen: () => void }) {
+  const first = score.best === null;
+  const words = scoreChipText(score);
+  return (
+    <button type="button" onClick={onOpen} tabIndex={still ? -1 : undefined} disabled={still}
+      aria-label={first ? `Add a score for ${label}` : `${label}: ${words}. Tap to add a score`}
+      data-testid="gym-score-chip"
+      className={`relative inline-flex translate-y-[-0.05em] items-center gap-[0.15em] whitespace-nowrap rounded-full px-[0.35em] py-[0.1em] align-middle text-[0.72em] font-semibold leading-none
+        before:absolute before:-inset-x-1.5 before:-inset-y-3.5 before:content-[''] disabled:cursor-default
+        ${first ? "border border-dashed border-primary/60 text-primary" : "bg-amber-100 text-amber-900 dark:bg-amber-500/25 dark:text-amber-100"}`}>
+      {first ? <Plus className="h-[1em] w-[1em] shrink-0" aria-hidden="true" /> : <Trophy className="h-[1em] w-[1em] shrink-0" aria-hidden="true" />}
+      <span className="tabular-nums">{first ? "Add score" : words}</span>
+    </button>
   );
 }
 
