@@ -400,7 +400,8 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
               householdId: device.householdId,
               deliveryKind: kind.deliveryKind,
               key: again.key,
-              entityId: Math.max(...again.asks.map(ask => ask.id)),
+              // Never below the last push's: asks pushed since must not count as new again.
+              entityId: Math.max(last?.entityId ?? 0, ...again.asks.map(ask => ask.id)),
               title: stillWaitingTitle(kind.ask, again.asks.length),
               body: words.body,
               url: kind.url,
