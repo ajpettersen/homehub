@@ -37,6 +37,7 @@
     "test:contact-import": "node ./test/contact-import.test.mjs",
     "test:workout-export": "node ./test/workout-export.test.mjs",
     "test:kiosk-gym": "node ./test/kiosk-gym.test.mjs",
+    "test:kiosk-gym-kids": "node ./test/kiosk-gym-kids.test.mjs",
     "test:kiosk-idle-clock": "node ./test/kiosk-idle-clock.test.mjs",
     "test:kiosk-hooks": "node ./test/kiosk-hooks.test.mjs",
     "test:kiosk-timer-math": "node ./test/kiosk-timer-math.test.mjs",

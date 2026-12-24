@@ -202,6 +202,15 @@ const shares = planCards({ step: 0, smallest: 8, width: 1000, height: 400, chrom
   measures: { widths: [100, 200], rows: [[rows(4, 150), rows(4, 150)], [rows(2, 100), rows(2, 100)]], heads: [[70, 70], [70, 70]] } });
 // Narrowest: two columns of 100 (230 px) and one of 100 (118 px); 992 − 348 = 644 left, 2 : 1.
 assert.deepEqual(shares.cards.map(card => card.width), [230 + 429, 118 + 214], shape(shares));
+// A width where a card's longest word doesn't fit is never used (no "Pla nk"): the narrowest whole is the next one up.
+const wordy = { widths: [100, 200], rows: [[rows(2, 100), rows(2, 100)], [rows(2, 100), rows(2, 100)]], heads: [[70, 70], [70, 70]] };
+const narrow = planCards({ step: 0, smallest: 8, width: 300, height: 400, chrome: 8, pagerRow: 56, measures: wordy });
+assert.equal(narrow.kind, "fits", shape(narrow));
+const words = planCards({ step: 0, smallest: 8, width: 300, height: 400, chrome: 8, pagerRow: 56, measures: { ...wordy, words: [[true, true], [false, true]] } });
+assert.equal(words.kind, "smaller", "the second card needs 200 px for its word, 318 + 118 > 292: a step smaller");
+const wordsFit = planCards({ step: 0, smallest: 8, width: 400, height: 400, chrome: 8, pagerRow: 56, measures: { ...wordy, words: [[true, true], [false, true]] } });
+assert.equal(wordsFit.kind, "fits", shape(wordsFit));
+assert.ok(wordsFit.cards[1].at === 1 && wordsFit.cards[1].width >= 218, `drawn at the width its word fits: ${shape(wordsFit)}`);
 // Kids' short cards stay narrow beside a parent's long one.
 const family = plan(area(853), 330, [{ count: 9, tall: 40 }, { count: 3, tall: 30 }, { count: 3, tall: 30 }, { count: 4, tall: 30 }]);
 assert.equal(family.kind, "fits", shape(family));
@@ -290,9 +299,12 @@ for (const columns of [1, 2, 3, 4]) {
 assert.equal(GYM_REST_AFTER_MS, 10 * 60_000, "the same ten minutes as the server's unlock");
 assert.equal(restDue(0, GYM_REST_AFTER_MS - 1), false);
 assert.equal(restDue(0, GYM_REST_AFTER_MS), true);
-assert.equal(wakeTab({ locked: false, workoutsToday: 2 }), "workouts", "open, with a workout today: the workouts");
-assert.equal(wakeTab({ locked: false, workoutsToday: 0 }), "music", "a rest day: music");
-assert.equal(wakeTab({ locked: true, workoutsToday: 2 }), "music", "locked: music (open to anyone)");
+// The Workout tab whenever anyone has a workout on it today, else Run, else Music. The screen passes the kinds that
+// can open: none of the parents' while locked, and Workout whenever a kid has one (lib/gymKids.ts kindsWithKids).
+assert.deepEqual(wakeTab(["workout", "run"]), { tab: "workouts", kind: "workout" }, "a workout and a run: Workout");
+assert.deepEqual(wakeTab(["workout"]), { tab: "workouts", kind: "workout" }, "a workout (a parent's or a kid's): Workout");
+assert.deepEqual(wakeTab(["run"]), { tab: "workouts", kind: "run" }, "only a run: Run");
+assert.deepEqual(wakeTab([]), { tab: "music", kind: null }, "a rest day, or locked with no kid's workout: Music");
 
 // ── "still here": at most every 20 seconds, the last touch never lost ──
 assert.equal(STILL_HERE_EVERY_MS, 20_000);

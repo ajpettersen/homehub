@@ -12,8 +12,8 @@ import { addHomeSetup, addOtherPlace, HomeSetupInputError } from "../src/lib/hom
 class Rollback extends Error {}
 
 const migrationsDir = path.resolve(process.cwd(), "../../lib/db/migrations");
-const [m0058, m0064, m0093, m0096] = await Promise.all(
-  ["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0096_home_setup.sql"]
+const [m0058, m0064, m0093, m0096, m0129] = await Promise.all(
+  ["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0096_home_setup.sql", "0129_wall_morning_rotation_idle.sql"]
     .map(name => readFile(path.join(migrationsDir, name), "utf8")),
 );
 const schemaName = `home_setup_test_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -34,7 +34,7 @@ try {
         CONSTRAINT family_members_id_household_key UNIQUE (id, household_id)
       );
       CREATE TABLE chores (id serial PRIMARY KEY, title text NOT NULL, assignee_id integer, property_id integer NOT NULL,
-        frequency text NOT NULL DEFAULT 'weekly', due_date date, completed_at timestamptz, completed_by text,
+        frequency text NOT NULL DEFAULT 'weekly', due_date date, start_date date, completed_at timestamptz, completed_by text,
         points integer NOT NULL DEFAULT 10, reward_cents integer NOT NULL DEFAULT 0, bundle_items jsonb NOT NULL DEFAULT '[]',
         status text NOT NULL DEFAULT 'open', completion_note text, up_for_grabs boolean NOT NULL DEFAULT false,
         grab_limit integer, grabbed_from_id integer, created_at timestamptz NOT NULL DEFAULT now());
@@ -56,7 +56,7 @@ try {
       INSERT INTO maintenance_tasks (title, property_id, category, frequency_days, next_due_date) VALUES ('Change HVAC filter', 10, 'filter', 90, '2026-12-20');
       INSERT INTO chores (title, assignee_id, property_id, frequency) VALUES ('Make your bed', 1, 10, 'daily');
     `));
-    for (const migration of [m0058, m0064, m0093, m0096, m0096]) await tx.execute(sql.raw(migration));
+    for (const migration of [m0058, m0064, m0093, m0096, m0096, m0129]) await tx.execute(sql.raw(migration));
 
     const task = (title: string, over: Record<string, unknown> = {}) => ({
       title, description: null, category: "yard", frequencyDays: 180, nextDueDate: "2027-05-01", ...over,

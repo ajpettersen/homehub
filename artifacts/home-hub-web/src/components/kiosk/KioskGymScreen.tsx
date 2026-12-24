@@ -8,24 +8,33 @@
 // PIN set, the PIN guards only the workouts; music is open to anyone at the
 // screen. Ten minutes untouched, the workouts lock again and the screen rests
 // on a big clock (with the music tile while music is on); a tap wakes it to
-// the workouts when there are some today and they're open (the tab of the
-// first not done yet), else to Music.
+// Workout whenever anyone has a workout on it today, else Run, else Music
+// (wakeTab).
+//
+// The kids' workouts (Kids → Routines → Shows on: Gym screen) are cards on
+// Workout after the parents', done in sets, and open while the parents' are
+// locked: then a compact locked card stands for the parents' and opens the
+// keypad over the screen. A kid finishing gets their stars and a short
+// "Great job!" (KioskGymCelebrations, mounted once here).
 //
 // pages/WorkoutScreen.tsx feeds it from /api/kiosk/*; the signed-in preview
 // (pages/GymPreview.tsx) feeds it from the app's own routes, with nothing
 // sent anywhere. Either way this file is the screen.
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Dumbbell, Loader2, Lock, Music } from "lucide-react";
+import { Dumbbell, Loader2, Lock, Music, X } from "lucide-react";
 import { kioskIsDark } from "@/lib/kioskTheme";
 import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
 import {
-  gymActivePlace, gymBarPlaces, kindsToday, restDue, shownKind, wakeTab,
+  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab,
   type GymLook, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
+import { kindsWithKids, shownKindWithKids, type GymKidWorkout } from "@/lib/gymKids";
 import { workoutKindIcon } from "./gymKindIcon";
 import { Backdrop, backdropIsPhoto } from "./KioskBackdrop";
+import { KioskGymCelebrations } from "./KioskGymCongrats";
+import type { OnKidSet } from "./KioskGymKidParts";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
 import { KioskGymWorkouts } from "./KioskGymWorkouts";
@@ -62,11 +71,13 @@ export interface GymScreenState {
   locked: boolean;
   /** Today's workouts, once loaded and while open. */
   today: GymToday | null;
+  /** The kids' workouts today, oldest first, locked or not; null until first loaded. */
+  kids: GymKidWorkout[] | null;
   /** Why they couldn't be loaded, when there's nothing to show. */
   problem: string | null;
 }
 
-export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onTouch, onRest }: {
+export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onTouch, onRest }: {
   state: GymScreenState;
   /** Where Music reads and sends: the gym routes, or the preview's sample. */
   music: MusicSource;
@@ -79,6 +90,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   onUnlock: (pin: string) => Promise<string | null>;
   onLock: () => void;
   onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null>;
+  /** A kid's set done (true) or taken back (false); resolves to the server's answer. */
+  onKidSet: OnKidSet;
   /** Any touch: keeps the workouts open (the server's ten minutes start again). */
   onTouch: () => void;
   /** The screen went to rest: lock the workouts now if there's a PIN. */
@@ -97,12 +110,18 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const isDark = useDark(state.look);
   const keyboardUp = useKeyboardUp();
   const quickMusic = useQuickMusic(resting, music);
-  const workoutsToday = state.today?.workouts.length ?? 0;
+  // The keypad over the screen, opened from the locked card while kids' workouts show.
+  const [keypad, setKeypad] = useState(false);
+  const kids = state.kids ?? [];
 
-  // A tab per kind once they're open and there are some; until then one Workouts tab stands for them all.
+  // A tab per kind once they're open and there are some (Workout too for a kid's, open or locked); until then one
+  // Workouts tab stands for them all.
   const workouts = !state.locked && state.today && state.today.people.length > 0 ? state.today.workouts : [];
-  const kinds = kindsToday(workouts);
-  const shown = shownKind(workouts, picked);
+  const kinds = kindsWithKids(kindsToday(workouts), kids.length);
+  const shown = shownKindWithKids(workouts, kids.length, picked);
+  useEffect(() => {
+    if (!state.locked) setKeypad(false);
+  }, [state.locked]);
   // The tab on screen stays picked across the minute's reloads, checked off or not; if Harper took its last
   // workout away, the default.
   useEffect(() => {
@@ -113,6 +132,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
 
   const rest = useCallback(() => {
     setResting(true);
+    setKeypad(false);
     onRest();
   }, [onRest]);
   useEffect(() => {
@@ -125,9 +145,9 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const wake = () => {
     lastTouch.current = Date.now();
     setResting(false);
-    setTab(wakeTab({ locked: state.locked, workoutsToday }));
-    // The workouts open on the tab of the first not done yet.
-    setPicked(null);
+    const place = wakeTab(kinds);
+    setTab(place.tab);
+    setPicked(place.kind);
     setTabReset(count => count + 1);
   };
   const openMusic = () => {
@@ -176,21 +196,39 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           <main className={`min-h-0 flex-1 overflow-hidden px-4 pb-3 ${keyboardUp ? "pt-3" : ""}`}>
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
-                // Locked, the keypad stands for the workouts. When the kids' cards can show while locked, they go on
-                // the Workout and Run tabs as now, with the adults' cards there one compact locked card that opens
-                // this keypad.
+                // Locked, the keypad stands for the workouts; with kids' workouts today, theirs show beside one
+                // compact locked card that opens it.
                 state.locked
-                  ? <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
+                  ? state.kids === null
+                    ? <Waiting problem={null} />
+                    : kids.length > 0
+                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" compact={shape.compact} onToggle={onToggle} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
+                      : <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts today={state.today} kind={shown} compact={shape.compact} onToggle={onToggle} />
+                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} compact={shape.compact} onToggle={onToggle} onKidSet={onKidSet} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
           {!keyboardUp && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={lockButton} />}
+          {keypad && state.locked && (
+            // The parents' keypad over the kids' cards; the X, or the right PIN, closes it.
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/60 p-4 backdrop-blur-md"
+              role="dialog" aria-modal="true" aria-label="Unlock the parents' workouts" data-kiosk-overlay data-testid="gym-keypad">
+              <button type="button" onClick={() => setKeypad(false)} aria-label="Close"
+                className="absolute right-4 top-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/80 text-foreground active:bg-muted">
+                <X className="h-6 w-6" />
+              </button>
+              <div className="h-full w-full max-w-5xl">
+                <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} parentsOnly />
+              </div>
+            </div>
+          )}
         </>
       )}
+      {/* A kid finishing: their stars and "Great job!", above whatever's showing. */}
+      <KioskGymCelebrations />
     </div>
   );
 }
