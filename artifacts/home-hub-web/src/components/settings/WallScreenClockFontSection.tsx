@@ -90,7 +90,8 @@ export function WallScreenClockFontSection() {
               onClick={() => void pick(face.id)}
               className={`flex min-w-0 flex-col gap-2 rounded-2xl border-2 p-3 text-left transition-colors disabled:opacity-60 ${chosen ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
             >
-              <span className="grid grid-cols-2 overflow-hidden rounded-xl" style={{ containerType: "inline-size" }} aria-hidden="true">
+              {/* The hairline keeps the day half's edge on a white card in light mode. */}
+              <span className="grid grid-cols-2 overflow-hidden rounded-xl border border-border" style={{ containerType: "inline-size" }} aria-hidden="true">
                 {/* Light and dark, like the wall screen by day and by night: the clock face, then the text face. */}
                 {SAMPLE_WORDS.map((words, i) => (
                   <span key={words} className={`flex min-h-24 min-w-0 flex-col items-center justify-center gap-1 px-2 py-2 text-center ${i === 0 ? "bg-white text-neutral-900" : "bg-neutral-900 text-white"}`} style={{ fontSynthesis: "none" }}>
