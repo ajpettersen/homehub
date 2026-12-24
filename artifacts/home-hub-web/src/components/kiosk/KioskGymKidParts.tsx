@@ -60,10 +60,11 @@ export function KidCardHeader({ workout, type, minHeight, onSet, still = false }
             than the whole card, it wraps, never "…". */}
         <h2 className={`min-w-0 flex-[1_1_auto] break-words font-semibold ${type.title}`}>{workout.kidName}</h2>
       </div>
-      <p className={`break-words font-medium text-muted-foreground ${type.detail}`}>{workout.name}</p>
+      <p className={`break-words font-medium text-foreground/75 ${type.detail}`}>{workout.name}</p>
       <KidSets workout={workout} onSet={onSet} still={still} trailing={workout.points > 0 && (
         // Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name).
-        <span className="flex shrink-0 items-center" style={{ height: SET_BUTTON.height }} data-kid-stars-name={still ? undefined : starsChipName(workout.kidName)}>
+        // On a row of its own (a narrow card) it's only as tall as itself, which leaves the exercises 20 px more.
+        <span className="flex shrink-0 items-center" data-kid-stars-name={still ? undefined : starsChipName(workout.kidName)}>
           <StarBadge stars={workout.points} size="sm" />
         </span>
       )} />
@@ -84,7 +85,7 @@ export function KidExerciseRow({ exercise, type, step, still = false }: { exerci
 
 /** A card with no exercises (every step was for snowy days, say): one line, so the card still has a body. */
 export function KidNoExercises({ type, still = false }: { type: GymType; still?: boolean }) {
-  return <li className={`py-1 text-muted-foreground ${type.detail}`} aria-hidden={still || undefined}>No exercises today. Just do the sets!</li>;
+  return <li className={`py-1 text-foreground/75 ${type.detail}`} aria-hidden={still || undefined}>No exercises today. Just do the sets!</li>;
 }
 
 /**
@@ -131,7 +132,7 @@ export function KidSets({ workout, onSet, still = false, trailing }: { workout: 
 
   return (
     <div className="relative shrink-0 pb-2 pt-1" aria-hidden={still || undefined}>
-      <div className="flex flex-wrap" style={{ gap: SET_GAP_PX }} role={still ? undefined : "group"} aria-label={still ? undefined : `${workout.kidName}'s sets`}>
+      <div className="flex flex-wrap items-center" style={{ gap: SET_GAP_PX }} role={still ? undefined : "group"} aria-label={still ? undefined : `${workout.kidName}'s sets`}>
         {looks.map((look, index) => (
           <SetButton key={index} set={index + 1} look={look} saving={busy === index + 1} still={still}
             buttonRef={element => { buttons.current[index + 1] = element; }} onTap={() => void tap(index + 1)} workout={workout} />
@@ -152,7 +153,7 @@ const LOOKS: Record<SetLook, string> = {
   done: "bg-emerald-600 text-white",
   undo: "bg-emerald-600 text-white ring-2 ring-emerald-300 ring-offset-2 ring-offset-background active:bg-emerald-700 dark:ring-emerald-700",
   next: "border-2 border-emerald-500 bg-background/70 text-emerald-800 shadow-sm active:bg-emerald-500/15 dark:text-emerald-200",
-  later: "border-2 border-dashed border-muted-foreground/40 bg-background/30 text-muted-foreground",
+  later: "border-2 border-dashed border-muted-foreground/40 bg-background/30 text-foreground/75",
 };
 
 function SetButton({ set, look, saving, still, buttonRef, onTap, workout }: {
@@ -166,10 +167,10 @@ function SetButton({ set, look, saving, still, buttonRef, onTap, workout }: {
       disabled={!still && (look === "done" || look === "later" || saving)} aria-label={label}
       className={`flex shrink-0 flex-col items-center justify-center rounded-2xl leading-none transition-colors ${LOOKS[look]}`}
       style={SET_BUTTON} data-set-look={look}>
-      <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">Set</span>
+      <span className="text-[11px] font-semibold uppercase leading-none tracking-wide">Set</span>
       {saving
         ? <Loader2 className="mt-0.5 h-5 w-5 animate-spin" aria-hidden="true" />
-        : done ? <Check className="mt-0.5 h-5 w-5" strokeWidth={3} aria-hidden="true" /> : <span className="mt-0.5 text-lg font-bold tabular-nums">{set}</span>}
+        : done ? <Check className="mt-0.5 h-5 w-5" strokeWidth={3} aria-hidden="true" /> : <span className="mt-1 text-lg font-bold leading-none tabular-nums">{set}</span>}
     </button>
   );
 }

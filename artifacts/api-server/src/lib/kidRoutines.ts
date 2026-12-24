@@ -134,7 +134,8 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
     const onlyWhen = step.onlyWhen === undefined || step.onlyWhen === null || step.onlyWhen === "" ? null
       : (STEP_CONDITIONS as readonly string[]).includes(step.onlyWhen as string) ? step.onlyWhen as StepCondition : undefined;
     if (onlyWhen === undefined) return { ok: false, error: "That step option isn't one HomeHub knows" };
-    steps.push({ text, icon, onlyWhen });
+    // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it.
+    steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen });
   }
   return { ok: true, value: { memberId, memberIds, name, days, startsAt, endsAt, points, showsOn, sets, steps } };
 }

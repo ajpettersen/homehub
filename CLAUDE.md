@@ -2383,16 +2383,50 @@ screen) or `workout` (a tablet in the gym). Things to know:
   comes from `GET /api/kiosk/gym/photo`) behind frosted cards, its lettering
   and clocks in the household's **Font** (see Wall screen; `KioskEntry` wraps
   it in `data-kiosk-lettering`, and its clocks are `TopBar`'s `.kiosk-clock`
-  and the width-scaled `RestingClockFace`), a `KioskTabBar` with Workouts
-  and Music (and Lock while unlocked), and light and dark by the clock (dark
-  7 PM–7 AM, since it has no weather). Workouts are today's (the workout timezone) for the parents
-  picked for the screen, ordered by scheduled time, else as added: each a
-  glass card with whose, title and every exercise (sets × reps, weight, time,
-  notes), in columns when it's alone, paged per card, never cut off. Done
+  and the width-scaled `RestingClockFace`), a `KioskTabBar` with a tab per
+  kind of workout today, **Workout** and **Run** (AJ, 2026-12-24; one kind,
+  one tab; locked, loading or none today, one Workouts tab), then Music (and
+  Lock while unlocked), and light and dark by the clock (dark 7 PM–7 AM,
+  since it has no weather). The kind is a fixed word rule (`workoutKind` in
+  `lib/gymScreen.ts`: run, jog, treadmill, mile, 5K… in the title, else
+  mostly running exercises), never AI. Workouts are today's (the workout
+  timezone) for the parents picked for the screen, ordered by scheduled
+  time, else as added. A tab shows every workout of its kind side by side,
+  each whole, with no tapping (AJ doesn't want a tab per person): a glass
+  card with whose, title and every exercise (sets × reps, weight, time,
+  notes). Cards are measured unseen at a ladder of column widths
+  (`columnLadder`), `planCards` gives each the narrowest width at which it's
+  whole, and the tab's type steps down evenly from 20 to 11 px
+  (`GYM_ROW_TYPE`; AJ: "we will be walking right up to it"). Only a workout
+  too long at 11 px pages inside its card; more than five cards across page
+  as groups (`cardGroups`). It opens on the tab of the first workout not
+  done. `gymBarPlaces` is the one place the tabs are built. Done
   ("Sure?") and Undo work for a planned workout dated today (30 changes a day
   per screen). There's no timer or set tracking (Harper sets the cadence),
   and workout notes stay in the app. Leaving it is holding the clock, only on
   a browser signed in to HomeHub. Nothing is logged about workout contents.
+- **Kids' workouts on the gym screen** (AJ, 2026-12-24; migration 0151,
+  `kid_routines.shows_on` / `sets`, `kid_routine_sets`;
+  `routes/kioskGymKids.ts`, `gymKidWorkouts` / `markGymSet` in
+  `lib/kidRoutines.ts`; web `lib/gymKids.ts`, `KioskGymKidParts.tsx`,
+  `KioskGymCongrats.tsx`): a kid's gym workout is a routine that "Shows on:
+  Gym screen" (Kids → Routines; 1–5 sets, default 3; 1 star by default; one
+  copy per kid picked, or "Copy to…"; never a cold-day step). **The kitchen
+  never sees them**: every kitchen routine read filters `shows_on =
+  'kitchen'`. Each kid with one today is a column on Workout after the
+  parents', oldest first, with one button per set (in order, checked on the
+  server; the last done one again undoes it). The last set pays the stars at
+  once, once a day, no approval (AJ's choice), with a short "Great job!";
+  `onKidFinished` in `lib/gymKids.ts` is the one place a finish is
+  announced. `/api/kiosk/gym/kids*` need `requireWorkoutScreen` only, so the
+  kids' columns work while the parents' are locked (then one small locked
+  card opens the keypad). Set taps have their own allowance
+  (`allowGymSetTap`, 300 an hour per household). `workout.kid_done` shows to
+  every family account, like `chore.done`. Two parents on 9 exercises and
+  three kids fit whole at 962×601 at 11 px; at 853×533 or in portrait the
+  parents' cards page. `planCards` skips a width where a card's longest word
+  won't fit. Before 0151 every routine is a kitchen one and gym saves answer
+  503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
 - **Unlock PIN** (Settings → Wall screen → Screens, workout screens only): 4
   digits, scrypt in `kiosk_gym_settings.pin_hash`, with its own misses (5
   lock it 15 minutes, counted before the check) and rate limits, never the
