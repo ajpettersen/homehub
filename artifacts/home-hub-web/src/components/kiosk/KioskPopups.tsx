@@ -2,6 +2,7 @@ import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
+import { START_WORD } from "@/lib/kioskGameChant";
 import { hypeCardHidden } from "@/lib/kioskGameHype";
 import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskGameHypeButton } from "./KioskGameHype";
@@ -103,6 +104,19 @@ function iconFor(item: PopupItem): LucideIcon {
 }
 
 /**
+ * A game's title with its start in one piece: "Wolves ·" then "tip-off at 7:00", never "7:00" alone on the last
+ * line (a long team name beside a second pop-up did that). Only the team's words wrap, and the "·" stays with them.
+ * The start is at most about 130 px at the card's smallest type ("puck drop at 12:05"), and a game card's words
+ * always have at least that.
+ */
+function gameTitle(title: string): React.ReactNode {
+  const start = Object.values(START_WORD).find(word => title.includes(` · ${word} at `));
+  const split = start ? title.lastIndexOf(` · ${start} at `) : -1;
+  if (split <= 0) return title;
+  return <>{title.slice(0, split)}{"\u00a0· "}<span className="whitespace-nowrap">{title.slice(split + 3)}</span></>;
+}
+
+/**
  * The pop-ups, pinned above the tab. `onOpen` is what tapping one does
  * (open the thermostats or the routines); closing never needs a tap through.
  * `onClose` hears every close by a tap (the X, or a tap on the pop-up itself),
@@ -156,7 +170,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
                 <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-4">
                   <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
                   <span className="min-w-0 flex-1">
-                    <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
+                    <FitText className="text-xl font-semibold leading-tight" min={0.8}>{gameTitle(item.title)}</FitText>
                     {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
                   </span>
                 </div>
