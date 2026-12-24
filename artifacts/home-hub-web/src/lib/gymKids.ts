@@ -11,8 +11,9 @@
 
 import { CARD_ACROSS_PX, GYM_KINDS, cardsGeometry, shownKind, type GymWorkoutKind } from "./gymScreen.ts";
 
-/** What an exercise keeps score of (Kids → Routines → Keep score, migration 0155): the highest number, or the fastest time. */
-export type ScoreKind = "highest" | "fastest";
+/** What an exercise keeps score of (Kids → Routines → Keep score, migration 0155): the highest number, the fastest time
+ * or the longest time ("plank as long as you can"). */
+export type ScoreKind = "highest" | "fastest" | "longest";
 
 /**
  * One exercise: a routine step's words and picture (components/kiosk/routineIcons.ts), and `score` when a parent
@@ -308,7 +309,7 @@ export function padDisplay(kind: ScoreKind, digits: string): string {
 
 /** Whether a score beats the best (the first always does; a tie never). The server's rule. */
 export function beatsBest(kind: ScoreKind, value: number, best: number | null): boolean {
-  return best === null || (kind === "highest" ? value > best : value < best);
+  return best === null || (kind === "fastest" ? value < best : value > best);
 }
 
 /** What the server said to a score (POST /api/kiosk/gym/kids/:id/exercises/:step/score). */
@@ -319,7 +320,7 @@ export type ScoreAnswer =
 export function scoreAnswerOf(status: number, body: unknown): ScoreAnswer {
   const reply = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
-  if (status >= 200 && status < 300 && reply.ok === true && typeof reply.scoreId === "string" && (reply.kind === "highest" || reply.kind === "fastest")
+  if (status >= 200 && status < 300 && reply.ok === true && typeof reply.scoreId === "string" && (reply.kind === "highest" || reply.kind === "fastest" || reply.kind === "longest")
     && number(reply.value) !== null && number(reply.best) !== null) {
     return {
       ok: true, scoreId: reply.scoreId, kind: reply.kind, value: number(reply.value)!, previousBest: number(reply.previousBest),
@@ -345,6 +346,12 @@ export function withBest<T extends GymKidWorkout>(workouts: T[], workoutId: stri
     ...workout,
     exercises: workout.exercises.map(exercise => exercise.id === exerciseId && exercise.score ? { ...exercise, score: { ...exercise.score, best } } : exercise),
   });
+}
+
+/** What the pad says under the number: "Best to beat: 6", "Time to beat: 0:38 (faster wins)", or "(longer wins)". */
+export function bestToBeatLine(kind: ScoreKind, best: number): string {
+  if (kind === "highest") return `Best to beat: ${scoreText(kind, best)}`;
+  return `Time to beat: ${scoreText(kind, best)} (${kind === "fastest" ? "faster" : "longer"} wins)`;
 }
 
 /** The friendly line after a score that didn't beat the best (or a first one). */

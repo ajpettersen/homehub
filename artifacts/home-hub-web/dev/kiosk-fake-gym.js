@@ -26,7 +26,7 @@
 //                      · "bests" personal bests: the real Together workout beside Holden, Brody and Daphne with 8
 //                      exercises each (__gymFakeKidExercises up to 12), every one keeping score, some with a best
 //   window.__gymFakeScores = false  no exercise keeps score (to compare "bests" without its chips)
-//   window.__gymFakeScores = true   every kid's exercise keeps score (highest or fastest), in any mode; scores save in
+//   window.__gymFakeScores = true   every kid's exercise keeps score (highest, fastest or longest), in any mode; scores save in
 //                      this tab (a first score is the best, a tie isn't a new one) and Undo works for 15 s
 //   window.__gymFakeExercises = N   the strength workout has N exercises (its list again, numbered), in any mode
 //   window.__gymFakeLongNotes = true  every exercise of the strength workout has a long note (about 120 letters)
@@ -290,8 +290,8 @@
   const SCORE_EXERCISES = [
     ["Make 10 free throws", "ball", "highest", 6], ["Sprint to the cone and back", "run", "fastest", 38],
     ["Throw the ball against the wall 100 times", "ball", "fastest", null], ["Dribble with your left hand for 2 minutes", "ball", "highest", 41],
-    ["Jump rope without stopping", "jump", "highest", 57], ["Plank as long as you can", "timer", "fastest", null],
-    ["Push-ups in one minute", "dumbbell", "highest", 14], ["Wall sit", "timer", "highest", null],
+    ["Jump rope without stopping", "jump", "highest", 57], ["Plank as long as you can", "timer", "longest", 65],
+    ["Push-ups in one minute", "dumbbell", "highest", 14], ["Wall sit", "timer", "longest", null],
     ["Layups in a row", "ball", "highest", 9], ["Run around the court 3 times", "run", "fastest", 95],
     ["Sit-ups in one minute", "heart", "highest", null], ["Bear crawl to the wall and back", "stretch", "fastest", 21],
   ];
@@ -428,7 +428,7 @@
       if (!exercise?.score) return json(404, { error: "That exercise doesn't keep score today." });
       const value = body().value, kind = exercise.score.kind, best = exercise.score.best;
       if (!Number.isInteger(value) || (kind === "highest" ? value < 0 || value > 9999 : value < 1 || value > 3599)) return json(400, { error: "That number won't fit." });
-      const newBest = best === null || (kind === "highest" ? value > best : value < best);
+      const newBest = best === null || (kind === "fastest" ? value < best : value > best);
       const key = `${workout.id}|${exercise.id}`;
       state.lastScore = { id: String(Date.now()), key, before: best, at: Date.now() };
       if (newBest) state.bests[key] = value;

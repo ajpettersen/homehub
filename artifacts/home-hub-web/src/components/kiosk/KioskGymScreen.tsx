@@ -36,7 +36,7 @@ import {
   type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
 import {
-  announceKidBest, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
+  announceKidBest, bestToBeatLine, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
   type GymKidExercise, type GymKidWorkout, type ScoreAnswer,
 } from "@/lib/gymKids";
 import { workoutKindIcon } from "./gymKindIcon";
@@ -272,19 +272,6 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
             </KioskTabBoundary>
           </main>
           </GymScoreContext.Provider>
-          {saved && (
-            // Over the bottom of the cards, above the tab bar: the line and Undo, never moving anything.
-            <div className="pointer-events-none fixed inset-x-0 bottom-[5.5rem] z-30 flex justify-center px-4" data-testid="gym-score-saved">
-              <div role="status" className="pointer-events-auto flex max-w-[40rem] items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl">
-                <p className="min-w-0 break-words text-lg font-medium leading-snug">{saved.problem ?? saved.line}</p>
-                {!saved.problem && (
-                  <button type="button" onClick={() => void undoScore()} className="h-11 shrink-0 rounded-xl bg-background/15 px-4 text-lg font-semibold active:bg-background/25">
-                    Undo
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
           {scoring && (
             <KioskGymNumberPad
               label={`${scoring.workout.kidName}'s score for ${scoring.exercise.text}`}
@@ -299,10 +286,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               )}
               aside={scoring.exercise.score?.best != null && (
                 <p className="mt-2 text-lg font-medium leading-snug">
-                  Best to beat: <span className="font-bold tabular-nums">{scoreText(scoring.exercise.score.kind, scoring.exercise.score.best)}</span>
+                  {bestToBeatLine(scoring.exercise.score.kind, scoring.exercise.score.best)}
                 </p>
               )}
-              format={scoring.exercise.score?.kind === "fastest"
+              format={scoring.exercise.score && scoring.exercise.score.kind !== "highest"
                 ? { maxDigits: 4, display: digits => padDisplay("fastest", digits), value: digits => padValue("fastest", digits), hint: "Minutes and seconds: 1 3 8 is 1:38" }
                 : { maxDigits: 4, display: digits => padDisplay("highest", digits), value: digits => padValue("highest", digits) }}
               compact={shape.compact} wide={shape.wide}
@@ -314,6 +301,19 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {/* The label fades in for a few seconds after a tap in the gap above the tabs, taking no room and no taps:
                   at the top it would sit on the cards' names and Done. */}
               <KioskModeBar exitHint={false} inGap />
+              {saved && (
+                // Over the bottom of the cards, clear of the tab bar (however tall) and its label: the line and Undo.
+                <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-3.5 flex justify-center px-4" data-testid="gym-score-saved">
+                  <div role="status" className="pointer-events-auto flex max-w-[40rem] items-center gap-3 rounded-2xl bg-foreground px-4 py-2 text-background shadow-xl">
+                    <p className="min-w-0 break-words text-lg font-medium leading-snug">{saved.problem ?? saved.line}</p>
+                    {!saved.problem && (
+                      <button type="button" onClick={() => void undoScore()} className="h-11 shrink-0 rounded-xl bg-background/15 px-4 text-lg font-semibold active:bg-background/25">
+                        Undo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {keypad && state.locked && (

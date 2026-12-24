@@ -14,7 +14,7 @@
  * `shows_on = 'kitchen'`, and the gym's names 'gym'.
  *
  * A gym exercise may keep score (migration 0155, `keeps_score`): its highest
- * number or fastest time, for the kid's personal best (lib/kidExerciseScores.ts).
+ * number, fastest time or longest time, for the kid's personal best (lib/kidExerciseScores.ts).
  * Kitchen steps never do.
  *
  * Kept free of the logger so tests can bundle it.
@@ -33,7 +33,7 @@ import {
   pointTransactionsTable,
 } from "@workspace/db";
 import { isMissingTable } from "./dbErrors";
-import { bestKey, bestsFor, exerciseKey, settleKeepScore } from "./kidExerciseScores";
+import { bestKey, bestsFor, exerciseKey, rememberKeepScore, settleKeepScore } from "./kidExerciseScores";
 import { addMaintenanceDays } from "./maintenanceDates";
 import { canStartAt, isMorningRoutine, openSpanAt, routineClock, routineWindow, tickAllowedAt, type RoutineDay } from "./routineWindowRules";
 
@@ -91,8 +91,8 @@ export interface RoutineInput {
   steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null; keepScore?: ScoreKind | null }[];
 }
 
-/** What a gym exercise keeps score of (migration 0155): the highest number, or the fastest time. */
-export const SCORE_KINDS = ["highest", "fastest"] as const;
+/** What a gym exercise keeps score of (migration 0155): the highest number, the fastest time or the longest time. */
+export const SCORE_KINDS = ["highest", "fastest", "longest"] as const;
 export type ScoreKind = typeof SCORE_KINDS[number];
 export const isScoreKind = (value: unknown): value is ScoreKind => (SCORE_KINDS as readonly unknown[]).includes(value);
 
@@ -147,7 +147,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
     if (onlyWhen === undefined) return { ok: false, error: "That step option isn't one HomeHub knows" };
     const keepScore = !("keepScore" in step) || step.keepScore === undefined ? undefined
       : absent(step.keepScore) ? null : isScoreKind(step.keepScore) ? step.keepScore : "bad";
-    if (keepScore === "bad") return { ok: false, error: "Keep score is off, highest number or fastest time" };
+    if (keepScore === "bad") return { ok: false, error: "Keep score is off, highest number, fastest time or longest time" };
     // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it. Only gym exercises keep score.
     steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen, keepScore: gym ? keepScore : null });
   }
@@ -375,6 +375,7 @@ export async function saveRoutine(
     for (const memberId of kids) {
       const kinds = args.input.showsOn === "gym" ? await settleKeepScore(tx, args.householdId, memberId, args.input.steps) : args.input.steps.map(() => null);
       settled.set(memberId, kinds);
+      if (args.input.showsOn === "gym") await rememberKeepScore(tx, args.householdId, memberId, args.input.steps);
     }
     const fields: RoutineFields = {
       memberId: args.input.memberId,

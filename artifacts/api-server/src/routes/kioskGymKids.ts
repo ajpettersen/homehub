@@ -110,7 +110,7 @@ router.post("/kiosk/gym/kids/:id/sets/:set", requireWorkoutScreen, async (req, r
 
 // ── Personal bests (migration 0155) ────────────────────────────────────────────
 // A kid types a score for an exercise that keeps one (a parent switched "Keep score" on in Kids → Routines):
-// its highest number or fastest time, in whole seconds. The server checks the exercise is in this household's gym
+// its highest number, or its fastest or longest time in whole seconds. The server checks the exercise is in this household's gym
 // workout on today, for a kid, and keeps score; the household is always the screen's. No stars, ever (a kid could
 // type their way to them), no Activity item, no speech. Undo takes back only the score this same screen saved in
 // the last 15 s. Never logs a score, a name or an exercise.
@@ -121,7 +121,7 @@ function screenKey(res: Parameters<typeof getKioskScope>[0]): string {
   return scope.screen?.id ?? `household-${scope.householdId}`;
 }
 
-// Body: { timezone, value } (a whole number; seconds for a fastest time).
+// Body: { timezone, value } (a whole number; seconds for a time).
 router.post("/kiosk/gym/kids/:id/exercises/:step/score", requireWorkoutScreen, async (req, res) => {
   try {
     const scope = getKioskScope(res);
