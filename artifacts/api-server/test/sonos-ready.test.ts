@@ -275,6 +275,16 @@ try {
   assert.ok(spot.plays.at(-1)!.includes("device_id=sp-kitchen"), "played through the group's leader");
   assert.deepEqual(groupWith(SPORT), [SPORT], "then the Kitchen left: just the Sport Court");
   assert.ok(events.some(e => e.outcome === "played_group"));
+  // A play that may not wake or borrow a room (the gym screen's, `wake: false`) still goes through the leader
+  // of the group its room is already in.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  await runSonosCommand(H, { kind: "add", roomId: SPORT, toRoomId: KITCHEN }, sonosConfig, sonosStore);
+  assert.deepEqual([...groupWith(SPORT)].sort(), [KITCHEN, SPORT].sort());
+  forgetSonosCache(H);
+  played = await playIn(links(), [SPORT], track("clean1"), { wake: false });
+  assert.ok(played.ok && played.how === "group" && played.roomNames.join() === "Sport Court", JSON.stringify(played));
+  assert.ok(spot.plays.at(-1)!.includes("device_id=sp-kitchen"), "played through the group's leader");
+  assert.deepEqual(groupWith(SPORT), [SPORT], "then the Kitchen left");
   spot.extra = [];
 
   // 5c. Spotify can't see the Sport Court at all, but it lists the (idle) Kitchen: Spotify plays there, the Sport
@@ -296,6 +306,19 @@ try {
   const muteCalls = fakeState.calls.filter((call: string) => call.includes("/playerVolume/mute"));
   assert.equal(muteCalls.length, 2, "muted, then unmuted");
   assert.equal(fakeState.muted.size, 0, "nothing left muted");
+  // The same play with `wake: false` (the gym screen's) never borrows the Kitchen: Spotify can't reach the
+  // Sport Court, and the Kitchen isn't asked whether it's muted, muted, grouped or played in.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  forgetSonosCache(H);
+  forgetSpotifyWake(H);
+  spot.listed = new Set(["Kitchen"]);
+  spot.plays.length = 0;
+  const noBorrow = fakeState.calls.length;
+  played = await playIn(links(), [SPORT], track("clean1"), { wake: false });
+  assert.ok(!played.ok && played.problem === "spotify_not_found", JSON.stringify(played));
+  assert.equal(spot.plays.length, 0, "nothing played through the Kitchen");
+  assert.ok(!fakeState.calls.slice(noBorrow).some((call: string) => /playerVolume|modifyGroupMembers|favorites|playlists/.test(call)), fakeState.calls.slice(noBorrow).join(", "));
+  assert.deepEqual([groupOfRoom(KITCHEN).playerIds, groupOfRoom(KITCHEN).playback], [[KITCHEN], "PLAYBACK_STATE_IDLE"]);
   // If the music stopped when the Kitchen left (real Sonos not confirmed), it's reported and left alone: the
   // Kitchen never rejoins and nothing is restarted (someone may have paused it).
   fakeState.musicStopsWithCoordinator = true;

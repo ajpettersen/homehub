@@ -85,6 +85,9 @@ for (const [method, url] of [
   ["POST", "/household/kiosk-pair"], ["GET", "/household/kiosk-exit-pin"], ["PUT", "/household/kiosk-exit-pin"],
   ["DELETE", "/household/kiosk-exit-pin"],
   ["DELETE", "/household/kiosk-screens/abc"], ["PATCH", "/household/kiosk-screens/abc"],
+  // A gym screen's unlock PIN and music rooms are a paired screen's settings too.
+  ["PUT", "/household/kiosk-screens/abc/gym-pin"], ["DELETE", "/household/kiosk-screens/abc/gym-pin"],
+  ["PUT", "/household/kiosk-screens/abc/music-rooms"],
   // However it's spelled, it's the same route to Express.
   ["GET", "/KIOSK/summary"], ["GET", "/kiosk/summary/"], ["GET", "//kiosk//summary"],
   ["GET", "/%6Biosk/summary"], ["POST", "/Auth/Change-Password/"], ["POST", "/auth/sign-out?x=1"],
@@ -114,6 +117,7 @@ for (const [method, url] of [
   ["GET", "/workout-health"], ["PUT", "/workout-reminder"], ["POST", "/workout-reminders/3/answer"],
   ["PUT", "/parent-alerts"], ["POST", "/web-push/subscriptions"], ["POST", "/push-tokens"],
   ["GET", "/household/kiosk-screens"], ["PUT", "/household/kiosk-voice"], ["GET", "/admin/users/x/password-links"],
+  ["GET", "/household/kiosk-screens/music-rooms"],
   // Homie's style (Calm / Hype), an ordinary household voice setting like the one above.
   ["PUT", "/household/kiosk-voice/style"],
 ]) {
@@ -144,6 +148,7 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /web-push/public-key": "a public key",
   "PUT /properties/:id": "editing a home, allowed since the key began (only DELETE was opened 2026-12-15)",
   "GET /household/kiosk-screens": "read only list of paired screens; changing or removing one is denied",
+  "GET /household/kiosk-screens/music-rooms": "read only list of the household's Sonos rooms to tick for a gym screen; saving them is denied",
   "POST /relay/pair": "the Sonos relay device's own Bearer token: the key's middleware never handles /relay",
   "POST /relay/poll": "the Sonos relay device's own Bearer token",
   "POST /relay/state": "the Sonos relay device's own Bearer token",

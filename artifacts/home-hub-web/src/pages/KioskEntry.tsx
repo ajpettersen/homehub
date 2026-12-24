@@ -66,8 +66,8 @@ export default function KioskEntry() {
   }, []);
 
   if (role === null) return <BrandedSplash wall label="Getting the house ready…" />;
-  // Photos on the wall screen come from its own kiosk route; the gym screen shows none.
+  // Photos on each screen come from its own kiosk route (the gym's: its own people's, while its workouts are open).
   return role === "workout"
-    ? <AvatarSourceContext.Provider value="none"><WorkoutScreen /></AvatarSourceContext.Provider>
+    ? <AvatarSourceContext.Provider value="gym"><WorkoutScreen /></AvatarSourceContext.Provider>
     : <AvatarSourceContext.Provider value="kiosk"><Kiosk /></AvatarSourceContext.Provider>;
 }

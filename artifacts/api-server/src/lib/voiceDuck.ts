@@ -40,9 +40,17 @@ export interface DuckOps {
   setSonosVolume(roomId: string, percent: number): Promise<void>;
 }
 
+/** A Sonos group voice lowered: the room its volume was set through, and every room in it then. */
+interface DuckedGroup {
+  roomId: string;
+  from: number;
+  to: number;
+  roomIds?: string[];
+}
+
 interface Duck {
   spotify: { from: number; to: number; speaker: string | null } | null;
-  sonos: Array<{ roomId: string; from: number; to: number }>;
+  sonos: DuckedGroup[];
   ops: DuckOps;
   since: number;
   timer: ReturnType<typeof setTimeout>;
@@ -111,7 +119,12 @@ export async function duckMusic(householdId: number, ops: DuckOps, now = Date.no
   // Each one on its own: one speaker refusing doesn't stop the rest.
   await Promise.all([
     ...plan.sonos.map(async item => {
-      try { await ops.setSonosVolume(item.roomId, item.to); duck.sonos.push({ roomId: item.roomId, from: item.from, to: item.to }); } catch { /* left as it was */ }
+      try {
+        await ops.setSonosVolume(item.roomId, item.to);
+        // Every room the group had, so a volume set by hand in one of them forgets only this group (forgetDuckIn).
+        const roomIds = reading.sonos?.groups.find(group => group.roomIds[0] === item.roomId)?.roomIds ?? [item.roomId];
+        duck.sonos.push({ roomId: item.roomId, from: item.from, to: item.to, roomIds });
+      } catch { /* left as it was */ }
     }),
     plan.spotify ? (async () => {
       try { await ops.setSpotifyVolume(plan.spotify!.to); duck.spotify = { from: plan.spotify!.from, to: plan.spotify!.to, speaker: reading.spotify?.speakerName ? placeKey(reading.spotify.speakerName) : null }; } catch { /* left as it was */ }
@@ -176,6 +189,20 @@ export function forgetDuck(householdId: number): void {
   if (!duck) return;
   clearTimeout(duck.timer);
   ducks.delete(householdId);
+}
+
+/**
+ * Someone set the volume by hand in some rooms only (the gym screen, in its own rooms): what voice
+ * lowered there is theirs now, and whatever it lowered anywhere else (the kitchen's music while Homie
+ * talks there) still comes back. `speakerNames`: those rooms' names, for Spotify playing on one of them.
+ */
+export function forgetDuckIn(householdId: number, roomIds: string[], speakerNames: string[]): void {
+  const duck = ducks.get(householdId);
+  if (!duck) return;
+  duck.sonos = duck.sonos.filter(item => !(item.roomIds ?? [item.roomId]).some(id => roomIds.includes(id)));
+  const here = new Set(speakerNames.map(placeKey));
+  if (duck.spotify?.speaker && here.has(duck.spotify.speaker)) duck.spotify = null;
+  if (!duck.spotify && !duck.sonos.length) forgetDuck(householdId);
 }
 
 export function isDucked(householdId: number): boolean {

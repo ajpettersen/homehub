@@ -92,7 +92,7 @@ for (const name of keypads) {
   const calls = (source.match(/^\s*useKioskPinPad\(\);/gm) ?? []).length;
   assert.ok(calls >= pads, `${name} draws ${pads} keypad(s) but calls useKioskPinPad() ${calls} time(s)`);
 }
-for (const expected of ["KioskExitPinPad.tsx", "GiveStars.tsx", "KioskThermostatPin.tsx"]) {
+for (const expected of ["KioskExitPinPad.tsx", "GiveStars.tsx", "KioskThermostatPin.tsx", "KioskGymLock.tsx"]) {
   assert.ok(keypads.includes(expected), `${expected} is checked`);
 }
 

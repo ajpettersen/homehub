@@ -82,6 +82,7 @@ export * from "./kioskTabletBattery";
 export * from "./kioskSchoolMorning";
 export * from "./kioskMorningExtras";
 export * from "./kioskScreens";
+export * from "./kioskGymSettings";
 export * from "./settingsSuggestions";
 export * from "./homeSnoozes";
 export * from "./kioskTicker";

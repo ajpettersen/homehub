@@ -32,13 +32,15 @@ export type MusicCommand =
   | { kind: "play"; playlistId: string | null; deviceId: string | null; shuffle?: boolean }
   // A search result: any song, album, artist or playlist (lib/musicSearch.ts).
   | { kind: "play_item"; item: MusicItemRef; deviceId: string | null; shuffle?: boolean }
-  | { kind: "pause" }
-  | { kind: "next" }
-  | { kind: "previous" }
-  | { kind: "volume"; percent: number }
+  // `onDevice`: only on that speaker (Spotify's device_id), for a screen that may control only its own place
+  // (the gym screen, lib/gymMusic.ts). Without it, whatever Spotify is playing on.
+  | { kind: "pause"; onDevice?: string }
+  | { kind: "next"; onDevice?: string }
+  | { kind: "previous"; onDevice?: string }
+  | { kind: "volume"; percent: number; onDevice?: string }
   // Spotify's shuffle and repeat for what's playing. Playback state, not the account.
-  | { kind: "shuffle"; on: boolean }
-  | { kind: "repeat"; mode: "off" | "all" | "one" }
+  | { kind: "shuffle"; on: boolean; onDevice?: string }
+  | { kind: "repeat"; mode: "off" | "all" | "one"; onDevice?: string }
   | { kind: "transfer"; deviceId: string };
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -335,6 +337,11 @@ function takeCommandSlot(householdId: number): void {
   commandTimes.set(householdId, [...recent, now]);
 }
 
+/** Spotify's `device_id` for a command aimed at one speaker only, or nothing. */
+function onDevice(deviceId: string | undefined, separator: "?" | "&"): string {
+  return deviceId ? `${separator}device_id=${encodeURIComponent(deviceId)}` : "";
+}
+
 export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
   takeCommandSlot(householdId);
   const now = Date.now();
@@ -368,25 +375,25 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       break;
     }
     case "pause":
-      await session.request("PUT", "/me/player/pause");
+      await session.request("PUT", `/me/player/pause${onDevice(command.onDevice, "?")}`);
       break;
     case "next":
-      await session.request("POST", "/me/player/next");
+      await session.request("POST", `/me/player/next${onDevice(command.onDevice, "?")}`);
       break;
     case "previous":
-      await session.request("POST", "/me/player/previous");
+      await session.request("POST", `/me/player/previous${onDevice(command.onDevice, "?")}`);
       break;
     case "volume":
-      await session.request("PUT", `/me/player/volume?volume_percent=${command.percent}`);
+      await session.request("PUT", `/me/player/volume?volume_percent=${command.percent}${onDevice(command.onDevice, "&")}`);
       break;
     case "transfer":
       await session.request("PUT", "/me/player", { device_ids: [command.deviceId], play: true });
       break;
     case "shuffle":
-      await session.request("PUT", `/me/player/shuffle?state=${command.on ? "true" : "false"}`);
+      await session.request("PUT", `/me/player/shuffle?state=${command.on ? "true" : "false"}${onDevice(command.onDevice, "&")}`);
       break;
     case "repeat":
-      await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}`);
+      await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}${onDevice(command.onDevice, "&")}`);
       break;
   }
   // It worked: show that for a few seconds even if Spotify's next answer is from before it (lib/playbackHold.ts).
