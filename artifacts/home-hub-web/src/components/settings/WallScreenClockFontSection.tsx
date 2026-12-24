@@ -17,6 +17,12 @@ function preview(width: number): string {
   return `min(${2.5 / Math.max(width, 0.85)}rem, calc(20cqw / ${width}))`;
 }
 
+/**
+ * Every sample's clock sits in a row as tall as the tallest one (the narrowest face's), so the
+ * words under it line up across the four choices instead of dropping under the taller clock.
+ */
+const CLOCK_ROW = preview(Math.min(...CLOCK_FONTS.map(face => face.width)));
+
 /** What each half shows under the clock: ordinary words, as a chore reads on the wall screen by day and by night. */
 const SAMPLE_WORDS = ["Feed the dog", "Bedtime story"] as const;
 
@@ -88,7 +94,7 @@ export function WallScreenClockFontSection() {
                 {/* Light and dark, like the wall screen by day and by night: the clock face, then the text face. */}
                 {SAMPLE_WORDS.map((words, i) => (
                   <span key={words} className={`flex min-h-24 min-w-0 flex-col items-center justify-center gap-1 px-2 py-2 text-center ${i === 0 ? "bg-white text-neutral-900" : "bg-neutral-900 text-white"}`} style={{ fontSynthesis: "none" }}>
-                    <span className="leading-none" style={{ fontFamily: clockFontStack(face.id), fontSize: preview(face.width), fontVariantNumeric: "tabular-nums" }}>3:38</span>
+                    <span className="flex items-center leading-none" style={{ height: CLOCK_ROW, fontFamily: clockFontStack(face.id), fontSize: preview(face.width), fontVariantNumeric: "tabular-nums" }}>3:38</span>
                     <span className="break-words text-sm font-medium leading-tight" style={{ fontFamily: textFontStack(face.id) }}>{words}</span>
                   </span>
                 ))}
