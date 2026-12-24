@@ -24,9 +24,20 @@
 //   shows it, and "Cabin trip" there says the house will be empty.
 // - Ring camera batteries (lib/ringBatteryWatch.ts): one push per camera per
 //   low spell (20% or less until it's back to 40%), held by quiet hours.
+// - Coming back (lib/comeBackRules.ts): something still happening is pushed
+//   again on its interval, with the same switch: a thermostat alert every
+//   4 hours (at once when 5°F worse), the hot tablet every hour, and waiting
+//   things (kids' asks, a broken connection, a low camera battery, a home
+//   due for its check) once a day from 9 AM on the parent's clock. Once one
+//   has come back, only its come-backs are sent (a phone added later never
+//   gets the first push and the repeat).
 
 import { homeNameForAlert, REMIND_PUSH_FROM, REMIND_PUSH_UNTIL } from "./homeCheckReminderRules";
 import { batteryAlertWords } from "./ringBatteryRules";
+import { inQuietWindow, localDay, localTime } from "./parentClock";
+import { DAILY_PUSH_UNTIL, comeBackZone, dailyComeBack } from "./comeBackRules";
+
+export { inQuietWindow, localDay, localTime };
 
 export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks", "ringBattery"] as const;
 export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
@@ -89,26 +100,6 @@ export function validTimezone(value: string): boolean {
   }
 }
 
-/** "HH:MM" on a zone's wall clock; UTC when the zone is unusable. */
-export function localTime(now: Date, timezone: string): string {
-  const read = (zone: string) => {
-    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
-    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value ?? "00";
-    return `${part("hour")}:${part("minute")}`;
-  };
-  try {
-    return read(timezone);
-  } catch {
-    return read("UTC");
-  }
-}
-
-/** Whether "HH:MM" falls in [start, end), which may run past midnight. start = end means no quiet time. */
-export function inQuietWindow(time: string, start: string, end: string): boolean {
-  if (start === end) return false;
-  return start < end ? time >= start && time < end : time >= start || time < end;
-}
-
 export function isQuietNow(prefs: ParentAlertPrefs, now: Date, householdZone: string): boolean {
   if (!prefs.quietHours) return false;
   return inQuietWindow(localTime(now, prefs.timezone ?? householdZone), prefs.quietStart, prefs.quietEnd);
@@ -154,6 +145,17 @@ export interface ParentAlert {
   between?: readonly [string, string];
   /** "Back to normal": only to devices that got this alert's key. */
   follows?: string;
+  /** Only this account's devices: a timed come-back is per parent (lib/comeBackRules.ts). */
+  forAccount?: string;
+  /** Sent instead of the alert with this key (its first push): that one isn't planned for the device any more. */
+  supersedes?: string;
+  /**
+   * Comes back once a day while still true: from the parent's daily
+   * come-back time (9 AM, or when their quiet hours end) until 8 PM, never
+   * on the day it started (`since`, or `sinceDay` on the household's clock).
+   * The day is added to `key`.
+   */
+  daily?: { since: number; sinceDay?: string };
   urgent?: boolean;
   ttlSeconds: number;
 }
@@ -181,15 +183,6 @@ export const IDEAS_MORNING_UNTIL = "10:00";
 export const IDEAS_MORNING_LEAD_MS = 60 * 60_000;
 export const IDEAS_COOLDOWN_MS = 30 * 60_000;
 
-/** "YYYY-MM-DD" on a zone's wall clock; UTC when the zone is unusable. */
-export function localDay(now: Date, timezone: string): string {
-  const read = (zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  try {
-    return read(timezone);
-  } catch {
-    return read("UTC");
-  }
-}
 
 /**
  * Whether an idea may be pushed now, on the parent's clock: the evening
@@ -222,6 +215,8 @@ export interface Device {
   subscriptionId: number;
   householdId: number;
   memberId: number;
+  /** The account the device is signed in as (a come-back is per account). */
+  clerkId?: string;
   prefs: ParentAlertPrefs;
   quiet: boolean;
 }
@@ -248,8 +243,10 @@ export interface PlannedAlert {
 
 export interface PlanInput {
   alerts: ParentAlert[];
-  /** Kids' asks still waiting, per kind. */
+  /** Kids' asks still waiting, per kind (the last 12 hours: what a first push may cover). */
   kidAsks: { grocery: KidAsk[]; reward: KidAsk[]; money?: KidAsk[] };
+  /** Every ask still waiting from the last 30 days, per kind: what comes back each morning. */
+  waitingAsks?: { grocery: KidAsk[]; reward: KidAsk[]; money?: KidAsk[] };
   /** Open get-ready ideas for events still ahead. */
   calendarIdeas?: CalendarIdeaRow[];
   /** Each household's clock, for parents who never saved their own zone. */
@@ -264,6 +261,38 @@ export interface PlanInput {
 
 export function lastKidsPushKey(subscriptionId: number, kind: DeliveryKind): string {
   return `${subscriptionId}|${kind}`;
+}
+
+/** A daily come-back's dedupe key for this device right now (`key` plus the parent's day), or null when it isn't time. */
+export function dailyAlertKey(alert: ParentAlert, device: Device, now: number, zones?: ReadonlyMap<number, string>): string | null {
+  if (!alert.daily) return alert.key;
+  const zone = comeBackZone(device.prefs, zones?.get(device.householdId));
+  if (!zone) return null;
+  const at = new Date(now);
+  const today = localDay(at, zone);
+  const back = dailyComeBack(alert.daily.sinceDay ?? localDay(new Date(alert.daily.since), zone), now, device.prefs, zone);
+  if (!back || back.day !== today || localTime(at, zone) >= DAILY_PUSH_UNTIL) return null;
+  return `${alert.key}:${today}`;
+}
+
+/** Whether a daily come-back has happened at least once for this device's parent (so it replaces the first push). */
+function cameBack(alert: ParentAlert, device: Device, now: number, zones?: ReadonlyMap<number, string>): boolean {
+  if (!alert.daily) return true;
+  const zone = comeBackZone(device.prefs, zones?.get(device.householdId));
+  if (!zone) return false;
+  return dailyComeBack(alert.daily.sinceDay ?? localDay(new Date(alert.daily.since), zone), now, device.prefs, zone) !== null;
+}
+
+/** The asks of one kind that come back to this device's parent today, and the key their push would have. */
+export function kidsComingBack(asks: KidAsk[], device: Device, now: number, zones: ReadonlyMap<number, string> | undefined, tag: string): { asks: KidAsk[]; key: string } | null {
+  const zone = comeBackZone(device.prefs, zones?.get(device.householdId));
+  if (!zone) return null;
+  const at = new Date(now);
+  const today = localDay(at, zone);
+  if (localTime(at, zone) >= DAILY_PUSH_UNTIL) return null;
+  const back = asks.filter(ask => ask.householdId === device.householdId
+    && dailyComeBack(localDay(new Date(ask.createdAt), zone), now, device.prefs, zone)?.day === today);
+  return back.length > 0 ? { asks: back, key: `${tag}-again:${device.householdId}:${today}` } : null;
 }
 
 function firstName(name: string | null): string | null {
@@ -302,6 +331,12 @@ export function kidsAskMessage(kind: "grocery" | "reward" | "money", asks: KidAs
   return { title, body };
 }
 
+/** "Grocery ask still waiting", "2 reward asks still waiting". */
+export function stillWaitingTitle(kind: "grocery" | "reward" | "money", count: number): string {
+  const noun = kind === "grocery" ? "grocery ask" : kind === "money" ? "Invest ask" : "reward ask";
+  return count === 1 ? `${noun[0]!.toUpperCase()}${noun.slice(1)} still waiting` : `${count} ${noun}s still waiting`;
+}
+
 function listNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "Someone";
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
@@ -322,8 +357,16 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
   const planned: PlannedAlert[] = [];
   for (const device of input.devices) {
     const mine: PlannedAlert[] = [];
-    for (const alert of input.alerts) {
-      if (alert.householdId !== device.householdId) continue;
+    const applicable = input.alerts.filter(alert => alert.householdId === device.householdId
+      && (!alert.forAccount || alert.forAccount === device.clerkId));
+    // Once something has come back, only its come-backs are sent.
+    const superseded = new Set(applicable.flatMap(alert =>
+      alert.supersedes && cameBack(alert, device, input.now, input.zones) ? [alert.supersedes] : []));
+    for (const listed of applicable) {
+      if (superseded.has(listed.key)) continue;
+      const dailyKey = dailyAlertKey(listed, device, input.now, input.zones);
+      if (dailyKey === null) continue;
+      const alert = dailyKey === listed.key ? listed : { ...listed, key: dailyKey };
       if (!device.prefs[alert.kind]) continue;
       if (device.quiet && !alert.ignoresQuiet) continue;
       if (alert.between) {
@@ -343,13 +386,35 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
     }
     if (device.prefs.kidsAsks && !device.quiet) {
       for (const kind of KIDS_KINDS) {
+        // Still waiting from an earlier day: one push per kind each morning (none while a new-asks push goes).
+        const again = kidsComingBack(input.waitingAsks?.[kind.ask] ?? [], device, input.now, input.zones, kind.tag);
         const last = input.lastKidsPush.get(lastKidsPushKey(device.subscriptionId, kind.deliveryKind));
-        if (last && input.now - last.at < KIDS_ASK_COOLDOWN_MS) continue;
+        const pushAgain = () => {
+          if (!again || input.sent.has(dedupeKey(again.key, device.subscriptionId))) return;
+          const words = kidsAskMessage(kind.ask, again.asks);
+          mine.push({
+            device,
+            dedupeKey: dedupeKey(again.key, device.subscriptionId),
+            alert: {
+              kind: "kidsAsks",
+              householdId: device.householdId,
+              deliveryKind: kind.deliveryKind,
+              key: again.key,
+              entityId: Math.max(...again.asks.map(ask => ask.id)),
+              title: stillWaitingTitle(kind.ask, again.asks.length),
+              body: words.body,
+              url: kind.url,
+              tag: kind.tag,
+              ttlSeconds: 6 * 60 * 60,
+            },
+          });
+        };
+        if (last && input.now - last.at < KIDS_ASK_COOLDOWN_MS) { pushAgain(); continue; }
         const asks = (input.kidAsks[kind.ask] ?? []).filter(ask =>
           ask.householdId === device.householdId
           && input.now - ask.createdAt <= KIDS_ASK_MAX_AGE_MS
           && (!last || ask.id > last.entityId));
-        if (asks.length === 0) continue;
+        if (asks.length === 0) { pushAgain(); continue; }
         const newest = Math.max(...asks.map(ask => ask.id));
         const alertKey = `${kind.tag}:${device.householdId}:${newest}`;
         const key = dedupeKey(alertKey, device.subscriptionId);
@@ -603,6 +668,41 @@ export function ringBatteryAlert(row: { id: number; householdId: number; name: s
     tag: `ring-battery-${row.id}`,
     ttlSeconds: 12 * 60 * 60,
   };
+}
+
+// ── coming back (lib/comeBackRules.ts) ─────────────────────────────────────────
+
+/** A thermostat alert that came back to one parent (home_item_returns): the reading then, the same tag, and it replaces the first push. */
+export function thermostatAgainAlert(row: ThermostatAlertRow, back: { clerkId: string; at: number; readingF: number | null }): ParentAlert {
+  const first = thermostatRaisedAlert({ ...row, temperatureF: back.readingF ?? row.temperatureF });
+  const place = row.place || "Home";
+  const title = row.kind === "low" ? `${place} is still cold` : row.kind === "high" ? `${place} is still hot` : "Thermostat still not reporting";
+  return { ...first, title: title.slice(0, 60), key: `${first.key}:again:${back.at}`, forAccount: back.clerkId, supersedes: first.key };
+}
+
+/** The wall tablet still hot, come back to one parent. Quiet hours were already waited out when it came back. */
+export function tabletAgainAlert(householdId: number, startedAt: number, temperatureF: number | null, back: { clerkId: string; at: number }): ParentAlert {
+  const first = tabletHotAlert(householdId, startedAt, temperatureF);
+  return { ...first, title: "Wall tablet is still hot", key: `${first.key}:again:${back.at}`, forAccount: back.clerkId, supersedes: first.key, ignoresQuiet: true };
+}
+
+/** A connection still broken: again each morning. */
+export function connectionAgainAlert(row: { id: number; householdId: number; label: string; problem: string; link: string | null; since: number }): ParentAlert | null {
+  const first = connectionAlert(row);
+  if (!first) return null;
+  return { ...first, title: "HomeHub still needs you", key: `conn-again:${row.householdId}:${row.id}`, supersedes: first.key, daily: { since: row.since } };
+}
+
+/** A Ring camera battery still low: again each morning. */
+export function ringBatteryAgainAlert(row: { id: number; householdId: number; name: string; detail: string | null; since: number }): ParentAlert {
+  const first = ringBatteryAlert(row);
+  return { ...first, key: `ring-battery-again:${row.householdId}:${row.id}`, supersedes: first.key, daily: { since: row.since } };
+}
+
+/** A home still due for its check: again each morning of its two weeks (the first push came on the day it was due). */
+export function homeCheckAgainAlert(row: { householdId: number; propertyId: number; name: string; dueDay: string }): ParentAlert {
+  const first = homeCheckDueAlert(row);
+  return { ...first, key: `home-check-again:${row.propertyId}:${row.dueDay}`, supersedes: first.key, between: undefined, daily: { since: 0, sinceDay: row.dueDay } };
 }
 
 /** What a push carries: kept small (web push allows about 4 KB; these are well under 512 bytes). */

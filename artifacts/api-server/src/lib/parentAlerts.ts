@@ -11,13 +11,14 @@
 // Signed-in app only: nothing here is reachable from /api/kiosk or voice.
 // Logs carry kinds and counts only, never what a push said.
 
-import { and, desc, eq, gt, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   db,
   calendarSuggestionsTable,
   familyMembersTable,
   groceryRequestsTable,
   householdActivityTable,
+  homeItemReturnsTable,
   kioskTabletBatteryTable,
   notificationDeliveryTable,
   parentAlertSettingsTable,
@@ -40,8 +41,15 @@ import { onDoorEvent } from "./ringDoorEvents";
 import {
   CLEAR_MAX_AGE_MS,
   KIDS_ASK_MAX_AGE_MS,
+  connectionAgainAlert,
   connectionAlert,
+  dailyAlertKey,
   doorbellAlert,
+  homeCheckAgainAlert,
+  kidsComingBack,
+  ringBatteryAgainAlert,
+  tabletAgainAlert,
+  thermostatAgainAlert,
   isQuietNow,
   homeCheckDueAlert,
   lastKidsPushKey,
@@ -64,6 +72,7 @@ import {
 import { keepRingBatteriesInLine, lowRingBatteries, onRingBatteryError, watchRingBatteries } from "./ringBatteryWatch";
 import { guessedGroceryAsks } from "./voiceAskerMarks";
 import { dueHomeChecks } from "./homeCheckReminders";
+import { tabletItemKey, thermostatItemKey, timedComeBack } from "./comeBackRules";
 
 /** Missing table (42P01) or column (42703): migration 0121 hasn't been applied. */
 
@@ -206,6 +215,7 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
     endpoint: webPushSubscriptionsTable.endpoint,
     keys: webPushSubscriptionsTable.keys,
     memberId: familyMembersTable.id,
+    clerkId: webPushSubscriptionsTable.clerkId,
   }).from(webPushSubscriptionsTable)
     .innerJoin(userProfilesTable, and(
       eq(userProfilesTable.clerkId, webPushSubscriptionsTable.clerkId),
@@ -237,6 +247,7 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
       subscriptionId: row.subscriptionId,
       householdId: row.householdId,
       memberId: row.memberId,
+      clerkId: row.clerkId,
       endpoint: row.endpoint,
       keys: row.keys as { p256dh: string; auth: string },
       prefs,
@@ -265,13 +276,16 @@ async function connectionAlerts(householdIds: number[], now: number): Promise<Pa
     label: householdActivityTable.actorLabel,
     problem: householdActivityTable.detail,
     link: householdActivityTable.link,
+    updatedAt: householdActivityTable.updatedAt,
   }).from(householdActivityTable).where(and(
     inArray(householdActivityTable.householdId, householdIds),
     eq(householdActivityTable.kind, "connection.broken"),
   ));
   return rows.flatMap(row => {
-    const alert = connectionAlert({ id: row.id, householdId: row.householdId, label: row.label ?? "", problem: row.problem ?? "", link: row.link });
-    return alert ? [alert] : [];
+    const shaped = { id: row.id, householdId: row.householdId, label: row.label ?? "", problem: row.problem ?? "", link: row.link, since: row.updatedAt.getTime() };
+    const first = connectionAlert(shaped);
+    const again = connectionAgainAlert(shaped);
+    return [first, again].filter((alert): alert is ParentAlert => alert !== null);
   });
 }
 
@@ -284,9 +298,14 @@ async function tabletAlerts(householdIds: number[], now: number): Promise<Parent
     throw err;
   }
   const alerts: ParentAlert[] = [];
+  const returns = await recentReturns(householdIds, now);
   for (const row of rows) {
     if (row.alertStartedAt) {
-      alerts.push(tabletHotAlert(row.householdId, row.alertStartedAt.getTime(), row.temperatureF));
+      const startedAt = row.alertStartedAt.getTime();
+      alerts.push(tabletHotAlert(row.householdId, startedAt, row.temperatureF));
+      for (const back of returns.get(`${row.householdId}|${tabletItemKey(startedAt)}`) ?? []) {
+        alerts.push(tabletAgainAlert(row.householdId, startedAt, row.temperatureF, back));
+      }
     } else if (row.alertClearedAt && now - row.alertClearedAt.getTime() <= CLEAR_MAX_AGE_MS) {
       // The row forgets when the alert started once it clears, so "cooled
       // down" follows the last hot push this household was sent before then.
@@ -316,6 +335,7 @@ async function thermostatAlerts(householdIds: number[], now: number): Promise<Pa
     throw err;
   }
   const alerts: ParentAlert[] = [];
+  const returns = await recentReturns([...new Set(rows.filter(row => !row.clearedAt).map(row => row.householdId))], now);
   for (const householdId of new Set(rows.map(row => row.householdId))) {
     const mine = rows.filter(row => row.householdId === householdId);
     // Old sign-in alert rows: a lost sign-in is a connection alert now.
@@ -327,7 +347,10 @@ async function thermostatAlerts(householdIds: number[], now: number): Promise<Pa
       const limits = settings.get(row.thermostatKey) ?? settingsOrDefaults(undefined);
       if (!row.clearedAt) {
         // Shown in the app and on the wall screen only while it's still happening.
-        if (limits.alertsEnabled && stillHappening(row, entries, settings)) alerts.push(thermostatRaisedAlert(row));
+        if (limits.alertsEnabled && stillHappening(row, entries, settings)) {
+          alerts.push(thermostatRaisedAlert(row));
+          for (const back of returns.get(`${householdId}|${thermostatItemKey(row.id)}`) ?? []) alerts.push(thermostatAgainAlert(row, back));
+        }
         continue;
       }
       // "Back to normal" only for a real recovery: the thermostat is still
@@ -368,7 +391,7 @@ async function ringBatteryAlerts(devices: Device[], report: Reporter): Promise<P
   const { problems } = await watchRingBatteries(watching, { store: ringTokenStore });
   for (const problem of new Set(problems)) if (problem !== "not_connected") report("ring batteries", problem);
   const rows = await lowRingBatteries([...new Set(wanting.map(device => device.householdId))]);
-  return rows.map(ringBatteryAlert);
+  return rows.flatMap(row => [ringBatteryAlert(row), ringBatteryAgainAlert(row)]);
 }
 
 function stopWatchingRings(): ParentAlert[] {
@@ -376,8 +399,9 @@ function stopWatchingRings(): ParentAlert[] {
   return [];
 }
 
-async function kidAsks(householdIds: number[], now: number): Promise<{ grocery: KidAsk[]; reward: KidAsk[]; money: KidAsk[] }> {
-  const since = new Date(now - KIDS_ASK_MAX_AGE_MS);
+/** Kids' asks still waiting from the last `maxAgeMs` (12 hours for a first push; 30 days for what comes back each morning). */
+async function kidAsks(householdIds: number[], now: number, maxAgeMs = KIDS_ASK_MAX_AGE_MS): Promise<{ grocery: KidAsk[]; reward: KidAsk[]; money: KidAsk[] }> {
+  const since = new Date(now - maxAgeMs);
   const [grocery, reward] = await Promise.all([
     db.select({ id: groceryRequestsTable.id, householdId: groceryRequestsTable.householdId, name: familyMembersTable.name, createdAt: groceryRequestsTable.createdAt })
       .from(groceryRequestsTable)
@@ -428,7 +452,145 @@ async function calendarIdeas(householdIds: number[], now: number): Promise<Calen
 /** Homes whose photo check-up came due in the last two weeks, each on its household's clock (lib/homeCheckReminders.ts). */
 async function homeCheckAlerts(householdIds: number[], zones: Map<number, string>, now: Date): Promise<ParentAlert[]> {
   const due = await dueHomeChecks(householdIds, householdId => zones.get(householdId) ?? "UTC", now);
-  return due.map(homeCheckDueAlert);
+  return due.flatMap(row => [homeCheckDueAlert(row), homeCheckAgainAlert(row)]);
+}
+
+// ── coming back (lib/comeBackRules.ts, migration 0153) ──────────────────────
+
+/** A come-back this old isn't pushed to a phone that missed it: the next one will come. */
+const AGAIN_PUSH_MAX_AGE_MS = 2 * 60 * 60_000;
+
+/** Timed come-backs (thermostat, tablet) of the last two hours, by "householdId|itemKey". Empty before 0153. */
+async function recentReturns(householdIds: number[], now: number): Promise<Map<string, Array<{ clerkId: string; at: number; readingF: number | null }>>> {
+  const map = new Map<string, Array<{ clerkId: string; at: number; readingF: number | null }>>();
+  if (householdIds.length === 0) return map;
+  try {
+    const rows = await db.select().from(homeItemReturnsTable).where(and(
+      inArray(homeItemReturnsTable.householdId, householdIds),
+      gt(homeItemReturnsTable.cameBackAt, new Date(now - AGAIN_PUSH_MAX_AGE_MS)),
+    ));
+    for (const row of rows) {
+      const key = `${row.householdId}|${row.itemKey}`;
+      map.set(key, [...(map.get(key) ?? []), { clerkId: row.clerkId, at: row.cameBackAt.getTime(), readingF: row.readingF }]);
+    }
+  } catch (err) {
+    if (!needsMigration(err)) throw err;
+  }
+  return map;
+}
+
+/** Parent accounts (as for devices, phone or not) in these households, with their switches and whether it's quiet for them now. */
+async function parentAccounts(householdIds: number[], now: Date): Promise<Array<{ clerkId: string; householdId: number; quiet: boolean }>> {
+  if (householdIds.length === 0) return [];
+  const rows = await db.select({ clerkId: userProfilesTable.clerkId, householdId: familyMembersTable.householdId, memberId: familyMembersTable.id })
+    .from(userProfilesTable)
+    .innerJoin(familyMembersTable, and(
+      eq(familyMembersTable.id, userProfilesTable.linkedFamilyMemberId),
+      eq(familyMembersTable.householdId, userProfilesTable.householdId),
+      eq(familyMembersTable.role, "parent"),
+    ))
+    .where(and(
+      eq(userProfilesTable.role, "family"),
+      inArray(familyMembersTable.householdId, householdIds),
+      sql`EXISTS (SELECT 1 FROM ${userSessionsTable} WHERE ${userSessionsTable.clerkId} = ${userProfilesTable.clerkId} AND ${userSessionsTable.expiresAt} > ${now})`,
+    ));
+  if (rows.length === 0) return [];
+  const zones = await householdZones(householdIds);
+  let settings: SettingsRow[] = [];
+  try {
+    settings = await selectSettings(inArray(parentAlertSettingsTable.householdId, householdIds));
+  } catch (err) {
+    if (!needsMigration(err)) throw err;
+  }
+  const byMember = new Map(settings.map(row => [`${row.householdId}:${row.memberId}`, row]));
+  return rows.map(row => ({
+    clerkId: row.clerkId,
+    householdId: row.householdId,
+    quiet: isQuietNow(prefsOrDefaults(byMember.get(`${row.householdId}:${row.memberId}`)), now, zones.get(row.householdId) ?? "UTC"),
+  }));
+}
+
+/**
+ * Puts a thermostat alert still past its limit, or the tablet still hot,
+ * back in front of each parent on its interval (home_item_returns): Home
+ * shows it as new again, and the planner pushes it. Rows for things that
+ * ended are deleted. Nothing before 0153. Returns how many came back.
+ */
+export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promise<number> {
+  const nowMs = now.getTime();
+  const only = onlyHouseholds ? inArray(homeItemReturnsTable.householdId, onlyHouseholds) : undefined;
+  let existing: Array<typeof homeItemReturnsTable.$inferSelect>;
+  try {
+    existing = await db.select().from(homeItemReturnsTable).where(only);
+  } catch (err) {
+    if (needsMigration(err)) return 0;
+    throw err;
+  }
+  type Live = { householdId: number; key: string; kind: "low" | "high" | "offline" | "tablet"; startedAt: number; startF: number | null; nowF: number | null };
+  const live: Live[] = [];
+  const thermostats = await db.select().from(thermostatAlertsTable).where(and(
+    isNull(thermostatAlertsTable.clearedAt),
+    onlyHouseholds ? inArray(thermostatAlertsTable.householdId, onlyHouseholds) : undefined,
+  )).catch((err): Array<typeof thermostatAlertsTable.$inferSelect> => { if (needsMigration(err)) return []; throw err; });
+  for (const householdId of new Set(thermostats.map(row => row.householdId))) {
+    const signInKeys = new Set((["ecobee", "honeywell"] as const).map(provider => signInAlertKey(householdId, provider)));
+    const entries = cachedThermostatEntries(householdId);
+    const settings = await loadThermostatSettings(householdId);
+    for (const row of thermostats.filter(candidate => candidate.householdId === householdId)) {
+      if (signInKeys.has(row.thermostatKey)) continue;
+      if (!(settings.get(row.thermostatKey) ?? settingsOrDefaults(undefined)).alertsEnabled || !stillHappening(row, entries, settings)) continue;
+      const entry = entries.find(candidate => candidate.key === row.thermostatKey);
+      const reporting = entry && !entry.stale && entry.reading.online && entry.reading.temperature !== null;
+      live.push({
+        householdId, key: thermostatItemKey(row.id), kind: row.kind, startedAt: row.startedAt.getTime(),
+        startF: row.temperatureF, nowF: reporting ? toF(entry.reading.temperature!, entry.reading.unit) : null,
+      });
+    }
+  }
+  const tablets = await db.select({ householdId: kioskTabletBatteryTable.householdId, startedAt: kioskTabletBatteryTable.alertStartedAt })
+    .from(kioskTabletBatteryTable)
+    .where(and(isNotNull(kioskTabletBatteryTable.alertStartedAt), onlyHouseholds ? inArray(kioskTabletBatteryTable.householdId, onlyHouseholds) : undefined))
+    .catch((err): Array<{ householdId: number; startedAt: Date | null }> => { if (needsMigration(err)) return []; throw err; });
+  for (const row of tablets) {
+    if (!row.startedAt) continue;
+    live.push({ householdId: row.householdId, key: tabletItemKey(row.startedAt.getTime()), kind: "tablet", startedAt: row.startedAt.getTime(), startF: null, nowF: null });
+  }
+
+  // Ended: the alert cleared, or a new hot spell started.
+  const liveKeys = new Set(live.map(item => `${item.householdId}|${item.key}`));
+  for (const row of existing.filter(candidate => !liveKeys.has(`${candidate.householdId}|${candidate.itemKey}`))) {
+    await db.delete(homeItemReturnsTable).where(and(
+      eq(homeItemReturnsTable.householdId, row.householdId),
+      eq(homeItemReturnsTable.clerkId, row.clerkId),
+      eq(homeItemReturnsTable.itemKey, row.itemKey),
+    ));
+  }
+  if (live.length === 0) return 0;
+
+  const previous = new Map(existing.map(row => [`${row.householdId}|${row.clerkId}|${row.itemKey}`, row]));
+  let came = 0;
+  for (const account of await parentAccounts([...new Set(live.map(item => item.householdId))], now)) {
+    for (const item of live.filter(candidate => candidate.householdId === account.householdId)) {
+      const last = previous.get(`${item.householdId}|${account.clerkId}|${item.key}`);
+      const decision = timedComeBack({
+        kind: item.kind,
+        lastAt: last ? last.cameBackAt.getTime() : item.startedAt,
+        lastF: last ? last.readingF : item.startF,
+        nowF: item.nowF,
+        now: nowMs,
+        quiet: account.quiet,
+      });
+      if (!decision) continue;
+      came += 1;
+      await db.insert(homeItemReturnsTable)
+        .values({ householdId: item.householdId, clerkId: account.clerkId, itemKey: item.key, cameBackAt: now, readingF: item.nowF })
+        .onConflictDoUpdate({
+          target: [homeItemReturnsTable.householdId, homeItemReturnsTable.clerkId, homeItemReturnsTable.itemKey],
+          set: { cameBackAt: now, readingF: item.nowF },
+        });
+    }
+  }
+  return came;
 }
 
 // ── what was sent ────────────────────────────────────────────────────────────
@@ -439,6 +601,9 @@ async function sentKeys(keys: string[]): Promise<Set<string>> {
     .where(and(inArray(notificationDeliveryTable.dedupeKey, keys), isNotNull(notificationDeliveryTable.sentAt)));
   return new Set(rows.map(row => row.key));
 }
+
+/** Kids' asks this old still come back each morning (Activity keeps a month). */
+const WAITING_ASKS_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 
 const KIDS_DELIVERY_KINDS: DeliveryKind[] = ["parent.kids-grocery", "parent.kids-reward", "parent.kids-money"];
 /** Grouped pushes whose last one per device decides the next (kids' asks, calendar ideas). */
@@ -552,6 +717,12 @@ export function kickParentAlerts(): void {
  * tests (the dev database has other households).
  */
 export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseholds?: number[]): Promise<{ plans: Array<PlannedAlert & { device: ParentDevice }>; zones: Map<number, string> }> {
+  // First, what comes back to each parent now (Home too, phone or not), so this run can push it.
+  try {
+    await runComeBacks(now, onlyHouseholds);
+  } catch (err) {
+    report("come backs", (err as { code?: string })?.code ?? (err instanceof Error ? err.name : undefined));
+  }
   const found = await parentDevices(now);
   const devices = onlyHouseholds ? found.devices.filter(device => onlyHouseholds.includes(device.householdId)) : found.devices;
   if (devices.length === 0) {
@@ -571,27 +742,40 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
   };
   const anyWants = (kind: keyof ParentAlertPrefs) => devices.some(device => device.prefs[kind] === true);
   const doorbellDone: Promise<ParentAlert[]> = anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : Promise.resolve(stopWatchingRings());
-  const [connections, tablet, thermostats, doorbell, asks, ideas, homeChecks, ringBatteries] = await Promise.all([
+  const noAsks = { grocery: [] as KidAsk[], reward: [] as KidAsk[], money: [] as KidAsk[] };
+  const [connections, tablet, thermostats, doorbell, asks, waiting, ideas, homeChecks, ringBatteries] = await Promise.all([
     anyWants("connections") ? guard("connections", () => connectionAlerts(householdIds, nowMs), []) : [],
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
     doorbellDone,
-    anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), { grocery: [], reward: [], money: [] }) : { grocery: [], reward: [], money: [] },
+    anyWants("kidsAsks") ? guard("kids", () => kidAsks(householdIds, nowMs), noAsks) : noAsks,
+    anyWants("kidsAsks") ? guard("kids waiting", () => kidAsks(householdIds, nowMs, WAITING_ASKS_MAX_AGE_MS), noAsks) : noAsks,
     anyWants("calendarIdeas") ? guard("calendar ideas", () => calendarIdeas(householdIds, nowMs), [] as CalendarIdeaRow[]) : [] as CalendarIdeaRow[],
     anyWants("homeChecks") ? guard("home checks", () => homeCheckAlerts(householdIds, found.zones, now), [] as ParentAlert[]) : [] as ParentAlert[],
     // After the doorbell watch has had its turn, so a device list it just read is used, not read again.
     anyWants("ringBattery") ? doorbellDone.then(() => guard("ring batteries", () => ringBatteryAlerts(devices, report), [] as ParentAlert[])) : [] as ParentAlert[],
   ]);
   const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks, ...ringBatteries];
-  const keys = devices.flatMap(device => alerts.flatMap(alert => [
-    `parent:${alert.key}:web:${device.subscriptionId}`,
-    ...(alert.follows ? [`parent:${alert.follows}:web:${device.subscriptionId}`] : []),
-  ]));
+  const keys = devices.flatMap(device => [
+    ...alerts.flatMap(alert => {
+      const key = dailyAlertKey(alert, device, nowMs, found.zones);
+      return key === null ? [] : [
+        `parent:${key}:web:${device.subscriptionId}`,
+        ...(alert.follows ? [`parent:${alert.follows}:web:${device.subscriptionId}`] : []),
+      ];
+    }),
+    // Kids' asks still waiting from earlier days, one push per kind each morning.
+    ...(["grocery", "reward", "money"] as const).flatMap(kind => {
+      const again = kidsComingBack(waiting[kind], device, nowMs, found.zones, `kids-${kind}`);
+      return again ? [`parent:${again.key}:web:${device.subscriptionId}`] : [];
+    }),
+  ]);
   const [sent, lastKids] = await Promise.all([
     sentKeys([...new Set(keys)]),
-    asks.grocery.length + asks.reward.length + asks.money.length + ideas.length > 0 ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
+    asks.grocery.length + asks.reward.length + asks.money.length + waiting.grocery.length + waiting.reward.length + waiting.money.length + ideas.length > 0
+      ? lastKidsPushes(householdIds) : Promise.resolve(new Map()),
   ]);
-  const plans = planParentAlerts({ alerts, kidAsks: asks, calendarIdeas: ideas, zones: found.zones, devices, sent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
+  const plans = planParentAlerts({ alerts, kidAsks: asks, waitingAsks: waiting, calendarIdeas: ideas, zones: found.zones, devices, sent, lastKidsPush: lastKids, now: nowMs }) as Array<PlannedAlert & { device: ParentDevice }>;
   return { plans, zones: found.zones };
 }
 
