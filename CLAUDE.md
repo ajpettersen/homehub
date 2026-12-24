@@ -2403,8 +2403,20 @@ screen) or `workout` (a tablet in the gym). Things to know:
   done. `gymBarPlaces` is the one place the tabs are built. Done
   ("Sure?") and Undo work for a planned workout dated today (30 changes a day
   per screen). There's no timer or set tracking (Harper sets the cadence),
-  and workout notes stay in the app. Leaving it is holding the clock, only on
-  a browser signed in to HomeHub. Nothing is logged about workout contents.
+  and workout notes stay in the app. Nothing is logged about workout contents.
+  **No clock bar** (AJ, 2026-12-24: the gym has a wall clock): the tabs
+  start at the top and the "Kiosk mode" label floats over them. On a browser
+  signed in to HomeHub, an Exit button sits in the tab bar and holding the
+  resting screen's date also leaves; the paired tablet shows neither.
+  **Resting screen:** the date big, then the weather now and today's high and
+  low (`GET /api/kiosk/gym/weather`, workout screens only, open while locked,
+  from the cached forecast; only temperature, code, day/night, high and low,
+  never the place, hours or alerts), and the music tile. **Parents' rows** put
+  sets × reps and a short note (≤ 24 letters) after the exercise name when
+  they fit. **A kid's stars** go after their sets, else beside the name, never
+  on their own row. Fakes: `gym=real` / `gym=real-split`, `__gymFakeWeather`.
+  Every forecast read (`getKioskWeather`) is shared per place and waits a
+  minute after a failure (`test:weather-cache`).
 - **Kids' workouts on the gym screen** (AJ, 2026-12-24; migration 0151,
   `kid_routines.shows_on` / `sets`, `kid_routine_sets`;
   `routes/kioskGymKids.ts`, `gymKidWorkouts` / `markGymSet` in

@@ -108,7 +108,7 @@ export function calendarFailingSince(url: string): number | null {
 export function forgetCalendarFailure(url: string): void {
   calendarFailures.delete(url);
 }
-let weatherCache: { at: number; key: string; value: KioskWeather } | null = null;
+const weatherCache = new Map<string, { at: number; value: KioskWeather }>();
 
 /** KIOSK_CALENDAR_ICS_URLS: comma-separated, each either `https://…` or `Label|https://…`. */
 export function parseCalendarSources(value: string | undefined): Array<{ label: string; url: string }> {
@@ -478,18 +478,47 @@ export function dayIconCode(dailyCode: number, cloudMeanPct: number | null | und
   return 3;
 }
 
+const WEATHER_FRESH_MS = 15 * 60_000;
+const WEATHER_USABLE_MS = 6 * 60 * 60_000;
+/** After a forecast that failed, how long before that place is asked for again. */
+export const WEATHER_RETRY_MS = 60_000;
+const MAX_WEATHER_PLACES = 20;
+
+/**
+ * The forecast for a place, asked of Open-Meteo at most once per 15 minutes, or once a minute while it fails,
+ * however many screens and requests want it: they share one read.
+ */
 export async function getKioskWeather(latitude: number, longitude: number): Promise<KioskWeather | null> {
   const key = `${latitude},${longitude}`;
-  if (weatherCache && weatherCache.key === key && Date.now() - weatherCache.at < 15 * 60_000) return weatherCache.value;
-  // An older forecast answers right away while a fresh one is fetched for next time.
-  if (weatherCache && weatherCache.key === key && Date.now() - weatherCache.at < 6 * 60 * 60_000) {
-    if (!weatherRefresh) weatherRefresh = readKioskWeather(latitude, longitude).catch(() => null).finally(() => { weatherRefresh = null; });
-    return weatherCache.value;
+  const kept = weatherCache.get(key);
+  if (kept && Date.now() - kept.at < WEATHER_FRESH_MS) return kept.value;
+  let read = weatherReads.get(key);
+  if (!read) {
+    if (Date.now() - (weatherAskedAt.get(key) ?? 0) < WEATHER_RETRY_MS) return kept?.value ?? null;
+    rememberCapped(weatherAskedAt, key, Date.now());
+    read = readKioskWeather(latitude, longitude).catch(() => null).finally(() => { weatherReads.delete(key); });
+    weatherReads.set(key, read);
   }
-  return readKioskWeather(latitude, longitude);
+  // An older forecast answers right away while a fresh one is fetched for next time.
+  return kept && Date.now() - kept.at < WEATHER_USABLE_MS ? kept.value : read;
 }
 
-let weatherRefresh: Promise<KioskWeather | null> | null = null;
+const weatherReads = new Map<string, Promise<KioskWeather | null>>();
+const weatherAskedAt = new Map<string, number>();
+
+/** Keeps the newest few places. */
+function rememberCapped<T>(map: Map<string, T>, key: string, value: T): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_WEATHER_PLACES) map.delete(map.keys().next().value!);
+}
+
+/** For tests. */
+export function forgetKioskWeather(): void {
+  weatherCache.clear();
+  weatherReads.clear();
+  weatherAskedAt.clear();
+}
 
 async function readKioskWeather(latitude: number, longitude: number): Promise<KioskWeather | null> {
   const key = `${latitude},${longitude}`;
@@ -505,7 +534,7 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
     url.searchParams.set("timezone", "auto");
     url.searchParams.set("forecast_days", "5");
     const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!response.ok) return weatherCache?.key === key ? weatherCache.value : null;
+    if (!response.ok) return weatherCache.get(key)?.value ?? null;
     const data = await response.json() as {
       current: {
         temperature_2m: number; apparent_temperature: number; relative_humidity_2m: number;
@@ -566,9 +595,9 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
       hourly,
       utcOffsetSeconds: typeof data.utc_offset_seconds === "number" ? data.utc_offset_seconds : undefined,
     };
-    weatherCache = { at: Date.now(), key, value };
+    rememberCapped(weatherCache, key, { at: Date.now(), value });
     return value;
   } catch {
-    return weatherCache?.key === key ? weatherCache.value : null;
+    return weatherCache.get(key)?.value ?? null;
   }
 }

@@ -13,6 +13,7 @@ const allowedTests = new Set([
   "voice-cheer-season.test.ts",
   "music-clean-version.test.ts",
   "sonos-state-limits.test.ts",
+  "weather-cache.test.ts",
   "grocery-category-guess.test.ts",
   "sonos-household-pick.test.ts",
   "provider-status.test.ts",
