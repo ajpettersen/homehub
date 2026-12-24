@@ -742,8 +742,9 @@ export const COMMANDS: Array<[string, string, boolean?]> = [
   ["Holden did the dishes", "chore.complete"],
   ["I fed the dog", "chore.complete"],
   ["Daphne finished her homework chore", "chore.complete"],
-  ["make a dinosaur coloring page", "coloring.make"],
-  ["Can you make me a coloring page of a unicorn, please?", "coloring.make"],
+  // Coloring pages are put away (2026-12-23): one fixed line, never the AI.
+  ["make a dinosaur coloring page", "refused"],
+  ["Can you make me a coloring page of a unicorn, please?", "refused"],
   ["show me the sport court", "camera.show"],
   ["who's at the front door", "camera.show"],
   ["is anyone on the porch", "camera.show"],

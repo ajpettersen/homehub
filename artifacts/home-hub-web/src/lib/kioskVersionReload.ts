@@ -6,8 +6,7 @@
 // development). The first one the page sees is the build it runs; when a later
 // summary names another, the page reloads, but only when nobody is using it:
 // no timer ringing, no Talk, no camera, no PIN pad, no guided cooking, no
-// coloring page being drawn, no pop-up up, and nobody has used it for
-// READY_IDLE_MS. Pure, for
+// pop-up up, and nobody has used it for READY_IDLE_MS. Pure, for
 // test/kiosk-version-reload.test.mjs.
 //
 // Used means touched, or answered by Talk. A wake that came to nothing isn't
@@ -31,7 +30,6 @@ export interface ScreenBusy {
   cameraOpen: boolean;
   pinPadOpen: boolean;
   cooking: boolean;
-  drawing: boolean;
   popupUp: boolean;
 }
 

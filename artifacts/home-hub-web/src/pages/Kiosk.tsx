@@ -34,7 +34,6 @@ import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
 import { allMorningRoutinesDone, inMorningWindow, morningKids, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
 import { NOBODY_HOME, choresForHome, departuresForSchool, homeToday, kidsForSchool, routinesForSchool, summaryRoutinesForSchool } from "@/components/kiosk/homeToday";
 import { KioskPopups, useOpenPopups } from "@/components/kiosk/KioskPopups";
-import { kioskDrawing } from "@/lib/kioskDrawing";
 import { RELOADED_AT_KEY, newBuildOut, runningBuild, shouldReloadForBuild, talkWasUsed } from "@/lib/kioskVersionReload";
 import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
@@ -289,7 +288,7 @@ export default function Kiosk() {
   const routineDay = useMemo<RoutineDay>(() => ({ schoolDay: routineSchoolDay, hatchWake: routineHatch }), [routineSchoolDay, routineHatch]);
   // Kids' sections: Teams once a parent set up fantasy teams, Grocery when there are kids to ask.
   const routines = useKioskRoutines(state.kind === "ready", routineDay);
-  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(state.kind === "ready" && state.summary.money ? ["money" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : []), ...(state.kind === "ready" && state.summary.coloringPages ? ["coloring" as const] : [])];
+  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(state.kind === "ready" && state.summary.money ? ["money" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : [])];
   const kidsSectionShown: KidsSection = kidsSections.includes(kidsSection) ? kidsSection : "chores";
   // Switched off (or its time ran out) while open: back to Home.
   useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);
@@ -432,7 +431,7 @@ export default function Kiosk() {
   // Wander off to another tab and the screen finds its own way back to Home.
   const idleResetFor = useRef<number | null>(null);
   useEffect(() => {
-    // Home too: an open sheet there (the thermostats, the message board) closes, once per quiet spell.
+    // Home too: an open view there (the thermostats) closes, once per quiet spell.
     const timer = window.setInterval(() => {
       if (!idleBackToHome(Date.now(), lastTouch.current, idleResetFor.current, BACK_TO_HOME_MS)) return;
       idleResetFor.current = lastTouch.current;
@@ -681,13 +680,11 @@ export default function Kiosk() {
   useEffect(() => {
     if (!newBuildOut(runningBuildId.current, readySummary?.buildId)) newBuildSince.current = null;
     else newBuildSince.current ??= Date.now();
-    // Someone waiting for a coloring page doesn't touch the screen; they still get to see and print it.
-    if (kioskDrawing()) lastUsed.current = Date.now();
     let lastReloadAt: number | null = null;
     try { const saved = Number(localStorage.getItem(RELOADED_AT_KEY)); lastReloadAt = Number.isFinite(saved) && saved > 0 ? saved : null; } catch { /* blocked */ }
     const reload = shouldReloadForBuild({
       running: runningBuildId.current, latest: readySummary?.buildId,
-      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, drawing: kioskDrawing(), popupUp: popupsUp || dueReminders.length > 0 },
+      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, popupUp: popupsUp || dueReminders.length > 0 },
       lastUsed: lastUsed.current, outSince: newBuildSince.current, now: now.getTime(), lastReloadAt,
     });
     if (!reload) return;
@@ -743,14 +740,14 @@ export default function Kiosk() {
     : undefined;
   // Everyone the screen knows, so two people never share a dot's letters.
   const dotPeople = dotLabels([
-    ...(summary.notes?.people ?? []),
+    ...(summary.people ?? []),
     ...(summary.kids ?? []),
     ...(summary.points?.kids ?? []),
     ...summary.chores.flatMap(chore => (chore.assigneeName ? [{ name: chore.assigneeName, initials: chore.assigneeInitials }] : [])),
   ]);
   // Who has a photo is known by member id; chores and reminders name people, so map names to ids.
   const avatarNames = idsByName([
-    ...(summary.notes?.people ?? []),
+    ...(summary.people ?? []),
     ...(summary.kids ?? []),
     ...(summary.points?.kids ?? []).map(kid => ({ id: kid.memberId, name: kid.name })),
     ...summary.calendar.events.flatMap(event => event.people ?? []).filter(person => person.id !== "0"),
@@ -801,7 +798,7 @@ export default function Kiosk() {
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
         )}
-        {tab === "home" && !morningShowing && <HomeTab onOpenKid={name => { lastTouch.current = Date.now(); setChoreFocus({ name, at: Date.now() }); setKidsSection("chores"); setTab("kids"); }} morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={homeSummary} routineDay={routineDay} choresSetAside={choresSetAside} everyoneHome={home.everyone} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
+        {tab === "home" && !morningShowing && <HomeTab onOpenKid={name => { lastTouch.current = Date.now(); setChoreFocus({ name, at: Date.now() }); setKidsSection("chores"); setTab("kids"); }} morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={homeSummary} routineDay={routineDay} choresSetAside={choresSetAside} everyoneHome={home.everyone} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
           <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} todayItems={{ reminders: summary.reminders, departures: summary.departures ?? [] }} /></div>

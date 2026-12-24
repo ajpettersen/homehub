@@ -28,9 +28,9 @@ import android.webkit.WebViewClient;
  * When a newer version of this app is published, an "Update to v9" button shows in the top-right
  * corner (UpdateButton); tapping it asks for the exit PIN and updates as the status screen does (UpdateFlow),
  * with every step and problem shown right there under the button.
- * The page has two ways to reach the app: Kids → Coloring's Print goes through ColoringPrinter, and the
- * battery reading and warning temperature go over a private message channel (offerChannel), as does Homie's
- * voice on the tablet itself (TabletVoice, app 12: Android's WebView can't speak by itself).
+ * The page reaches the app only over a private message channel (offerChannel): the battery reading and
+ * warning temperature, and Homie's voice on the tablet itself (TabletVoice, app 12: Android's WebView can't
+ * speak by itself). No addJavascriptInterface bridge (the coloring-page printer was put away, 2026-12-23).
  */
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
@@ -56,8 +56,6 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setSupportMultipleWindows(false);
-        // Kids → Coloring's Print button: prints one of HomeHub's own coloring pages by its id (ColoringPrinter).
-        web.addJavascriptInterface(new ColoringPrinter(this, web, BuildConfig.HOMEHUB_HOST), ColoringPrinter.JS_NAME);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
