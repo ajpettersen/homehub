@@ -2,13 +2,14 @@
 // the rule on its own, then against the fake Sonos with a stubbed Spotify that
 // reports an old session (the owner's "pauses for a second, then keeps playing").
 import assert from "node:assert/strict";
-import { controlFailedMessage, controlPlayback, controlProblem, pickPlaybackSource, type ControlTrace } from "../src/lib/musicControl";
+import { controlFailedMessage, controlPlayback, controlPlaybackIn, controlProblem, pickPlaybackSource, type ControlTrace } from "../src/lib/musicControl";
 import { forgetSonosPlace } from "../src/lib/lastSonosPlace";
 import { PLAYBACK_HOLD, forgetPlaybackHolds } from "../src/lib/playbackHold";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
-import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
-import { SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
+import { forgetSonosCache, getSonosState, takeCommandSlot } from "../src/lib/kioskSonos";
+import { SonosError, forgetSonosSession, type SonosTokenStore } from "../src/lib/sonosClient";
 import { SpotifyError, type SpotifyTokenStore } from "../src/lib/spotifyClient";
+import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
 import { cleanRelayGroups, forgetRelayGroups, noteRelayGroups } from "../src/lib/sonosRelayNowPlaying";
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, fakePlay, startFakeSonos } from "./fake-sonos.mjs";
 
@@ -95,9 +96,10 @@ const fakeState = createFakeSonosState([[SPORT, "Sport Court"], [KITCHEN, "Kitch
 const fake = await startFakeSonos({ state: fakeState });
 process.env.SONOS_LOGIN_URL = fake.loginUrl;
 process.env.SONOS_API_URL = fake.apiUrl;
+let sonosLogin = "rt-1";
 const sonosStore: SonosTokenStore = {
-  async load() { return { refreshToken: "rt-1", sonosHouseholdId: FAKE_HOUSEHOLD, needsReconnect: false }; },
-  async saveRefreshToken() {},
+  async load() { return { refreshToken: sonosLogin, sonosHouseholdId: FAKE_HOUSEHOLD, needsReconnect: false }; },
+  async saveRefreshToken(_householdId, token) { sonosLogin = token; },
   async markNeedsReconnect() {},
 };
 const sonos = { config: { clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET, redirectUri: "https://home.test/api/sonos/callback" }, store: sonosStore };
@@ -288,6 +290,154 @@ try {
     // Spotify takes a moment: its next answer still says playing.
     const state = await getMusicState(1, spotify.config, spotify.store);
     assert.equal(state.nowPlaying?.isPlaying, false);
+  });
+
+  // ── Sonos refusing HomeHub (2026-12-24: 429 to every look) ──
+  // The wall screen app's relay does it over the home network; without one, Spotify when it's what's playing;
+  // else an honest error, never "paused already" with the music still on.
+  const relayDid: Array<Record<string, unknown>> = [];
+  const relayOn = async (run: () => Promise<void>) => {
+    let on = true;
+    const rooms = [{ uuid: SPORT, name: "Sport Court" }, { uuid: KITCHEN, name: "Kitchen" }];
+    const loop = (async () => {
+      let results: Array<{ id: string; ok: boolean }> = [];
+      while (on) {
+        const items = await relayPoll(1, 9, rooms, results, { waitMs: 20 });
+        results = items.map(item => { relayDid.push(item.command as Record<string, unknown>); return { id: item.id, ok: true }; });
+      }
+    })();
+    try { await run(); } finally { on = false; await loop; resetRelays(); }
+  };
+  const refusing = async (playing: boolean) => {
+    fakeState.rateLimit = 0;
+    forgetSonosSession(1);
+    fresh();
+    forgetSonosPlace(1);
+    forgetRelayGroups(1);
+    forgetPlaybackHolds();
+    relayDid.length = 0;
+    fakeState.groups.clear();
+    if (playing) fakePlay(fakeState, [SPORT], "Relay song");
+    fakeState.groups.set(`${KITCHEN}:idle`, { coordinatorId: KITCHEN, playerIds: [KITCHEN], playback: "PLAYBACK_STATE_IDLE", volume: 20, track: null });
+    fakeState.rateLimit = 1000;
+  };
+  const place = { roomIds: [SPORT], roomNames: ["Sport Court"] };
+  const spotifyOn = (name: string, restricted: boolean) => ({
+    is_playing: true,
+    item: { type: "track", name: "Song", artists: [{ name: "Someone" }], album: { images: [] }, duration_ms: 200_000 },
+    device: { id: `sp-${name}`, name, type: name.includes("phone") ? "Smartphone" : "Speaker", is_active: true, is_restricted: restricted, volume_percent: 30 },
+    actions: { disallows: {} },
+  });
+
+  await test("Sonos refusing: the relay pauses, skips and sets the volume, in the kitchen and in the gym's rooms", async () => {
+    player = null;
+    for (const gym of [false, true]) {
+      await refusing(true);
+      await relayOn(async () => {
+        await noteRelayGroups(1, relaySays("PLAYING"), null);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        assert.equal(await sportState(), "playing", "the relay's rooms and report stand in");
+        const send = (control: Parameters<typeof controlPlayback>[1], trace: ControlTrace = {}) =>
+          (gym ? controlPlaybackIn(1, place, control, { spotify, sonos }, trace as never) : controlPlayback(1, control, { spotify, sonos }, trace)).then(() => trace);
+        await send({ kind: "next" });
+        await send({ kind: "volume", percent: 25 });
+        const trace = await send({ kind: "pause" });
+        assert.equal(trace.outcome, "ok");
+        assert.equal(await sportState(), "paused", "and it shows paused");
+      });
+      assert.deepEqual(relayDid, [{ kind: "next", room: SPORT }, { kind: "volume", rooms: [SPORT], percent: 25 }, { kind: "pause", room: SPORT }]);
+    }
+  });
+
+  await test("Sonos refusing and no relay: Pause with music on says so, never that it's paused already", async () => {
+    await refusing(false);
+    player = null;
+    fakeState.rateLimit = 0;
+    fakePlay(fakeState, [SPORT], "Song");
+    assert.equal(await sportState(), "playing");
+    fakeState.rateLimit = 1000;
+    for (const run of [() => controlPlayback(1, { kind: "pause" }, { spotify, sonos }), () => controlPlaybackIn(1, place, { kind: "pause" }, { spotify, sonos })]) {
+      await assert.rejects(run, (error: unknown) => error instanceof SonosError && error.problem === "rate_limited");
+    }
+  });
+
+  await test("rooms separated since Sonos's last answer: the gym's buttons name its own room, never the old leader", async () => {
+    await refusing(false);
+    player = null;
+    fakeState.rateLimit = 0;
+    fakeState.groups.clear();
+    fakePlay(fakeState, [KITCHEN, SPORT], "Song");
+    assert.equal(await sportState(), "playing");
+    fakeState.groups.clear();
+    fakePlay(fakeState, [KITCHEN], "Kitchen song");
+    fakePlay(fakeState, [SPORT], "Gym song");
+    fakeState.rateLimit = 1000;
+    await relayOn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      await controlPlaybackIn(1, place, { kind: "next" }, { spotify, sonos });
+      await controlPlaybackIn(1, place, { kind: "pause" }, { spotify, sonos });
+    });
+    assert.deepEqual(relayDid, [{ kind: "next", room: SPORT }, { kind: "pause", room: SPORT }]);
+    // And with Spotify on the kitchen, still never the kitchen.
+    player = spotifyOn("Kitchen", false);
+    forgetMusicCache(1);
+    forgetPlaybackHolds();
+    spotifyCalls.length = 0;
+    await controlPlaybackIn(1, place, { kind: "pause" }, { spotify, sonos }).catch(() => {});
+    assert.ok(!spotifyCalls.some(call => call.startsWith("PUT")), "Spotify on the kitchen is left alone");
+  });
+
+  await test("a skip Sonos and the relay couldn't confirm is never sent to Spotify too", async () => {
+    for (const run of [
+      (trace: ControlTrace) => controlPlayback(1, { kind: "next" }, { spotify, sonos }, trace),
+      (trace: ControlTrace) => controlPlaybackIn(1, place, { kind: "next" }, { spotify, sonos }, trace as never),
+    ]) {
+      await refusing(false);
+      fakeState.rateLimit = 0;
+      fakePlay(fakeState, [SPORT], "Song");
+      player = spotifyOn("Sport Court", false);
+      assert.equal(await sportState(), "playing");
+      fakeState.rateLimit = 1000;
+      await assert.rejects(() => run({}));
+      assert.ok(!spotifyCalls.includes("POST /me/player/next"));
+    }
+  });
+
+  await test("Sonos refusing, no relay: Pause goes to Spotify only when it's really on that room", async () => {
+    for (const [speaker, restricted, works] of [["Sport Court", false, true], ["Sport Court", true, false], ["Old phone", false, false]] as const) {
+      await refusing(false);
+      fakeState.rateLimit = 0;
+      fakePlay(fakeState, [SPORT], "Song");
+      player = spotifyOn(speaker, restricted);
+      assert.equal(await sportState(), "playing");
+      fakeState.rateLimit = 1000;
+      const trace: ControlTrace = {};
+      const outcome = await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace).then(() => "ok", (error: unknown) => controlProblem(error));
+      // A phone that says it's playing is what the household is hearing on Spotify: it's asked itself, as before.
+      if (speaker === "Old phone") { assert.equal(trace.via, "spotify"); continue; }
+      assert.equal(outcome, works ? "ok" : "sonos:rate_limited", `${speaker} restricted=${restricted}`);
+    }
+  });
+
+  await test("HomeHub's own command limit isn't passed on to Spotify", async () => {
+    await refusing(false);
+    fakeState.rateLimit = 0;
+    fakePlay(fakeState, [SPORT], "Song");
+    player = spotifyOn("Sport Court", false);
+    assert.equal(await sportState(), "playing");
+    try { for (let i = 0; i < 100; i += 1) takeCommandSlot(1); } catch { /* used up */ }
+    spotifyCalls.length = 0;
+    await assert.rejects(() => controlPlayback(1, { kind: "pause" }, { spotify, sonos }), (error: unknown) => error instanceof SonosError && error.ownLimit);
+    assert.ok(!spotifyCalls.some(call => call.startsWith("PUT")));
+    fresh();
+  });
+
+  await test("Sonos recovered while the polling still waits: Pause reaches Sonos at once", async () => {
+    // Refused many times over, so the polling's hold is minutes long; Sonos's own pause is over.
+    fakeState.rateLimit = 0;
+    forgetSonosSession(1);
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos });
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PAUSED");
   });
 } finally {
   globalThis.fetch = original;

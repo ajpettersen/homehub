@@ -35,7 +35,7 @@ import { heldSonosGroups, holdSonosPlayback } from "./playbackHold";
 import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
-import { relayRooms } from "./sonosRelay";
+import { relayRooms, sendToRelay, type RelayCommand } from "./sonosRelay";
 
 /**
  * How long one look at Sonos serves every screen and voice in a household. The screens poll every 4 s;
@@ -45,6 +45,17 @@ import { relayRooms } from "./sonosRelay";
 export const STATE_FRESH_MS = 12_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
 const OUTAGE_HOLD_MS = 20_000;
+/**
+ * Sonos still refusing (429) after its own pause: the polling waits twice as long each time, up to this. On
+ * 2026-12-24 it answered 429 to every look for at least 15 minutes, one a minute. Only the screens' polling
+ * waits; a command goes as soon as Sonos's own pause is over.
+ */
+export const RATE_HOLD_MAX_MS = 10 * 60_000;
+export function rateHoldMs(retryAfterMs: number | undefined, refusalsInARow: number): number {
+  const base = Math.max(OUTAGE_HOLD_MS, retryAfterMs ?? 0);
+  return Math.max(base, Math.min(RATE_HOLD_MAX_MS, base * 2 ** Math.min(10, Math.max(0, refusalsInARow - 1))));
+}
+const refusals = new Map<number, number>();
 const COMMAND_WINDOW_MS = 60_000;
 const MAX_COMMANDS_PER_WINDOW = 40;
 /** A household with more groups than this is unusual; don't fan out further per poll. */
@@ -55,7 +66,8 @@ export type SonosCommand =
   | { kind: "pause"; roomId: string }
   | { kind: "next"; roomId: string }
   | { kind: "previous"; roomId: string }
-  | { kind: "volume"; roomId: string; percent: number }
+  /** `withRooms`: the rooms meant, for when only the relay can be asked (it sets each room's own volume). */
+  | { kind: "volume"; roomId: string; percent: number; withRooms?: string[] }
   | { kind: "volumeBy"; roomId: string; delta: number }
   /** Make `roomId` play along with `toRoomId`'s group (or whatever is playing). */
   | { kind: "add"; roomId: string; toRoomId: string | null }
@@ -145,6 +157,7 @@ export function forgetSonosCache(householdId: number): void {
   stateCache.delete(householdId);
   forgetHouseholdPick(householdId);
   lastGood.delete(householdId);
+  refusals.delete(householdId);
   commandTimes.delete(householdId);
 }
 
@@ -220,13 +233,16 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
       // Rate limited: nobody asks again until Sonos's own pause (Retry-After) is over.
       else if (error instanceof SonosError && error.problem === "rate_limited") {
         entry.failedAt = Date.now();
-        entry.holdMs = Math.max(OUTAGE_HOLD_MS, error.retryAfterMs ?? 0);
+        const inARow = (refusals.get(householdId) ?? 0) + 1;
+        refusals.set(householdId, inARow);
+        entry.holdMs = rateHoldMs(error.retryAfterMs, inARow);
       } else stateCache.delete(householdId);
     });
   }
   try {
     const state = await cached!.value;
     lastGood.set(householdId, state);
+    refusals.delete(householdId);
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
     rememberSonosRooms(householdId, state.rooms.map(room => room.name));
     // What the wall screen app's relay sees on the speakers: music it started over the home network included.
@@ -427,9 +443,45 @@ export function takeCommandSlot(householdId: number): void {
   const now = Date.now();
   const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
   if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
-    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]), true);
   }
   commandTimes.set(householdId, [...recent, now]);
+}
+
+/** How long a control waits for the relay when Sonos refused it. */
+const RELAY_STAND_IN_MS = 6_000;
+/**
+ * Sonos's cloud refused (429) or didn't answer: the wall screen app's relay pauses, resumes, skips or sets the
+ * volume over the home network instead, as plays already do. True when it did. Never past this file's own
+ * command limit (that's checked before Sonos is asked), and never shuffle, repeat or regrouping.
+ */
+async function relayStandsIn(householdId: number, command: SonosCommand, error: unknown): Promise<boolean> {
+  if (!(error instanceof SonosError)) return false;
+  const refused = error.problem === "rate_limited";
+  if (!refused && error.problem !== "unavailable") return false;
+  const relay = ((): RelayCommand | null => {
+    switch (command.kind) {
+      case "pause": return { kind: "pause", room: command.roomId };
+      case "play": return { kind: "resume", room: command.roomId };
+      // Only when Sonos surely didn't do it: a skip that timed out may have happened, and would skip two songs.
+      case "next": case "previous": return refused ? { kind: command.kind, room: command.roomId } : null;
+      case "volume": {
+        const known = new Set(relayRooms(householdId).map(room => room.uuid));
+        const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
+        const rooms = [...new Set(command.withRooms ?? group?.roomIds ?? [command.roomId])].filter(id => known.has(id));
+        return rooms.length ? { kind: "volume", rooms, percent: Math.round(command.percent) } : null;
+      }
+      default: return null;
+    }
+  })();
+  if (!relay || !(await sendToRelay(householdId, relay, RELAY_STAND_IN_MS)).ok) return false;
+  if (command.kind === "play" || command.kind === "pause") {
+    const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
+    holdSonosPlayback(householdId, group?.roomIds ?? [command.roomId], command.kind === "play");
+    // The relay's report is kept by the group's leader.
+    noteRelayPlayback(householdId, group?.coordinatorId ?? command.roomId, command.kind === "play" ? "playing" : "paused");
+  }
+  return true;
 }
 
 /** Sends one command. Throws SonosError with a problem the screen can explain. */
@@ -444,11 +496,15 @@ export async function runSonosCommand(
 
   const session = sonosSession(householdId, config, store);
   try {
-    await runOnce(householdId, command, session, spotify);
+    try {
+      await runOnce(householdId, command, session, spotify);
+    } catch (error) {
+      // Someone regrouped between our look and the command: look again, once.
+      if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
+      await runOnce(householdId, command, session, spotify);
+    }
   } catch (error) {
-    // Someone regrouped between our look and the command: look again, once.
-    if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
-    await runOnce(householdId, command, session, spotify);
+    if (!(await relayStandsIn(householdId, command, error))) throw error;
   } finally {
     // The next look should show the change, not a cached copy.
     stateCache.delete(householdId);

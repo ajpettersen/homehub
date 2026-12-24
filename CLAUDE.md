@@ -2476,9 +2476,20 @@ screen) or `workout` (a tablet in the gym). Things to know:
   failed-wake memory. On Spotify, shuffle and repeat name the gym's speaker
   like pause and volume do. A volume set at the gym forgets Homie's lowering
   only in its own rooms (`forgetDuckIn` in `lib/voiceDuck.ts`). Settings
-  lists Sonos's own rooms (`GET /api/household/kiosk-screens/music-rooms`,
-  admins, a fresh cloud answer only), and `PUT …/:id/music-rooms` accepts
-  only those or the saved ones.
+  lists Sonos's rooms (`GET /api/household/kiosk-screens/music-rooms`,
+  admins), and `PUT …/:id/music-rooms` accepts only those or the saved ones.
+  While Sonos is busy (429) or down, both use what the wall screen does: the
+  last rooms it listed, else the relay's (same ids, cleaned names; AJ's iPad
+  had none to tick, 2026-12-24), and the gym's Music tab shows no Sonos
+  problem then. Sonos refusing again and again makes the polling wait twice
+  as long each time, up to 10 minutes (`rateHoldMs`). Commands don't wait:
+  Sonos is asked, and if it refuses, the relay pauses, resumes, skips or sets
+  the volume over the home network (`relayStandsIn` in `lib/kioskSonos.ts`,
+  kitchen, gym and voice; never past the command limit), else Spotify when
+  its speaker is a room in that group, else an honest error, never "paused
+  already". A skip that may have happened is never sent a second way, and
+  the gym's commands always name its own room, never the group's leader,
+  since the grouping can be old then.
 - **Preview** (Settings → Wall screen → Screens → "Preview gym screen",
   `/gym-preview`, `pages/GymPreview.tsx`, `GymPreviewFrame.tsx`,
   `lib/gymPreview.ts`; admins, even with no gym screen): draws the real gym

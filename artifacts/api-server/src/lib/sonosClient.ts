@@ -68,7 +68,7 @@ export type SonosProblem =
   | "unavailable";
 
 export class SonosError extends Error {
-  constructor(public readonly problem: SonosProblem, message: string, public readonly retryAfterMs?: number) {
+  constructor(public readonly problem: SonosProblem, message: string, public readonly retryAfterMs?: number, /** HomeHub's own command limit, not Sonos's. */ public readonly ownLimit = false) {
     super(message);
     this.name = "SonosError";
   }

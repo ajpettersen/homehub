@@ -249,11 +249,16 @@ router.get("/kiosk/gym/music", requireWorkoutScreen, withGymSettings, async (req
     getSonosState(scope.householdId, sonos, sonosTokenStore),
     playlistPeople(scope.householdId),
   ]);
-  const view = gymMusicView(place, music && !music.error ? music : null, rooms && !rooms.error ? rooms : null);
+  // Sonos busy or down for a moment: the rooms kept meanwhile (its last answer, else the relay's, with what the
+  // relay sees playing) still stand, as on the kitchen's Music tab, and that's no problem to show.
+  const passing = rooms.error?.problem === "rate_limited" || rooms.error?.problem === "unavailable";
+  const kept = passing && place.roomIds.some(id => rooms.rooms.some(room => room.id === id));
+  const sonosError = kept ? null : rooms.error;
+  const view = gymMusicView(place, music && !music.error ? music : null, sonosError ? null : rooms);
   // Spotify's problem (Premium, reconnect…) says the most; a Sonos one only when Spotify's fine.
   const spotifyProblem = music?.error?.problem ?? (spotify ? null : "not_connected" as SpotifyProblem);
-  const problem = spotifyProblem ?? rooms?.error?.problem ?? null;
-  const message = spotifyProblem ? problemMessage(spotifyProblem) : rooms?.error ? sonosProblemMessage(rooms.error.problem) : null;
+  const problem = spotifyProblem ?? sonosError?.problem ?? null;
+  const message = spotifyProblem ? problemMessage(spotifyProblem) : sonosError ? sonosProblemMessage(sonosError.problem) : null;
   res.json({
     place: { name: view.name },
     problem,
