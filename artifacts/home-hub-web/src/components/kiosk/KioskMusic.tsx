@@ -140,7 +140,7 @@ const TOP_CARD_MIN_H = 24 + 48 + 76 + 2 * GAP_PX + 40 + 170;
 const NARROW_BAR_MAX_W = 1000;
 /** The bar shows a volume slider when it's at least this wide. */
 const BAR_VOLUME_MIN_W = 820;
-/** Shuffle and repeat join the bar from this wide: narrower, they'd squeeze the volume and cut the place's name ("Sport C…"). */
+/** Shuffle and repeat join the bar from this wide: narrower, they'd squeeze the volume and cut the place's name ("Sport C…"). A screen with one fixed place (the gym) has room from BAR_VOLUME_MIN_W. */
 const BAR_MODES_MIN_W = 1000;
 /** How long a "Playing on…" or a problem stays up. */
 const OK_MS = 4_000;
@@ -1198,14 +1198,14 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   const skip = () => { void control("next"); };
 
   /**
-   * Shuffle on/off, and repeat off → all → this song → off, for what's playing. The button changes only
+   * Shuffle on/off, and repeat off → this song → all → off (one song first: it's what's asked for most), for what's playing. The button changes only
    * once the server says it worked (like play/pause's reason on failure), to the modes it reports.
    */
   const changeModes = async (action: "shuffle" | "repeat") => {
     const current = modes ?? { shuffle: false, repeat: "off" as const };
     const body = action === "shuffle"
       ? { on: !current.shuffle }
-      : { mode: current.repeat === "off" ? "all" : current.repeat === "all" ? "one" : "off" };
+      : { mode: current.repeat === "off" ? "one" : current.repeat === "one" ? "all" : "off" };
     const problem = await send(action, body);
     window.setTimeout(() => void sonos.reload(), 600);
     if (problem) { setStatus({ kind: "problem", text: problem }); return; }
@@ -1674,21 +1674,21 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     const on = action === "shuffle" ? !!modes?.shuffle : !!modes && modes.repeat !== "off";
     const label = action === "shuffle"
       ? (on ? "Shuffle is on. Turn it off" : "Shuffle")
-      : modes?.repeat === "one" ? "Repeating this song. Stop repeating" : modes?.repeat === "all" ? "Repeating all. Repeat this song" : "Repeat";
+      : modes?.repeat === "one" ? "Repeating this song. Repeat all" : modes?.repeat === "all" ? "Repeating all. Stop repeating" : "Repeat this song";
     const Icon = action === "shuffle" ? Shuffle : RepeatIcon;
     return (
       <button type="button" aria-label={label} aria-pressed={on} onClick={() => void changeModes(action)} disabled={modesDisabled}
-        className={`${ICON_BUTTON} ${big ? "h-14 w-14" : ""} relative ${on ? "text-primary" : "text-foreground/70"}`}>
-        <Icon className={big ? "h-6 w-6" : "h-5 w-5"} strokeWidth={on ? 2.6 : 2} />
-        {on && <span className="absolute bottom-1.5 h-1 w-1 rounded-full bg-primary" aria-hidden />}
+        className={`${ICON_BUTTON} ${big ? "h-14 w-14" : ""} ${on ? "bg-primary text-primary-foreground" : "text-foreground"}`}>
+        <Icon className={big ? "h-7 w-7" : "h-6 w-6"} strokeWidth={2.2} />
       </button>
     );
   };
   const whereButton = (wide: boolean) => fixed ? (
     // One fixed place: where it plays, with nothing to change.
-    <span className={`flex min-h-12 min-w-0 items-center gap-2 rounded-full bg-primary/15 px-3 text-foreground ${wide ? "max-w-full" : "max-w-[15rem]"}`}
+    <span className={`flex min-h-12 min-w-0 items-center gap-2 rounded-full bg-primary/15 px-3 text-foreground ${wide ? "max-w-full" : narrowBar ? "max-w-[8.5rem]" : "max-w-[15rem]"}`}
       aria-label={`${whereLead ? `${whereLead} ` : "Plays on "}${whereText}`}>
-      <PlaceIcon className="h-5 w-5 shrink-0 text-primary" />
+      {/* A narrow bar gives the icon's room to the volume. */}
+      {(wide || !narrowBar) && <PlaceIcon className="h-5 w-5 shrink-0 text-primary" />}
       <FitText className="text-sm font-semibold" min={0.8}>
         {wide && whereLead && <span className="font-normal opacity-80">{whereLead} </span>}{whereText}
       </FitText>
@@ -1759,7 +1759,7 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   const sideNav = tabWidth >= SIDE_NAV_MIN_W || tabWidth === 0;
   const hideBar = searchFocused && section === "search" && !picker && tabHeight > 0 && tabHeight < BAR_HIDES_FOCUSED_MAX_H;
   const barVolume = volumeNow !== null && tabWidth >= BAR_VOLUME_MIN_W;
-  const barModes = barVolume && tabWidth >= BAR_MODES_MIN_W;
+  const barModes = barVolume && tabWidth >= (fixed ? BAR_VOLUME_MIN_W : BAR_MODES_MIN_W);
   // The height left over the bar; too little for the column's three 48 px rows, they sit side by side as icons.
   const areaHeight = tabHeight - (hideBar ? 0 : BAR_PX + GAP_PX + 4 + (notice ? NOTICE_PX : 0));
   const tinyNav = sideNav && tabHeight > 0 && areaHeight < SIDE_NAV_MIN_H;

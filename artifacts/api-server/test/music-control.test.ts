@@ -341,11 +341,14 @@ try {
           (gym ? controlPlaybackIn(1, place, control, { spotify, sonos }, trace as never) : controlPlayback(1, control, { spotify, sonos }, trace)).then(() => trace);
         await send({ kind: "next" });
         await send({ kind: "volume", percent: 25 });
+        await send({ kind: "repeat", mode: "one" });
+        await send({ kind: "shuffle", on: true });
         const trace = await send({ kind: "pause" });
         assert.equal(trace.outcome, "ok");
         assert.equal(await sportState(), "paused", "and it shows paused");
       });
-      assert.deepEqual(relayDid, [{ kind: "next", room: SPORT }, { kind: "volume", rooms: [SPORT], percent: 25 }, { kind: "pause", room: SPORT }]);
+      assert.deepEqual(relayDid, [{ kind: "next", room: SPORT }, { kind: "volume", rooms: [SPORT], percent: 25 },
+        { kind: "playmode", room: SPORT, mode: "REPEAT_ONE" }, { kind: "playmode", room: SPORT, mode: "SHUFFLE_REPEAT_ONE" }, { kind: "pause", room: SPORT }]);
     }
   });
 

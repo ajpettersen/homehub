@@ -16,7 +16,19 @@ export type RelayCommand =
   /** `shuffle`: the speaker turns its shuffle on once it plays (an older relay ignores it; the links are already shuffled). */
   | { kind: "play"; rooms: string[]; links: string[]; shuffle?: boolean }
   | { kind: "pause" | "resume" | "next" | "previous"; room: string }
+  /** Shuffle and repeat, in Sonos's own words. An app from before this answers "refused" and changes nothing. */
+  | { kind: "playmode"; room: string; mode: RelayPlayMode }
   | { kind: "volume"; rooms: string[]; percent: number };
+
+export const RELAY_PLAY_MODES = ["NORMAL", "REPEAT_ALL", "REPEAT_ONE", "SHUFFLE_NOREPEAT", "SHUFFLE", "SHUFFLE_REPEAT_ONE"] as const;
+export type RelayPlayMode = (typeof RELAY_PLAY_MODES)[number];
+
+/** Sonos's one word for shuffle and repeat together ("SHUFFLE" is shuffle with repeat all). */
+export function relayPlayMode(shuffle: boolean, repeat: "off" | "all" | "one"): RelayPlayMode {
+  if (repeat === "one") return shuffle ? "SHUFFLE_REPEAT_ONE" : "REPEAT_ONE";
+  if (repeat === "all") return shuffle ? "SHUFFLE" : "REPEAT_ALL";
+  return shuffle ? "SHUFFLE_NOREPEAT" : "NORMAL";
+}
 
 export type RelayProblem =
   | "spotify_not_added" | "unknown_room" | "speaker_unreachable" | "refused" | "failed"
@@ -82,6 +94,8 @@ export function validRelayCommand(command: RelayCommand, rooms: RelayRoom[]): bo
       return command.rooms.length > 0 && command.rooms.every(known) && Number.isInteger(command.percent) && command.percent >= 0 && command.percent <= 100;
     case "pause": case "resume": case "next": case "previous":
       return known(command.room);
+    case "playmode":
+      return known(command.room) && RELAY_PLAY_MODES.includes(command.mode);
     default:
       return false;
   }
