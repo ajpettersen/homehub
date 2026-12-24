@@ -67,6 +67,10 @@ export default function ActivityHistory() {
     if (snoozes.data?.canSnooze) void readHomeRow(row.id).catch(() => undefined);
   };
 
+  const hasOngoing = homeRows.length > 0 || ongoing.length > 0;
+  /** Nothing but what's still happening: no empty card under it. */
+  const onlyOngoing = hasOngoing && !isLoading && !isError && items.length === 0 && !hasNextPage;
+
   return (
     // Left, like Home and the "Back to Home" button above it.
     <div className="max-w-3xl space-y-5">
@@ -77,7 +81,20 @@ export default function ActivityHistory() {
         <p className="mt-1 text-sm text-muted-foreground sm:mt-2 sm:text-base">Everything from the last 30 days, newest first. What’s still happening comes back on Home.</p>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
+      {/* Its own card, so it's clear where what still needs doing ends. */}
+      {hasOngoing && (
+        <section aria-labelledby="archive-ongoing" className="overflow-hidden rounded-2xl border border-border bg-card">
+          <h2 id="archive-ongoing" className="px-4 pb-0.5 pt-2.5 text-xs font-semibold text-muted-foreground">Still happening</h2>
+          <ul className="divide-y divide-border">
+            {homeRows.map(row => <HomeRowLine key={row.id} row={row} onOpen={() => openRow(row)} />)}
+            {ongoing.map(item => (
+              <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {!onlyOngoing && <div className="overflow-hidden rounded-2xl border border-border bg-card">
         {isLoading ? (
           <div className="space-y-3 p-4" aria-hidden>
             {[0, 1, 2, 3].map(i => <div key={i} className="hh-bone h-10 rounded-lg" />)}
@@ -89,29 +106,14 @@ export default function ActivityHistory() {
               Try again
             </button>
           </div>
-        ) : items.length === 0 && ongoing.length === 0 && homeRows.length === 0 ? (
+        ) : items.length === 0 && !hasNextPage ? (
           <p className="p-4 text-sm text-muted-foreground">Nothing here yet. Things you’ve read on Home land here.</p>
         ) : (
-          <>
-            {(homeRows.length > 0 || ongoing.length > 0) && (
-              <section aria-labelledby="archive-ongoing" className="border-b border-border">
-                <h2 id="archive-ongoing" className="px-4 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Still happening</h2>
-                <ul className="divide-y divide-border">
-                  {homeRows.map(row => <HomeRowLine key={row.id} row={row} onOpen={() => openRow(row)} />)}
-                  {ongoing.map(item => (
-                    <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
-                  ))}
-                </ul>
-              </section>
-            )}
-            {items.length > 0 && (
-              <ul className="divide-y divide-border">
-                {items.map(item => (
-                  <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
-                ))}
-              </ul>
-            )}
-          </>
+          <ul className="divide-y divide-border">
+            {items.map(item => (
+              <ActivityRow key={item.id} item={openedHere.has(item.id) ? { ...item, unread: false } : item} onOpen={() => openItem(item)} />
+            ))}
+          </ul>
         )}
         {hasNextPage && (
           <button
@@ -123,7 +125,7 @@ export default function ActivityHistory() {
             {isFetchingNextPage ? "Loading…" : "Show older"}
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
