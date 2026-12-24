@@ -79,7 +79,8 @@ for (const bad of [null, 42, "", "tts:", "tts:ready", "tts:ready:x:2", "tts:read
   // Each line asks the server at most once, and only its own wording skips the ask.
   assert.match(audio, /line\.cleared = clearedText\(clipForSpeech\(line\.text\)\)/);
   const clearedText = audio.slice(audio.indexOf("function clearedText("), audio.indexOf("\n}\n", audio.indexOf("function clearedText(")));
-  assert.match(clearedText, /if \(isOwnLine\(text\)\) return Promise\.resolve\(true\);/);
+  // (Not on the gym screen, whose routes say no fixed wording: lib/kioskSpeechRoutes.ts.)
+  assert.match(clearedText, /if \(speechRoutes\(\)\.ownLinesFree && isOwnLine\(text\)\) return Promise\.resolve\(true\);/);
   assert.match(clearedText, /if \(ok\) \{/, "only a pass is remembered");
   // A refused or unanswered check is a no.
   assert.match(audio, /if \(!response\.ok\) return false;/);
