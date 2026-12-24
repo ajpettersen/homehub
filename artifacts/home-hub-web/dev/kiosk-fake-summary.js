@@ -73,6 +73,11 @@
 // Done, "Who did it?" and Undo work in this tab only. window.__kioskFakeMaintenance = "off" (no tab) · "none" (the tab,
 // nothing due) · "one" (only Home) · "many" (Home with 14 tasks, paging). Long titles in "long". Busy also adds an
 // any-kid job ("Shovel the front steps") to Kids → Chores.
+// The vacuum (/api/kiosk/vacuum, components/kiosk/useKioskVacuum.ts, KioskVacuumCard.tsx): window.__kioskFakeVacuum =
+// "cleaning" (the whole house) · "rooms" (two rooms; very long names in "long") · "paused" · "stuck" (needs help, away
+// from the dock) · "returning" · "two" (two vacuums, one needing help) · unset or "off" (nothing going: the server sends
+// nothing). Pause, Resume and Send home work in this tab only (__kioskFakeVacuumFail = true makes them fail); sent home,
+// it docks 20 s later and the pop-up and pill go. Clear homehub.kiosk.popups in localStorage to see a pop-up again.
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -451,6 +456,41 @@
       // Like the real route: hold the ask a little when nothing changed (5 s here, 25 s there).
       if (seen === v) await new Promise(resolve => setTimeout(resolve, 5_000));
       return fakeJson({ doorbell: events[0]?.kind === "ring" ? { id: ring.id, at: ring.at, cameraKey: ring.cameraKey, name: ring.name } : null, events, v, waitMs: 0 });
+    }
+    const vacuumMode = window.__kioskFakeVacuum;
+    const vacuumAction = path.match(/^\/api\/kiosk\/vacuum\/([\w-]{22})\/(pause|resume|home)$/);
+    if (vacuumMode && vacuumMode !== "off" && (path === "/api/kiosk/vacuum" || vacuumAction)) {
+      const long = fakeMode === "long";
+      const rooms = long ? ["Living Room by the Fireplace", "Upstairs Hallway and Landing"] : ["Kitchen", "Hallway"];
+      if (!window.__fakeVacuum || window.__fakeVacuum.mode !== `${vacuumMode}|${fakeMode}`) {
+        const one = { key: "FakeVacuumKey000000001", name: null, battery: 82, rooms: [], help: null };
+        const list = {
+          cleaning: [{ ...one, phase: "cleaning" }],
+          rooms: [{ ...one, phase: "cleaning", rooms }],
+          paused: [{ ...one, phase: "paused", rooms }],
+          stuck: [{ ...one, phase: "stuck", battery: 41, help: long ? "its side brush is tangled, probably with a sock or a charging cable" : "its main brush is jammed" }],
+          returning: [{ ...one, phase: "returning", battery: 37 }],
+          two: [
+            { ...one, name: long ? "Rosie the Robot Downstairs" : "Rosie", phase: "cleaning", rooms },
+            { ...one, key: "FakeVacuumKey000000002", name: long ? "The Upstairs Bot by the Stairs" : "Upstairs", phase: "stuck", battery: 18, help: "it's trapped" },
+          ],
+        }[vacuumMode] ?? [];
+        window.__fakeVacuum = { mode: `${vacuumMode}|${fakeMode}`, list, docksAt: new Map() };
+      }
+      const state = window.__fakeVacuum;
+      const canFor = v => v.phase === "cleaning" ? ["pause", "home"] : v.phase === "paused" ? ["resume", "home"] : v.phase === "stuck" ? ["home"] : [];
+      for (const [key, at] of state.docksAt) if (Date.now() >= at) { state.list = state.list.filter(v => v.key !== key); state.docksAt.delete(key); }
+      if (vacuumAction) {
+        await new Promise(resolve => setTimeout(resolve, 900));
+        const target = state.list.find(v => v.key === vacuumAction[1]);
+        if (window.__kioskFakeVacuumFail || !target || !canFor(target).includes(vacuumAction[2])) {
+          return new Response(JSON.stringify({ ok: false, error: "The vacuum can't do that right now." }), { status: 409, headers: { "Content-Type": "application/json" } });
+        }
+        target.phase = vacuumAction[2] === "pause" ? "paused" : vacuumAction[2] === "resume" ? "cleaning" : "returning";
+        if (vacuumAction[2] === "home") state.docksAt.set(target.key, Date.now() + 20_000);
+        return fakeJson({ ok: true });
+      }
+      return fakeJson({ vacuums: state.list.map(v => ({ ...v, can: canFor(v) })) });
     }
     const response = await real(input, init);
     if (!url.includes("/api/kiosk/summary") || !response.ok) return response;

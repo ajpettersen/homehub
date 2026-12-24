@@ -64,7 +64,9 @@ export function parseLastCleaned(result: unknown, now = Date.now()): number | nu
 
 export type VacuumPhase = "cleaning" | "paused" | "returning" | "charging" | "docked" | "idle" | "stuck" | "offline" | "busy" | "unknown";
 
-const CLEANING = new Set([1, 5, 11, 16, 17, 18, 29, 6301, 6302, 6303, 6304, 6305, 6306, 6307, 6308, 6309]);
+/** States that are cleaning (also lib/kioskVacuum.ts, the wall screen's pop-up). */
+export const VACUUM_CLEANING_STATES: ReadonlySet<number> = new Set([1, 5, 11, 16, 17, 18, 29, 6301, 6302, 6303, 6304, 6305, 6306, 6307, 6308, 6309]);
+const CLEANING = VACUUM_CLEANING_STATES;
 
 /** The error, in a few plain words ("its main brush is jammed"). */
 export function vacuumErrorWords(code: number): string {
