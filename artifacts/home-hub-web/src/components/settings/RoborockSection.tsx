@@ -212,9 +212,9 @@ export function RoborockSection() {
             {!connection.canManage && <p className="text-xs text-muted-foreground">A household administrator can connect or disconnect Roborock.</p>}
 
             {connection.canManage && hold && (
-              <p role="status" className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="roborock-code-hold">
+              <p role="status" className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-800 dark:text-amber-300" data-testid="roborock-code-hold">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{holdMessage(hold)}</span>
+                <span className="text-pretty">{holdMessage(hold)}</span>
               </p>
             )}
 
