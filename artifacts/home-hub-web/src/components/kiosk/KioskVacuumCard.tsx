@@ -39,9 +39,11 @@ export function KioskVacuumCard({ item, Icon, badge }: { item: PopupItem; Icon: 
   };
   const button = "flex shrink-0 items-center justify-center gap-2 rounded-full px-5 text-lg font-semibold leading-tight [text-shadow:none] active:opacity-80 disabled:opacity-60";
   return (
-    // The words, then the buttons; the buttons wrap under them when the card is narrow (two pop-ups side by side).
+    // The words, then the buttons; the buttons wrap under them once the words would get less than 16rem (badge
+    // included, about 12rem of text). Squeezed narrower beside Pause and Send home (two pop-ups side by side on a
+    // 1280 px screen), a long sentence ran to seven lines and the card grew taller than with the buttons beneath.
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 self-stretch py-2">
-      <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-4">
+      <div className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-4">
         <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${badge}`}><Icon className="h-6 w-6" aria-hidden /></span>
         <span className="min-w-0 flex-1">
           <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
