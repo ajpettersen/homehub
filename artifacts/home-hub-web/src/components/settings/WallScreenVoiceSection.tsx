@@ -17,7 +17,7 @@ type VoiceSettings = { speechVoice: string; voices: string[]; tabletVoice?: stri
 const STYLE_LABELS: Record<string, string> = { calm: "Calm", hype: "Hype announcer" };
 const STYLE_NOTES: Record<string, string> = {
   calm: "Warm and everyday.",
-  hype: "Excited, like a sports announcer, with game-day cheers that follow the season. Same words.",
+  hype: "Says the same words, excited like a sports announcer. Game-day cheers follow the season.",
 };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -221,8 +221,9 @@ export function WallScreenVoiceSection() {
   const styleChoices = speechStyle && !styles.includes(speechStyle) ? [speechStyle, ...styles] : styles;
   const styleBusy = sample !== null && sample.id === `style:${speechStyle}` ? sample.state : null;
   const styleName = speechStyle ? STYLE_LABELS[speechStyle] ?? capitalize(speechStyle) : "";
+  // With the tablet's own voice the style's Test is off, so this line says why.
   const styleLine = tabletChosen
-    ? "The tablet's own voice sounds the same in every style; Hype changes only the cheers' words."
+    ? "The tablet's own voice has no styles, so there's nothing to test. Hype only changes the cheers."
     : speechStyle && STYLE_NOTES[speechStyle] ? STYLE_NOTES[speechStyle] : "How Homie delivers what it says.";
 
   return (
