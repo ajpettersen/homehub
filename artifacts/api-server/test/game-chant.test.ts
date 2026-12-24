@@ -25,6 +25,10 @@ import {
   type SortingClient,
   type StoredSort,
 } from "../src/lib/calendarSorting";
+// The wall screen's own rules (pure), so a whole day of server answers can be run past them.
+import {
+  chantGame, chantMemoryAfter, chantSaid, chantWindow, chantedLately, readChantMemory,
+} from "../../home-hub-web/src/lib/kioskGameChant.ts";
 
 // The game-time chant (lib/gameChant.ts) and the "Game schedule" calendar label. Nothing here
 // fetches anything: the Calendar Labs-shaped schedule is a made-up fixture.
@@ -206,6 +210,76 @@ const game = (family: FamilyEventLike[], schedules: FamilyEventLike[] = [], now 
   assert.equal(game([timed("Wolves game", "2026-12-23T18:45:00", null)], [scheduled])?.startsAt, at("2026-12-23T19:00:00"), "the schedule's time wins for the same game");
   assert.equal(game([practice], [scheduled]), null, "out at the start of a scheduled game too");
   assert.equal(gameToday({ teams: [], family: [wolves], schedules: [scheduled], now: NOW, timeZone: ZONE }), null, "no teams, no game");
+}
+
+// Once a game starts, a copy of it isn't a new game (security review of #295): games that started in
+// the last two hours still absorb the same team's later events, and only a game still ahead is sent.
+{
+  const wolves7 = timed("Wolves vs Lakers", "2026-12-23T19:00:00", "2026-12-23T21:30:00");
+  const party = timed("Wolves watch party", "2026-12-23T19:30:00", "2026-12-23T22:00:00");
+  assert.equal(game([wolves7, party])?.startsAt, at("2026-12-23T19:00:00"), "before the start: the game");
+  for (const time of ["19:00", "19:01", "19:25", "19:31", "21:05"]) {
+    assert.equal(game([wolves7, party], [], new Date(at(`2026-12-23T${time}:00`))), null, `the 7:30 watch party is the same game (${time})`);
+  }
+  // The TV's time on the family calendar, the official one on a game schedule; or both on the family calendar.
+  const tv = timed("Wolves game", "2026-12-23T19:10:00", null);
+  const scheduled7 = timed("Minnesota Timberwolves vs Los Angeles Lakers", "2026-12-23T19:00:00", "2026-12-23T21:30:00");
+  assert.equal(game([tv], [scheduled7])?.startsAt, at("2026-12-23T19:00:00"));
+  for (const time of ["19:00", "19:01", "19:05", "19:09"]) {
+    assert.equal(game([tv], [scheduled7], new Date(at(`2026-12-23T${time}:00`))), null, `the 7:10 TV time is the same game (${time})`);
+    assert.equal(game([wolves7, tv], [], new Date(at(`2026-12-23T${time}:00`))), null, `both on the family calendar (${time})`);
+  }
+  // Another team's game is still its own; the same team two hours on is a new game (a doubleheader).
+  assert.equal(game([wolves7, party, timed("Wild vs Kings", "2026-12-23T20:00:00", null)], [], new Date(at("2026-12-23T19:05:00")))?.teamShort, "Wild");
+  const twinsLate = timed("Twins vs Yankees", "2026-12-23T16:40:00", null);
+  assert.equal(game([timed("Twins vs Yankees", "2026-12-23T13:10:00", null), twinsLate], [], new Date(at("2026-12-23T13:15:00")))?.startsAt,
+    at("2026-12-23T16:40:00"), "game two of a doubleheader");
+}
+
+// A whole day of server answers through the wall screen's rules (web lib/kioskGameChant.ts, the hook's order:
+// the five minutes, said already, chanted lately): the watch party and TV time chant once, and a run of
+// "Wolves vs Lakers" every 10 minutes (anyone's invitations on a family calendar, or a published feed)
+// chants at most once per team every two hours and three times a day.
+{
+  const dayStart = Date.parse(at("2026-12-23T00:00:00"));
+  const chantsOver = (family: FamilyEventLike[], schedules: FamilyEventLike[], hours = 24) => {
+    let memory = readChantMemory(null);
+    const chants: Array<{ team: string; at: number }> = [];
+    for (let now = dayStart; now < dayStart + hours * 3_600_000; now += 60_000) {
+      const sent = gameToday({ teams: MINNESOTA, family, schedules, now: new Date(now), timeZone: ZONE });
+      const parsed = chantGame(sent);
+      if (!parsed || chantWindow(parsed, now) !== "open" || chantSaid(memory, parsed) || chantedLately(memory, parsed, now)) continue;
+      memory = chantMemoryAfter(memory, parsed, now);
+      chants.push({ team: parsed.teamShort, at: now });
+    }
+    return chants;
+  };
+  const clock = (ms: number) => new Date(ms).toISOString();
+  const wolves7 = timed("Wolves vs Lakers", "2026-12-23T19:00:00", "2026-12-23T21:30:00");
+  assert.deepEqual(chantsOver([wolves7, timed("Wolves watch party", "2026-12-23T19:30:00", "2026-12-23T22:00:00")], []).map(chant => clock(chant.at)),
+    [at("2026-12-23T18:55:00")], "game plus watch party: one chant");
+  assert.deepEqual(chantsOver([timed("Wolves game", "2026-12-23T19:10:00", null)], [timed("Minnesota Timberwolves vs Los Angeles Lakers", "2026-12-23T19:00:00", null)])
+    .map(chant => clock(chant.at)), [at("2026-12-23T18:55:00")], "game plus the TV's 7:10: one chant");
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const run = (title: (i: number) => string) => Array.from({ length: 144 }, (_, i) => {
+    const minutes = 5 + i * 10;
+    return timed(title(i), `2026-12-23T${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00`, null);
+  });
+  const titles = ["Wolves vs Lakers", "Wild vs Kings", "Twins vs Yankees", "Vikings vs Packers"];
+  const cases: Array<[string, FamilyEventLike[], FamilyEventLike[]]> = [
+    ["family calendar, one team", run(() => "Wolves vs Lakers"), []],
+    ["game schedule feed, one team", [], run(() => "Minnesota Timberwolves vs Los Angeles Lakers")],
+    ["family calendar, four teams", run(i => titles[i % titles.length]), []],
+  ];
+  for (const [name, family, schedules] of cases) {
+    const chants = chantsOver(family, schedules);
+    assert.ok(chants.length >= 1 && chants.length <= 3, `${name}: at most three a day (${chants.length})`);
+    for (const [i, chant] of chants.entries()) {
+      const before = chants.slice(0, i).filter(other => other.team === chant.team).at(-1);
+      assert.ok(!before || chant.at - before.at >= 2 * 3_600_000, `${name}: one per team every two hours`);
+    }
+  }
 }
 
 // The Calendar Labs-shaped fixture (made up; never fetched), read like any calendar feed.

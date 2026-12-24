@@ -3,8 +3,8 @@ import { kioskAudioLocked, kioskMakingSound, playClaps, speak, stopClaps, stopSp
 import { overlayUp } from "@/lib/kioskCelebrate";
 import { isQuietHour, type PopupItem } from "@/lib/kioskPopups";
 import {
-  CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, gamePopup, readChantMemory,
-  type ChantMemory,
+  CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, chantedLately, gamePopup,
+  readChantMemory, type ChantMemory,
 } from "@/lib/kioskGameChant";
 import { kioskCameraOpen } from "./KioskCameraView";
 
@@ -12,6 +12,8 @@ import { kioskCameraOpen } from "./KioskCameraView";
 const OWNER = "chant";
 /** While something else is going on, look again this often (the chant waits, inside its five minutes). */
 const RETRY_MS = 1_000;
+/** While it runs, a camera view or a full-screen overlay (the bus countdown) coming up stops it within this long. */
+const WATCH_MS = 1_000;
 
 function readMemory(): ChantMemory {
   try {
@@ -78,17 +80,25 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
         return;
       }
       if (phase === "before") { later(parsed!.at - CHANT_LEAD_MS - now + 50); return; }
+      // The same team chanted in the last two hours, or three chants today already: none for this one.
+      if (chantedLately(memory, parsed!, now)) { later(parsed!.at - now + 50); return; }
       if (waiting()) { later(RETRY_MS); return; }
       // Remembered before any sound, so a reload mid-chant never says it twice.
       writeMemory(chantMemoryAfter(memory, parsed!, now));
       setStarted(chantKey(parsed!));
       const token = ++run.current;
-      void chant(chantLine(parsed!, now, memory.turn), () => run.current !== token || busyRef.current || overlayUp() || kioskCameraOpen());
+      // Talk, a ringing timer, cooking or a PIN pad stop it through `busy`; a camera or the bus countdown here.
+      const watch = window.setInterval(() => {
+        if (run.current !== token) window.clearInterval(watch);
+        else if (overlayUp() || kioskCameraOpen()) stop();
+      }, WATCH_MS);
+      void chant(chantLine(parsed!, now, memory.turn), () => run.current !== token || busyRef.current || overlayUp() || kioskCameraOpen())
+        .finally(() => window.clearInterval(watch));
       later(parsed!.at - now + 50);
     }
     look();
     return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer); };
-  }, [enabled, parsed]);
+  }, [enabled, parsed, stop]);
 
   const popup = enabled && parsed && item && started === item.key && Date.now() < parsed.at ? item : null;
   return { popup, stop };
