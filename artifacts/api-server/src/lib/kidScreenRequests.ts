@@ -64,8 +64,7 @@ export type Moderator = (texts: string[]) => Promise<boolean>;
 
 /**
  * OpenAI moderation (free). A failure throws: the caller saves nothing and
- * says "try again in a bit" (as the message board does, lib/kioskNotes.ts),
- * rather than blaming the kid's words.
+ * says "try again in a bit", rather than blaming the kid's words.
  */
 export const moderateScreenText: Moderator = texts => {
   const client: Pick<VoiceAiClient, "moderations"> = {

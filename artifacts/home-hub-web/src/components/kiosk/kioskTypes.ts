@@ -1,7 +1,6 @@
 // The shape of GET /api/kiosk/summary as the wall screen reads it, and the screen's tabs.
 // pages/Kiosk.tsx polls it; the tabs under components/kiosk/ draw it.
 
-import type { KioskNotesBoard } from "./KioskNotes";
 import type { KioskBackground } from "@/lib/kioskBackgrounds";
 import type { KioskDisplay } from "@/lib/kioskTheme";
 import type { KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
@@ -68,8 +67,6 @@ export interface KioskSummary {
   idleClock?: { awakeMinutes: number };
   /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
   timerAlarm?: Partial<KioskTimerAlarm> | null;
-  /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */
-  coloringPages?: boolean;
   /** The picture frame (Settings → Wall screen → Picture frame): idle timing and/or schedule. Null when off; missing before migration 0095's server. */
   frame?: KioskFrameSettings | null;
   /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
@@ -89,12 +86,12 @@ export interface KioskSummary {
   money?: boolean;
   /** The household's kids, oldest first. Missing from older servers. */
   kids?: KioskKid[];
+  /** The household's parents and kids, oldest first (never pets), for dot letters and photos by name. Missing from older servers. */
+  people?: KioskKid[];
   /** Ids of the kids a parent marked as staying home from school today (components/kiosk/homeToday.ts). Missing from older servers. */
   homeToday?: string[];
   /** Kids' grocery requests waiting for a parent. */
   groceryRequests?: KioskGroceryRequest[];
-  /** The family message board (missing from a server that predates it). */
-  notes?: KioskNotesBoard;
   /** Bonus chores a kid can take (migration 0077). */
   upForGrabs?: KioskPosting[];
   /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */

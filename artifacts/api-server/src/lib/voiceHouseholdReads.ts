@@ -23,7 +23,6 @@ export const VOICE_READ_TOPICS = [
   "cookbook",
   "recipe",
   "cabin_stays",
-  "notes",
   "hatch_alarms",
   "points",
   "routines",
@@ -172,15 +171,6 @@ export function formatCabinStays(rows: CabinStayRow[], today: string): string {
     lines.push(`- ${place}: ${arriving}, leave ${dayName(row.checkOut, today)}; ${cleaning}`);
   }
   return done(lines);
-}
-
-export interface NoteRow { text: string; authorName: string | null }
-
-export function formatNotes(board: { enabled: boolean; notes: NoteRow[] }): string {
-  if (!board.enabled) return "Notes: the wall screen's message board is switched off.";
-  if (board.notes.length === 0) return "Notes on the wall screen: none.";
-  return done(["Notes on the wall screen's message board:", ...board.notes.slice(0, 12)
-    .map(note => `- ${oneLine(note.text)}${note.authorName ? ` (from ${oneLine(note.authorName, 30)})` : ""}`)]);
 }
 
 export interface HatchDeviceRow {
