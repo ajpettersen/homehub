@@ -141,8 +141,11 @@ function sendStop(): void {
 // --- Settings → Voice: "Tablet's own voice" ---
 
 const CHOICE_EVERY_MS = 60_000;
+/** A conversation starting asks again (refreshSpeechChoice), but not more often than this. */
+const CHOICE_REFRESH_MIN_MS = 5_000;
 let chosen = false;
 let watching = false;
+let lastAsked = 0;
 
 /**
  * Asks the server what Settings → Voice chose (every minute on the paired
@@ -152,6 +155,7 @@ let watching = false;
  */
 export async function readSpeechChoice(): Promise<void> {
   if (document.visibilityState === "hidden") return;
+  lastAsked = Date.now();
   try {
     const response = await fetch(`/api/kiosk/voice/speech?timezone=${encodeURIComponent(getResolvedTimeZone())}`, { cache: "no-store" });
     if (!response.ok) return;
@@ -161,6 +165,18 @@ export async function readSpeechChoice(): Promise<void> {
   } catch {
     // Keep the last answer; the next minute asks again.
   }
+}
+
+/**
+ * Asks again now, unless it was asked in the last few seconds. A conversation
+ * starting calls it, so a voice or style just changed in Settings is the one
+ * the reply plays in: the screen's own copies of short lines
+ * (lib/kioskSpeechMemory.ts) are kept per voice and style and dropped once the
+ * answer names another, rather than up to a minute later.
+ */
+export function refreshSpeechChoice(now = Date.now()): void {
+  if (now - lastAsked < CHOICE_REFRESH_MIN_MS) return;
+  void readSpeechChoice();
 }
 
 /** Starts asking what Settings → Voice chose (the paired wall screen calls it; safe to call again). */

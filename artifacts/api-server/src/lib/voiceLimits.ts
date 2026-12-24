@@ -173,14 +173,18 @@ export const WEB_LOOKUP_LIMITS: LimitRule[] = [
 ];
 
 // Speaking (lib/voiceSpeech.ts): one line read aloud by gpt-realtime-2.1-mini,
-// $20 per million audio output tokens. A usual reply (a few seconds) is
-// roughly half a cent, and repeated lines (reminders, "Done.") come from the
-// cache for free. Longer replies go in two calls (first sentence, then the
-// rest). One call is capped at 1,000 output tokens (at most about 2 cents)
-// and is never retried. Worst case about $4 a day per household and $12 for
-// the whole server, plus Settings samples (below, at most about $0.80 a day
-// server-wide); the log records each call's token use (never its text) so
-// the estimate can be checked against real use.
+// $20 per million audio output tokens, or in Homie's hype style by
+// gpt-realtime-2.1, $64 (plus $4 per million text tokens for its longer
+// instructions). A usual reply (a few seconds) is roughly a third of a cent
+// in calm and about a cent in hype, and repeated lines (reminders, "Done.")
+// come from the cache for free. Longer replies go in two calls (first
+// sentence, then the rest). One call is capped at 1,000 output tokens (at
+// most about 2 cents in calm, 7 in hype) and is never retried. Worst case
+// about $4 a day per household and $12 for the whole server in calm; if every
+// line were hype, about $13 and $40. Plus Settings samples (below, at most
+// about $0.80 a day server-wide, $2.70 if all hype); the log records each
+// call's token use (never its text) so the estimate can be checked against
+// real use.
 export const SPEECH_LIMITS: LimitRule[] = [
   // Doubled when replies started being spoken in two parts (first sentence,
   // then the rest): the same audio, so about the same cost, in twice the calls.

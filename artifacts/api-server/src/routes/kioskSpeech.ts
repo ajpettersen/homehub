@@ -8,6 +8,7 @@ import { hypeCheerSets } from "../lib/voiceCheerSeason";
 import { isFlagged } from "../lib/voiceAi";
 import { SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { createSpeechChecker } from "../lib/voiceSpeechCheck";
+import { createRealtimeLinkPool } from "../lib/realtimeLinkPool";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { isCheerLine, mightBeCheer } from "../lib/voiceCheers";
 import { and, eq } from "drizzle-orm";
@@ -23,10 +24,11 @@ import {
   SPEECH_CONNECT_TIMEOUT_MS,
   SPEECH_MODEL,
   SPEECH_SAMPLE_RATE,
-  type RealtimeLink,
   noteCheckedLine,
   wasIssuedLine,
   TABLET_VOICE,
+  DEFAULT_SPEECH_STYLE,
+  speechModelFor,
   speechSoundId,
   type ConnectRealtime,
   type SpeechSound,
@@ -66,47 +68,24 @@ async function childNames(householdId: number): Promise<string[]> {
   return names;
 }
 
-// Opening the Realtime WebSocket (TCP, TLS, upgrade) is a noticeable part of
-// the wait before the first word, so when someone starts talking (/voice/warm)
-// up to two connections are opened ahead (a reply goes in at most two parts)
-// and handed to the next lines spoken. An open connection costs nothing until
-// it's asked to speak; unused ones close after 20 s.
-const POOL_MAX = 2;
-const POOL_IDLE_MS = 20_000;
-interface Pooled { model: string; link: RealtimeLink; dead: boolean; timer: ReturnType<typeof setTimeout> }
-const pool: Pooled[] = [];
-let opening = 0;
+// Up to two Realtime connections are opened ahead of the next reply when
+// someone starts talking (/voice/warm; a reply goes in at most two parts),
+// for the model the household's style speaks with (lib/realtimeLinkPool.ts).
+const speechLinks = createRealtimeLinkPool(openRealtimeLink, { max: 2, idleMs: 20_000, timeoutMs: SPEECH_CONNECT_TIMEOUT_MS });
 
-function takePooled(model: string): RealtimeLink | null {
-  while (pool.length) {
-    const entry = pool.shift()!;
-    clearTimeout(entry.timer);
-    if (!entry.dead && entry.model === model) return entry.link;
-    entry.link.close();
-  }
-  return null;
+/** Opens Realtime connections for `model` ahead of the next reply. */
+export function warmSpeechLinks(model: string = SPEECH_MODEL): void {
+  speechLinks.warm(model);
 }
 
-/** Opens Realtime connections ahead of the next reply (never more than POOL_MAX, open or opening). */
-export function warmSpeechLinks(model: string = SPEECH_MODEL): void {
-  for (const entry of [...pool]) if (entry.dead) pool.splice(pool.indexOf(entry), 1);
-  while (pool.length + opening < POOL_MAX) {
-    opening += 1;
-    openRealtimeLink(model, SPEECH_CONNECT_TIMEOUT_MS).then(link => {
-      const entry: Pooled = { model, link, dead: false, timer: setTimeout(() => {
-        const at = pool.indexOf(entry);
-        if (at >= 0) pool.splice(at, 1);
-        link.close();
-      }, POOL_IDLE_MS) };
-      entry.timer.unref?.();
-      link.onError(() => { entry.dead = true; });
-      pool.push(entry);
-    }, () => undefined).finally(() => { opening -= 1; });
-  }
+/** Opens connections for the model this household's style speaks with (someone started talking: /voice/warm). */
+export async function warmSpeechLinksFor(householdId: number): Promise<void> {
+  const settings = await getVoiceSettings(householdId).catch(() => null);
+  warmSpeechLinks(speechModelFor(settings?.speechStyle ?? DEFAULT_SPEECH_STYLE));
 }
 
 const connectRealtime: ConnectRealtime = (model, timeoutMs) => {
-  const ready = takePooled(model);
+  const ready = speechLinks.take(model);
   return ready ? Promise.resolve(ready) : openRealtimeLink(model, timeoutMs);
 };
 const moderation = { moderations: { create: (body: { model: string; input: string[] }, options: { timeout: number; maxRetries: number }) => openai.moderations.create(body, options) } };
@@ -306,11 +285,11 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
       limits: SPEECH_LIMITS,
       signal: cancel.signal,
     });
-    // Timing and cost only: never the line itself.
+    // Timing and cost only: never the line itself. The style says which model's prices the tokens were.
     req.log.info(
       outcome.ok
-        ? { ms: outcome.ms, cached: outcome.cached, outputTokens: outcome.outputTokens }
-        : { ms: outcome.ms, reason: outcome.reason },
+        ? { ms: outcome.ms, cached: outcome.cached, outputTokens: outcome.outputTokens, style: sound.style }
+        : { ms: outcome.ms, reason: outcome.reason, style: sound.style },
       "Wall screen speech",
     );
     sendSpeech(res, outcome);
@@ -433,12 +412,12 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
       signal: cancel.signal,
       onAudio: send,
     });
-    // Timing and cost only: never the line itself.
+    // Timing and cost only: never the line itself. The style says which model's prices the tokens were.
     req.log.info(
       outcome.ok
         // gateMs: how long the first audio waited for its words (lib/voiceSpeech.ts heldMs), on the line that made it.
-        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true, ...(outcome.heldMs != null && !outcome.cached ? { gateMs: outcome.heldMs } : {}) }
-        : { ms: outcome.ms, firstAudioMs, reason: outcome.reason, streamed: true },
+        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true, style: sound.style, ...(outcome.heldMs != null && !outcome.cached ? { gateMs: outcome.heldMs } : {}) }
+        : { ms: outcome.ms, firstAudioMs, reason: outcome.reason, streamed: true, style: sound.style },
       "Wall screen speech",
     );
     if (!res.headersSent) {

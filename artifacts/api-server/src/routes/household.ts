@@ -844,8 +844,8 @@ router.post("/household/kiosk-voice/sample", async (req, res) => {
       return;
     }
     const outcome = await speakLine(scope.householdId, SAMPLE_LINE, { voice, style }, { checked: true, limits: SPEECH_SAMPLE_LIMITS });
-    if (outcome.ok) req.log.info({ ms: outcome.ms, cached: outcome.cached, outputTokens: outcome.outputTokens }, "Wall screen voice sample");
-    else req.log.warn({ ms: outcome.ms, reason: outcome.reason }, "Wall screen voice sample failed");
+    if (outcome.ok) req.log.info({ ms: outcome.ms, cached: outcome.cached, outputTokens: outcome.outputTokens, style }, "Wall screen voice sample");
+    else req.log.warn({ ms: outcome.ms, reason: outcome.reason, style }, "Wall screen voice sample failed");
     sendSpeech(res, outcome);
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name }, "Failed to play a wall screen voice sample");
