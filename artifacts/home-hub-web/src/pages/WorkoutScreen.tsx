@@ -5,7 +5,7 @@ import { applyClockFont } from "@/lib/kioskClockFonts";
 import { playChime } from "@/lib/kioskAudio";
 import { memberAvatarsKey } from "@/lib/memberAvatars";
 import { isWallScreenApp, signedInToApp } from "@/lib/wallScreen";
-import { gymWeatherOf, stillHereWhen, type GymLook, type GymToday, type GymWeather, type GymWorkout } from "@/lib/gymScreen";
+import { gymWeatherOf, stillHereWhen, type GymLook, type GymToday, type GymWeather, type GymWorkout, type GymExercise } from "@/lib/gymScreen";
 import {
   afterTap, scoreAnswerOf, setAnswerOf, withAnswer, withBest,
   type GymKidExercise, type GymKidWorkout, type GymKidsToday, type ScoreAnswer, type SetAnswer,
@@ -273,6 +273,23 @@ export default function WorkoutScreen() {
     }
   }, []);
 
+  // A parent's weight on the shared card: saved, then today's workouts read again (the chip shows it). Never logged.
+  const onWeight = useCallback(async (workout: GymWorkout, exercise: GymExercise, memberId: string, lbs: number): Promise<string | null> => {
+    try {
+      const response = await fetch(`/api/kiosk/workout/${encodeURIComponent(workout.id)}/exercises/${encodeURIComponent(exercise.id)}/weights`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: timezone(), memberId, lbs }),
+      });
+      if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); return null; }
+      if (response.status === 423) { markLocked(); return null; }
+      const answer = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) return answer?.error ?? "Couldn't save that.";
+      await loadToday();
+      return null;
+    } catch {
+      return "Couldn't reach HomeHub. Try again.";
+    }
+  }, [loadToday, markLocked]);
+
   const state: GymScreenState = {
     look: lock ?? DEFAULT_LOOK,
     pinSet,
@@ -288,7 +305,7 @@ export default function WorkoutScreen() {
       {/* Full screen on the first tap when the browser didn't open that way (never on a parent's computer). */}
       <div className="contents" onPointerDown={goFullscreen}>
         <KioskGymScreen state={state} music={GYM_MUSIC} photoPath="/api/kiosk/gym/photo"
-          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onKidSet={onKidSet} onKidScore={onKidScore} onUndoScore={onUndoScore} onTouch={onTouch} onRest={onRest} />
+          onUnlock={onUnlock} onLock={onLock} onToggle={onToggle} onKidSet={onKidSet} onKidScore={onKidScore} onUndoScore={onUndoScore} onWeight={onWeight} onTouch={onTouch} onRest={onRest} />
       </div>
     </ExitContext.Provider>
   );

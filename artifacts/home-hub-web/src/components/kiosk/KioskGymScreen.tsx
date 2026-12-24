@@ -32,8 +32,8 @@ import { kioskIsDark } from "@/lib/kioskTheme";
 import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
 import {
-  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab,
-  type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
+  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab, WEIGHT_PAD, weightDigits,
+  type GymExercise, type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
 import {
   announceKidBest, bestToBeatLine, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
@@ -44,6 +44,8 @@ import { Backdrop, backdropIsPhoto } from "./KioskBackdrop";
 import { KioskGymCelebrations } from "./KioskGymCongrats";
 import { GymScoreContext, type OnKidSet } from "./KioskGymKidParts";
 import { KioskGymNumberPad } from "./KioskGymNumberPad";
+import { GymWeightContext } from "./KioskGymWeights";
+import { personStyle } from "@/lib/personColors";
 import { KioskAvatar } from "./KioskAvatar";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
@@ -95,7 +97,7 @@ export type OnUndoScore = (workout: GymKidWorkout, exercise: GymKidExercise, sco
 /** How long Undo stays for a score just saved (the server allows 15 s; this leaves room for the round trip). */
 const SCORE_UNDO_SHOW_MS = 13_000;
 
-export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onKidScore, onUndoScore, onTouch, onRest }: {
+export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onKidScore, onUndoScore, onWeight, onTouch, onRest }: {
   state: GymScreenState;
   /** Where Music reads and sends: the gym routes, or the preview's sample. */
   music: MusicSource;
@@ -114,6 +116,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   onKidScore: OnKidScore;
   /** Takes back the score this screen just saved; resolves to null, else what to say. */
   onUndoScore: OnUndoScore;
+  /** A parent's weight on an exercise of the shared card; resolves to null once saved, else what to say. None: no chips. */
+  onWeight?: (workout: GymWorkout, exercise: GymExercise, memberId: string, lbs: number) => Promise<string | null>;
   /** Any touch: keeps the workouts open (the server's ten minutes start again). */
   onTouch: () => void;
   /** The screen went to rest: lock the workouts now if there's a PIN. */
@@ -139,6 +143,25 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   const [scoring, setScoring] = useState<{ workout: GymKidWorkout; exercise: GymKidExercise } | null>(null);
   const [saved, setSaved] = useState<{ id: number; workout: GymKidWorkout; exercise: GymKidExercise; scoreId: string; line: string; problem?: string } | null>(null);
   const savedCount = useRef(0);
+  // The weight pad: a tab per person taking part, each prefilled with their weight today, else their last.
+  const [weighing, setWeighing] = useState<{ workout: GymWorkout; exercise: GymExercise; memberId: string } | null>(null);
+  const openWeight = useCallback((workout: GymWorkout, exercise: GymExercise) => {
+    const first = workout.participants.find(person => exercise.weights?.some(weight => weight.memberId === person.id));
+    if (first) setWeighing({ workout, exercise, memberId: first.id });
+  }, []);
+  const weighed = weighing && (state.today?.workouts.find(entry => entry.id === weighing.workout.id)?.exercises.find(entry => entry.id === weighing.exercise.id) ?? weighing.exercise);
+  const weighPeople = weighing ? weighing.workout.participants.filter(person => weighed?.weights?.some(weight => weight.memberId === person.id)) : [];
+  const weightOf = (memberId: string) => { const entry = weighed?.weights?.find(weight => weight.memberId === memberId); return entry ? entry.today ?? entry.last : null; };
+  const saveWeight = async (lbs: number): Promise<string | null> => {
+    if (!weighing || !onWeight) return null;
+    const problem = await onWeight(weighing.workout, weighing.exercise, weighing.memberId, lbs);
+    if (problem) return problem;
+    // Saved: on to the next person, closing after the last.
+    const at = weighPeople.findIndex(person => person.id === weighing.memberId);
+    const next = weighPeople[at + 1];
+    setWeighing(next ? { ...weighing, memberId: next.id } : null);
+    return null;
+  };
   const kids = state.kids ?? [];
   useEffect(() => {
     if (!saved) return;
@@ -152,6 +175,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     const answer = await onKidScore(workout, exercise, value);
     if (!answer.ok) return answer.problem;
     setScoring(null);
+    setWeighing(null);
     const id = ++savedCount.current;
     // A beaten best: "New best!" over the screen (after the pad's gone). A first score or any other: a line.
     if (answer.newBest && answer.previousBest !== null) {
@@ -186,6 +210,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     setResting(true);
     setKeypad(false);
     setScoring(null);
+    setWeighing(null);
     setSaved(null);
     onRest();
   }, [onRest]);
@@ -253,6 +278,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           {/* With the keyboard up the tab bar steps aside, so Music keeps rows of results above the keys (any tap on a
               button there closes the keyboard, and it comes back). */}
           <GymScoreContext.Provider value={openScore}>
+          <GymWeightContext.Provider value={onWeight && !state.locked ? openWeight : null}>
           <main className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-3">
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
@@ -271,6 +297,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               {tab === "music" && <MusicTab source={music} />}
             </KioskTabBoundary>
           </main>
+          </GymWeightContext.Provider>
           </GymScoreContext.Provider>
           {saved && (
             // Over the bottom of the cards, above the tab bar: the line and Undo, never moving anything.
@@ -308,6 +335,43 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               compact={shape.compact} wide={shape.wide}
               onSave={saveScore} onClose={() => setScoring(null)} />
           )}
+          {weighing && weighed && !state.locked && (() => {
+            const person = weighPeople.find(entry => entry.id === weighing.memberId) ?? weighPeople[0];
+            if (!person) return null;
+            const last = weightOf(person.id);
+            return (
+              <KioskGymNumberPad key={`${weighing.exercise.id}:${person.id}`}
+                label={`${person.name}'s weight for ${weighed.name}`}
+                heading={(
+                  <div className={`flex min-w-0 flex-col gap-3 ${shape.wide ? "" : "items-center"}`}>
+                    <p className="break-words text-2xl font-semibold leading-tight">{weighed.name}</p>
+                    {/* One tab per person: whose weight this is. */}
+                    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Whose weight">
+                      {weighPeople.map(entry => {
+                        const on = entry.id === person.id;
+                        const theirs = weightOf(entry.id);
+                        return (
+                          <button key={entry.id} type="button" role="tab" aria-selected={on}
+                            onClick={() => setWeighing({ ...weighing, memberId: entry.id })}
+                            className={`flex h-12 items-center gap-2 rounded-2xl px-3 text-lg font-semibold ${on ? "bg-primary/15 ring-2 ring-primary" : "bg-muted/60"}`}>
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base" style={personStyle(entry.color)}>{entry.name.slice(0, 1).toUpperCase()}</span>
+                            <span className="break-words">{entry.name.split(/\s+/)[0]}</span>
+                            {theirs !== null && <span className="tabular-nums text-muted-foreground">{weightDigits(theirs)}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                aside={last !== null && (weighed.weights?.find(entry => entry.memberId === person.id)?.today === null) && (
+                  <p className="mt-2 text-lg leading-snug text-muted-foreground">Last time: {weightDigits(last)} lb</p>
+                )}
+                format={WEIGHT_PAD}
+                initial={last !== null ? weightDigits(last) : ""}
+                compact={shape.compact} wide={shape.wide}
+                onSave={saveWeight} onClose={() => setWeighing(null)} />
+            );
+          })()}
           {!keyboardUp && (
             <div className="relative shrink-0">
               <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={[lockButton, exitButton]} />

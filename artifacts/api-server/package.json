@@ -127,6 +127,7 @@
     "test:kiosk-gym-voice": "node ./test/run-test.mjs kiosk-gym-voice.integration.ts",
     "test:kiosk-gym-kids": "node ./test/run-test.mjs kiosk-gym-kids.integration.ts",
     "test:kiosk-gym-bests": "node ./test/run-test.mjs kiosk-gym-bests.integration.ts",
+    "test:workout-weights": "node ./test/run-test.mjs workout-weights.integration.ts",
     "test:provider-status": "node ./test/run-test.mjs provider-status.test.ts",
     "test:thermostat-alerts": "node ./test/run-test.mjs thermostat-alerts.test.ts",
     "test:kiosk-clock-font": "node ./test/run-test.mjs kiosk-clock-font.test.ts",

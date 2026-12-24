@@ -1,0 +1,108 @@
+// The parents' logged weights (lib/workoutWeights.ts, migration 0156), in the signed-in app. Weights are each
+// adult's own health data: a parent sees their own, and another adult's only on workouts both take part in.
+// Harper's key (the owner, 2026-12-24) may read both parents' weights; adding, changing or deleting one stays
+// refused to the key (AGENT_DENY_LIST). Never under /api/kiosk, never voice. Never logs a weight or an exercise.
+import { Router, type Request, type Response } from "express";
+import { and, eq } from "drizzle-orm";
+import { db, familyMembersTable, workoutExercisesTable, workoutParticipantsTable, workoutsTable } from "@workspace/db";
+import { requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
+import { saveWeight, validWeight, weightHistory, weightsOnWorkout } from "../lib/workoutWeights";
+
+const router = Router();
+
+/** The signed-in parent (their own parent record), or null with the answer sent. */
+async function me(res: Response): Promise<{ householdId: number; memberId: number } | null> {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return null;
+  const [member] = await db.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
+    eq(familyMembersTable.id, scope.linkedFamilyMemberId!),
+    eq(familyMembersTable.householdId, scope.householdId),
+    eq(familyMembersTable.role, "parent"),
+  )).limit(1);
+  if (!member) {
+    res.status(403).json({ error: "Workouts are for parents' own accounts" });
+    return null;
+  }
+  return { householdId: scope.householdId, memberId: member.id };
+}
+
+const idOf = (value: unknown) => (typeof value === "string" && /^\d{1,9}$/.test(value) ? Number(value) : null);
+const fail = (req: Request, res: Response, what: string, err: unknown) => {
+  req.log.error({ errName: err instanceof Error ? err.name : "unknown" }, what);
+  res.status(500).json({ error: "Internal server error" });
+};
+
+/** A workout of this household with its participants, or null. */
+async function workoutWithPeople(householdId: number, workoutId: number) {
+  const rows = await db.select({ workout: workoutsTable, memberId: workoutParticipantsTable.memberId })
+    .from(workoutsTable)
+    .innerJoin(workoutParticipantsTable, eq(workoutParticipantsTable.workoutId, workoutsTable.id))
+    .innerJoin(familyMembersTable, eq(familyMembersTable.id, workoutParticipantsTable.memberId))
+    .where(and(eq(workoutsTable.id, workoutId), eq(familyMembersTable.householdId, householdId)));
+  if (!rows.length) return null;
+  return { workout: rows[0].workout, people: rows.map(row => row.memberId) };
+}
+
+// Each parent's weights per exercise, latest first: your own, and another parent's logged on workouts you share.
+// Harper's key reads both parents' (owner, 2026-12-24). ?recent=N days each (1–30, default 10).
+router.get("/workout-weights", async (req, res): Promise<void> => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const self = await me(res);
+    if (!self) return;
+    const parents = await db.select({ id: familyMembersTable.id, name: familyMembersTable.name }).from(familyMembersTable)
+      .where(and(eq(familyMembersTable.householdId, self.householdId), eq(familyMembersTable.role, "parent")));
+    const recent = Number(req.query.recent) || 10;
+    const own = await weightHistory(db, self.householdId, [self.memberId], { recent });
+    const others = parents.filter(parent => parent.id !== self.memberId).map(parent => parent.id);
+    const theirs = await weightHistory(db, self.householdId, others, { recent, ...(req.homehubAgent ? {} : { sharedWith: self.memberId }) });
+    const names = new Map(parents.map(parent => [String(parent.id), parent.name.trim().split(/\s+/)[0] ?? ""]));
+    res.json({ people: [...own, ...theirs].map(person => ({ ...person, name: names.get(person.memberId) ?? "" })) });
+  } catch (err) {
+    fail(req, res, "Failed to read workout weights", err);
+  }
+});
+
+// A workout's logged weights, for the parents taking part in it (and Harper's key).
+router.get("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const self = await me(res);
+    if (!self) return;
+    const workoutId = idOf(req.params.id);
+    if (!workoutId) { res.status(400).json({ error: "Invalid workout id" }); return; }
+    const found = await workoutWithPeople(self.householdId, workoutId);
+    if (!found || (!found.people.includes(self.memberId) && !req.homehubAgent)) { res.status(404).json({ error: "Workout not found" }); return; }
+    const weights = (await weightsOnWorkout(db, self.householdId, workoutId)).filter(entry => found.people.includes(Number(entry.memberId)));
+    res.json({ weights });
+  } catch (err) {
+    fail(req, res, "Failed to read a workout's weights", err);
+  }
+});
+
+// Fixes (or with lbs: null, removes) a participant's logged weight on one of this workout's exercises, for the
+// workout's own day. Only a parent taking part; never the key.
+router.put("/workout-sessions/:id/weights", async (req, res): Promise<void> => {
+  try {
+    const self = await me(res);
+    if (!self) return;
+    const workoutId = idOf(req.params.id);
+    const exerciseId = idOf(String(req.body?.exerciseId ?? ""));
+    const memberId = idOf(String(req.body?.memberId ?? ""));
+    const lbs = req.body?.lbs;
+    if (!workoutId || !exerciseId || !memberId || (lbs !== null && !validWeight(lbs))) { res.status(400).json({ error: "That weight won't fit (0 to 999.5 lb, in halves)." }); return; }
+    const found = await workoutWithPeople(self.householdId, workoutId);
+    if (!found || !found.people.includes(self.memberId) || !found.people.includes(memberId)) { res.status(404).json({ error: "Workout not found" }); return; }
+    const [exercise] = await db.select({ name: workoutExercisesTable.name }).from(workoutExercisesTable)
+      .where(and(eq(workoutExercisesTable.id, exerciseId), eq(workoutExercisesTable.workoutId, workoutId))).limit(1);
+    if (!exercise) { res.status(404).json({ error: "Exercise not found" }); return; }
+    const day = found.workout.scheduledDate ?? found.workout.workoutDate;
+    const saved = await saveWeight(db, { householdId: self.householdId, memberId, name: exercise.name, lbs, day, workoutId, exerciseId });
+    if (saved.kind === "needsMigration") { res.status(503).json({ error: "Weights aren't switched on yet." }); return; }
+    res.json({ ok: true, lbs: saved.lbs });
+  } catch (err) {
+    fail(req, res, "Failed to save a workout weight", err);
+  }
+});
+
+export default router;

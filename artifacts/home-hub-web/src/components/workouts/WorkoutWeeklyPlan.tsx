@@ -28,6 +28,7 @@ import { EditableDraftWorkout } from "./EditableDraftWorkout";
 import { WorkoutWeekGrid } from "./WorkoutWeekGrid";
 import { WorkoutImportPanel } from "./WorkoutImportPanel";
 import { CopyForGrokButton } from "./CopyForGrokButton";
+import { ExerciseWeights, useWorkoutWeights } from "./WorkoutWeights";
 import { PushDayPicker } from "./MarkWorkout";
 import { personStyle } from "@/lib/personColors";
 import { useGetWorkout, getGetWorkoutQueryKey } from "@workspace/api-client-react";
@@ -204,6 +205,8 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
       queryKey: getGetWorkoutQueryKey(selectedSessionId ?? ""),
     },
   });
+  // Each person's logged weights on the open workout (null: not one of yours, so nothing shows).
+  const selectedWeights = useWorkoutWeights(selectedSessionId);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
 
@@ -512,6 +515,10 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                               ].filter(Boolean).join(" · ") || "Details not specified"}
                             </p>
                             {exercise.notes && <p className="mt-1 text-xs italic text-muted-foreground">{exercise.notes}</p>}
+                            {/* What each person lifted (the gym screen's pad), fixable here; only for people taking part. */}
+                            {selectedWeights.data && (
+                              <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} weights={selectedWeights.data} />
+                            )}
                           </div>
                         </div>
                       </div>

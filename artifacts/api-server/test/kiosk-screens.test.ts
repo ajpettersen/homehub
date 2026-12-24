@@ -54,6 +54,7 @@ const OTHER_GATES: Record<string, string> = {
   "GET /kiosk/workout/today": "requireWorkoutScreen",
   "POST /kiosk/workout/:id/complete": "requireWorkoutScreen",
   "POST /kiosk/workout/:id/reopen": "requireWorkoutScreen",
+  "POST /kiosk/workout/:id/exercises/:exerciseId/weights": "requireWorkoutScreen",
   // The gym screen's lock, look and music (routes/kioskGym.ts).
   "GET /kiosk/gym/lock": "requireWorkoutScreen",
   "POST /kiosk/gym/unlock": "requireWorkoutScreen",

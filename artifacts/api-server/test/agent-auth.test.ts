@@ -187,6 +187,8 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /household/voice-learned": "acts as the owner; read and delete only (Settings → Voice → What Homie learned)",
   "DELETE /household/voice-learned/:id": "acts as the owner; read and delete only (Settings → Voice → What Homie learned)",
   "DELETE /household/voice-learned": "acts as the owner; read and delete only (Settings → Voice → What Homie learned)",
+  // The parents' logged weights (migration 0156): read only, the owner's decision (2026-12-24).
+  "GET /workout-sessions/:id/weights": "owner (2026-12-24): Harper may read both parents' logged weights, never add, change or delete one",
 };
 // Opened 2026-12-15: everything that was on the deny list before and isn't kept.
 const OPENED = [
@@ -258,6 +260,21 @@ for (const name of routes) {
   if (/^\/thermostats\/change/.test(route)) assert.ok(denied(method, route), `${name}: owner says Harper must not change thermostats`);
 }
 assert.ok(AGENT_DENY_LIST.some(rule => rule.path === "/thermostats/change" && !rule.methods), "the thermostat rule covers every method");
+// Owner (2026-12-24): the key reads the parents' logged weights but never writes one. /workout-weights is read
+// only; a write route added anywhere with "weights" in it fails the loop below until it is refused.
+assert.ok(routes.has("GET /workout-weights") && routes.has("GET /workout-sessions/:id/weights") && routes.has("PUT /workout-sessions/:id/weights"), "the weights routes moved");
+for (const url of ["/workout-weights", "/workout-sessions/7/weights"]) assert.ok(!denied("GET", url), `GET ${url}: the key may read weights`);
+for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+  for (const url of ["/workout-sessions/7/weights", "/WORKOUT-SESSIONS/7/weights/"]) {
+    assert.ok(denied(method, url), `${method} ${url}: the key never writes a weight`);
+  }
+}
+for (const name of routes) {
+  const [method, route] = name.split(" ");
+  if (method !== "GET" && /weights/.test(route) && !route.startsWith("/kiosk")) assert.ok(denied(method, route.replace(/:[A-Za-z]+/g, "x")), `${name}: the key never writes a weight`);
+}
+// Unchanged by it: Health and the reminder stay as they were.
+for (const [method, url] of [["GET", "/workout-health"], ["PUT", "/workout-reminder"]]) assert.ok(!denied(method, url), `${method} ${url} unchanged`);
 assert.ok(!denied("GET", "/thermostats"), "reading thermostats stays open");
 // Each deny rule still matches at least one real route (none left stale).
 for (const rule of AGENT_DENY_LIST) {

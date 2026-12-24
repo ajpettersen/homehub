@@ -4,6 +4,7 @@
 // preview in the app makes of its reads (src/lib/gymPreview.ts).
 import assert from "node:assert/strict";
 import { pagesByHeight } from "../src/components/kiosk/kioskTextFit.ts";
+import { WEIGHT_PAD, weightInitials, weightOf, weightText } from "../src/lib/gymScreen.ts";
 import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
   GYM_KINDS, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS, cardsAcross, cardsGeometry, columnLadder, columnWidthIn,
@@ -419,5 +420,32 @@ assert.equal(localDate(new Date(2026, 0, 5, 23, 30)), "2026-01-05");
   assert.deepEqual(gymWeatherOf({ weather: { temperatureF: 28, code: 3, isDay: false } }),
     { temperatureF: 28, code: 3, isDay: false, highF: null, lowF: null }, "no high or low: the rest still shows");
 }
+
+// Weights on the shared card: halves, 0–999.5, initials that tell two people apart, and the pad's keys.
+assert.equal(weightText(50), "50");
+assert.equal(weightText(22.5), "22.5");
+assert.equal(weightOf("22", true), 22.5);
+assert.equal(weightOf("999", true), 999.5);
+assert.equal(weightOf("", false), null);
+assert.equal(weightOf("", true), 0.5);
+assert.equal(weightOf("1000", false), null);
+assert.deepEqual([...weightInitials([{ id: "1", name: "AJ", color: null }, { id: "2", name: "Emily", color: null }])], [["1", "A"], ["2", "E"]]);
+assert.deepEqual([...weightInitials([{ id: "1", name: "Ann", color: null }, { id: "2", name: "Abe", color: null }])], [["1", "AN"], ["2", "AB"]], "two A's");
+assert.equal(WEIGHT_PAD.value("35.5"), 35.5);
+assert.equal(WEIGHT_PAD.value(""), null);
+assert.equal(WEIGHT_PAD.value("35.2"), null);
+assert.equal(WEIGHT_PAD.display("35.5"), "35.5 lb");
+assert.equal(WEIGHT_PAD.press("2", "5"), "25");
+assert.equal(WEIGHT_PAD.press("22.5", "1"), "221.5", "a digit goes before the half");
+assert.equal(WEIGHT_PAD.press("221", "1"), "221", "three digits at most");
+assert.equal(WEIGHT_PAD.press("0", "7"), "7");
+const [minus, half, plus] = WEIGHT_PAD.tools;
+assert.equal(plus.apply("30"), "35");
+assert.equal(plus.apply("997"), "999.5", "never past the top");
+assert.equal(minus.apply("3"), "0", "never under 0");
+assert.equal(minus.apply("22.5"), "17.5");
+assert.equal(half.apply("22"), "22.5");
+assert.equal(half.apply("22.5"), "22");
+assert.equal(half.apply(""), "0.5");
 
 console.log("kiosk gym tests passed");

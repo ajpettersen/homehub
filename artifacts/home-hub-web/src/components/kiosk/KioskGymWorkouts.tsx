@@ -42,6 +42,7 @@ import { STACK_ROW_GAP_PX, cardGroupSizes, kidsRowAt, scoreChipText, type GymKid
 import { FitBlock } from "./KioskFitText";
 import { KidCardHeader, KidExerciseRow, KidNoExercises, type OnKidSet } from "./KioskGymKidParts";
 import { KioskAvatar } from "./KioskAvatar";
+import { WeightChip } from "./KioskGymWeights";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { GYM_ROW_TYPE, GYM_ROW_TYPE_SMALLEST } from "./kioskTextFit";
@@ -113,7 +114,7 @@ const cardContent = (card: GymCard) => (card.type === "kid"
   ? [card.workout.id, card.workout.kidName, card.workout.name, card.workout.sets, card.workout.points,
     card.workout.exercises.map(exercise => [exercise.id, exercise.text, exercise.icon, exercise.score ? scoreChipText(exercise.score) : ""])]
   : [card.workout.id, card.workout.title, metaText(card.workout), card.workout.planned, card.workout.participants.map(person => person.id),
-    card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()])]);
+    card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join(), JSON.stringify(exercise.weights ?? null)])]);
 /** Its rows: one per exercise, or the one line saying there are none. */
 const rowCount = (card: GymCard) => Math.max(1, card.workout.exercises.length);
 
@@ -335,6 +336,7 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
           <p className={`break-words ${type.name}`}>
             <span data-fit-text className="font-semibold">{exercise.name}</span>
             {detail && <>{"\u2002"}<span className={`inline-block max-w-full break-words ${type.detail}`}>{detail}</span></>}
+            {exercise.weights && exercise.weights.length > 0 && <>{" "}<span className={type.detail}><WeightChip workout={card.workout} exercise={exercise} still={still} /></span></>}
           </p>
           {exercise.notes && !squeeze && !shortNote && <p className={`break-words ${QUIET} ${type.detail}`}>{exercise.notes}</p>}
           {exercise.notes && squeeze && <FitBlock className={`min-h-0 flex-1 ${QUIET}`} max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>}

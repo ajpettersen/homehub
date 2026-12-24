@@ -159,6 +159,25 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
       ],
     },
     {
+      area: "Logged weights (read only)",
+      notes: [
+        "The weight each parent actually lifted, entered on the gym screen (or fixed in the app), separate from an exercise's planned weightLbs, which an entry never changes. AJ and Emily share one workout but each has their own weight.",
+        "A weight belongs to a person and an exercise's words (case and spacing ignored), so 'Goblet squat' on Tuesday and 'goblet squat' on Friday are one history. Pounds, in halves (22.5).",
+        "Read only for the key (owner, 2026-12-24): adding, changing or deleting a weight is refused (403). Plan the next weight with weightLbs on the exercise instead.",
+      ],
+      endpoints: [
+        {
+          method: "GET", path: "/api/workout-weights", summary: "Both parents' weights per exercise, latest first: each exercise's latest weight and its recent days.",
+          query: { recent: "optional, how many days per exercise (1–30, default 10)" },
+          response: { people: [{ memberId: "1", name: "AJ", exercises: [{ key: "goblet squat", exercise: "Goblet squat", latest: 50, recent: [{ day: "2026-12-23", lbs: 50, workoutId: "412" }, { day: "2026-12-19", lbs: 45, workoutId: "398" }] }] }] },
+        },
+        {
+          method: "GET", path: "/api/workout-sessions/:id/weights", summary: "The weights logged on one workout, per exercise and person.",
+          response: { weights: [{ exerciseId: "901", memberId: "1", lbs: 50 }, { exerciseId: "901", memberId: "2", lbs: 25 }] },
+        },
+      ],
+    },
+    {
       area: "This week (the workout plan)",
       notes: ["Weeks start on Monday. A planned workout is a workout with sessionStatus 'scheduled' and a scheduledDate."],
       endpoints: [

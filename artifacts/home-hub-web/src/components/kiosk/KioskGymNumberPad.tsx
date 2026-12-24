@@ -1,6 +1,6 @@
 // The gym screen's number pad: one big keypad over the cards for typing a number with no keyboard and no
-// scrolling. A kid's score for an exercise that keeps one (personal bests, AJ 2026-12-24) uses it now; the parents'
-// weights will use the same pad. It knows nothing about what's typed: a `format` says how the digits read and what
+// scrolling. A kid's score for an exercise that keeps one (personal bests, AJ 2026-12-24) and the parents'
+// weights (one tab per person, −5 / ½ / +5) use it. It knows nothing about what's typed: a `format` says how the digits read and what
 // number they make, `onSave` saves it. The X, or 30 s untouched, closes it. While it's up the wake listener hears
 // nothing (useKioskPinPad) and the congratulations wait (it's marked as an overlay).
 
@@ -16,12 +16,16 @@ export interface PadFormat {
   value: (digits: string) => number | null;
   /** A short line under the display (how to type a time, say). */
   hint?: string;
+  /** What a digit key makes of the digits so far (default: added at the end, up to maxDigits). */
+  press?: (current: string, digit: string) => string;
+  /** A row of quick keys over the digits ("−5", "½", "+5"), each turning the digits into new ones. */
+  tools?: Array<{ label: string; aria: string; apply: (current: string) => string }>;
 }
 
 /** The pad closes itself after this long untouched. */
 export const NUMBER_PAD_IDLE_MS = 30_000;
 
-export function KioskGymNumberPad({ label, heading, aside, format, compact, wide, onSave, onClose }: {
+export function KioskGymNumberPad({ label, heading, aside, format, initial = "", compact, wide, onSave, onClose }: {
   /** For screen readers: "Holden's score for Make 10 free throws". */
   label: string;
   /** Who and what, above the display. */
@@ -29,6 +33,8 @@ export function KioskGymNumberPad({ label, heading, aside, format, compact, wide
   /** Under the display: the best to beat, say. */
   aside?: ReactNode;
   format: PadFormat;
+  /** What the display starts with (a person's last weight). Typing replaces it. */
+  initial?: string;
   /** A short window: slimmer keys. */
   compact: boolean;
   /** Landscape: the words beside the keys. */
@@ -38,7 +44,9 @@ export function KioskGymNumberPad({ label, heading, aside, format, compact, wide
   onClose: () => void;
 }) {
   useKioskPinPad();
-  const [digits, setDigits] = useState("");
+  const [digits, setDigits] = useState(initial);
+  // The first digit typed replaces a prefilled value; the quick keys work on it.
+  const fresh = useRef(initial !== "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [touched, setTouched] = useState(() => Date.now());
@@ -56,9 +64,13 @@ export function KioskGymNumberPad({ label, heading, aside, format, compact, wide
   const press = (digit: string) => {
     if (busy) return;
     setMessage(null);
+    const replace = fresh.current;
+    fresh.current = false;
     setDigits(current => {
-      const next = current === "0" ? digit : current + digit;
-      return next.length <= format.maxDigits ? next : current;
+      const from = replace ? "" : current;
+      if (format.press) return format.press(from, digit);
+      const next = from === "0" ? digit : from + digit;
+      return next.length <= format.maxDigits ? next : from;
     });
   };
   const save = async () => {
@@ -95,10 +107,15 @@ export function KioskGymNumberPad({ label, heading, aside, format, compact, wide
           <p role="alert" className="mt-2 min-h-6 text-base font-medium leading-snug text-destructive">{message}</p>
         </div>
         <div className={`grid grid-cols-3 ${compact ? "gap-2" : "gap-3"} ${wide ? "w-[min(20rem,36vw)]" : "mt-3 w-full"}`}>
+          {format.tools?.map(tool => (
+            <button key={tool.label} type="button" aria-label={tool.aria} disabled={busy}
+              onClick={() => { setMessage(null); fresh.current = false; setDigits(current => tool.apply(current)); }}
+              className={`${key} ${compact ? "!h-12" : "!h-14"} !text-2xl font-semibold`}>{tool.label}</button>
+          ))}
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(digit => (
             <button key={digit} type="button" className={key} disabled={busy} onClick={() => press(digit)}>{digit}</button>
           ))}
-          <button type="button" className={key} disabled={busy || !digits} onClick={() => { setMessage(null); setDigits(current => current.slice(0, -1)); }} aria-label="Delete">
+          <button type="button" className={key} disabled={busy || !digits} onClick={() => { setMessage(null); fresh.current = false; setDigits(current => current.slice(0, -1)); }} aria-label="Delete">
             <Delete className="h-7 w-7" />
           </button>
           <button type="button" className={key} disabled={busy} onClick={() => press("0")}>0</button>

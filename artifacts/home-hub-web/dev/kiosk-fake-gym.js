@@ -119,9 +119,22 @@
         ex(`${prefix}10`, "Pallof press", 2, 10, null, null, "Each side"),
         ex(`${prefix}11`, "Dead bug", 2, 10, null, null),
       ];
+      // Weights (__gymFakeWeights, default on in "bests"): each person's today or last, none on bodyweight moves.
+      const WEIGHTS = { Goblet: [[50, null], [25, null]], Standing: [[null, 30], [null, 15]], Romanian: [[95, null], [null, 45]], Bulgarian: [[null, null], [null, null]], Single: [[40, null], [20, null]], Pallof: [[null, 20], [null, 10]], Glute: [[135, null], [95, null]] };
+      const weightsOn = () => window.__gymFakeWeights ?? mode() === "bests";
+      const withWeights = (exercises, participants) => !weightsOn() ? exercises : exercises.map(exercise => {
+        // Like the server: every exercise the plan doesn't mark bodyweight or time-only gets a chip ("+ lb" when empty).
+        const row = WEIGHTS[exercise.name.split(" ")[0]] ?? [[null, null], [null, null]];
+        const key = exercise.id;
+        return { ...exercise, weights: participants.map((person, i) => {
+          const saved = state.weights?.[`${key}|${person.id}`];
+          const [today, last] = row[i] ?? [null, null];
+          return { memberId: person.id, today: saved !== undefined ? saved : today, last };
+        }) };
+      });
       const workout = (id, participants) => ({
         id, title: "W9 Lift – Total Body", scheduledTime: "06:30", planned: true, done: false, status: "scheduled", durationMinutes: 45,
-        participants, exercises: lift(id),
+        participants, exercises: withWeights(lift(id), participants),
       });
       return kind !== "real-split" ? [workout("101", [AJ, EMILY])] : [workout("101", [AJ]), workout("103", [EMILY])];
     }
@@ -383,6 +396,14 @@
       if (pinSet() && state.locked) return json(423, { error: "Locked." });
       state.done[check[1]] = check[2] === "complete";
       return json(200, { ok: true });
+    }
+    const weigh = /^\/api\/kiosk\/workout\/(\d+)\/exercises\/([\w]+)\/weights$/.exec(path);
+    if (weigh && method === "POST") {
+      if (pinSet() && state.locked) return json(423, { error: "Locked." });
+      const { memberId, lbs } = body();
+      if (lbs !== null && !(typeof lbs === "number" && lbs >= 0 && lbs <= 999.5 && Number.isInteger(lbs * 2))) return json(400, { error: "That weight won't fit." });
+      state.weights = { ...(state.weights || {}), [`${weigh[2]}|${memberId}`]: lbs };
+      return json(200, { ok: true, memberId, lbs });
     }
     if (path === "/api/kiosk/gym/music") return json(200, music());
     if (path === "/api/kiosk/gym/music/search") return json(200, search(url.searchParams.get("q") || ""));
