@@ -1,7 +1,7 @@
 // Workouts → Health and each adult's own "mark your workout" reminder
-// setting. Signed-in app only: never under /api/kiosk, never voice, and the
-// agent key is refused (lib/agentAuth.ts). Every answer is about the
-// signed-in adult only.
+// setting. Signed-in app only: never under /api/kiosk, never voice. The
+// agent key acts as the owner here, like his own sign-in (lib/agentAuth.ts,
+// since 2026-12-15). Every answer is about the signed-in parent only.
 import { Router } from "express";
 import { db, familyMembersTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
