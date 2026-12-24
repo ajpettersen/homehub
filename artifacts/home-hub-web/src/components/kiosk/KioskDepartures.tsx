@@ -127,7 +127,7 @@ export function DepartureTakeover({ departures, today, now, compact = false, cov
 function TakeoverView({ active, compact, onClose: close }: { active: ActiveDeparture; compact: boolean; onClose: () => void }) {
   const urgent = active.state !== "later";
   const people = active.departure.people ?? [];
-  // It can open over a sheet someone is typing in (Notes, Grocery ask). Take the
+  // It can open over a sheet someone is typing in (a Grocery ask). Take the
   // focus off that field so the tablet's keyboard drops and keys don't land in a
   // hidden box, and hand it back when the countdown closes, text untouched.
   const typingIn = useRef<HTMLElement | null>(null);

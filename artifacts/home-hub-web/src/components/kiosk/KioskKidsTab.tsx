@@ -1,4 +1,4 @@
-// The Kids tab: Chores, Routines, Teams, Grocery and Coloring, switched by a row of buttons.
+// The Kids tab: Chores, Routines, Money, Teams and Grocery, switched by a row of buttons.
 
 import { FitText } from "./KioskFitText";
 import { useMemo, useState } from "react";
@@ -7,7 +7,6 @@ import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { FantasyTab, type KioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { GroceryAskLine, KID_BAR_HEIGHT, KidRequestSheet, useGroceryOnTheWay, type KioskGroceryRequest } from "@/components/kiosk/KidRequests";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
-import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { MoneySection } from "@/components/kiosk/KioskMoney";
 import { RoutinesSection, openRoutinesLeft, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import type { KioskSummary } from "./kioskTypes";
@@ -31,8 +30,6 @@ export function KidsTab({ sections, section, onSection, summary, shape, onRefres
     ? <RoutinesSection data={routines} now={now} glass={GLASS} compact={shape.compact} wide={shape.wide} />
     : section === "money"
     ? <MoneySection glass={GLASS} />
-    : section === "coloring"
-    ? <ColoringSection glass={GLASS} compact={shape.compact} wide={shape.wide} />
     : section === "teams"
     ? <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />
     : section === "grocery"

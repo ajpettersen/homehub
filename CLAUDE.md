@@ -116,9 +116,8 @@ step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
 its points once a day, no approval: the owner chose that), starting a
 kid's morning routine on a day off (Kids → Routines → Start,
 `POST /api/kiosk/routines/:id/start`; see "When a routine is open"), tapping
-Done on today's reminder, making a coloring page to print (Kids → Coloring,
-owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
-pages" below), controlling music playback, marking a home maintenance task
+Done on today's reminder, controlling music playback, marking a home
+maintenance task
 done on the Maintenance tab (owner-approved 2026-12-23; never a supply count;
 a kids' job waits for a parent; see "Maintenance tab"), and, by voice only,
 adding a one-off reminder for a family member or everyone, for today or any
@@ -170,9 +169,8 @@ only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
 2 minutes untouched), at most once per 10 minutes. A wake that came to
 nothing, and the tap that closes it, don't restart the 2 minutes; after a
 new build has waited 30 minutes, 30 untouched seconds are enough (PR #282:
-false wakes closed by hand kept the tablet on a broken build). It never
-reloads while a coloring page is being drawn (`kioskDrawing()`), and
-waiting for one counts as use. Taps are swallowed for
+false wakes closed by hand kept the tablet on a broken build). Taps are
+swallowed for
 0.7 s after pairing, so the pairing tap can't land on Home
 (`test:kiosk-ghost-tap`). Railway env vars:
 
@@ -223,7 +221,7 @@ waiting for one counts as use. Taps are swallowed for
   finger.
 - **Tapping the tab you're on takes it back to its top view** (PR #155): the
   tab is remounted (`KioskTabBoundary` key `${tab}:${tabReset}`), so Home
-  closes the thermostats view and the message board, Kids goes back to
+  closes the thermostats view, Kids goes back to
   Chores, Calendar to this week, Music to its Home page (the player lives
   outside the tabs, so music keeps playing). The 2-minute idle timer runs on
   Home too (`idleBackToHome` in `components/kiosk/kioskTabReset.ts`, test
@@ -340,8 +338,8 @@ waiting for one counts as use. Taps are swallowed for
     above the tile row; an empty day keeps both columns;
   - bottom: tiles sharing one row evenly; a lone tile is centred under both
     columns. Music only while something is playing; the thermostat (the main
-    one only, see Thermostats); Cameras (below); the
-    **Notes** tile (message board, back since #237); no grocery tile (grocery
+    one only, see Thermostats); Cameras (below); no Notes tile (the message
+    board was put away 2026-12-23) and no grocery tile (grocery
     asks live in Kids); and the **time-aware tile** (`lib/kioskTimeTile.ts`,
     `KioskTimeTile.tsx`, still, no tap): Today (school or not, high/low,
     first event) from 6:00 until the School morning window, the School
@@ -966,54 +964,28 @@ the same route and checks.
   (Before that, sharing the line with these buttons silently hid the last kid
   by age, and a parent thought he'd been deleted.)
 
-## Coloring pages (wall screen → Kids → Coloring)
+## Put away 2026-12-23: coloring pages and wall-screen notes
 
-Emily's idea, approved by the owner 2026-12-13: a kid types or says a subject
-("a dragon playing hockey"), HomeHub draws a black-and-white coloring page and
-they print it on the home printer (`lib/coloringPages.ts`,
-`routes/kioskColoring.ts`, `components/kiosk/KioskColoring.tsx`, migration
-0104). In the Kids tab, not Home, to keep the screen uncluttered.
-
-- **Off by default.** Settings → Wall screen → Coloring pages
-  (`kiosk_coloring_settings`, admins): on/off only; pages a day is fixed at
-  10 (`FIXED_COLORING_PER_DAY`). Until 0104 is applied it reads as off and
-  saving answers 503.
-- `POST /api/kiosk/coloring {subject}`: plain words (`cleanScreenText`, 60),
-  OpenAI moderation (fails closed), then `gpt-image-1-mini`, 1024×1536,
-  medium quality (about $0.015 a page), one call, never retried, 60 s
-  timeout. The server writes the prompt; the subject goes in last, quoted,
-  as only what to draw. The finished picture goes through moderation (image
-  input) before it's saved or shown; if that can't answer, it's thrown away.
-- Limits: the household's pages a day are counted in the database per the
-  screen's local day (`kiosk_coloring_usage`, one atomic upsert just before
-  the paid call, used even if it then fails), so a deploy doesn't reset
-  what Settings promises. In memory, like voice: 4 tries a minute and 40 a
-  day per household (every try, before moderation), 120 pages a day for the
-  whole server (about $1.80), one page at a time per household.
-- Pages (`kiosk_coloring_pages`, PNG bytes, 32-hex random id) are kept 24 h,
-  the newest 6 per household, for printing again; older ones are deleted on
-  each new page and hourly. Turning the feature off hides kept pages too.
-  **The subject is never stored or logged**: the
-  log line has the outcome and milliseconds only.
-- Voice: "make a coloring page of …" / "a dinosaur coloring page"
-  (`parseColoring` in `lib/voiceCommands.ts`; "coloring page/sheet/picture"
-  is the cue). The voice route only checks it's on; the action carries the
-  subject back to the screen, which opens Kids → Coloring and asks the
-  route above, with all its checks. The AI step has no coloring tool.
-- **Printing.** In the wall screen app, `window.HomeHubWallPrint
-  .printColoringPage(id)` (`ColoringPrinter.java`): the app checks the id's
-  shape and that the WebView is on HomeHub, fetches
-  `https://<HOMEHUB_HOST>/api/kiosk/coloring/<id>.png` itself with the
-  screen's cookie (PNG only, 4 MB cap), and prints it with Android's
-  `PrintManager` (one page, fitted, portrait). It never takes a URL or image
-  data from the page. One print at a time, 10 per 10 minutes; pictures over
-  4096 px a side aren't decoded. The bridge is visible to every frame in the
-  WebView: if a third-party iframe ever goes on the kiosk, check the calling
-  frame's origin too (or move to `addWebMessageListener` with an allow-list).
-  Moderation of a picture covers sexual, violent and self-harm content, not
-  hate symbols; those rest on the words check. In a plain
-  browser, Print prints only the picture (a hidden frame). The tablet needs
-  a Wi-Fi printer and Android's Default Print Service (Mopria) on.
+Two wall-screen features were taken out at the owner's ask (2026-12-23),
+with no rows in production. **Coloring pages** (Emily's idea, 2026-12-13):
+a kid typed or said a subject in Kids → Coloring, HomeHub drew a
+black-and-white page with `gpt-image-1-mini` (moderating the words and the
+picture) and the wall app printed it through a JavaScript bridge
+(`HomeHubWallPrint`). **Wall-screen notes**: a family message board (Home's
+Notes tile and sheet, Settings → Wall screen → Message board) that Homie
+could also read. All their code is at the git tag
+`archive/coloring-pages-and-notes`. Their tables stay in the database, empty
+and unread (`kiosk_coloring_settings`, `kiosk_coloring_pages`,
+`kiosk_coloring_usage`, migration 0104; `kiosk_notes`,
+`kiosk_notes_settings`, migration 0091), with no Drizzle schema. A leftover
+`kiosk_notes` row would still block Merge duplicates for its author (the
+foreign key remains): clear any with the owner's OK. Asking Homie for a
+coloring page gets one fixed line ("Coloring pages are put away for now.",
+moderated, never the AI). Installed wall apps up to the next release still
+carry an inert print bridge: nothing calls it, and its route is gone.
+Bringing either back means restoring it from the tag and a fresh
+`kiosk-security-reviewer` review, since the kiosk, voice and wall app have
+changed since.
 
 ## Verse of the day (wall screen → the ticker strip)
 
@@ -1650,7 +1622,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   columns. It covers the grocery list, maintenance due in 14 days per
   property, the cookbook (titles, plus ingredients and steps for tonight's
   dinner or a recipe by name), rental stay dates and whether the cleaning is
-  done, wall-screen notes, Hatch alarms, kids' points and reward goals,
+  done, Hatch alarms, kids' points and reward goals,
   routines, two weeks of school days, and the shared House projects list
   (titles, due dates, steps left). **Never**: babysitter contacts or
   door/alarm codes, adults' own to-dos and workouts, cameras or Ring,
@@ -3263,7 +3235,8 @@ is the button).
   the household-unique letters as the fallback. Use it for any new person
   chip (calendar dots stay dots). Where only a name is known,
   `AvatarNamesContext` maps names to ids (`pages/Kiosk.tsx` fills it from
-  the summary; a name two people share maps to no one).
+  the summary's `people`, the household's parents and kids; a name two
+  people share maps to no one).
 - The wall screen reads `GET /api/kiosk/avatars*` (home role only);
   `KioskEntry` sets `AvatarSourceContext` to `kiosk`, or `none` for the gym
   screen. Tests: `test:member-avatars`, `test:member-avatars-routes`
@@ -4400,13 +4373,13 @@ section as one entry there, never in `pages/Settings.tsx`.
 - **Fixed wall-screen settings** (owner, 2026-12-15;
   `api-server/src/lib/wallScreenFixed.ts`): light & dark automatic, snow and
   rain on, dim at night 8%, tablet heat 113°F, timer alarm bells/loud/30 s
-  (production's stored choice), verse 3 hours, coloring 10 a day, explicit
+  (production's stored choice), verse 3 hours, explicit
   off, and voice general questions, online lookups and guest arrivals on.
   Their tables and columns stay but are no longer read, and their routes are
   gone (`/api/household/kiosk-music`, `kiosk-display`, `kiosk-timer-alarm`,
   `kiosk-weather-effects`, `kiosk-night-dim`, PUT `/api/tablet-heat`) or
-  narrowed (kiosk-voice PUT takes only `speechVoice` and `defaultPlace`,
-  kiosk-coloring only `{enabled}`). Don't bring a switch back without the
+  narrowed (kiosk-voice PUT takes only `speechVoice` and `defaultPlace`).
+  Don't bring a switch back without the
   owner's say-so.
 - **Dropdowns** (owner, 2026-12-21, PR #281) are `NativeSelect`
   (`components/ui/native-select.tsx`) everywhere in the signed-in app, never
