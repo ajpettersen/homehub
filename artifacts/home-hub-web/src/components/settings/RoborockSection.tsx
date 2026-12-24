@@ -37,7 +37,7 @@ function holdMessage(hold: CodeHold): string {
   const first = hold.problem === "too_many_codes_today" ? "Roborock won't send any more codes today."
     : hold.problem === "too_many_requests" ? "Roborock asked HomeHub to slow down."
       : "Roborock is refusing new codes right now.";
-  return `${first} Try once more after ${when}. If it says this again on the first try, Roborock may be refusing HomeHub's server; HomeHub won't try to get around it.`;
+  return `${first} Try once more after ${when}. If the first try is refused too, Roborock may be blocking HomeHub's server. HomeHub won't try to get around that.`;
 }
 
 /**
