@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Undo2, X } from "lucide-react";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { WEIGHT_MAX_LBS, weightRemovalLabel, weightText } from "@/lib/gymScreen";
+import { WeightQueue, type PutResult, type WeightPut, type WeightTarget } from "@/lib/weightQueue";
 
 export interface LoggedWeight { exerciseId: string; memberId: string; lbs: number }
 type Person = { id: string; name: string; color?: string | null };
@@ -43,73 +44,73 @@ export function typedWeight(text: string): number | null {
 }
 
 const UNDO_MS = 6000;
-type Removal = { workoutId: string; exerciseId: string; memberId: string; name: string; lbs: number };
-const removalKey = (workoutId: string, exerciseId: string, memberId: string) => `${workoutId}|${exerciseId}|${memberId}`;
+type Removal = WeightTarget & { name: string; lbs: number };
+
+async function putWeight(body: WeightPut): Promise<PutResult> {
+  const response = await fetch(`/api/workout-sessions/${encodeURIComponent(body.workoutId)}/weights`, {
+    method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId: body.exerciseId, memberId: body.memberId, lbs: body.lbs }),
+  });
+  if (response.ok) return { ok: true };
+  const answer = await response.json().catch(() => null) as { error?: string } | null;
+  return { ok: false, error: answer?.error ?? "Couldn't save that." };
+}
 
 /**
- * One Undo for every weight removed in the open workout view: removals made within 6 s of each other wait together
- * behind one line ("Removed 2 weights · Undo"), hidden meanwhile; Undo brings all of them back, and otherwise each is
- * sent exactly once (the list is emptied before sending), also when the view closes.
+ * Every weight request in the open workout view (lib/weightQueue.ts): removals made within 6 s of each other wait
+ * together behind one line ("Removed 2 weights · Undo"), hidden meanwhile; Undo brings all of them back, otherwise
+ * each is sent exactly once, also when the view closes. Saving a weight takes back a waiting removal of that same
+ * one (only it), and waits for one already on its way.
  */
 export function useWeightRemovals() {
   const queryClient = useQueryClient();
-  const [waiting, setWaiting] = useState<Removal[]>([]);
-  const waitingRef = useRef<Removal[]>([]);
+  const [, setVersion] = useState(0);
   const timer = useRef<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [sending, setSending] = useState<ReadonlySet<string>>(new Set());
+  const queueRef = useRef<WeightQueue<Removal> | null>(null);
+  if (!queueRef.current) queueRef.current = new WeightQueue<Removal>(putWeight, () => setVersion(v => v + 1));
+  const queue = queueRef.current;
 
-  const put = (items: Removal[]) => { waitingRef.current = items; setWaiting(items); };
-  const send = useCallback((items: Removal[]) => {
-    if (!items.length) return;
-    const keys = items.map(item => removalKey(item.workoutId, item.exerciseId, item.memberId));
-    // Still hidden while on their way, so a removed weight doesn't flash back before the list is read again.
-    setSending(current => new Set([...current, ...keys]));
-    void Promise.all(items.map(async item => {
-      const response = await fetch(`/api/workout-sessions/${encodeURIComponent(item.workoutId)}/weights`, {
-        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId: item.exerciseId, memberId: item.memberId, lbs: null }),
-      }).catch(() => null);
-      return response?.ok === true;
-    })).then(async results => {
-      if (results.some(ok => !ok)) setProblem("Couldn't remove every weight. Try again.");
-      await Promise.all([...new Set(items.map(item => item.workoutId))].map(id => queryClient.invalidateQueries({ queryKey: key(id) }))).catch(() => undefined);
-      setSending(current => { const next = new Set(current); for (const k of keys) next.delete(k); return next; });
-    });
-  }, [queryClient]);
+  const refresh = useCallback((workoutIds: Iterable<string>) => Promise.all([...new Set(workoutIds)].map(id => queryClient.invalidateQueries({ queryKey: key(id) }))).catch(() => undefined), [queryClient]);
   const flush = useCallback(() => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
-    const items = waitingRef.current;
-    waitingRef.current = [];
-    setWaiting([]);
-    send(items);
-  }, [send]);
+    const ids = queue.waiting.map(item => item.workoutId);
+    if (!ids.length) return;
+    void queue.flush().then(async ({ failed }) => {
+      await refresh(ids);
+      if (failed) setProblem("Couldn't remove every weight. Try again.");
+    });
+  }, [queue, refresh]);
 
   const remove = useCallback((item: Removal) => {
     setProblem(null);
-    const k = removalKey(item.workoutId, item.exerciseId, item.memberId);
-    if (waitingRef.current.some(other => removalKey(other.workoutId, other.exerciseId, other.memberId) === k)) return;
-    put([...waitingRef.current, item]);
+    if (!queue.remove(item)) return;
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, UNDO_MS);
-  }, [flush]);
+  }, [flush, queue]);
   const undo = () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
-    put([]);
+    queue.undo();
   };
+  /** Saves a weight; on a failure, the words say what is saved now. */
+  const save = useCallback(async (body: WeightPut): Promise<string | null> => {
+    const outcome = await queue.save(body);
+    if (!queue.waiting.length && timer.current) { window.clearTimeout(timer.current); timer.current = null; }
+    await refresh([body.workoutId]);
+    if (outcome.ok) return null;
+    if (outcome.kept) return `${outcome.error} ${outcome.kept.name}'s ${weightText(outcome.kept.lbs)} lb is still saved.`;
+    if (outcome.removed) return `${outcome.error} The old weight was removed.`;
+    return outcome.error;
+  }, [queue, refresh]);
   // Closing the view sends whatever is waiting.
   useEffect(() => () => {
     if (timer.current) window.clearTimeout(timer.current);
-    const items = waitingRef.current;
-    waitingRef.current = [];
-    send(items);
-  }, [send]);
+    void queue.flush();
+  }, [queue]);
 
-  const hidden = (workoutId: string, exerciseId: string, memberId: string) => {
-    const k = removalKey(workoutId, exerciseId, memberId);
-    return sending.has(k) || waiting.some(item => removalKey(item.workoutId, item.exerciseId, item.memberId) === k);
-  };
+  const hidden = (workoutId: string, exerciseId: string, memberId: string) => queue.hides({ workoutId, exerciseId, memberId });
+  const waiting = queue.waiting;
   const bar: ReactNode = (
     <>
       {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
@@ -124,7 +125,7 @@ export function useWeightRemovals() {
       )}
     </>
   );
-  return { remove, hidden, bar };
+  return { remove, save, hidden, bar };
 }
 export type WeightRemovals = ReturnType<typeof useWeightRemovals>;
 
@@ -165,15 +166,10 @@ export function ExerciseWeights({ workoutId, exerciseId, people, data, removals 
     setBusy(true);
     setProblem(null);
     try {
-      const response = await fetch(`/api/workout-sessions/${encodeURIComponent(workoutId)}/weights`, {
-        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ exerciseId, memberId, lbs }),
-      });
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      if (!response.ok) { setProblem(body?.error ?? "Couldn't save that."); return; }
+      // Through the shared queue: a removal of this same weight still waiting is taken back, one on its way lands first.
+      const failure = await removals.save({ workoutId, exerciseId, memberId, lbs });
+      if (failure) { setProblem(failure); return; }
       setEditing(null);
-      await queryClient.invalidateQueries({ queryKey: key(workoutId) });
-    } catch {
-      setProblem("Couldn't reach HomeHub. Try again.");
     } finally {
       setBusy(false);
     }
