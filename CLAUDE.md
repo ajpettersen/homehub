@@ -2484,7 +2484,8 @@ screen) or `workout` (a tablet in the gym). Things to know:
   problem then. Sonos refusing again and again makes the polling wait twice
   as long each time, up to 10 minutes (`rateHoldMs`). Commands don't wait:
   Sonos is asked, and if it refuses, the relay pauses, resumes, skips or sets
-  the volume over the home network (`relayStandsIn` in `lib/kioskSonos.ts`,
+  the volume, shuffle or repeat (`playmode`; app builds from before
+  2026-12-24 answer "refused") over the home network (`relayStandsIn` in `lib/kioskSonos.ts`,
   kitchen, gym and voice; never past the command limit), else Spotify when
   its speaker is a room in that group, else an honest error, never "paused
   already". A skip that may have happened is never sent a second way, and
@@ -2970,7 +2971,8 @@ Things to know:
   and Spotify gets `/me/player/shuffle` / `repeat` (off / all / one). The
   buttons show the real state (Sonos `/playback`, Spotify's
   `shuffle_state` / `repeat_state`, the relay's play mode) and only change
-  when the command worked. A shuffle play (`shuffle: true` on play /
+  when the command worked. Repeat goes off → this song → all → off, and both
+  buttons are on the gym's bar at the M8's size. A shuffle play (`shuffle: true` on play /
   play-item, a Shuffle button on Your Library rows) shuffles the song list,
   or starts a playlist at a random song and turns shuffle on; the relay gets
   the flag and sets `SHUFFLE_NOREPEAT` on the group. Test:

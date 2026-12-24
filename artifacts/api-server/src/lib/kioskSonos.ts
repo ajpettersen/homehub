@@ -35,7 +35,7 @@ import { heldSonosGroups, holdSonosPlayback } from "./playbackHold";
 import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
-import { relayRooms, sendToRelay, type RelayCommand } from "./sonosRelay";
+import { relayPlayMode, relayRooms, sendToRelay, type RelayCommand } from "./sonosRelay";
 
 /**
  * How long one look at Sonos serves every screen and voice in a household. The screens poll every 4 s;
@@ -451,9 +451,9 @@ export function takeCommandSlot(householdId: number): void {
 /** How long a control waits for the relay when Sonos refused it. */
 const RELAY_STAND_IN_MS = 6_000;
 /**
- * Sonos's cloud refused (429) or didn't answer: the wall screen app's relay pauses, resumes, skips or sets the
- * volume over the home network instead, as plays already do. True when it did. Never past this file's own
- * command limit (that's checked before Sonos is asked), and never shuffle, repeat or regrouping.
+ * Sonos's cloud refused (429) or didn't answer: the wall screen app's relay pauses, resumes, skips, sets the
+ * volume, shuffle or repeat over the home network instead, as plays already do. True when it did. Never past this file's own
+ * command limit (that's checked before Sonos is asked), and never regrouping.
  */
 async function relayStandsIn(householdId: number, command: SonosCommand, error: unknown): Promise<boolean> {
   if (!(error instanceof SonosError)) return false;
@@ -471,10 +471,16 @@ async function relayStandsIn(householdId: number, command: SonosCommand, error: 
         const rooms = [...new Set(command.withRooms ?? group?.roomIds ?? [command.roomId])].filter(id => known.has(id));
         return rooms.length ? { kind: "volume", rooms, percent: Math.round(command.percent) } : null;
       }
+      // Setting a mode twice changes nothing more, so a timeout is fine here.
+      case "playMode": return { kind: "playmode", room: command.roomId, mode: relayPlayMode(command.playModes.shuffle, command.playModes.repeat) };
       default: return null;
     }
   })();
   if (!relay || !(await sendToRelay(householdId, relay, RELAY_STAND_IN_MS)).ok) return false;
+  if (command.kind === "playMode") {
+    const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
+    noteRelayPlayModes(householdId, group?.coordinatorId ?? command.roomId, command.playModes);
+  }
   if (command.kind === "play" || command.kind === "pause") {
     const group = lastGood.get(householdId)?.groups.find(item => item.roomIds.includes(command.roomId));
     holdSonosPlayback(householdId, group?.roomIds ?? [command.roomId], command.kind === "play");
