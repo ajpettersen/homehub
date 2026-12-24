@@ -35,11 +35,13 @@ import {
   resolveKioskHousehold,
 } from "../lib/kioskAccess";
 import { TooManyScreens } from "../lib/kioskScreens";
-import { getKioskWeather } from "../lib/kioskFeeds";
+import { getGameScheduleCalendar, getKioskWeather, type KioskCalendarEvent } from "../lib/kioskFeeds";
+import { gameChantOn, gameToday, type FamilyEventLike, type GameToday } from "../lib/gameChant";
+import type { TickerSettings } from "../lib/kioskTicker";
 import { getWeatherAlerts } from "../lib/weatherAlerts";
 import { withRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
-import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { calendarsToShow, gameSchedules, getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { webBuildId } from "../lib/webBuildId";
 import { getTickerSettings } from "../lib/kioskTickerSettings";
 import { getClockFont } from "../lib/kioskClockFont";
@@ -121,6 +123,22 @@ function withinTime<T, F>(work: Promise<T>, ms: number, fallback: F): Promise<T 
   const late = new Promise<F>(resolve => { timer = setTimeout(() => resolve(fallback), ms); timer.unref?.(); });
   work.catch(() => undefined);
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** How long the summary waits for a Game schedule's first read; a slower one is ready on the next refresh. */
+const GAME_SCHEDULE_WAIT_MS = 1_000;
+
+/**
+ * Today's next game for the game-time chant (lib/gameChant.ts), or null. Only the team's short
+ * name, the sport and the start leave here. Never throws, never logs a title or a match.
+ */
+async function gameForScreen(settings: TickerSettings | null, family: FamilyEventLike[], schedule: Promise<KioskCalendarEvent[]>, timeZone: string): Promise<GameToday | null> {
+  if (!gameChantOn(settings)) return null;
+  try {
+    return gameToday({ teams: settings.teams, family, schedules: await schedule, now: new Date(), timeZone });
+  } catch {
+    return null;
+  }
 }
 
 // Meal plan weeks start Monday everywhere (see CLAUDE.md "Data model gotchas").
@@ -215,7 +233,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         new Promise<null>(resolve => setTimeout(() => resolve(null), 2_000).unref()),
       ])
       : Promise.resolve(null);
-    const calendarSources = feeds.calendars;
+    // Every calendar but a Game schedule, which only the game-time chant reads (below).
+    const calendarSources = calendarsToShow(feeds.calendars);
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
@@ -276,7 +295,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
     const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
     // Garbage and recycling day (stored with the ticker's settings), for the Tomorrow tile's "garbage night".
+    // The same settings hold the Sports switch and teams, for the game-time chant.
     const pickupSettings = getTickerSettings(scope.householdId).then(found => found.settings).catch(() => null);
+    // A Game schedule (Settings → Calendar & weather), read only while the chant is on, and only to
+    // find today's game: never shown, sorted or sent anywhere (lib/kioskFeeds.ts getGameScheduleCalendar).
+    const gameSchedule = pickupSettings.then(settings => gameChantOn(settings) && gameSchedules(feeds.calendars).length > 0
+      ? getGameScheduleCalendar(gameSchedules(feeds.calendars), GAME_SCHEDULE_WAIT_MS).then(found => found.events)
+      : [])
+      .catch(() => [] as KioskCalendarEvent[]);
     // Falling snow and rain behind Home (Settings → Wall screen → Snow and rain): one switch, on by default.
     const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
     // Dimming the tablet's screen under the night clock (Settings → Wall screen → Dim at night; app 11 and later).
@@ -598,6 +624,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...countdownRows.map(row => ({ id: `countdown:${row.id}`, name: row.name, date: row.onDate, emoji: row.emoji, source: "countdown" as const })),
         ...calendarCountdowns,
       ], today),
+      // The game-time chant: today's next game the family will be home for, as a team's short name,
+      // its sport and the start (lib/gameChant.ts). Never a title, an opponent or a calendar.
+      game: await gameForScreen(await pickupSettings, calendar?.events ?? [], gameSchedule, timeZone),
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
         // `pending`: still downloading for the first time; the next refresh has them.

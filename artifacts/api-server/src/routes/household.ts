@@ -884,7 +884,7 @@ router.post("/household/kiosk-calendars", async (req, res) => {
     const url = normalizeCalendarUrl(req.body?.url);
     const kind = req.body?.kind === undefined ? "mixed" : req.body.kind;
     if (!CALENDAR_KINDS.includes(kind)) {
-      res.status(400).json({ error: "Choose Family, Work or Mixed for the calendar." });
+      res.status(400).json({ error: "Choose Family, Work, Mixed or Game schedule for the calendar." });
       return;
     }
     if (!label) {
@@ -1100,14 +1100,14 @@ router.delete("/household/kiosk-calendars/:index", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-calendars/:index/kind {kind} — Family, Work or Mixed (the AI sorts each event). */
+/** PUT /api/household/kiosk-calendars/:index/kind {kind} — Family, Work, Mixed (the AI sorts each event) or Game schedule (only the game-time chant reads it). */
 router.put("/household/kiosk-calendars/:index/kind", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const kind = req.body?.kind;
     if (!CALENDAR_KINDS.includes(kind)) {
-      res.status(400).json({ error: "Choose Family, Work or Mixed for the calendar." });
+      res.status(400).json({ error: "Choose Family, Work, Mixed or Game schedule for the calendar." });
       return;
     }
     const index = Number(req.params.index);

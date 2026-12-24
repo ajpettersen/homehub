@@ -57,6 +57,7 @@ import { ReadyCelebration } from "@/components/kiosk/KioskReadyCelebration";
 import { celebrateStars, noteTap } from "@/lib/kioskCelebrate";
 import { cheer } from "@/lib/kioskCheers";
 import { useKioskCheers } from "@/components/kiosk/useKioskCheers";
+import { useKioskGameChant } from "@/components/kiosk/useKioskGameChant";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import type { KioskChore, KioskSummary, Tab } from "@/components/kiosk/kioskTypes";
@@ -608,8 +609,12 @@ export default function Kiosk() {
   const dueReminders = useMemo(() => activeReminders(reminders, now), [reminders, now]);
   useReminderAnnouncements(dueReminders, now, state.kind === "ready" ? state.summary.today : "");
   const dueReminderIds = useMemo(() => new Set(dueReminders.map(reminder => reminder.id)), [dueReminders]);
-  // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way.
-  // Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
+  // The game-time chant (lib/kioskGameChant.ts): five minutes before one of the household's teams plays (and the family
+  // is home for it), a pop-up, claps and a short chant, once per game. It waits while Talk is open, a timer rings,
+  // cooking or a PIN pad is up (and behind any overlay, a camera, quiet hours or locked sound).
+  const gameChant = useKioskGameChant(readySummary?.game, !!readySummary, voice.phase.kind !== "idle" || ringing || !!cooking || pinUp);
+  // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way,
+  // a game about to start. Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
   const doorbell = useKioskDoorbell(!!readySummary);
   const popupItems = useMemo<PopupItem[]>(() => readySummary ? [
     ...doorbellPopups(doorbell),
@@ -617,7 +622,8 @@ export default function Kiosk() {
     ...leavePopups(readySummary.calendar.events, now),
     ...routinePopups(summaryRoutinesForSchool(withStartedAt(readySummary.routines, routines.routines), home), now, readySummary.today, routineDay),
     ...rainPopups(readySummary.weather, now),
-  ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay]);
+    ...(gameChant.popup ? [gameChant.popup] : []),
+  ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup]);
   // A tapped thermostat pop-up opens the thermostats on Home.
   /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */
   const [thermostatsWanted, setThermostatsWanted] = useState(false);
@@ -783,7 +789,7 @@ export default function Kiosk() {
         </p>
       )}
       <ReminderAlerts reminders={dueReminders} onDone={completeReminder} short={pinnedTight} wide={shape.wide} />
-      <KioskPopups items={popupItems} now={now} short={pinnedTight} glass={GLASS} onOpen={openPopup} />
+      <KioskPopups items={popupItems} now={now} short={pinnedTight} glass={GLASS} onOpen={openPopup} onClose={item => { if (item.kind === "game") gameChant.stop(); }} />
       {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} onOpen={setOpenTimer} glass={GLASS} />}
       {/* A dismissed bus countdown's pill (Home has the now strip's line instead); the full screen is at the root. */}
       {tab !== "home" && <DeparturePill departures={summary.departures ?? []} today={summary.today} now={now} glass={GLASS} />}

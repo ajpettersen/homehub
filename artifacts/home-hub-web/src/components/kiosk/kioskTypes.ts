@@ -113,7 +113,16 @@ export interface KioskSummary {
   occasions?: KioskOccasion[];
   /** The Maintenance tab shows: the household has home (not vehicle) maintenance tasks. Missing from older servers. */
   maintenanceTab?: boolean;
+  /**
+   * The game-time chant (lib/kioskGameChant.ts): today's next game for one of the household's Sports teams
+   * that the family will be home for, from the calendars. Only the team's short name, the sport and the
+   * start; null with none, missing from older servers.
+   */
+  game?: KioskGame | null;
 }
+
+export type KioskGameSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
+export interface KioskGame { teamShort: string; sport: KioskGameSport; startsAt: string }
 
 export interface KioskOccasion { id: string; kind: "birthday" | "anniversary" | "holiday"; text: string; daysAway: number; names: string[] }
 

@@ -6,11 +6,13 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { WallScreenCalendarSorting } from "./WallScreenCalendarSorting";
 import { connectionsChanged } from "@/lib/connectionHealth";
 
-type CalendarKind = "family" | "work" | "mixed";
+// "games": a team's schedule, read only for the game-time chant (api-server lib/gameChant.ts), never shown.
+type CalendarKind = "family" | "work" | "mixed" | "games";
 const KIND_OPTIONS: Array<{ value: CalendarKind; label: string }> = [
   { value: "family", label: "Family" },
   { value: "work", label: "Work" },
   { value: "mixed", label: "Mixed: let AI decide" },
+  { value: "games", label: "Game schedule" },
 ];
 
 interface Feeds {
@@ -164,6 +166,9 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
         event by event). For a Google calendar, open Google Calendar
         on a computer → Settings → the calendar → <strong>Integrate calendar</strong> → copy <strong>Secret address in iCal format</strong>.
         Team and school sites usually have a "Subscribe" or "Sync to calendar" link; copy that.
+      </p>
+      <p className="text-xs text-muted-foreground">
+        For a team's schedule (like one from Calendar Labs), pick <strong>Game schedule</strong>: its games never show anywhere, and the wall screen only uses them to chant before your teams play.
       </p>
 
       {feeds.calendarsFromEnv && (

@@ -10,7 +10,7 @@ import { db, familyMembersTable, hatchConnectionsTable, kioskDeparturesTable, ki
   kioskSchoolSettingsTable, sonosConnectionsTable, spotifyConnectionsTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { nullIfMissingTable } from "./dbErrors";
-import { getKioskFeedConfig } from "./kioskFeedSettings";
+import { calendarsToShow, getKioskFeedConfig } from "./kioskFeedSettings";
 import { getSchoolCalendarSettings } from "./schoolCalendars";
 import { getWakeSettings } from "./kioskWakeSettings";
 
@@ -50,7 +50,8 @@ export async function loadHouseholdSetupFacts(householdId: number): Promise<Hous
   return {
     hasKids: hasKids === true,
     "exit-pin": exitPin,
-    calendars: feeds ? feeds.calendars.length > 0 : null,
+    // A game schedule alone isn't a family calendar.
+    calendars: feeds ? calendarsToShow(feeds.calendars).length > 0 : null,
     weather: feeds ? feeds.location !== null : null,
     "school-calendar": school && school.ready ? school.calendars.length > 0 : null,
     recess: recess === null ? null

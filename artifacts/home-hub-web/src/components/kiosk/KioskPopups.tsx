@@ -1,11 +1,12 @@
 import { FitBlock, FitText } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
 import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskRadarButton } from "./KioskRadar";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
+// ── someone at the door, and a game about to start (the game-time chant) ──
 //
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
 // its line) once, can be closed, and closes itself after POPUP_SHOW_MS. What
@@ -91,16 +92,20 @@ function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "routine") return ListChecks;
   if (item.kind === "leave") return Car;
   if (item.kind === "doorbell") return BellRing;
+  if (item.kind === "game") return Megaphone;
   return CloudRain;
 }
 
 /**
  * The pop-ups, pinned above the tab. `onOpen` is what tapping one does
  * (open the thermostats or the routines); closing never needs a tap through.
+ * `onClose` hears every close by a tap (the X, or a tap on the pop-up itself),
+ * so the game-time chant can stop.
  */
-export function KioskPopups({ items, now, short = false, glass, onOpen }: {
+export function KioskPopups({ items, now, short = false, glass, onOpen, onClose }: {
   items: PopupItem[]; now: Date; short?: boolean; glass: string;
   onOpen: (item: PopupItem) => void;
+  onClose?: (item: PopupItem) => void;
 }) {
   const open = useOpenPopups(items, now);
 
@@ -113,8 +118,11 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
     const next = { ...memory };
     for (const item of toSay) next[item.key] = { ...next[item.key], said: true };
     write(next);
+    // A silent one (the game-time chant) brings its own sound.
+    const loud = toSay.filter(item => !item.silent);
+    if (loud.length === 0) return;
     // One chime, then each line (a sign-in notice has none: just the chime).
-    const lines = toSay.map(item => item.speak).filter(Boolean).join(" ");
+    const lines = loud.map(item => item.speak).filter(Boolean).join(" ");
     void (lines ? announce(lines) : playChime("reminder"));
   }, [unsaid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -126,7 +134,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
         const Icon = iconFor(item);
         return (
           <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
-            <button type="button" onClick={() => { closePopup(item.key); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
+            <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
               <span className="min-w-0 flex-1">
                 <FitText className="text-xl font-semibold leading-tight" min={0.8}>{item.title}</FitText>
@@ -134,7 +142,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
               </span>
             </button>
             {item.kind === "rain" && <KioskRadarButton show />}
-            <button type="button" onClick={() => closePopup(item.key)} aria-label={`Close: ${item.title}`} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted">
+            <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); }} aria-label={`Close: ${item.title}`} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted">
               <X className="h-6 w-6" aria-hidden />
             </button>
           </li>

@@ -10,7 +10,7 @@ import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kios
 import { getKioskWeather } from "../lib/kioskFeeds";
 import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
-import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { calendarsToShow, getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { getColoringSettings } from "../lib/coloringPages";
@@ -420,7 +420,8 @@ interface DayEvent {
  * Settings (or the older Railway variables), or null when no calendar is set up.
  */
 async function loadCalendar(scope: KioskScope, today: string, timeZone: string, days: number): Promise<DayEvent[] | null> {
-  const { calendars } = await getKioskFeedConfig(scope.householdId);
+  // Never a game schedule (Settings → "Game schedule"): Homie and the AI don't see those games.
+  const calendars = calendarsToShow((await getKioskFeedConfig(scope.householdId)).calendars);
   if (calendars.length === 0) return null;
   // The same events the screen shows: with "family events only" on, no work ones.
   const { events } = await getWallScreenCalendar(scope.householdId, calendars, days + 1);

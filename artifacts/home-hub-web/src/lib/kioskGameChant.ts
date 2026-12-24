@@ -1,0 +1,152 @@
+import { clockText } from "../components/kiosk/departureTimes.ts";
+import type { PopupItem } from "./kioskPopups.ts";
+
+// ── The game-time chant (AJ, 2026-12-23) ────────────────────────────────────
+//
+// "When games are about to start and we are going to be home for it you
+// could do a chant." The server finds today's next game for one of the
+// household's Sports teams in the calendars (api-server lib/gameChant.ts) and
+// sends only `{ teamShort, sport, startsAt }` (summary.game). Five minutes
+// before the start the screen pops up "Wolves · tip-off at 7:00", claps a
+// rhythm and Homie says a short chant ("Let's go Wolves! Tip-off in five!"),
+// once per game (remembered in localStorage, so a reload doesn't repeat it).
+// The pop-up goes away at the start. components/kiosk/useKioskGameChant.ts
+// waits for a quiet moment (never over Talk, a ringing timer, cooking, a
+// camera, a PIN pad or the bus countdown, never 10 PM–6 AM, only when sound
+// works). Our own lines, a few per sport, taking turns.
+//
+// Pure (no React or browser), so test/kiosk-game-chant.test.mjs runs it as is.
+
+export type ChantSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
+const SPORTS: readonly ChantSport[] = ["basketball", "football", "hockey", "baseball", "soccer", "other"];
+
+export interface ChantGame { teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number }
+
+/** The chant starts this long before the game, and its pop-up stays until the start. */
+export const CHANT_LEAD_MS = 5 * 60_000;
+/** localStorage: which games were chanted, and whose turn the next line is. */
+export const GAME_CHANT_KEY = "homehub.kiosk.gameChant";
+/** A game's entry is kept this long (a game is over long before). */
+export const CHANT_KEEP_MS = 2 * 24 * 60 * 60_000;
+
+/** summary.game, checked (it's the server's, but an odd one must never break the screen). */
+export function chantGame(value: unknown): ChantGame | null {
+  if (!value || typeof value !== "object") return null;
+  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown };
+  const teamShort = typeof game.teamShort === "string" ? game.teamShort.replace(/\s+/g, " ").trim() : "";
+  if (!teamShort || teamShort.length > 40) return null;
+  const at = typeof game.startsAt === "string" ? Date.parse(game.startsAt) : Number.NaN;
+  if (!Number.isFinite(at)) return null;
+  const sport = SPORTS.includes(game.sport as ChantSport) ? game.sport as ChantSport : "other";
+  return { teamShort, sport, startsAt: game.startsAt as string, at };
+}
+
+/** One per game: the team and its start. */
+export function chantKey(game: ChantGame): string {
+  return `game:${game.teamShort}:${game.startsAt}`;
+}
+
+/** Before the five minutes, in them, or over (the game has started). */
+export function chantWindow(game: ChantGame, now: number): "before" | "open" | "over" {
+  if (now >= game.at) return "over";
+  return now >= game.at - CHANT_LEAD_MS ? "open" : "before";
+}
+
+/** The pop-up's word for the start: "tip-off at 7:00". */
+const START_WORD: Record<ChantSport, string> = {
+  basketball: "tip-off", football: "kickoff", hockey: "puck drop", baseball: "first pitch", soccer: "kickoff", other: "game",
+};
+
+/** The start on the screen's own clock: "7:00", "12:05". */
+export function startClock(game: ChantGame): string {
+  const start = new Date(game.at);
+  return clockText(`${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`);
+}
+
+/** "Wolves · tip-off at 7:00" */
+export function gamePopupTitle(game: ChantGame): string {
+  return `${game.teamShort} · ${START_WORD[game.sport]} at ${startClock(game)}`;
+}
+
+/** The pop-up: no chime or line of its own (the chant is its sound), tap to close. */
+export function gamePopup(game: ChantGame): PopupItem {
+  return { key: chantKey(game), kind: "game", tone: "primary", title: gamePopupTitle(game), detail: `Let's go ${game.teamShort}!`, silent: true };
+}
+
+/** How soon, said: "in five", "in two", "in a minute", "any second now". */
+export function soonWords(msLeft: number): string {
+  const minutes = Math.max(0, Math.min(5, Math.round(msLeft / 60_000)));
+  return ["any second now", "in a minute", "in two", "in three", "in four", "in five"][minutes];
+}
+
+/**
+ * Our own lines, a few per sport, taking turns. {team} is the team's short
+ * name, {soon} how soon ("in five"). No real person's catchphrases.
+ */
+export const CHANT_LINES: Readonly<Record<ChantSport, readonly string[]>> = {
+  basketball: [
+    "Let's go {team}! Tip-off {soon}!",
+    "{team} time! Tip-off {soon}. Who's ready?",
+    "Hoops time! Let's go {team}, tip-off {soon}!",
+  ],
+  football: [
+    "Let's go {team}! Kickoff {soon}!",
+    "{team} game day! Kickoff {soon}. Get loud!",
+    "Helmets on! Let's go {team}, kickoff {soon}!",
+  ],
+  hockey: [
+    "Let's go {team}! Puck drop {soon}!",
+    "{team} hockey! Puck drop {soon}. Who's ready?",
+    "Skates on! Let's go {team}, puck drop {soon}!",
+  ],
+  baseball: [
+    "Let's go {team}! First pitch {soon}!",
+    "Batter up! First pitch {soon}. Let's go {team}!",
+    "{team} baseball! First pitch {soon}. Who's ready?",
+  ],
+  soccer: [
+    "Let's go {team}! Kickoff {soon}!",
+    "{team} match day! Kickoff {soon}. Get loud!",
+  ],
+  other: [
+    "Let's go {team}! Game time {soon}!",
+    "{team} game! It starts {soon}. Who's ready?",
+  ],
+};
+
+/** The line for this game now; `turn` picks which (it goes up by one each chant). */
+export function chantLine(game: ChantGame, now: number, turn: number): string {
+  const lines = CHANT_LINES[game.sport];
+  const line = lines[Math.abs(Math.trunc(turn)) % lines.length];
+  return line.replace(/\{team\}/g, game.teamShort).replace(/\{soon\}/g, soonWords(game.at - now));
+}
+
+// ── What the screen remembers ───────────────────────────────────────────────
+
+export interface ChantMemory { said: Record<string, number>; turn: number }
+
+export function readChantMemory(raw: string | null | undefined): ChantMemory {
+  try {
+    const value = JSON.parse(raw ?? "null") as { said?: unknown; turn?: unknown } | null;
+    const said: Record<string, number> = {};
+    if (value && value.said && typeof value.said === "object" && !Array.isArray(value.said)) {
+      for (const [key, at] of Object.entries(value.said as Record<string, unknown>)) if (typeof at === "number" && Number.isFinite(at)) said[key] = at;
+    }
+    const turn = typeof value?.turn === "number" && Number.isFinite(value.turn) ? Math.max(0, Math.trunc(value.turn)) : 0;
+    return { said, turn };
+  } catch {
+    return { said: {}, turn: 0 };
+  }
+}
+
+export function chantSaid(memory: ChantMemory, game: ChantGame): boolean {
+  return chantKey(game) in memory.said;
+}
+
+/** The memory once this game's chant starts: marked said, the next line's turn, old games dropped. */
+export function chantMemoryAfter(memory: ChantMemory, game: ChantGame, now: number): ChantMemory {
+  const said: Record<string, number> = {};
+  for (const [key, at] of Object.entries(memory.said)) if (now - at < CHANT_KEEP_MS) said[key] = at;
+  said[chantKey(game)] = now;
+  return { said, turn: memory.turn + 1 };
+}
