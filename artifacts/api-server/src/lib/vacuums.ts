@@ -21,6 +21,7 @@ import {
   RoborockError,
   forgetRoborockSession,
   isV1,
+  keepRoborockSessionOpen,
   refreshRoborockHome,
   roborockRpc,
   type RoborockLogin,
@@ -119,7 +120,12 @@ export interface VacuumDeps {
   onProblem?: (event: string, problem: string) => void;
   /** Activity items (tests pass a fake). */
   record?: typeof recordActivity;
+  /** The wall screen is asking: keep Roborock's connection open between its reads (tests pass a fake). */
+  keepSessionOpen?: (householdId: number, forMs: number, now: number) => void;
 }
+
+/** Each wall screen ask keeps Roborock's connection open this long (keepRoborockSessionOpen). */
+export const WALL_KEEPS_SESSION_MS = 3 * 60_000;
 
 const caches = new Map<number, HouseholdCache>();
 const reading = new Map<number, Promise<HouseholdCache>>();
@@ -138,6 +144,7 @@ const defaultDeps: VacuumDeps = {
   rpc: roborockRpc,
   refreshHome: refreshRoborockHome,
   now: () => Date.now(),
+  keepSessionOpen: keepRoborockSessionOpen,
   // A problem code only: never ids, names or rooms.
   // Loaded when first needed, so pure tests of this file don't start the logger.
   onProblem: (event, problem) => void import("./logger").then(({ logger }) => logger.warn({ event, problem }, "Roborock vacuum")),
@@ -213,6 +220,10 @@ export async function readVacuumsForWall(householdId: number, deps?: VacuumDeps)
     wallGoingSince.delete(householdId);
     return { vacuums: [] };
   }
+  // The screen asks every minute (30 s while going): while it does, Roborock's connection stays open between the
+  // 5-minute reads instead of reconnecting for each. Three minutes covers a missed ask; at night or with the page
+  // hidden the screen stops asking and the connection closes as before.
+  d.keepSessionOpen?.(householdId, WALL_KEEPS_SESSION_MS, d.now());
   const cache = await freshCache(householdId, login, stored.version, d, "wall");
   const now = d.now();
   if (cache.status !== "ok") {

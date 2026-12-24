@@ -8,11 +8,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { WALL_VACUUM_ACTIONS, wallScreenName, wallVacuumWords } from "../src/lib/kioskVacuum";
 import { VACUUM_COMMANDS } from "../src/lib/roborockProtocol";
-import { RoborockError, forgetRoborockSession, refreshRoborockHome, roborockRpc, setRoborockRpcTimeout, type RoborockLogin } from "../src/lib/roborockClient";
+import {
+  RoborockError, SESSION_IDLE_MS, SESSION_WALL_IDLE_MS, forgetRoborockSession, refreshRoborockHome, roborockRpc, sessionStaysOpen,
+  setRoborockRpcTimeout, type RoborockLogin,
+} from "../src/lib/roborockClient";
 import type { RoborockLoginStore, StoredRoborockLogin } from "../src/lib/roborockConnection";
 import type { VacuumStatus } from "../src/lib/vacuumState";
 import {
-  WALL_ACTIVE_FOR_MS, WALL_ACTIVE_READ_MS, WALL_AFTER_COMMAND_MS, WALL_IDLE_READ_MS, WALL_STALE_MS,
+  WALL_ACTIVE_FOR_MS, WALL_ACTIVE_READ_MS, WALL_AFTER_COMMAND_MS, WALL_IDLE_READ_MS, WALL_KEEPS_SESSION_MS, WALL_STALE_MS,
   readVacuums, readVacuumsForWall, resetVacuums, runVacuumCommand, runWallVacuumCommand, takeWallVacuumCommand, vacuumKey,
   type VacuumDeps,
 } from "../src/lib/vacuums";
@@ -112,12 +115,12 @@ for (const file of ["components/kiosk/KioskGymScreen.tsx", "pages/WorkoutScreen.
 const HOUSEHOLD = 4_242;
 let clock = Date.UTC(2026, 11, 24, 12);
 const robot = { state: 8, battery: 100, error: 0, inCleaning: 0 };
-const calls: Array<{ method: string; params: unknown[] }> = [];
+const calls: Array<{ method: string; params: unknown[]; at?: number }> = [];
 let failWith: RoborockError | null = null;
 const fakeRpc = (async (_household: number, _login: RoborockLogin, duid: string, method: string, params: unknown[] = []) => {
   assert.ok((VACUUM_COMMANDS as readonly string[]).includes(method), `only allowed methods: ${method}`);
   assert.equal(duid, "duid-rosie");
-  calls.push({ method, params });
+  calls.push({ method, params, at: clock });
   if (failWith) throw failWith;
   switch (method) {
     case "get_status": return [{ state: robot.state, battery: robot.battery, error_code: robot.error, in_cleaning: robot.inCleaning }];
@@ -143,21 +146,26 @@ const store: RoborockLoginStore = {
   async markNeedsReconnect() { if (stored) stored = { ...stored, needsReconnect: true }; },
 };
 const activity: Array<Record<string, unknown>> = [];
+/** Until when the wall screen's asks keep Roborock's connection open (the real keepRoborockSessionOpen's rule). */
+let keepOpenTill = 0;
 const deps: VacuumDeps = {
   store, rpc: fakeRpc, refreshHome: (async (_h: number, l: RoborockLogin) => l) as typeof refreshRoborockHome, now: () => clock,
   onProblem: () => {}, record: async item => { activity.push(item as unknown as Record<string, unknown>); },
+  keepSessionOpen: (_h, forMs, now) => { keepOpenTill = Math.max(keepOpenTill, now + forMs); },
 };
 const methods = () => calls.map(call => call.method);
 const statusReads = () => calls.filter(call => call.method === "get_status").length;
 const ROSIE = vacuumKey(HOUSEHOLD, "duid-rosie");
 const ALLOW = () => true;
 
-// Not connected (or needing a parent): empty, and nothing is asked.
+// Not connected (or needing a parent): empty, and nothing is asked (nor kept open).
 assert.deepEqual(await readVacuumsForWall(HOUSEHOLD, deps), { vacuums: [] });
+assert.equal(keepOpenTill, 0, "nothing kept open when it isn't connected");
 stored = { login, needsReconnect: true, version: new Date(1) };
 assert.deepEqual(await readVacuumsForWall(HOUSEHOLD, deps), { vacuums: [] });
 assert.deepEqual(calls, [], "nothing reaches Roborock when it isn't connected");
 stored = { login, needsReconnect: false, version: new Date(1) };
+assert.equal(keepOpenTill, 0, "nor when it needs a parent");
 
 // Idle: the status only, at most every 5 minutes, however often the screen asks.
 assert.deepEqual(await readVacuumsForWall(HOUSEHOLD, deps), { vacuums: [] }, "docked: nothing to show");
@@ -371,6 +379,19 @@ const twoRpc = (async (h: number, l: RoborockLogin, duid: string, method: string
 const two = await readVacuumsForWall(HOUSEHOLD, { ...deps, rpc: twoRpc });
 assert.deepEqual(two.vacuums.map(item => item.name), ["Rosie"], "with two it can talk to, the name; the docked one and the unsupported one aren't shown");
 
+// The connection's rule: 2 minutes after its last use, 6 while the wall screen is asking (longer than its 5-minute read).
+assert.ok(SESSION_WALL_IDLE_MS > WALL_IDLE_READ_MS && SESSION_IDLE_MS < WALL_IDLE_READ_MS);
+assert.equal(sessionStaysOpen(0, WALL_IDLE_READ_MS, 0), false, "nobody asking: closed before the next read, as before");
+assert.equal(sessionStaysOpen(0, WALL_IDLE_READ_MS, WALL_IDLE_READ_MS + 1), true, "the wall asking: open for the next read");
+assert.equal(sessionStaysOpen(0, SESSION_WALL_IDLE_MS, Infinity), false, "never past 6 minutes unused");
+{
+  const client = code(read("lib/roborockClient.ts"));
+  const keep = client.slice(client.indexOf("export function keepRoborockSessionOpen"), client.indexOf("export function sessionStaysOpen"));
+  assert.doesNotMatch(keep, /openSession|sessionFor|publish|connect\(/, "keeping open never opens or sends anything");
+  assert.match(client, /function closeWhenIdle[\s\S]*sessionStaysOpen\(session\.lastUsed/, "the session timer uses that rule");
+  assert.match(client, /forgetRoborockSession[\s\S]*keepOpenUntil\.delete\(householdId\)/, "a disconnect forgets it");
+}
+
 // The read counts written in the PR, from the rules above (one vacuum, the screen asking once a minute by day and
 // every 30 s while it's going, never during the night clock, 10 PM to 6 AM).
 {
@@ -389,6 +410,34 @@ assert.deepEqual(two.vacuums.map(item => item.name), ["Rosie"], "with two it can
     }
     return statusReads();
   };
+  // Connections to Roborock's broker on such a day: a read opens one only if the last closed meanwhile. The wall's
+  // asks are replayed against the session rule, checked every 15 s (the real timer checks at most a minute apart).
+  const connections = async (cleanFrom: number | null, cleanMinutes: number, keep: boolean) => {
+    const asks: number[] = [];
+    const saved = deps.keepSessionOpen;
+    deps.keepSessionOpen = (_h, forMs, now) => { if (keep) asks.push(now + forMs); };
+    await run(cleanFrom, cleanMinutes);
+    deps.keepSessionOpen = saved;
+    const uses = calls.map(call => call.at ?? 0);
+    let till = 0, opened = 0, last = -Infinity, ask = 0;
+    for (const at of uses) {
+      let open = last > -Infinity;
+      for (let t = last + 15_000; open && t < at; t += 15_000) {
+        while (ask < asks.length && asks[ask] - WALL_KEEPS_SESSION_MS <= t) till = Math.max(till, asks[ask++]);
+        if (!sessionStaysOpen(last, t, till)) open = false;
+      }
+      if (!open) opened++;
+      last = at;
+    }
+    return opened;
+  };
+  const before = await connections(null, 0, false);
+  const idleConnections = await connections(null, 0, true);
+  const cleanConnections = await connections(dayStart + 3 * 60 * 60_000, 60, true);
+  assert.ok(before > 150, `before: a connection per idle read (${before})`);
+  assert.equal(idleConnections, 1, "an idle day: one connection");
+  assert.equal(cleanConnections, 1, "a day with a one-hour clean: one connection");
+  console.log(`connections a day: ${before} before, now idle day ${idleConnections}, a day with a one-hour clean ${cleanConnections}`);
   const idle = await run(null, 0);
   const withClean = await run(dayStart + 3 * 60 * 60_000, 60);
   assert.ok(idle <= 16 * 12 + 1, `an idle day: ${idle} reads`);

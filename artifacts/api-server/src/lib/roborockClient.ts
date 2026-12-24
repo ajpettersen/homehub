@@ -325,6 +325,7 @@ export function resetRoborockLimits(): void {
   homeReadWindows.clear();
   backoff.clear();
   noAnswerRestarts.clear();
+  keepOpenUntil.clear();
   codeHold = null;
 }
 
@@ -631,6 +632,33 @@ export function setRoborockRpcTimeout(ms: number): void {
 }
 /** A household's connection to the broker closes this long after its last use. */
 export const SESSION_IDLE_MS = 2 * MINUTE;
+/**
+ * While the kitchen wall screen is asking (keepRoborockSessionOpen), the
+ * connection stays open this long after its last use instead: longer than the
+ * wall's 5-minute idle read, so a day of reads is about one connection rather
+ * than a new one every read (about 190 a day). MQTT's own keepalive pings
+ * (every 45 s) hold it open meanwhile; nothing else is sent.
+ */
+export const SESSION_WALL_IDLE_MS = 6 * MINUTE;
+/** How often an open, unused connection checks whether it should close. */
+const SESSION_CHECK_MS = MINUTE;
+/** Until when (ms) each household's wall screen last said it is still asking. */
+const keepOpenUntil = new Map<number, number>();
+
+/**
+ * The wall screen is asking: keep the household's connection open for
+ * SESSION_WALL_IDLE_MS after each use, until `forMs` from now. Opens nothing by
+ * itself and sends nothing; a closed or held-off connection stays so until the
+ * next planned read.
+ */
+export function keepRoborockSessionOpen(householdId: number, forMs: number, now = Date.now()): void {
+  keepOpenUntil.set(householdId, Math.max(keepOpenUntil.get(householdId) ?? 0, now + forMs));
+}
+
+/** Whether an unused connection last used at `lastUsed` stays open at `now` (pure; the session timer and tests). */
+export function sessionStaysOpen(lastUsed: number, now: number, keepOpenTill: number): boolean {
+  return now - lastUsed < (keepOpenTill > now ? SESSION_WALL_IDLE_MS : SESSION_IDLE_MS);
+}
 const BACKOFF_START_MS = 30 * SECOND;
 const BACKOFF_MAX_MS = 15 * MINUTE;
 /** After the broker says "not authorized" (Roborock also says that for rate limits). */
@@ -649,6 +677,8 @@ interface Session {
   subscribed: Map<string, Promise<void>>;
   waiting: Map<number, Waiting>;
   idle: NodeJS.Timeout | null;
+  /** When it was last used (ms): it closes once unused for the idle time (sessionStaysOpen). */
+  lastUsed: number;
   /** This session's entry in `sessions`, so closing it never drops a newer one. */
   entry: Promise<Session> | null;
 }
@@ -688,6 +718,7 @@ export function forgetRoborockSession(householdId: number): void {
   const pending = sessions.get(householdId);
   sessions.delete(householdId);
   backoff.delete(householdId);
+  keepOpenUntil.delete(householdId);
   void pending?.then(session => {
     failSession(householdId, session, new RoborockError("unavailable"));
     session.mqtt.close();
@@ -719,7 +750,7 @@ async function openSession(householdId: number, login: RoborockLogin): Promise<S
     throw new RoborockError(err instanceof MqttError && err.problem === "not_allowed" ? "login_changed" : "unavailable");
   }
   backoff.delete(householdId);
-  const session: Session = { user: login.rriot.u, mqtt, keys: new Map(), subscribed: new Map(), waiting: new Map(), idle: null, entry: null };
+  const session: Session = { user: login.rriot.u, mqtt, keys: new Map(), subscribed: new Map(), waiting: new Map(), idle: null, lastUsed: Date.now(), entry: null };
   for (const vacuum of login.vacuums) session.keys.set(vacuum.duid, vacuum.localKey);
   mqtt.whenClosed(() => failSession(householdId, session, new RoborockError("unavailable")));
   mqtt.onMessage((topic, payload) => {
@@ -770,12 +801,27 @@ async function sessionFor(householdId: number, login: RoborockLogin): Promise<Se
 }
 
 function keepAlive(householdId: number, session: Session): void {
+  session.lastUsed = Date.now();
+  closeWhenIdle(householdId, session, SESSION_IDLE_MS);
+}
+
+/**
+ * Closes the connection once it has been unused for SESSION_IDLE_MS, or
+ * SESSION_WALL_IDLE_MS while the wall screen is asking; checks at most a
+ * minute apart after the first wait, so it closes soon after the wall stops.
+ */
+function closeWhenIdle(householdId: number, session: Session, waitMs: number): void {
   if (session.idle) clearTimeout(session.idle);
   session.idle = setTimeout(() => {
-    if (session.waiting.size > 0) return keepAlive(householdId, session);
+    session.idle = null;
+    const now = Date.now();
+    if (session.waiting.size > 0 || sessionStaysOpen(session.lastUsed, now, keepOpenUntil.get(householdId) ?? 0)) {
+      if (session.waiting.size > 0) session.lastUsed = now;
+      return closeWhenIdle(householdId, session, SESSION_CHECK_MS);
+    }
     failSession(householdId, session, new RoborockError("unavailable"));
     session.mqtt.close();
-  }, SESSION_IDLE_MS);
+  }, waitMs);
   session.idle.unref?.();
 }
 
