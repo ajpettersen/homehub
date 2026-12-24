@@ -34,7 +34,7 @@ import { householdZones } from "./householdClock";
 import { claimDelivery, markSent, releaseClaim } from "./notificationDelivery";
 import { connectionProblems, syncConnectionActivity } from "./connectionHealth";
 import { cachedThermostatEntries, signInAlertKey } from "./thermostats";
-import { loadThermostatSettings, settingsOrDefaults, stillHappening, toF } from "./thermostatAlerts";
+import { loadThermostatSettings, settingsOrDefaults, stillHappening, thermostatRepeatsReadyNow, toF } from "./thermostatAlerts";
 import { ringTokenStore } from "./ringConnection";
 import { forgetRingWatchExcept, recentRings, RingWatchError } from "./parentAlertsRing";
 import { onDoorEvent } from "./ringDoorEvents";
@@ -356,7 +356,9 @@ async function thermostatAlerts(householdIds: number[], now: number): Promise<Pa
         if (limits.alertsEnabled && stillHappening(row, entries, settings)) {
           const backs = returns.get(`${householdId}|${thermostatItemKey(row.id)}`) ?? [];
           alerts.push(withoutAccounts(thermostatRaisedAlert(row), backs.map(back => back.clerkId)));
-          for (const back of backs.filter(recent(now))) alerts.push(thermostatAgainAlert(row, back));
+          for (const back of backs.filter(recent(now))) {
+            alerts.push(thermostatAgainAlert(row, { ...back, worse: worseComeBacks.has(`${householdId}|${back.clerkId}|${thermostatItemKey(row.id)}|${back.at}`) }));
+          }
         }
         continue;
       }
@@ -466,6 +468,13 @@ async function homeCheckAlerts(householdIds: number[], zones: Map<number, string
 
 /** A come-back this old isn't pushed to a phone that missed it: the next one will come. */
 const AGAIN_PUSH_MAX_AGE_MS = 2 * 60 * 60_000;
+
+/**
+ * Come-backs this server wrote because the reading got 5° worse ("householdId|clerkId|itemKey|atMs"):
+ * only those get through quiet hours. Memory only: after a restart, or from another server, a
+ * repeat waits out quiet hours, which is late rather than loud.
+ */
+const worseComeBacks = new Set<string>();
 
 /** A come-back recent enough to push (AGAIN_PUSH_MAX_AGE_MS). */
 const recent = (now: number) => (back: { at: number }) => back.at > now - AGAIN_PUSH_MAX_AGE_MS;
@@ -583,8 +592,11 @@ export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promis
 
   const previous = new Map(existing.map(row => [`${row.householdId}|${row.clerkId}|${row.itemKey}`, row]));
   let came = 0;
+  // Right after a restart nothing has a fresh reading yet: thermostat repeats wait for the first check.
+  const thermostatsReady = thermostatRepeatsReadyNow(nowMs);
   for (const account of await parentAccounts([...new Set(live.map(item => item.householdId))], now)) {
     for (const item of live.filter(candidate => candidate.householdId === account.householdId)) {
+      if (item.kind !== "tablet" && !thermostatsReady) continue;
       const last = previous.get(`${item.householdId}|${account.clerkId}|${item.key}`);
       const decision = timedComeBack({
         kind: item.kind,
@@ -611,7 +623,13 @@ export async function runComeBacks(now: Date, onlyHouseholds?: number[]): Promis
           .values({ householdId: item.householdId, clerkId: account.clerkId, itemKey: item.key, cameBackAt: now, readingF })
           .onConflictDoNothing()
           .returning({ key: homeItemReturnsTable.itemKey });
-      if (written.length > 0) came += 1;
+      if (written.length > 0) {
+        came += 1;
+        if (decision === "worse") {
+          for (const key of worseComeBacks) if (Number(key.split("|")[3]) < nowMs - AGAIN_PUSH_MAX_AGE_MS) worseComeBacks.delete(key);
+          worseComeBacks.add(`${item.householdId}|${account.clerkId}|${item.key}|${nowMs}`);
+        }
+      }
     }
   }
   return came;

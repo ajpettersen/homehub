@@ -13,6 +13,7 @@ import {
   timedQuiet, withoutAccounts, type Device, type KidAsk, type ParentAlertPrefs, type PlanInput,
 } from "../src/lib/parentAlertRules";
 import { ACTIONABLE_KINDS } from "../src/lib/activityFeed";
+import { THERMOSTAT_BOOT_HOLD_MS, thermostatRepeatsReady } from "../src/lib/comeBackRules";
 
 const H = 60 * 60_000;
 const CHI = "America/Chicago";
@@ -130,7 +131,10 @@ assert.deepEqual(plans.map(p => [p.device.subscriptionId, p.alert.title]), [[1, 
 plans = planParentAlerts(base({ alerts: [firstCold, again], devices: [device(1, "aj")] }));
 assert.deepEqual(plans.map(p => p.alert.title), ["Cabin is still cold"], "once it came back, the first push isn't also sent");
 plans = planParentAlerts(base({ alerts: [firstCold, again], devices: [device(1, "aj", {}, { quiet: true })], sent: new Set([dedupeKey(firstCold.key, 1)]) }));
-assert.equal(plans.length, 1, "a come-back gets through quiet hours (it only happens in them when it got 5° worse)");
+assert.equal(plans.length, 0, "a plain 4-hour come-back waits out quiet hours (a phone added late, a retried send)");
+const worseAgain = thermostatAgainAlert(coldRow, { clerkId: "aj", at: backAt, readingF: 45, worse: true });
+plans = planParentAlerts(base({ alerts: [firstCold, worseAgain], devices: [device(1, "aj", {}, { quiet: true })], sent: new Set([dedupeKey(firstCold.key, 1)]) }));
+assert.equal(plans.length, 1, "5° worse gets through quiet hours");
 plans = planParentAlerts(base({ alerts: [firstCold, again], devices: [device(1, "aj", { thermostats: false })] }));
 assert.equal(plans.length, 0, "the thermostat switch off: no repeat either");
 plans = planParentAlerts(base({ alerts: [firstCold, again], devices: [device(1, "aj", {}, { householdId: 2 })] }));
@@ -274,5 +278,27 @@ plans = planParentAlerts(base({
   devices: [device(1, "aj")], sent: new Set([dedupeKey(ringBatteryAlert(battery).key, 1), dedupeKey(ringBatteryAlert(battery2).key, 1)]), now: at("2026-12-16T15:05:00Z"),
 }));
 assert.deepEqual(plans.map(p => [p.alert.title, p.alert.tag]), [["2 camera batteries still low", "ring-battery-still"]]);
+
+// --- Re-check fixes ---
+// A restart: thermostat repeats wait for the first thermostat check (a fresh reading), a few minutes at most.
+assert.equal(thermostatRepeatsReady({ bootAt: now, checkedAt: null, now: now + 60_000 }), false, "just started, no reading yet");
+assert.equal(thermostatRepeatsReady({ bootAt: now, checkedAt: now + 90_000, now: now + 2 * 60_000 }), true, "after the first check");
+assert.equal(thermostatRepeatsReady({ bootAt: now, checkedAt: null, now: now + THERMOSTAT_BOOT_HOLD_MS + 1 }), true, "provider down: not held for ever");
+assert.ok(THERMOSTAT_BOOT_HOLD_MS >= 2 * 60_000 && THERMOSTAT_BOOT_HOLD_MS <= 10 * 60_000, "a few minutes");
+
+// A home check reminder set late: its first push isn't replaced unless it was sent.
+plans = planParentAlerts(base({ alerts: [homeCheckDueAlert(due), homeCheckAgainAlert(due)], devices: [device(1, "aj")], now: at("2026-12-17T15:05:00Z") }));
+assert.deepEqual(plans.map(p => p.alert.title), ["Time for a home check"], "never pushed: the first push goes now, not in a week");
+plans = planParentAlerts(base({ alerts: [homeCheckDueAlert(due), homeCheckAgainAlert(due)], devices: [device(1, "aj")], now: at("2026-12-22T15:05:00Z") }));
+assert.equal(plans.length, 1, "on the weekly day too, only one push");
+
+// A new ask after 9 AM carries the older waiting ones too, since it holds off "still waiting".
+plans = planParentAlerts(base({
+  kidAsks: { grocery: [ask(9, "Brody", "2026-12-16T15:00:00Z")], reward: [] },
+  waitingAsks: { grocery: yesterday, reward: [] }, devices: [kidsDevice], now: at("2026-12-16T15:05:00Z"),
+}));
+assert.equal(plans.length, 1, "one push");
+assert.match(plans[0]!.alert.body + plans[0]!.alert.title, /Holden/, "the older ask is in it");
+assert.match(plans[0]!.alert.body + plans[0]!.alert.title, /Brody/, "and the new one");
 
 console.log("come-back rules tests passed");

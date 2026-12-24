@@ -109,6 +109,7 @@ try {
   const { default: app } = await import("../src/app");
   const { pool } = await import("@workspace/db");
   const { runComeBacks } = await import("../src/lib/parentAlerts");
+  const { noteThermostatCheck } = await import("../src/lib/thermostatAlerts");
   const { nextDailyComeBack } = await import("../src/lib/comeBackRules");
   closePool = () => pool.end();
   server = app.listen(0);
@@ -185,8 +186,11 @@ try {
 
   // --- Coming back: the thermostat after 4 hours, the tablet after 1, per parent -----
   // Two servers at once (a deploy's overlap): each come-back is written and counted once.
+  // Just started: thermostat repeats wait for the first thermostat check (a real reading); the tablet doesn't.
+  assert.equal(await runComeBacks(new Date()), 2, "after a restart: only the hot tablet comes back yet");
+  noteThermostatCheck(Date.now());
   const both = await Promise.all([runComeBacks(new Date()), runComeBacks(new Date())]);
-  assert.equal(both[0] + both[1], 4, "cold for 5 hours and hot for 3: both come back to both parents, once");
+  assert.equal(both[0] + both[1], 2, "the thermostat checked: the cold cabin comes back to both parents, once");
   const kept = (await admin.query(`SELECT reading_f FROM home_item_returns WHERE item_key = $1`, [`thermo:${thermoAlert}`])).rows;
   assert.deepEqual(kept.map(row => row.reading_f), [51, 51], "no reading in the cache: the alert's own is kept for the 5° rule");
   const returns = (await admin.query(`SELECT clerk_id, item_key FROM home_item_returns ORDER BY clerk_id, item_key`)).rows;

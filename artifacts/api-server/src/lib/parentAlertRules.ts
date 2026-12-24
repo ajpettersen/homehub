@@ -161,6 +161,8 @@ export interface ParentAlert {
   forAccount?: string;
   /** Sent instead of the alert with this key (its first push): that one isn't planned for the device any more. */
   supersedes?: string;
+  /** Replaces `supersedes` only on a device that got it; otherwise this one isn't sent and the first push goes instead. */
+  supersedesIfSent?: boolean;
   /** Not to these accounts' devices: it already came back to them (home_item_returns), so its first push is stale. */
   skipAccounts?: readonly string[];
   /**
@@ -412,10 +414,12 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
       && (!alert.forAccount || alert.forAccount === device.clerkId)
       && !(device.clerkId && alert.skipAccounts?.includes(device.clerkId)));
     // Once something has come back, only its come-backs are sent.
+    const firstSent = (alert: ParentAlert) => !alert.supersedesIfSent || input.sent.has(dedupeKey(alert.supersedes!, device.subscriptionId));
     const superseded = new Set(applicable.flatMap(alert =>
-      alert.supersedes && cameBack(alert, device, input.now, input.zones) ? [alert.supersedes] : []));
+      alert.supersedes && firstSent(alert) && cameBack(alert, device, input.now, input.zones) ? [alert.supersedes] : []));
     for (const listed of applicable) {
       if (superseded.has(listed.key)) continue;
+      if (listed.supersedes && !firstSent(listed)) continue;
       const dailyKey = dailyAlertKey(listed, device, input.now, input.zones);
       if (dailyKey === null) continue;
       const alert = dailyKey === listed.key ? listed : { ...listed, key: dailyKey };
@@ -488,7 +492,10 @@ export function planParentAlerts(input: PlanInput): PlannedAlert[] {
         const alertKey = `${kind.tag}:${device.householdId}:${newest}`;
         const key = dedupeKey(alertKey, device.subscriptionId);
         if (input.sent.has(key)) continue;
-        const words = kidsAskMessage(kind.ask, asks);
+        // After 9 AM this push holds off "still waiting", so the older waiting asks go in it too.
+        const older = again && !input.sent.has(dedupeKey(again.key, device.subscriptionId))
+          ? again.asks.filter(ask => !asks.some(other => other.id === ask.id)) : [];
+        const words = kidsAskMessage(kind.ask, [...asks, ...older]);
         mine.push({
           device,
           dedupeKey: key,
@@ -768,11 +775,12 @@ export const homeCheckPushTag = (propertyId: number) => `home-check-${propertyId
 // ── coming back (lib/comeBackRules.ts) ─────────────────────────────────────────
 
 /** A thermostat alert that came back to one parent (home_item_returns): the reading then, the same tag, and it replaces the first push. */
-export function thermostatAgainAlert(row: ThermostatAlertRow, back: { clerkId: string; at: number; readingF: number | null }): ParentAlert {
+export function thermostatAgainAlert(row: ThermostatAlertRow, back: { clerkId: string; at: number; readingF: number | null; worse?: boolean }): ParentAlert {
   const first = thermostatRaisedAlert({ ...row, temperatureF: back.readingF ?? row.temperatureF });
   const place = row.place || "Home";
   const title = row.kind === "low" ? `${place} is still cold` : row.kind === "high" ? `${place} is still hot` : "Thermostat still not reporting";
-  return { ...first, title: title.slice(0, 60), key: `${first.key}:again:${back.at}`, forAccount: back.clerkId, supersedes: first.key };
+  // Only the 5°-worse kind gets through quiet hours; a plain 4-hour one waits (a phone added late, a retried send).
+  return { ...first, title: title.slice(0, 60), key: `${first.key}:again:${back.at}`, forAccount: back.clerkId, supersedes: first.key, ignoresQuiet: back.worse === true };
 }
 
 /** The wall tablet still hot, come back to one parent. Held by quiet hours like its first push. */
@@ -797,7 +805,7 @@ export function ringBatteryAgainAlert(row: { id: number; householdId: number; na
 /** A home still due for its check: back on Home each morning, but pushed at most once a week (the first push came on the day it was due). */
 export function homeCheckAgainAlert(row: { householdId: number; propertyId: number; name: string; dueDay: string }): ParentAlert {
   const first = homeCheckDueAlert(row);
-  return { ...first, key: `home-check-again:${row.propertyId}:${row.dueDay}`, supersedes: first.key, between: undefined, daily: { since: 0, sinceDay: row.dueDay, everyDays: 7 } };
+  return { ...first, key: `home-check-again:${row.propertyId}:${row.dueDay}`, supersedes: first.key, supersedesIfSent: true, between: undefined, daily: { since: 0, sinceDay: row.dueDay, everyDays: 7 } };
 }
 
 /** What a push carries: kept small (web push allows about 4 KB; these are well under 512 bytes). */

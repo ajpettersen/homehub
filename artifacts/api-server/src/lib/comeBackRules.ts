@@ -164,3 +164,15 @@ export function timedComeBack(input: TimedComeBackInput): "worse" | "again" | nu
 export function comeBackZone(prefs: Pick<ParentAlertPrefs, "timezone">, householdZone: string | undefined, fallback: string | null = null): string | null {
   return prefs.timezone ?? (householdZone && householdZone !== "UTC" ? householdZone : null) ?? fallback;
 }
+
+/** After a restart, thermostat repeats wait this long at most for the first thermostat check (provider down). */
+export const THERMOSTAT_BOOT_HOLD_MS = 5 * 60_000;
+
+/**
+ * Whether thermostat repeats may be decided: only once the thermostat check has run since the
+ * server started (so a repeat uses a real reading, not the last stored one, and isn't followed
+ * minutes later by a 5° one, or sent after a recovery), or after THERMOSTAT_BOOT_HOLD_MS.
+ */
+export function thermostatRepeatsReady(state: { bootAt: number; checkedAt: number | null; now: number }): boolean {
+  return state.checkedAt !== null || state.now - state.bootAt > THERMOSTAT_BOOT_HOLD_MS;
+}
