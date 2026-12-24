@@ -2405,7 +2405,8 @@ screen) or `workout` (a tablet in the gym). Things to know:
   per screen). There's no timer or set tracking (Harper sets the cadence),
   and workout notes stay in the app. Nothing is logged about workout contents.
   **No clock bar** (AJ, 2026-12-24: the gym has a wall clock): the tabs
-  start at the top and the "Kiosk mode" label floats over them. On a browser
+  start at the top and the "Kiosk mode" label shows in the gap just above the
+  tab bar, never over a card. On a browser
   signed in to HomeHub, an Exit button sits in the tab bar and holding the
   resting screen's date also leaves; the paired tablet shows neither.
   **Resting screen:** the date big, then the weather now and today's high and
