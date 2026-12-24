@@ -18,7 +18,6 @@ import {
 import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { KioskScope } from "./kioskAccess";
 import { addMaintenanceDays } from "./maintenanceDates";
-import { screenBoard } from "./kioskNotes";
 import { kioskPoints } from "./chorePoints";
 import { kioskRoutines } from "./kidRoutines";
 import { loadHatchAccount } from "./hatchCredentials";
@@ -45,7 +44,6 @@ import {
   formatGroceryList,
   formatHatchAlarms,
   formatMaintenance,
-  formatNotes,
   formatPoints,
   formatProjects,
   formatRecipe,
@@ -208,7 +206,6 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     case "recipe": return recipe(scope, today, name);
     // Rental guests' dates only while a parent allows it (Settings → Voice; on unless turned off).
     case "cabin_stays": return cabinStays(scope, today);
-    case "notes": return formatNotes(await screenBoard(scope.householdId));
     case "hatch_alarms": return hatchAlarms(scope);
     case "points": {
       const points = await kioskPoints(scope.householdId);
