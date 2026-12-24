@@ -36,7 +36,7 @@ interface NavItem {
 // `?view=`); `/chores` redirects to it. Fantasy teams are wall-screen only
 // (set up in Settings → Kids), so the app has no Teams entry (owner,
 // 2026-12-14: "should just be in one spot").
-const HOME: NavItem = { tabs: ["home"], href: "/", label: "Home", icon: Home, isActive: path => path === "/" };
+const HOME: NavItem = { tabs: ["home"], href: "/", label: "Home", icon: Home, isActive: path => path === "/" || path === "/activity" };
 const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label: "Calendar", icon: CalendarDays, isActive: path => path === "/calendar" };
 const KIDS: NavItem = { tabs: ["chores"], href: "/kids", label: "Kids", icon: Smile, isActive: path => path === "/kids" || path === "/chores" };
 const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Kitchen", icon: UtensilsCrossed, isActive: path => path === "/meals" };

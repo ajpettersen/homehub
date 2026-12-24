@@ -122,7 +122,8 @@ export function ActivityRow({ item, onOpen }: { item: ActivityItem; onOpen?: () 
       {item.unread
         ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-primary" aria-label="New" />
         : <span className="w-2.5 shrink-0" aria-hidden />}
-      {item.link && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
+      {/* Its space is kept with nothing to open, so the times line up. */}
+      {item.link ? <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : <span className="w-4 shrink-0" aria-hidden />}
     </div>
   );
   return (
@@ -138,11 +139,21 @@ export function ActivityRow({ item, onOpen }: { item: ActivityItem; onOpen?: () 
   );
 }
 
-/** The Archive's quiet mark on something that hasn't ended yet. */
+/**
+ * The Archive's quiet mark on something that hasn't ended yet: its own line
+ * under the words up to laptop width (so it's always in the same place),
+ * after them from there. Its gap is a space, not a margin, so it never
+ * starts a line indented.
+ */
 export function StillHappening() {
   return (
-    <span className="ml-1.5 inline-block whitespace-nowrap rounded-full border border-border px-2 py-0.5 align-middle text-[11px] font-semibold text-muted-foreground">
-      Still happening
-    </span>
+    <>
+      {" "}
+      <span className="mt-1 block lg:mt-0 lg:inline">
+        <span className="inline-block whitespace-nowrap rounded-full border border-border px-2 py-0.5 align-middle text-[11px] font-semibold text-muted-foreground">
+          Still happening
+        </span>
+      </span>
+    </>
   );
 }

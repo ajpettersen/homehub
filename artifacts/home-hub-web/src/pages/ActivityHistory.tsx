@@ -63,12 +63,13 @@ export default function ActivityHistory() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    // Left, like Home and the "Back to Home" button above it.
+    <div className="max-w-3xl space-y-5">
       <div>
         <h1 className="flex items-center gap-3 font-serif text-3xl font-bold text-foreground sm:text-4xl">
           <Archive className="h-8 w-8 text-primary" /> Archive
         </h1>
-        <p className="mt-2 text-lg text-muted-foreground">Everything from the last 30 days, newest first. What’s still happening comes back on Home.</p>
+        <p className="mt-1 text-sm text-muted-foreground sm:mt-2 sm:text-base">Everything from the last 30 days, newest first. What’s still happening comes back on Home.</p>
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card">
