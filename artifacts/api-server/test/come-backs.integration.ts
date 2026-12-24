@@ -85,7 +85,7 @@ try {
   )).rows[0].id as number;
   const thermoAlert = (await admin.query(
     `INSERT INTO thermostat_alerts (household_id, thermostat_key, kind, name, place, temperature_f, limit_f, started_at)
-     VALUES (1, 'k-main', 'low', 'Main floor', 'Cabin', 51, 55, $1) RETURNING id`, [minutesAgo(300)],
+     VALUES (1, 'kmain_kmain_kmain_main', 'low', 'Main floor', 'Cabin', 51, 55, $1) RETURNING id`, [minutesAgo(300)],
   )).rows[0].id as number;
   const tabletStarted = minutesAgo(180);
   await admin.query(`INSERT INTO kiosk_tablet_battery (household_id, temperature_f, alert_started_at, reported_at) VALUES (1, 116, $1, now())`, [tabletStarted]);
@@ -199,7 +199,7 @@ try {
   assert.ok(byId(await home(), coldRow), "back on Home");
 
   // A reading bouncing around the limit (or alerts switched off a while) doesn't reset its clock.
-  await admin.query(`INSERT INTO thermostat_settings (household_id, thermostat_key, alerts_enabled) VALUES (1, 'k-main', false)`);
+  await admin.query(`INSERT INTO thermostat_settings (household_id, thermostat_key, alerts_enabled) VALUES (1, 'kmain_kmain_kmain_main', false)`);
   assert.equal(await runComeBacks(new Date()), 0);
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM home_item_returns WHERE item_key = $1`, [`thermo:${thermoAlert}`])).rows[0].n, 2, "not happening right now, but not cleared: its come-backs are kept");
   await admin.query(`DELETE FROM thermostat_settings`);
@@ -252,6 +252,8 @@ try {
   items = await home();
   assert.equal(byId(items, wallRow)?.needsAction, true, "a nameless ask is on Home, waiting");
   await admin.query(`UPDATE grocery_requests SET member_id = 3 WHERE id = $1`, [wallAsk]);
+  // 0135 (how an asker was known) may not be on the database this copied; it's safe to run twice.
+  await admin.query(await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0135_voice_asker_marks.sql"), "utf8"));
   await admin.query(`INSERT INTO voice_asker_marks (household_id, grocery_request_id, source) VALUES (1, $1, 'answer')`, [wallAsk]);
   assert.equal(byId(await home(), wallRow)?.needsAction, true, "moved to Holden by \"Who's asking?\": still waiting");
   await admin.query(`UPDATE grocery_requests SET status = 'declined', decided_at = now() WHERE id = $1`, [wallAsk]);

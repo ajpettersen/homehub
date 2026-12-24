@@ -11,6 +11,7 @@
     "test:settings-search": "node ./test/settings-search.test.mjs",
     "test:settings-links": "node ./test/settings-links.test.mjs",
     "test:notification-navigation": "node ./test/sw-notification-navigation.test.mjs",
+    "test:home-reading": "node ./test/home-reading.test.mjs",
     "test:ingredients": "node ./test/ingredients.test.mjs",
     "test:due-day-label": "node ./test/due-day-label.test.mjs",
     "test:person-colors": "node ./test/person-colors.test.mjs",
