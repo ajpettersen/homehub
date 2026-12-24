@@ -92,8 +92,9 @@ const READ_RULES = [
 const CALM_DELIVERY = "Sound like a warm, upbeat person talking to their family in the kitchen, not someone reading aloud: natural rhythm and expression, a light smile in the voice, at an easy conversational pace (a touch quicker than slow and careful).";
 // Hype: an original style, not anyone in particular (AJ asked for a famous
 // player's voice; declined 2026-12-23). The style is named before the rules
-// too: of the notes tried with test:voice-style-live (2026-12-23), that moved
-// the larger model most. Change these words only with a new measurement.
+// too: of the notes tried with test:voice-style-live (2026-12-23, one take
+// each), that moved the larger model most. Change these words only with a new
+// measurement.
 const HYPE_LEAD = "STYLE: HYPE ANNOUNCER. Read every line below as a thrilled, high-energy, kid-friendly announcer with big pitch swings (an original voice, not any real person).";
 const HYPE_DELIVERY = [
   "# Personality and tone: HYPE ANNOUNCER",
@@ -119,11 +120,15 @@ export function readAloudRules(style: SpeechStyle): string {
 }
 
 /**
- * Hype is spoken by the larger Realtime model. On the mini model the first
- * hype sounded like calm on marin (2026-12-23, same run: +0.1 semitones, the
- * same loudness and pace), and stronger notes moved it on some lines only;
- * gpt-realtime-2.1 with this note spoke 4-5 semitones higher on every line in
- * marin and verse, and louder, with the same words (test:voice-style-live).
+ * Hype is spoken by the larger Realtime model. On the mini model hype measured
+ * the same as calm on marin (2026-12-23, same run: median pitch 224 Hz against
+ * 221, the same loudness and pace), and stronger notes moved it on some lines
+ * only. gpt-realtime-2.1 with these notes spoke marin at 251-256 Hz, about 2
+ * semitones above the old hype and 2-4 above calm (calm itself moved between
+ * 196 and 221 Hz from run to run), with a wider pitch range
+ * (test:voice-style-live). On verse the mini model's hype was already higher
+ * and louder than calm; this one wasn't clearly livelier there, and an
+ * independent transcription misheard a name in some of its lines.
  * $64 per million audio tokens against mini's $20: a usual line costs about a
  * cent instead of a third of one (lib/voiceLimits.ts has the worst case).
  */
