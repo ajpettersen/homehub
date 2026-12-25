@@ -3,6 +3,9 @@ import {
   Heart, HeartPulse, IceCreamCone, Moon, MonitorOff, Music, NotebookPen, Package, PersonStanding, Pill, Shirt, ShowerHead, Smile, Sparkles, Sprout, Star,
   Sun, Timer, Trash2, TreePine, Trophy, Utensils, Volleyball, WashingMachine, Wind, Zap, type LucideIcon,
 } from "lucide-react";
+import {
+  BalanceFigure, CrawlFigure, HoopIcon, JumpRopeFigure, LungeFigure, PlankFigure, PullUpFigure, PushUpFigure, SitUpFigure, SquatFigure,
+} from "./exerciseIcons";
 
 // The pictures a routine step, a chore or a reward can use: a fixed set, no
 // uploads. The keys are what the server stores; keep them in step with
@@ -52,6 +55,17 @@ export const ROUTINE_ICON_SET: Record<string, { Icon: LucideIcon; label: string 
   "heart": { Icon: HeartPulse, label: "Cardio" },
   "ball": { Icon: Volleyball, label: "Ball" },
   "trophy": { Icon: Trophy, label: "Trophy" },
+  // Movements and games (owner, 2026-12-24), drawn in exerciseIcons.ts; lib/routineIconGuess.ts picks them from the words.
+  "squat": { Icon: SquatFigure, label: "Squats" },
+  "lunge": { Icon: LungeFigure, label: "Lunges" },
+  "plank": { Icon: PlankFigure, label: "Plank" },
+  "push-up": { Icon: PushUpFigure, label: "Push-ups" },
+  "sit-up": { Icon: SitUpFigure, label: "Sit-ups" },
+  "crawl": { Icon: CrawlFigure, label: "Crawl" },
+  "pull-up": { Icon: PullUpFigure, label: "Pull-ups" },
+  "jump-rope": { Icon: JumpRopeFigure, label: "Jump rope" },
+  "balance": { Icon: BalanceFigure, label: "Balance" },
+  "hoop": { Icon: HoopIcon, label: "Shoot hoops" },
   "star": { Icon: Star, label: "Anything" },
 };
 

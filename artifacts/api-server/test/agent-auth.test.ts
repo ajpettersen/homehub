@@ -243,6 +243,26 @@ for (const name of ["GET /household/anniversary", "PUT /household/anniversary", 
   assert.ok(routes.has(name), `${name} not found`);
   assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
 }
+// Kids' gym workouts (owner, 2026-12-24: Harper loads the kids' workouts at 6 AM; lib/gymKidWorkoutsApi.ts). Not
+// sign-in, access, the wall screen or a token: the same as a parent's Kids → Routines → Gym workout in the app, gym
+// workouts only, stars within what a parent sets, writes for parents and the key only.
+const GYM_KID_ROUTES: Record<string, string> = {
+  "GET /gym-kid-workouts": "read kids' gym workouts, as the family can in Kids → Routines",
+  "POST /gym-kid-workouts": "a parent's add, as in Kids → Routines (gym only)",
+  "GET /gym-kid-workouts/:id": "read one kid's gym workout",
+  "PUT /gym-kid-workouts/:id": "a parent's change, as in Kids → Routines (gym only)",
+  "DELETE /gym-kid-workouts/:id": "a parent's delete, as in Kids → Routines (gym only)",
+  "GET /gym-kid-workouts/by-external-id/:externalId": "the assistant's own id, as for its workouts",
+  "PUT /gym-kid-workouts/by-external-id/:externalId": "the assistant's daily load without duplicates, as PUT /workout-sessions/by-external-id",
+  "DELETE /gym-kid-workouts/by-external-id/:externalId": "the assistant removing its own workout",
+};
+for (const [name, why] of Object.entries(GYM_KID_ROUTES)) {
+  assert.ok(routes.has(name), `${name} not found`);
+  assert.ok(why && !denied(name.split(" ")[0], name.split(" ")[1].replace(/:[A-Za-z]+/g, "x")), `${name} should be open to the key (${why})`);
+  assert.ok(documentedRoutes().includes(name), `${name} is in /api/agent/docs`);
+}
+assert.deepEqual([...routes].filter(name => / \/gym-kid-workouts/.test(name)).sort(), Object.keys(GYM_KID_ROUTES).sort(), "every kids' gym route is classified here");
+
 // Every wall-screen route is refused, by name, and so is every sign-in route.
 for (const name of routes) {
   const [method, route] = name.split(" ");

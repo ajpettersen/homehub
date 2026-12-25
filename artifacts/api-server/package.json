@@ -147,6 +147,7 @@
     "test:wallet-tax": "node ./test/run-test.mjs wallet-tax.integration.ts",
     "test:chore-recurrence": "node ./test/run-test.mjs chore-recurrence.test.ts",
     "test:kid-routines": "node ./test/run-test.mjs kid-routines.integration.ts",
+    "test:gym-kid-workouts-api": "node ./test/run-test.mjs gym-kid-workouts-api.integration.ts",
     "test:routine-window": "node ./test/run-test.mjs routine-window.test.ts",
     "test:reward-goals": "node ./test/run-test.mjs reward-goals.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
