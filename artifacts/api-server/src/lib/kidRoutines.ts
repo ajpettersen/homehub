@@ -409,8 +409,12 @@ export async function saveRoutine(
     for (const memberId of kids) {
       const kinds = args.input.showsOn === "gym" ? await settleKeepScore(tx, args.householdId, memberId, args.input.steps) : args.input.steps.map(() => null);
       settled.set(memberId, kinds);
-      if (args.input.showsOn === "gym") await rememberKeepScore(tx, args.householdId, memberId, args.input.steps);
     }
+    // What was said is remembered only once the save is going ahead (never on a refused one: missing, too many).
+    const remember = async () => {
+      if (args.input.showsOn !== "gym") return;
+      for (const memberId of kids) await rememberKeepScore(tx, args.householdId, memberId, args.input.steps);
+    };
     const fields: RoutineFields = {
       memberId: args.input.memberId,
       name: args.input.name,
@@ -425,6 +429,7 @@ export async function saveRoutine(
       await lockHouseholdRoutines(tx, args.householdId);
       const count = await countRoutines(tx, args.householdId);
       if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
+      await remember();
       const made: RoutineJson[] = [];
       for (const memberId of kids) {
         const kinds = settled.get(memberId)!;
@@ -440,6 +445,7 @@ export async function saveRoutine(
       .where(and(eq(kidRoutinesTable.id, args.id), eq(kidRoutinesTable.householdId, args.householdId)))
       .returning(ROUTINE_BASE);
     if (!routine) return { kind: "missing" };
+    await remember();
     // Moved to the kitchen: it stops being a one-day gym workout and the assistant's (migration 0154), so the
     // assistant's PUT by that id makes a new one instead of answering "taken" forever (security review, 2026-12-24).
     if (place.showsOn === "kitchen" && (await hasApiColumns(tx))) {

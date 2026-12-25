@@ -16,7 +16,15 @@ export interface GymExercise {
   id: string; name: string;
   sets: number | null; reps: number | null; weightLbs: number | null; durationSeconds: number | null;
   notes: string | null;
+  /**
+   * What each person taking part lifts on this exercise (migration 0156, routes/kioskWorkoutWeights.ts): today's if
+   * entered, else the last one they used (quieter), in pounds. Absent before 0156 or for an exercise with no weight
+   * (duration only, or marked bodyweight).
+   */
+  weights?: GymWeight[];
 }
+/** One person's weight on an exercise: today's, and the last one before today. */
+export interface GymWeight { memberId: string; today: number | null; last: number | null }
 export interface GymWorkout {
   id: string; title: string;
   /** "HH:MM", when Harper or the app gave it a time of day. */
@@ -551,4 +559,90 @@ export function gymWorkoutOf(workout: AppWorkout): GymWorkout {
 /** Today on this device's calendar, "YYYY-MM-DD" (the gym screen sends its own time zone the same way). */
 export function localDate(now = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+// ── Weights on the parents' shared card (AJ, 2026-12-24: "add in the weight we are choosing for the exercise") ──
+// They share one workout but lift their own weights: a weight belongs to a person and an exercise's words, never to
+// the workout. The row shows each person's ("A 50 · E 25", in their colour), today's or else their last (quieter);
+// "+ lb" before anyone has one. Always optional: Done works exactly as before.
+
+/** Pounds, in halves: 0–999.5. */
+export const WEIGHT_MAX_LBS = 999.5;
+
+/** "50", "22.5". */
+export function weightText(lbs: number): string {
+  return Number.isInteger(lbs) ? String(lbs) : lbs.toFixed(1);
+}
+
+/** Each person's short mark on a weight: the first letter of their first name, or two when two share it. */
+export function weightInitials(people: GymPerson[]): Map<string, string> {
+  const first = (person: GymPerson) => (person.name.trim().split(/\s+/)[0] ?? "").toUpperCase();
+  const out = new Map<string, string>();
+  for (const person of people) {
+    const name = first(person);
+    const clash = people.some(other => other.id !== person.id && first(other).slice(0, 1) === name.slice(0, 1));
+    out.set(person.id, (clash ? name.slice(0, 2) : name.slice(0, 1)) || "?");
+  }
+  return out;
+}
+
+/** The pad's digits as pounds: whole numbers, or with ".5" (the pad's "½" key). Null when it isn't one. */
+export function weightOf(digits: string, half: boolean): number | null {
+  if (!/^\d{0,3}$/.test(digits) || (!digits && !half)) return null;
+  const value = Number(digits || "0") + (half ? 0.5 : 0);
+  return value <= WEIGHT_MAX_LBS ? value : null;
+}
+
+/** The weight pad: "50", "22.5" (½ adds or takes away the half), −5 / +5 from what's shown. */
+export const WEIGHT_PAD = {
+  maxDigits: 5,
+  display: (digits: string) => (digits ? `${digits} lb` : "– lb"),
+  value: (digits: string) => {
+    const match = /^(\d{1,3})(\.5)?$/.exec(digits);
+    return match ? weightOf(match[1], !!match[2]) : null;
+  },
+  press: (current: string, digit: string) => {
+    const whole = current.replace(/\.5$/, "");
+    const next = whole === "0" ? digit : whole + digit;
+    return next.length <= 3 ? next + (current.endsWith(".5") ? ".5" : "") : current;
+  },
+  tools: [
+    { label: "−5", aria: "5 pounds less", apply: (current: string) => weightDigits(Math.max(0, weightNumber(current) - 5)) },
+    { label: "½", aria: "Add or take off half a pound", apply: (current: string) => (current.endsWith(".5") ? current.slice(0, -2) || "0" : `${current || "0"}.5`) },
+    { label: "+5", aria: "5 pounds more", apply: (current: string) => weightDigits(Math.min(WEIGHT_MAX_LBS, weightNumber(current) + 5)) },
+  ],
+};
+function weightNumber(digits: string): number { return Number(digits) || 0; }
+/** A weight as the pad's digits. */
+export function weightDigits(lbs: number): string { return weightText(lbs); }
+
+/**
+ * After the weight pad moves to the next person, Save is held this long (the owner's layout review, 2026-12-24):
+ * the next person's last weight is already filled in and Save sits where the finger just was, so a double tap would
+ * log last time's weight as today's. The pad shows Save inactive meanwhile.
+ */
+export const PAD_SETTLE_MS = 700;
+/** Whether Save may take a tap yet, `openedAt` being when this person's pad appeared. */
+export function padSaveReady(openedAt: number, now: number, settleMs = PAD_SETTLE_MS): boolean {
+  return now - openedAt >= settleMs;
+}
+
+/**
+ * A kid's best on one exercise from the scores still showing (Kids → Routines → Personal bests): a deleted score waits
+ * behind Undo, and the "Highest 42" pill follows at once. The app's list carries every score of the exercise, so this
+ * is the same best the server works out. Null when none is left (the row then goes).
+ */
+export function shownBest(kind: "highest" | "fastest" | "longest", scores: ReadonlyArray<{ id: string; value: number }>, hidden: ReadonlySet<string>): number | null {
+  let best: number | null = null;
+  for (const score of scores) {
+    if (hidden.has(score.id)) continue;
+    if (best === null || (kind === "fastest" ? score.value < best : score.value > best)) best = score.value;
+  }
+  return best;
+}
+
+/** The Undo line for logged weights removed together in the app: "Removed Emily's 25 lb", else "Removed 2 weights". */
+export function weightRemovalLabel(items: ReadonlyArray<{ name: string; lbs: number }>): string {
+  if (items.length === 1) return `Removed ${items[0].name}'s ${weightText(items[0].lbs)} lb`;
+  return `Removed ${items.length} weights`;
 }

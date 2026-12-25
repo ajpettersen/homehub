@@ -22,6 +22,7 @@ import {
 } from "../lib/kioskAccess";
 import { createKioskScreen } from "../lib/kioskScreens";
 import { requireGymUnlocked } from "../lib/gymScreen";
+import { allowWeight, saveWeight, takesWeight, validWeight, weightsFor, weightsOnExercise } from "../lib/workoutWeights";
 import { workoutClock, workoutScreenOrder } from "../lib/gymWorkouts";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
@@ -126,6 +127,15 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
       db.select().from(workoutExercisesTable).where(inArray(workoutExercisesTable.workoutId, ids))
         .orderBy(asc(workoutExercisesTable.sortOrder), asc(workoutExercisesTable.id)),
     ]) : [[], [], []];
+    // Each card's people picked for this screen, and their weight per exercise (today's, else their last; on a shared
+    // card only weights logged together). The planned weight never changes.
+    const onScreen = new Set(people.map(person => person.id));
+    const cardPeople = (workoutId: number) => participants.filter(row => row.workoutId === workoutId && onScreen.has(row.id)).map(row => row.id);
+    const weightsByWorkout = new Map(await Promise.all(ids.map(async id => [id, await weightsFor(db, scope.householdId, cardPeople(id),
+      exercises.filter(row => row.workoutId === id).map(row => row.name), today)] as const)).catch(err => {
+      req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to read gym weights");
+      return [] as Array<readonly [number, null]>;
+    }));
     res.json({
       screenName: screen.name,
       date: today,
@@ -151,6 +161,9 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
           weightLbs: row.weightLbs,
           durationSeconds: row.durationSeconds,
           notes: row.notes,
+          ...(weightsByWorkout.get(workout.id) && takesWeight(row) ? {
+            weights: weightsOnExercise(weightsByWorkout.get(workout.id)!, cardPeople(workout.id), row.name),
+          } : {}),
         })),
       })),
       display: await display,
@@ -236,5 +249,58 @@ async function setDone(req: import("express").Request, res: import("express").Re
 
 router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, true));
 router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, false));
+
+
+
+/**
+ * A participant's weight for an exercise of one of today's workouts on this screen (behind the workouts' PIN):
+ * body { timezone, memberId, lbs } (pounds in halves, 0–999.5; null clears today's). The weight is that person's
+ * for the exercise's words (lib/workoutWeights.ts); the planned weight never changes. Never logged.
+ */
+router.post("/kiosk/workout/:id/exercises/:exerciseId/weights", requireWorkoutScreen, requireGymUnlocked, async (req, res) => {
+  const scope = getKioskScope(res);
+  const screen = scope.screen!;
+  const workoutId = workoutIdParam(req.params.id);
+  const exerciseId = workoutIdParam(req.params.exerciseId);
+  const memberId = typeof req.body?.memberId === "string" && /^\d{1,9}$/.test(req.body.memberId) ? Number(req.body.memberId)
+    : typeof req.body?.memberId === "number" && Number.isInteger(req.body.memberId) && req.body.memberId > 0 ? req.body.memberId : null;
+  const lbs = req.body?.lbs;
+  if (!workoutId || !exerciseId || !memberId || (lbs !== null && !validWeight(lbs))) {
+    res.status(400).json({ error: "That weight won't fit." });
+    return;
+  }
+  try {
+    const timezone = await householdTimezone(scope.householdId, req.body?.timezone);
+    const today = screenToday(timezone);
+    const people = await screenPeople(scope.householdId, screen.memberIds);
+    const ids = await todaysWorkoutIds(scope.householdId, people.map(person => person.id), today);
+    if (!ids.includes(workoutId) || !people.some(person => person.id === memberId)) {
+      res.status(404).json({ error: "That isn't one of today's workouts here." });
+      return;
+    }
+    const [[exercise], [taking]] = await Promise.all([
+      db.select().from(workoutExercisesTable).where(and(eq(workoutExercisesTable.id, exerciseId), eq(workoutExercisesTable.workoutId, workoutId))).limit(1),
+      db.select({ id: workoutParticipantsTable.memberId }).from(workoutParticipantsTable)
+        .where(and(eq(workoutParticipantsTable.workoutId, workoutId), eq(workoutParticipantsTable.memberId, memberId))).limit(1),
+    ]);
+    if (!exercise || !taking || !takesWeight(exercise)) {
+      res.status(404).json({ error: "That exercise doesn't take a weight here." });
+      return;
+    }
+    if (!allowWeight(scope.householdId)) {
+      res.status(429).json({ error: "That's a lot of changes. Try again in a bit." });
+      return;
+    }
+    const saved = await saveWeight(db, { householdId: scope.householdId, memberId, name: exercise.name, lbs, day: today, workoutId, exerciseId });
+    if (saved.kind === "needsMigration") {
+      res.status(503).json({ error: "Weights aren't switched on yet." });
+      return;
+    }
+    res.json({ ok: true, memberId: String(memberId), lbs: saved.lbs });
+  } catch (err) {
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to save a gym weight");
+    res.status(500).json({ error: "Couldn't save that." });
+  }
+});
 
 export default router;

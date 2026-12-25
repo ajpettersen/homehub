@@ -122,6 +122,9 @@ const REFS: Ref[] = [
   // and the best is worked out again from all of it (scores are rows, never one best stored per kid).
   { key: "exerciseScores", label: "Gym personal bests", table: "kid_exercise_scores", column: "member_id", scope: true },
   // Keep score choices per exercise: the kept copy's own choice wins where both have one for the same words.
+  { key: "workoutWeights", label: "Logged gym weights", table: "workout_weights", column: "member_id", scope: true },
+  // Who took part when each weight was logged: the kept copy counts once.
+  { key: "workoutWeightSharers", label: "Gym weights shared with", table: "workout_weight_sharers", column: "member_id", sameAs: "weight_id" },
   { key: "exerciseScoreSettings", label: "Gym Keep score choices", table: "kid_exercise_score_settings", column: "member_id", sameAs: "exercise_key", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));

@@ -307,6 +307,10 @@ try {
     const tomorrow = ok(await call("POST", "/routines", { ...workout, memberIds: [3], name: "Sprints", days: ALL_BUT_TODAY, steps: [{ text: "Sprint to the cone and back", icon: "outside" }] }), 201, "another day's workout, same words");
     assert.equal(tomorrow.steps[0].keepScore, null, "a new day's workout keeps the parent's Off");
     ok(await call("DELETE", `/routines/${tomorrow.id}`), 204, "tidy up");
+    // A refused save (a routine that isn't there) remembers nothing: the sprint is still Off afterwards.
+    ok(await call("PUT", "/routines/999999", { ...workout, memberIds: [3], name: "Hoops!", steps: unsaid.map(step => ({ ...step, keepScore: "fastest" })) }), 404, "a missing routine");
+    const stillOff = ok(await call("PUT", `/routines/${again.id}`, { ...workout, memberIds: [3], name: "Hoops!", steps: unsaid }), 200, "replaced after a refused save");
+    assert.deepEqual(stillOff.steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", null, null], "a refused save changed nothing");
     // Brody never chose: his are his own (the settings are per kid).
     const brodyAgain = ok(await call("PUT", `/routines/${brody}`, { ...workout, memberIds: [4], steps: unsaid }), 200, "Brody's replaced without keepScore");
     assert.deepEqual(brodyAgain.steps.map((step: { keepScore: unknown }) => step.keepScore), ["highest", "fastest", null], "Brody's own choices");

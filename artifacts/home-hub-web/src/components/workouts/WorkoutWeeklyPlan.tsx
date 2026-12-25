@@ -28,6 +28,7 @@ import { EditableDraftWorkout } from "./EditableDraftWorkout";
 import { WorkoutWeekGrid } from "./WorkoutWeekGrid";
 import { WorkoutImportPanel } from "./WorkoutImportPanel";
 import { CopyForGrokButton } from "./CopyForGrokButton";
+import { ExerciseWeights, useWeightRemovals, useWorkoutWeights } from "./WorkoutWeights";
 import { PushDayPicker } from "./MarkWorkout";
 import { personStyle } from "@/lib/personColors";
 import { useGetWorkout, getGetWorkoutQueryKey } from "@workspace/api-client-react";
@@ -204,6 +205,10 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
       queryKey: getGetWorkoutQueryKey(selectedSessionId ?? ""),
     },
   });
+  // Each person's logged weights on the open workout (null: not one of yours, so nothing shows).
+  const selectedWeights = useWorkoutWeights(selectedSessionId);
+  // One Undo for every weight removed here, however many exercises.
+  const weightRemovals = useWeightRemovals();
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
 
@@ -495,23 +500,30 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                 {selectedSessionDetailQuery.data.exercises.length > 0 ? (
                   <div className="space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Exercises</h4>
+                    {!!selectedWeights.data?.weights.length && <p className="text-sm text-muted-foreground">Tap a weight to fix it. The plan stays the same.</p>}
                     {selectedSessionDetailQuery.data.exercises.map((exercise, index) => (
                       <div key={exercise.id} className="rounded-lg border border-border bg-background p-3">
                         <div className="flex items-start gap-3">
                           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
                             {index + 1}
                           </span>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 xl:flex xl:items-center xl:gap-4">
+                            <div className="min-w-0 flex-1">
                             <p className="font-bold text-foreground">{exercise.name}</p>
                             <p className="mt-0.5 text-xs text-muted-foreground">
                               {[
                                 exercise.sets && `${exercise.sets} sets`,
                                 exercise.reps && `${exercise.reps} reps`,
-                                exercise.weightLbs !== null && exercise.weightLbs !== undefined && `${exercise.weightLbs} lb`,
+                                exercise.weightLbs !== null && exercise.weightLbs !== undefined && `${exercise.weightLbs} lb${selectedSession.scheduledDate ? " planned" : ""}`,
                                 exercise.durationSeconds && `${Math.round(exercise.durationSeconds / 60)} min`,
                               ].filter(Boolean).join(" · ") || "Details not specified"}
                             </p>
                             {exercise.notes && <p className="mt-1 text-xs italic text-muted-foreground">{exercise.notes}</p>}
+                            </div>
+                            {/* What each person lifted (the gym screen's pad), fixable here; only for people taking part. */}
+                            {selectedWeights.data && (
+                              <ExerciseWeights workoutId={selectedSession.id} exerciseId={String(exercise.id)} people={selectedSession.participants} data={selectedWeights.data} removals={weightRemovals} />
+                            )}
                           </div>
                         </div>
                       </div>
@@ -868,6 +880,8 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
           </div>
         </div>
       )}
+      {/* Outside the workout panel, so Undo stays while another workout is opened (and the problem line with it). */}
+      {weightRemovals.bar}
     </div>
   );
 }

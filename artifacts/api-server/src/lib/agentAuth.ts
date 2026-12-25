@@ -108,6 +108,8 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   // The owner's own exception to his access (2026-12-15). This is the only route
   // that changes a thermostat (setpoints and "back to the schedule", resume: true).
   { path: "/thermostats/change", why: "owner: Harper must not change thermostats (2026-12-15)" },
+  // Owner (2026-12-24): Harper may read both parents' logged weights, never add, change or delete one.
+  { path: "/workout-sessions", prefix: true, suffix: "/weights", methods: WRITES, why: "owner: Harper reads the parents' weights but never writes them (2026-12-24)" },
 ];
 
 /** True when this rule covers the (normalized) path and method. */

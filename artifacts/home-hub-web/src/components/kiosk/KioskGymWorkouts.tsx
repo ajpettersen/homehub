@@ -42,6 +42,7 @@ import { STACK_ROW_GAP_PX, SCORE_ROW_PX, cardGroupSizes, kidsRowAt, scoreChipTex
 import { FitBlock } from "./KioskFitText";
 import { KidCardHeader, KidExerciseRow, KidNoExercises, type OnKidSet } from "./KioskGymKidParts";
 import { KioskAvatar } from "./KioskAvatar";
+import { WeightChip } from "./KioskGymWeights";
 import { GLASS } from "./kioskLayout";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { GYM_ROW_TYPE, GYM_ROW_TYPE_SMALLEST } from "./kioskTextFit";
@@ -113,7 +114,7 @@ const cardContent = (card: GymCard) => (card.type === "kid"
   ? [card.workout.id, card.workout.kidName, card.workout.name, card.workout.sets, card.workout.points,
     card.workout.exercises.map(exercise => [exercise.id, exercise.text, exercise.icon, exercise.score ? scoreChipText(exercise.score) : ""])]
   : [card.workout.id, card.workout.title, metaText(card.workout), card.workout.planned, card.workout.participants.map(person => person.id),
-    card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join()])]);
+    card.workout.exercises.map(exercise => [exercise.id, exercise.name, exercise.notes, exerciseParts(exercise).join(), JSON.stringify(exercise.weights ?? null)])]);
 /** Its rows: one per exercise, or the one line saying there are none. */
 const rowCount = (card: GymCard) => Math.max(1, card.workout.exercises.length);
 
@@ -245,6 +246,10 @@ function CardGroups({ cards, compact, onToggle, onKidSet }: { cards: GymCard[]; 
 /** The last step of the type (13 px) at which a kid's rows that keep score are always a finger tall. */
 const SCORE_ROW_LAST_STEP = 6;
 
+/** Whether a parent's exercise takes a weight: its row opens the number pad. */
+const takesWeight = (card: GymCard, index: number) => card.type === "workout" && (card.workout.exercises[index]?.weights?.length ?? 0) > 0;
+const takesAnyWeight = (card: GymCard, from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i).some(index => takesWeight(card, index));
+
 /** Cards shown together: measured at every ladder width, then drawn as planCards lays them out (see the top). */
 function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
   cards: GymCard[]; width: number; height: number; compact: boolean; onToggle: OnToggle; onKidSet: OnKidSet;
@@ -333,17 +338,21 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
     ) : null;
     // Taller than a whole column even at the smallest type (very long notes): a page to itself, its notes smaller still.
     const squeeze = squeezeRoom > 0;
+    // One that takes a weight shares the height its column has left with the others that do (`list` below): as even as
+    // their words allow, up to a finger's each.
+    const shares = !still && !squeeze && takesWeight(card, index);
     return (
-      <li key={exercise.id} className={`flex items-start border-b border-border/50 last:border-b-0 ${ROW_SPACE[step]}`} style={squeeze ? { height: squeezeRoom } : undefined} aria-hidden={still || undefined}>
+      <li key={exercise.id} className={`relative flex border-b border-border/50 last:border-b-0 ${shares ? "flex-[1_1_0px] items-center" : "items-start"} ${ROW_SPACE[step]}`} style={squeeze ? { height: squeezeRoom } : undefined} aria-hidden={still || undefined}>
         <span className={`mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-primary/12 font-semibold tabular-nums text-primary ${ROW_NUMBER[step]}`}>{index + 1}</span>
         <div className={`min-w-0 flex-1 ${squeeze ? "flex h-full flex-col" : ""}`}>
           {/* The whole name, wrapping between words: never "…". */}
           {/* The name, then sets × reps and a short note ("2 × 8 · 8 each side"): on the name's line when they fit,
               else on the next line whole (inline blocks), a short note that doesn't fit the rest of that line starting
               another, the dot staying behind. Never broken inside a word or a number. */}
-          <p className={`break-words ${type.name}`}>
+          <p className={`flow-root break-words ${type.name}`}>
             <span data-fit-text className="font-semibold">{exercise.name}</span>
             {detail && <>{"\u2002"}<span className={`inline-block max-w-full break-words ${type.detail}`}>{detail}</span></>}
+            {exercise.weights && exercise.weights.length > 0 && <>{" "}<WeightChip workout={card.workout} exercise={exercise} still={still} /></>}
           </p>
           {exercise.notes && !squeeze && !shortNote && <p className={`break-words ${QUIET} ${type.detail}`}>{exercise.notes}</p>}
           {exercise.notes && squeeze && <FitBlock className={`min-h-0 flex-1 ${QUIET}`} max={11} min={10} lineHeight={1.375}>{exercise.notes}</FitBlock>}
@@ -385,11 +394,14 @@ function CardRow({ cards, width, height, compact, onToggle, onKidSet }: {
                 <div className="grid items-start" style={{ gridTemplateColumns: `repeat(${drawn},minmax(0,1fr))`, columnGap: g.columnGap }}
                   data-testid="gym-exercises" data-step={step} data-columns={drawn} data-pages={pages.length}>
                   {pages[page].map(([from, to]) => {
-                    // The column's spare height goes to a kid's rows that keep score, up to a finger's each.
+                    // The column's spare height goes to the rows that take a tap, up to a finger's each: a kid's that keep
+                    // score, and a parent's that take a weight.
                     const scoreRow = card.type === "kid" && rows && placed
                       ? scoreRowMinPx(rows.slice(from, to), card.workout.exercises.slice(from, to).map(exercise => !!exercise.score), placed.room) : null;
+                    const list = card.type === "workout" && rows && placed && !placed.pages
+                      ? Math.min(placed.room, rows.slice(from, to).reduce((sum, height, i) => sum + (takesWeight(card, from + i) ? Math.max(height, SCORE_ROW_PX) : height), 0)) : null;
                     return (
-                      <ol key={from} className="flex min-w-0 flex-col">
+                      <ol key={from} className="flex min-w-0 flex-col" style={list !== null && takesAnyWeight(card, from, to) ? { height: list } : undefined}>
                         {Array.from({ length: to - from }, (_, offset) => row(card, from + offset, false, squeezeAt(from + offset), scoreRow))}
                       </ol>
                     );
