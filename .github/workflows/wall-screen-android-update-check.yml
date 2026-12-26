@@ -60,6 +60,8 @@ jobs:
           set -x
           D="$RUNNER_TEMP/apks"
           mkdir -p shots
+          # Android's own log, to say why when something fails. It is read as it comes, so "logcat -c" below doesn't empty it.
+          (adb logcat -b main,system,crash,events -v threadtime > shots/system-log.txt 2>/dev/null &)
           adb install -r -g "$D/old.apk"
           adb install -r "$D/check.apk"
           for f in newer other-key; do adb push "$D/$f.apk" /data/local/tmp/; done
