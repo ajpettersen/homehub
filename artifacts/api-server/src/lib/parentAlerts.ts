@@ -75,6 +75,7 @@ import {
 import { keepRingBatteriesInLine, lowRingBatteries, onRingBatteryError, watchRingBatteries } from "./ringBatteryWatch";
 import { guessedGroceryAsks } from "./voiceAskerMarks";
 import { dueHomeChecks } from "./homeCheckReminders";
+import { printerAlerts } from "./printerStore";
 import { tabletItemKey, thermostatItemKey, timedComeBack } from "./comeBackRules";
 import { FRESH_MS as TABLET_FRESH_MS } from "./tabletHeat";
 
@@ -107,13 +108,14 @@ const BASE_COLUMNS = {
 };
 /**
  * Switches added later, oldest first, each with its migration: calendar_ideas
- * (0130), home_checks (0136), ring_battery (0138). Until one is applied it's
+ * (0130), home_checks (0136), ring_battery (0138), printer (0158). Until one is applied it's
  * left out of reads (so it reads as its default, on) and saves.
  */
 const LATER_SWITCHES = [
   { column: "calendar_ideas", key: "calendarIdeas", field: parentAlertSettingsTable.calendarIdeas },
   { column: "home_checks", key: "homeChecks", field: parentAlertSettingsTable.homeChecks },
   { column: "ring_battery", key: "ringBattery", field: parentAlertSettingsTable.ringBattery },
+  { column: "printer", key: "printer", field: parentAlertSettingsTable.printer },
 ] as const;
 type LaterKey = (typeof LATER_SWITCHES)[number]["key"];
 type SettingsRow = Omit<typeof parentAlertSettingsTable.$inferSelect, LaterKey | "updatedAt"> & Partial<Record<LaterKey, boolean>>;
@@ -163,6 +165,7 @@ export async function saveParentAlertPrefs(householdId: number, memberId: number
     calendarIdeas: prefs.calendarIdeas,
     homeChecks: prefs.homeChecks,
     ringBattery: prefs.ringBattery,
+    printer: prefs.printer,
     quietHours: prefs.quietHours,
     quietStart: prefs.quietStart,
     quietEnd: prefs.quietEnd,
@@ -795,7 +798,7 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
   const anyWants = (kind: keyof ParentAlertPrefs) => devices.some(device => device.prefs[kind] === true);
   const doorbellDone: Promise<ParentAlert[]> = anyWants("doorbell") ? guard("doorbell", () => doorbellAlerts(devices, report), []) : Promise.resolve(stopWatchingRings());
   const noAsks = { grocery: [] as KidAsk[], reward: [] as KidAsk[], money: [] as KidAsk[] };
-  const [connections, tablet, thermostats, doorbell, asks, waiting, ideas, homeChecks, ringBatteries] = await Promise.all([
+  const [connections, tablet, thermostats, doorbell, asks, waiting, ideas, homeChecks, ringBatteries, printer] = await Promise.all([
     anyWants("connections") ? guard("connections", () => connectionAlerts(householdIds, nowMs), []) : [],
     anyWants("tabletHeat") ? guard("tablet", () => tabletAlerts(householdIds, nowMs), []) : [],
     anyWants("thermostats") ? guard("thermostats", () => thermostatAlerts(householdIds, nowMs), []) : [],
@@ -806,8 +809,9 @@ export async function planParentAlertRun(now: Date, report: Reporter, onlyHouseh
     anyWants("homeChecks") ? guard("home checks", () => homeCheckAlerts(householdIds, found.zones, now), [] as ParentAlert[]) : [] as ParentAlert[],
     // After the doorbell watch has had its turn, so a device list it just read is used, not read again.
     anyWants("ringBattery") ? doorbellDone.then(() => guard("ring batteries", () => ringBatteryAlerts(devices, report), [] as ParentAlert[])) : [] as ParentAlert[],
+    anyWants("printer") ? guard("printer", () => printerAlerts(householdIds, nowMs), [] as ParentAlert[]) : [] as ParentAlert[],
   ]);
-  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks, ...ringBatteries];
+  const alerts = [...connections, ...tablet, ...thermostats, ...doorbell, ...homeChecks, ...ringBatteries, ...printer];
   const keys = devices.flatMap(device => [
     ...alerts.flatMap(alert => {
       const key = dailyAlertKey(alert, device, nowMs, found.zones);
@@ -855,7 +859,7 @@ export async function runParentAlerts(log: { info: (data: object, message: strin
     if (nowMs - lastPrune > 24 * 60 * 60_000) {
       lastPrune = nowMs;
       await db.delete(notificationDeliveryTable).where(and(
-        inArray(notificationDeliveryTable.kind, ["parent.doorbell", ...GROUPED_DELIVERY_KINDS]),
+        inArray(notificationDeliveryTable.kind, ["parent.doorbell", "parent.printer-done", "parent.printer-failed", "parent.printer-help", ...GROUPED_DELIVERY_KINDS]),
         sql`${notificationDeliveryTable.createdAt} < ${new Date(nowMs - 30 * 24 * 60 * 60_000)}`,
       ));
     }

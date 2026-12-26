@@ -25,6 +25,7 @@ import {
   rentalCalendarsTable,
   ringConnectionsTable,
   roborockConnectionsTable,
+  printerConnectionsTable,
   sonosRelaysTable,
   spotifyConnectionsTable,
 } from "@workspace/db";
@@ -154,6 +155,21 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
         return row?.needsReconnect ? { problem: "reconnect" } : null;
       } catch (err) {
         // Before migration 0139: nothing connected, nothing to report.
+        if (isMissingTable(err)) return null;
+        throw err;
+      }
+    },
+  },
+  {
+    // Only a refused access code: a printer that's off is ordinary.
+    id: "printer", label: "3D printer", settingsSection: "connections#printer", screenFeature: null,
+    async check(householdId, _now, ex) {
+      try {
+        const [row] = await ex.select({ codeRefused: printerConnectionsTable.codeRefused }).from(printerConnectionsTable)
+          .where(eq(printerConnectionsTable.householdId, householdId)).limit(1);
+        return row?.codeRefused ? { problem: "reconnect", message: "The 3D printer didn't accept its access code. Enter the new one" } : null;
+      } catch (err) {
+        // Before migration 0158: nothing connected, nothing to report.
         if (isMissingTable(err)) return null;
         throw err;
       }

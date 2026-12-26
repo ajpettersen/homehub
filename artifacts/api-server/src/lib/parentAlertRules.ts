@@ -24,6 +24,8 @@
 //   shows it, and "Cabin trip" there says the house will be empty.
 // - Ring camera batteries (lib/ringBatteryWatch.ts): one push per camera per
 //   low spell (20% or less until it's back to 40%), held by quiet hours.
+// - The 3D printer (lib/printerRules.ts): finished, failed and needs help,
+//   once each per print, held by quiet hours. Never the print's name.
 // - Coming back (lib/comeBackRules.ts): something still happening is pushed
 //   again on its interval, with the same switch: a thermostat alert every
 //   4 hours (at once when 5°F worse), the hot tablet every hour, and waiting
@@ -39,7 +41,7 @@ import { comeBackZone, dailyComeBack, dailyMarkTime, dailyPushUntil, daysBetween
 
 export { inQuietWindow, localDay, localTime };
 
-export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks", "ringBattery"] as const;
+export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks", "calendarIdeas", "homeChecks", "ringBattery", "printer"] as const;
 export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
 
 export interface ParentAlertPrefs {
@@ -54,6 +56,8 @@ export interface ParentAlertPrefs {
   homeChecks: boolean;
   /** A Ring camera's battery is low (migration 0138's column; on by default). */
   ringBattery: boolean;
+  /** The 3D printer finished, failed or needs help (migration 0158's column; on by default). */
+  printer: boolean;
   quietHours: boolean;
   /** "HH:MM", the parent's local clock. */
   quietStart: string;
@@ -71,6 +75,7 @@ export const DEFAULT_PARENT_ALERT_PREFS: Readonly<ParentAlertPrefs> = Object.fre
   calendarIdeas: true,
   homeChecks: true,
   ringBattery: true,
+  printer: true,
   quietHours: true,
   quietStart: "22:00",
   quietEnd: "06:30",
@@ -136,7 +141,8 @@ export type DeliveryKind =
   | "parent.kids-grocery" | "parent.kids-reward" | "parent.kids-money"
   | "parent.calendar-ideas"
   | "parent.home-check"
-  | "parent.ring-battery";
+  | "parent.ring-battery"
+  | "parent.printer-done" | "parent.printer-failed" | "parent.printer-help";
 
 export interface ParentAlert {
   kind: ParentAlertKind;
@@ -743,6 +749,42 @@ export function ringBatteryAlert(row: { id: number; householdId: number; name: s
     url: "/",
     tag: `ring-battery-${row.id}`,
     ttlSeconds: 12 * 60 * 60,
+  };
+}
+
+const PRINTER_WORDS = {
+  done: { title: "3D print finished", body: "The 3D printer is done." },
+  failed: { title: "3D print stopped", body: "The print didn't finish. Check the printer." },
+  help: { title: "3D printer needs help", body: "The print is paused until someone checks the printer." },
+} as const;
+const PRINTER_HELP_WORDS: Record<string, string> = {
+  filament: "It ran out of filament, so the print is paused.",
+  cover: "Its cover is open, so the print is paused.",
+  jam: "The nozzle may be clogged, so the print is paused.",
+  heat: "It has a temperature problem, so the print is paused.",
+};
+
+/**
+ * The 3D printer: finished, failed or needs help, once each per print. A
+ * print is named by when HomeHub first saw it going (`jobStartedAt`), so a
+ * tablet restart, a reconnect or a repeated reading is the same key. Fixed
+ * words only: never the print's name.
+ */
+export function printerAlert(row: { householdId: number; jobStartedAt: number; what: "done" | "failed" | "help"; problem?: string | null }): ParentAlert {
+  const words = PRINTER_WORDS[row.what];
+  const help = row.what === "help" && row.problem && Object.hasOwn(PRINTER_HELP_WORDS, row.problem) ? PRINTER_HELP_WORDS[row.problem] : null;
+  return {
+    kind: "printer",
+    householdId: row.householdId,
+    deliveryKind: `parent.printer-${row.what}`,
+    key: `printer:${row.householdId}:${row.jobStartedAt}:${row.what}`,
+    entityId: row.householdId,
+    title: words.title,
+    body: help ?? words.body,
+    url: "/",
+    // One tag, so "finished" replaces "needs help" on the phone.
+    tag: "printer",
+    ttlSeconds: 6 * 60 * 60,
   };
 }
 

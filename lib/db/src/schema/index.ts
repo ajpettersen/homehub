@@ -98,3 +98,4 @@ export * from "./memberAvatars";
 export * from "./calendarSuggestions";
 export * from "./kidHomeToday";
 export * from "./voiceLearnedPhrases";
+export * from "./printers";

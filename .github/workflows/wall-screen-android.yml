@@ -68,7 +68,7 @@ jobs:
           # "release" is the tag's short name ("v9", from wall-app-v9) for the wall screen's "Update to v9" button.
           RELEASE=""
           case "$GITHUB_REF" in refs/tags/wall-app-v*) RELEASE=$(printf '%s' "${GITHUB_REF_NAME#wall-app-}" | tr -cd 'A-Za-z0-9.-') ;; esac
-          printf '{"versionCode":%d,"versionName":"1.0.%d","release":"%s","sha256":"%s"}\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$RELEASE" "$SHA" > "$RUNNER_TEMP/homehub-wall-screen.json"
+          printf '{"versionCode":%d,"versionName":"1.1.%d","release":"%s","sha256":"%s"}\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$RELEASE" "$SHA" > "$RUNNER_TEMP/homehub-wall-screen.json"
           cat "$RUNNER_TEMP/homehub-wall-screen.json"
           echo "version=$RUNNER_TEMP/homehub-wall-screen.json" >> "$GITHUB_OUTPUT"
 

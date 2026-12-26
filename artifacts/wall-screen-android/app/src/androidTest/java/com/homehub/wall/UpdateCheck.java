@@ -103,7 +103,7 @@ public class UpdateCheck extends Instrumentation {
         };
         runOnMainSync(look);
         // Version 100 is a debug build, not a tagged release: its version name shows under the button.
-        boolean shown = "visible".equals(seen[0]) && "Update to v999".equals(seen[1]) && seen[2].contains("This is 1.0.100");
+        boolean shown = "visible".equals(seen[0]) && "Update to v999".equals(seen[1]) && seen[2].contains("This is 1.1.100");
         log((shown ? "BUTTON PASS" : "BUTTON FAIL") + " shown with an update waiting: " + seen[0] + " \"" + seen[1] + "\" / \"" + seen[2] + "\"");
         if (!shown) failures++;
         Thread.sleep(8_000); // The workflow takes its screenshot now.
@@ -115,7 +115,7 @@ public class UpdateCheck extends Instrumentation {
             runOnMainSync(look);
             if ("Try again".equals(seen[1])) break;
         }
-        boolean problem = "visible".equals(seen[0]) && "Try again".equals(seen[1]) && seen[2].length() > "This is 1.0.100".length();
+        boolean problem = "visible".equals(seen[0]) && "Try again".equals(seen[1]) && seen[2].length() > "This is 1.1.100".length();
         log((problem ? "BUTTON PASS" : "BUTTON FAIL") + " a problem shows in the corner: \"" + seen[1] + "\" / \"" + seen[2] + "\"");
         if (!problem) failures++;
         Thread.sleep(6_000); // The workflow's second screenshot.
