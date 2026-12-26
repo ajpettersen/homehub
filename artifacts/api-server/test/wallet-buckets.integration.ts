@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db, pool, rewardRequestsTable, rewardsTable } from "@workspace/db";
-import { adjustPoints, balanceOf, setCentsPerPoint } from "../src/lib/chorePoints";
+import { adjustPoints, redeemReward, balanceOf, setCentsPerPoint } from "../src/lib/chorePoints";
 import {
   askToSpend,
   balancesFor,
@@ -651,6 +651,19 @@ try {
     await recordManual(tx, { householdId: H, memberId: AVA, amountCents: INTEREST_CEILING_CENTS + 1, type: "manual_credit", description: "Lottery", bucket: "split", createdBy: by });
     await splitMoney(tx, { householdId: H, memberId: AVA, split: { invest: INTEREST_CEILING_CENTS + 1 }, createdBy: by });
     assert.ok((await payInterestDue(tx, at(700))).every(item => item.memberId !== AVA || item.cents < 100_000), "the huge lot earns nothing (Ava's small lots still do)");
+
+    // ── A money reward (migration 0157) lands in To split, and goes with its kid ──
+    const CLEO = 99;
+    await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (${CLEO}, 1, 'Cleo', 'child')`);
+    await adjustPoints(tx, { householdId: H, memberId: CLEO, points: 100, note: "Saved up", createdBy: by });
+    const [tenDollars] = await tx.insert(rewardsTable).values({ householdId: H, title: "$10", cost: 100, walletCents: 1000, createdBy: by }).returning();
+    assert.equal((await redeemReward(tx, { householdId: H, memberId: CLEO, rewardId: tenDollars.id, decidedBy: by })).kind, "ok");
+    const cleo = async () => (await balancesFor(tx, H, [CLEO])).get(CLEO)!;
+    assert.deepEqual(await cleo(), { total: 1000, spend: 0, invest: 0, give: 0, toSplit: 1000 });
+    assert.equal((await splitMoney(tx, { householdId: H, memberId: CLEO, split: { spend: 700, invest: 300 }, createdBy: by })).kind, "ok");
+    assert.deepEqual(await cleo(), { total: 1000, spend: 700, invest: 300, give: 0, toSplit: 0 });
+    await tx.execute(sql`DELETE FROM family_members WHERE id = ${CLEO}`);
+    assert.equal(((await tx.execute(sql`SELECT count(*)::int AS n FROM reward_requests WHERE member_id = ${CLEO}`)).rows[0] as { n: number }).n, 0);
 
     throw new Rollback();
   });

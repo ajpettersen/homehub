@@ -3718,7 +3718,7 @@ below is the code's word. Kids earn points for chores and spend them on rewards 
 (`lib/chorePoints.ts`, `routes/points.ts`, `components/kids/KidsPoints.tsx`,
 `components/kiosk/KioskPoints.tsx`; tables `point_transactions`, `rewards`,
 `reward_requests`, migration 0058). Points are not money, and a paid chore
-earns both. The one bridge is below ("Points into the wallet"). Things to know:
+earns both. The two bridges are below ("Money rewards", "Points into the wallet"). Things to know:
 
 - **When points count.** A plain chore's points go to its assignee (a child
   of the household; nobody else earns) the moment it's checked off, from the
@@ -3751,6 +3751,19 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   letting it run out) costs that kid half its stars, at most once per
   posting a day and twice a day in all (see "Chores"), and voice only reads them ("how many points does
   Emma have"; "I" means every kid, since the screen can't tell who's talking).
+- **Money rewards** (AJ, 2026-12-26; migration 0157, apply before
+  deploying): a reward may carry dollars (`rewards.wallet_cents`, "Pays
+  wallet $" in Kids → Stars; naming one "$10" fills it in). Approving a
+  request for it, or giving it, spends the stars and adds that money in one
+  transaction (`payRewardMoney`): a `points` wallet row, so it lands in To
+  split and counts as earned for the yearly tax. Asking and declining still
+  cost nothing. The amount is copied onto the request when the kid asks; a
+  parent setting a reward's first amount fills it into requests already
+  waiting without one (`updateReward`), a later change doesn't.
+  `reward_requests.wallet_transaction_id` is unique and only on an approved
+  request, so one is never paid twice. The wall screen isn't sent the amount.
+  Before this, approving a "$10" reward only took the stars; the three that
+  did were paid by hand from a one-off script.
 - **Points into the wallet** (migration 0064). A parent can give points a
   dollar value (`household_point_settings.cents_per_point`, Kids → Stars →
   "Stars to allowance"). Then "To wallet" on a kid moves points: one `wallet`
