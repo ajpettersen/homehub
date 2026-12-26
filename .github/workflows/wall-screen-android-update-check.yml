@@ -62,23 +62,6 @@ jobs:
           mkdir -p shots
           # Android's own log, to say why when something fails. It is read as it comes, so "logcat -c" below doesn't empty it.
           (adb logcat -b main,system,crash,events -v threadtime > shots/system-log.txt 2>/dev/null &)
-          # On a slow machine the emulator's own home screen can freeze while it starts, before HomeHub is even
-          # installed. Its "Pixel Launcher isn't responding" box then stays on top of Android's update screen.
-          # So wait until the home screen has been in front for 15 seconds, and restart it if it froze.
-          # Only the launcher is ever restarted: a freeze in HomeHub still shows, and still fails.
-          LAUNCHER=com.google.android.apps.nexuslauncher
-          SETTLED=0
-          for try in $(seq 1 60); do
-            FOCUS=$(adb shell dumpsys window | grep -m1 mCurrentFocus)
-            case "$FOCUS" in
-              *"Not Responding: $LAUNCHER"*) SETTLED=0; adb shell am force-stop $LAUNCHER; adb shell input keyevent HOME ;;
-              *"$LAUNCHER/"*) SETTLED=$((SETTLED + 1)) ;;
-              *) SETTLED=0 ;;
-            esac
-            [ "$SETTLED" -ge 4 ] && break
-            sleep 5
-          done
-          [ "$SETTLED" -ge 4 ] || { echo "the emulator's home screen never settled: $FOCUS"; adb exec-out screencap -p > shots/home-screen.png; exit 1; }
           adb install -r -g "$D/old.apk"
           adb install -r "$D/check.apk"
           for f in newer other-key; do adb push "$D/$f.apk" /data/local/tmp/; done
@@ -149,7 +132,10 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
-          target: google_apis
+          # Plain Android, not google_apis: there Google's own apps broke this check about half the time. Pixel Launcher
+          # froze while booting and its "isn't responding" box covered Android's update screen, and Play services
+          # restarted itself a minute in, which makes Android close the app in front. This check needs neither.
+          target: default
           arch: x86_64
           profile: pixel_tablet
           disable-animations: true
