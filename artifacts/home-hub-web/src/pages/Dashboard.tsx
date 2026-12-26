@@ -12,6 +12,7 @@ import { useNeedsLookRows } from "@/components/home/useNeedsLookRows";
 import { HomeQuickActions } from "@/components/home/HomeQuickActions";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import { HomeRing } from "@/components/ring/Ring";
+import { HomePrinter } from "@/components/printer/Printer";
 import { HomeVacuums } from "@/components/vacuum/Vacuums";
 import { HomeRentalCleanings } from "@/components/rentals/HomeRentalCleanings";
 import { AlertTriangle } from "lucide-react";
@@ -110,6 +111,7 @@ export default function Dashboard() {
           {parent && <HomeCabinSecurity />}
           {parent && <HomeRing />}
           {parent && <HomeVacuums />}
+          {parent && <HomePrinter />}
           <HomeThermostats />
         </div>
       )}

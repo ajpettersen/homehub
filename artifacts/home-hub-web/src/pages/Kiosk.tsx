@@ -37,8 +37,9 @@ import { KioskPopups, useOpenPopups } from "@/components/kiosk/KioskPopups";
 import { RELOADED_AT_KEY, newBuildOut, runningBuild, shouldReloadForBuild, talkWasUsed } from "@/lib/kioskVersionReload";
 import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
-import { doorbellPopups, leavePopups, rainPopups, routinePopups, thermostatPopups, vacuumPopups, type PopupItem } from "@/lib/kioskPopups";
+import { doorbellPopups, leavePopups, printerPopups, rainPopups, routinePopups, thermostatPopups, vacuumPopups, type PopupItem } from "@/lib/kioskPopups";
 import { useKioskDoorbell } from "@/components/kiosk/useKioskDoorbell";
+import { useKioskPrinter } from "@/components/kiosk/useKioskPrinter";
 import { nudgeKioskVacuum, useKioskVacuumPoll, useKioskVacuums } from "@/components/kiosk/useKioskVacuum";
 import { openKioskCamera } from "@/components/kiosk/KioskCameraView";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
@@ -620,6 +621,8 @@ export default function Kiosk() {
   // The vacuum cleaning (components/kiosk/useKioskVacuum.ts): never asked in the night clock's hours or while hidden.
   useKioskVacuumPoll(!!readySummary && !inNightClockHours(now.getHours()));
   const vacuum = useKioskVacuums();
+  // A 3D print that just finished: one pop-up, never in the night clock's hours.
+  const finishedPrint = useKioskPrinter(!!readySummary && !inNightClockHours(now.getHours()));
   const popupItems = useMemo<PopupItem[]>(() => readySummary ? [
     ...doorbellPopups(doorbell),
     ...thermostatPopups(homeThermostats),
@@ -628,9 +631,10 @@ export default function Kiosk() {
     // plays its pop-up is how to stop it (UI review, PR #295).
     ...(gameChant.popup ? [gameChant.popup] : []),
     ...routinePopups(summaryRoutinesForSchool(withStartedAt(readySummary.routines, routines.routines), home), now, readySummary.today, routineDay),
+    ...printerPopups(finishedPrint),
     ...rainPopups(readySummary.weather, now),
     ...vacuumPopups(vacuum),
-  ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup, vacuum]);
+  ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup, vacuum, finishedPrint]);
   // A tapped thermostat pop-up opens the thermostats on Home.
   /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */
   const [thermostatsWanted, setThermostatsWanted] = useState(false);

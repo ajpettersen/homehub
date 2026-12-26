@@ -18,8 +18,8 @@ import java.util.Arrays;
  * its status, ask for the full status (ASK, a fixed message), "still here",
  * and goodbye. There is no way to pass in another message or topic, and
  * nothing here may ever be added that starts, pauses, stops or changes
- * anything (the owner's rule; api-server test:printer-watch-only and
- * PrinterMqttTest fail if it is).
+ * anything (the owner's rule; api-server test:printer and
+ * PrinterTest fail if it is).
  */
 final class PrinterMqtt {
     /** "Tell me everything once." P1 printers send only changes otherwise. */

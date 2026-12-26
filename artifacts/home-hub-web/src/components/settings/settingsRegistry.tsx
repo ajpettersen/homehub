@@ -4,7 +4,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 import {
   AlarmClock, Clock3, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Disc3, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle, Sparkles,
-  Moon, Speaker, Store, SunMoon, Thermometer, Timer, Trophy, Type, UserRound, Users, UserCog, type LucideIcon,
+  Moon, Printer, Speaker, Store, SunMoon, Thermometer, Timer, Trophy, Type, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -13,6 +13,7 @@ import { WallScreenSpotifySection } from "@/components/settings/WallScreenSpotif
 import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection";
 import { RingSection } from "@/components/settings/RingSection";
+import { PrinterSection } from "@/components/settings/PrinterSection";
 import { RoborockSection } from "@/components/settings/RoborockSection";
 import { RentalCalendarsSection } from "@/components/settings/RentalCalendarsSection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
@@ -247,6 +248,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["vacuum", "robot", "roborock", "robot vacuum", "clean", "rooms"], icon: Disc3, show: parentOrAdmin,
     problems: ["roborock"],
     render: () => <AccordionSection icon={<Disc3 className="w-4 h-4" />} title="Roborock"><RoborockSection /></AccordionSection> },
+  { id: "printer", group: "connections", title: "3D printer", description: "See what a Bambu Lab printer is printing, and hear when it's done",
+    keywords: ["3d", "printer", "print", "bambu", "p1s", "p2s", "filament", "access code"], icon: Printer, show: parentOrAdmin,
+    problems: ["printer"],
+    render: () => <AccordionSection icon={<Printer className="w-4 h-4" />} title="3D printer"><PrinterSection /></AccordionSection> },
   { id: "rental-calendars", group: "connections", title: "Rental calendars", description: "Airbnb or VRBO bookings, for cleanings between guests",
     keywords: ["airbnb", "vrbo", "rental", "guests", "cleaning", "turnover", "cabin", "booking", "ical"], icon: CalendarRange,
     show: parentOrAdmin, problems: ["rental-calendars"],
