@@ -39,7 +39,7 @@ function pts(n: number) {
 }
 
 function dollars(cents: number) {
-  return `$${(cents / 100).toFixed(2)}`;
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** "$10" or "10.50" as cents; null when empty; undefined when it isn't an amount from $0.01 to $1,000. */
@@ -154,7 +154,10 @@ function GiveRewardModal({ kid, rewards, onClose, onDone }: { kid: ChildPoints; 
                   }}
                   className="w-full flex items-center justify-between gap-3 min-h-12 px-4 rounded-xl border-2 border-border bg-background text-left hover:border-primary transition-colors disabled:opacity-50 disabled:hover:border-border"
                 >
-                  <span className="font-bold text-foreground truncate">{reward.title}</span>
+                  <span className="min-w-0 text-left">
+                    <span className="block font-bold text-foreground break-words">{reward.title}</span>
+                    {reward.walletCents !== null && <span className="block text-xs text-muted-foreground">Pays {dollars(reward.walletCents)} into the wallet</span>}
+                  </span>
                   <span className="shrink-0 text-sm font-bold tabular-nums text-muted-foreground">{pts(reward.cost)}</span>
                 </button>
               </li>
