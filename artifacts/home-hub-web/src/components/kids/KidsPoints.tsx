@@ -39,8 +39,19 @@ function pts(n: number) {
 }
 
 function dollars(cents: number) {
-  return `$${(cents / 100).toFixed(2)}`;
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+/** "$10" or "10.50" as cents; null when empty; undefined when it isn't an amount from $0.01 to $1,000. */
+function centsFrom(text: string): number | null | undefined {
+  const clean = text.trim().replace(/^\$/, "");
+  if (!clean) return null;
+  if (!/^\d{1,4}(\.\d{1,2})?$/.test(clean)) return undefined;
+  const cents = Math.round(Number(clean) * 100);
+  return cents >= 1 && cents <= 100_000 ? cents : undefined;
+}
+
+const PAYS_ERROR = "Type a dollar amount up to $1,000, or leave it empty.";
 
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
@@ -143,7 +154,10 @@ function GiveRewardModal({ kid, rewards, onClose, onDone }: { kid: ChildPoints; 
                   }}
                   className="w-full flex items-center justify-between gap-3 min-h-12 px-4 rounded-xl border-2 border-border bg-background text-left hover:border-primary transition-colors disabled:opacity-50 disabled:hover:border-border"
                 >
-                  <span className="font-bold text-foreground truncate">{reward.title}</span>
+                  <span className="min-w-0 text-left">
+                    <span className="block font-bold text-foreground break-words">{reward.title}</span>
+                    {reward.walletCents !== null && <span className="block text-xs text-muted-foreground">Pays {dollars(reward.walletCents)} into the wallet</span>}
+                  </span>
                   <span className="shrink-0 text-sm font-bold tabular-nums text-muted-foreground">{pts(reward.cost)}</span>
                 </button>
               </li>
@@ -313,24 +327,57 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
   );
 }
 
+/**
+ * A reward's name, stars and, for a money reward, the dollars approving it puts in the kid's wallet.
+ * The name has a line to itself until 1024 px: beside the sidebar on a tablet, one line left it 68 px.
+ */
+function RewardFields({ title, cost, pays, onTitle, onCost, onPays, adding = false }: {
+  title: string; cost: string; pays: string;
+  onTitle: (value: string) => void; onCost: (value: string) => void; onPays: (value: string) => void;
+  adding?: boolean;
+}) {
+  return (
+    <>
+      <label className="flex-1 min-w-0 sm:basis-full lg:basis-0 text-xs font-bold text-muted-foreground">
+        Reward
+        <input aria-label={adding ? "New reward name" : "Reward name"} required maxLength={60} value={title} onChange={e => onTitle(e.target.value)} className={`${inputClass} mt-1 text-foreground`} placeholder="e.g. 30 min screen time" />
+      </label>
+      <div className="flex gap-2">
+        <label className="flex-1 sm:flex-none sm:w-24 text-xs font-bold text-muted-foreground">
+          Stars
+          <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => onCost(e.target.value)} className={`${inputClass} mt-1 text-foreground`} />
+        </label>
+        <label className="flex-1 sm:flex-none sm:w-28 text-xs font-bold text-muted-foreground">
+          Pays wallet $
+          <input aria-label="Dollars it pays into the kid's wallet (optional)" inputMode="decimal" maxLength={8} value={pays} onChange={e => onPays(e.target.value)} className={`${inputClass} mt-1 text-foreground`} placeholder="None" />
+        </label>
+      </div>
+    </>
+  );
+}
+
 function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: boolean; onDelete: () => void }) {
   const queryClient = useQueryClient();
   const update = useUpdateReward();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(reward.title);
   const [cost, setCost] = useState(String(reward.cost));
+  const savedPays = reward.walletCents === null ? "" : (reward.walletCents / 100).toFixed(2);
+  const [pays, setPays] = useState(savedPays);
   const [error, setError] = useState("");
 
   if (editing) {
     return (
       <li className="py-3">
         <form
-          className="flex flex-col sm:flex-row gap-2"
+          className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2"
           onSubmit={e => {
             e.preventDefault();
+            const walletCents = centsFrom(pays);
+            if (walletCents === undefined) { setError(PAYS_ERROR); return; }
             setError("");
             update.mutate(
-              { id: reward.id, data: { title: title.trim(), cost: Number(cost) } },
+              { id: reward.id, data: { title: title.trim(), cost: Number(cost), walletCents } },
               {
                 onSuccess: () => {
                   setEditing(false);
@@ -341,11 +388,10 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
             );
           }}
         >
-          <input aria-label="Reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} />
-          <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} />
+          <RewardFields title={title} cost={cost} pays={pays} onTitle={setTitle} onCost={setCost} onPays={setPays} />
           <div className="flex gap-2">
             <button type="submit" disabled={update.isPending} className={`${primaryButton} flex-1 sm:flex-none`} aria-label="Save reward"><Check className="w-4 h-4" /></button>
-            <button type="button" onClick={() => { setEditing(false); setTitle(reward.title); setCost(String(reward.cost)); }} className={`${quietButton} flex-1 sm:flex-none`} aria-label="Cancel"><X className="w-4 h-4" /></button>
+            <button type="button" onClick={() => { setEditing(false); setTitle(reward.title); setCost(String(reward.cost)); setPays(savedPays); setError(""); }} className={`${quietButton} flex-1 sm:flex-none`} aria-label="Cancel"><X className="w-4 h-4" /></button>
           </div>
         </form>
         {error && <p className="mt-2 text-sm font-medium text-destructive">{error}</p>}
@@ -356,13 +402,18 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
     <li className="flex items-center justify-between gap-3 py-2">
       <div className="flex items-center gap-3 min-w-0">
         <Gift className="w-4 h-4 shrink-0 text-primary" aria-hidden="true" />
-        <span className="font-semibold text-foreground line-clamp-2 break-words">{reward.title}</span>
+        <div className="min-w-0">
+          <p className="font-semibold text-foreground break-words">{reward.title}</p>
+          {/* On a phone the stars go under the name, so the name isn't squeezed between them and the buttons. */}
+          {isParent && <p className="text-xs font-bold tabular-nums text-muted-foreground sm:hidden">{pts(reward.cost)}</p>}
+          {reward.walletCents !== null && <p className="text-xs text-muted-foreground">Pays {dollars(reward.walletCents)} into the wallet</p>}
+        </div>
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        <span className="text-sm font-bold tabular-nums text-muted-foreground mr-1">{pts(reward.cost)}</span>
+        <span className={`text-sm font-bold tabular-nums text-muted-foreground mr-1 ${isParent ? "hidden sm:inline" : ""}`}>{pts(reward.cost)}</span>
         {isParent && (
           <>
-            <button onClick={() => setEditing(true)} className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" aria-label={`Edit ${reward.title}`}>
+            <button onClick={() => { setPays(savedPays); setEditing(true); }} className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" aria-label={`Edit ${reward.title}`}>
               <Pencil className="w-4 h-4" />
             </button>
             <button onClick={onDelete} className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors" aria-label={`Delete ${reward.title}`}>
@@ -380,19 +431,26 @@ function AddReward() {
   const create = useCreateReward();
   const [title, setTitle] = useState("");
   const [cost, setCost] = useState("");
+  const [pays, setPays] = useState("");
+  // Until a parent types an amount, naming a reward "$10" fills it in, so it isn't left as one that pays nothing.
+  const [paysTyped, setPaysTyped] = useState(false);
   const [error, setError] = useState("");
   return (
     <form
-      className="mt-3 flex flex-col sm:flex-row gap-2"
+      className="mt-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2"
       onSubmit={e => {
         e.preventDefault();
+        const walletCents = centsFrom(pays);
+        if (walletCents === undefined) { setError(PAYS_ERROR); return; }
         setError("");
         create.mutate(
-          { data: { title: title.trim(), cost: Number(cost) } },
+          { data: { title: title.trim(), cost: Number(cost), walletCents } },
           {
             onSuccess: () => {
               setTitle("");
               setCost("");
+              setPays("");
+              setPaysTyped(false);
               void queryClient.invalidateQueries({ queryKey: getGetPointsQueryKey() });
             },
             onError: err => setError(errorText(err, "Couldn't add that reward. Please try again.")),
@@ -400,8 +458,18 @@ function AddReward() {
         );
       }}
     >
-      <input aria-label="New reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} placeholder="e.g. 30 min screen time" />
-      <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} placeholder="Stars" />
+      <RewardFields
+        adding
+        title={title}
+        cost={cost}
+        pays={pays}
+        onTitle={value => {
+          setTitle(value);
+          if (!paysTyped) setPays(/^\s*\$/.test(value) && centsFrom(value) ? value.trim().slice(1) : "");
+        }}
+        onCost={setCost}
+        onPays={value => { setPaysTyped(true); setPays(value); }}
+      />
       <button type="submit" disabled={create.isPending || !title.trim() || !cost} className={primaryButton}>
         <Plus className="w-4 h-4" /> Add
       </button>
@@ -482,6 +550,8 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
   const refreshAll = () => {
     void queryClient.invalidateQueries({ queryKey: getGetPointsQueryKey() });
     void queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith("/api/points/") });
+    // Approving or giving a money reward pays the wallet.
+    void queryClient.invalidateQueries({ queryKey: getGetWalletsQueryKey() });
   };
 
   if (isLoading) {
@@ -527,20 +597,25 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
               const busy = (approve.isPending && approve.variables?.id === request.id) || (decline.isPending && decline.variables?.id === request.id);
               return (
                 <li key={request.id} className="py-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="font-bold text-foreground line-clamp-2 break-words">{isParent ? `${request.memberName}: ${request.title}` : request.title}</p>
                       <p className="text-xs text-muted-foreground">
                         {pts(request.cost)} · asked {new Date(request.createdAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
                         {request.source === "screen" ? " at the wall screen" : ""}
                       </p>
+                      {request.walletCents !== null && (
+                        <p className="text-xs text-muted-foreground">
+                          {isParent ? `Approving adds ${dollars(request.walletCents)} to ${request.memberName}'s wallet` : `${dollars(request.walletCents)} goes in your wallet once it's approved`}
+                        </p>
+                      )}
                     </div>
                     {isParent && (
                       <div className="flex gap-2 shrink-0">
                         <button disabled={busy} onClick={() => decide(request.id, "approve")} className={`${primaryButton} flex-1 sm:flex-none`}>
                           <Check className="w-4 h-4" /> Approve
                         </button>
-                        <button disabled={busy} onClick={() => decide(request.id, "decline")} className={`${quietButton} flex-1 sm:flex-none`}>
+                        <button disabled={busy} onClick={() => decide(request.id, "decline")} className={`${quietButton} flex-1 sm:flex-none border-2 border-border`}>
                           <X className="w-4 h-4" /> Decline
                         </button>
                       </div>
@@ -625,7 +700,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
           {isParent
-            ? "What stars can buy. Kids can ask for these at the wall screen; nothing is spent until you approve."
+            ? "What stars can buy. Kids can ask for these at the wall screen; nothing is spent until you approve. One with a wallet amount pays the kid's wallet when you do."
             : "What your stars can buy. Ask for one at the wall screen."}
         </p>
         {data.rewards.length > 0 ? (

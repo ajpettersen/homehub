@@ -1404,6 +1404,8 @@ export interface Reward {
   id: string;
   title: string;
   cost: number;
+  /** What approving it pays into the kid's wallet, in cents; null when it isn't money */
+  walletCents: number | null;
 }
 
 export type RewardRequestStatus = typeof RewardRequestStatus[keyof typeof RewardRequestStatus];
@@ -1430,6 +1432,8 @@ export interface RewardRequest {
   rewardId?: string | null;
   title: string;
   cost: number;
+  /** What approving it pays into the kid's wallet, in cents; null when it isn't money */
+  walletCents: number | null;
   status: RewardRequestStatus;
   source: RewardRequestSource;
   createdAt: string;
@@ -1530,6 +1534,12 @@ export interface RewardInput {
      * @maximum 100000
      */
   cost: number;
+  /**
+     * Dollars (in cents) it pays into the kid's wallet; null for none. Left out on an update, it stays as it is
+     * @minimum 1
+     * @maximum 100000
+     */
+  walletCents?: number | null;
 }
 
 export interface RedeemRewardInput {

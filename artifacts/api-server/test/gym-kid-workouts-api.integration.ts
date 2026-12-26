@@ -22,6 +22,13 @@ class Rollback extends Error {}
 
 // Thursday 24 December 2026, mid-morning in the US.
 const NOW = new Date("2026-12-24T15:00:00Z");
+// The app's own calls (listRoutines, saveRoutine…) read the clock themselves: hold "now" at the test's day, or
+// this fails once that day has passed. Only `new Date()` and Date.now(); timers and dates with a value are real.
+const RealDate = Date;
+globalThis.Date = class extends RealDate {
+  constructor(...args: [] | [string | number | Date]) { super(...(args.length ? args : [NOW.getTime()]) as [number]); }
+  static now() { return NOW.getTime(); }
+} as DateConstructor;
 const TODAY = "2026-12-24";
 const NEXT_THURSDAY = "2026-12-31";
 

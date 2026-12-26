@@ -10,7 +10,7 @@ import { requestReward, rewardGoals, setRewardGoal } from "../src/lib/chorePoint
 
 class Rollback extends Error {}
 const migrationsDir = path.resolve(process.cwd(), "../../lib/db/migrations");
-const [m0058, m0064, m0093, m0094] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0094_reward_goals.sql"]
+const [m0058, m0064, m0093, m0094, m0157] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0094_reward_goals.sql", "0157_money_rewards.sql"]
   .map(name => readFile(path.join(migrationsDir, name), "utf8")));
 const schemaName = `goals_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
@@ -39,6 +39,7 @@ try {
     await tx.execute(sql.raw(m0093));
     await tx.execute(sql.raw(m0094));
     await tx.execute(sql.raw(m0094)); // safe to run twice
+    await tx.execute(sql.raw(m0157));
 
     const [bike] = await tx.insert(rewardsTable).values({ householdId: 1, title: "New bike", cost: 400, createdBy: "p" }).returning();
     const [movie] = await tx.insert(rewardsTable).values({ householdId: 1, title: "Movie night", cost: 50, createdBy: "p" }).returning();

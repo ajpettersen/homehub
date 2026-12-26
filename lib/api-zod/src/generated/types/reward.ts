@@ -10,4 +10,6 @@ export interface Reward {
   id: string;
   title: string;
   cost: number;
+  /** What approving it pays into the kid's wallet, in cents; null when it isn't money */
+  walletCents: number | null;
 }
