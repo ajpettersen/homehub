@@ -15,19 +15,49 @@ on:
     paths:
       - "artifacts/wall-screen-android/**"
       - ".github/workflows/wall-screen-android.yml"
+      # The check that the app can only watch the 3D printer, and what it reads outside the app.
+      - "artifacts/api-server/test/printer.test.ts"
+      - "artifacts/api-server/test/run-test.mjs"
+      - "artifacts/api-server/src/lib/printer*.ts"
+      - "artifacts/api-server/src/routes/*rinter*.ts"
     tags:
       - "wall-app-v*"
   pull_request:
     paths:
       - "artifacts/wall-screen-android/**"
       - ".github/workflows/wall-screen-android.yml"
+      # The check that the app can only watch the 3D printer, and what it reads outside the app.
+      - "artifacts/api-server/test/printer.test.ts"
+      - "artifacts/api-server/test/run-test.mjs"
+      - "artifacts/api-server/src/lib/printer*.ts"
+      - "artifacts/api-server/src/routes/*rinter*.ts"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # The app may only ever watch the 3D printer. A job of its own, without the signing key or write
+  # access, since it installs packages; nothing is built, signed or released unless it passes.
+  watch-only:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install what the check needs
+        run: npx --yes pnpm@12.3.4 --filter "@workspace/api-server..." install --frozen-lockfile --ignore-scripts
+      - name: The app can only watch the 3D printer
+        run: npx --yes pnpm@12.3.4 --filter @workspace/api-server run test:printer
+
   build:
+    needs: watch-only
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -3,6 +3,7 @@
 // nothing anywhere can tell the printer to do anything. No database, no
 // network. Run: pnpm --filter @workspace/api-server run test:printer
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
@@ -165,7 +166,17 @@ assert.equal(tablet({ lastSeenAt: t0 - 10 * MIN }), "offline");
 const root = path.resolve(process.cwd(), "../..");
 const java = path.join(root, "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall");
 const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"])\/\/.*$/gm, "$1");
-const mqtt = strip(readFileSync(path.join(java, "PrinterMqtt.java"), "utf8"));
+/** Java as the compiler reads it: \uXXXX spelled out, comments gone, and a "/*" inside a string left alone so it can't hide code. */
+const stripJava = (text: string) =>
+  text
+    .replace(/\\(?:\\|u+([0-9a-fA-F]{4}))/g, (all, hex?: string) => (hex ? String.fromCharCode(parseInt(hex, 16)) : all))
+    .replace(/"""[\s\S]*?(?<!\\)"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, token => (token.startsWith("/") ? " " : token));
+assert.equal(stripJava('a("/*"); b(); c("*/"); // d\n/* e */f'), 'a("/*"); b(); c("*/");  \n f');
+assert.equal(stripJava("\\u002f\\u002a hidden \\u002a/ x"), "  x");
+const mqtt = stripJava(readFileSync(path.join(java, "PrinterMqtt.java"), "utf8"));
+/** PrinterMqtt.java without its comments and spacing: the only code that writes to the printer. */
+const MQTT_SHA256 = "c8d69d65cfe64ab4529dad0c3644f3c10247d1ce2328e1c04cc08fdd65a68275";
+const mqttHash = (code: string) => createHash("sha256").update(code.replace(/\s+/g, " ").trim()).digest("hex");
 const ASK = '"{\\"pushing\\":{\\"sequence_id\\":\\"0\\",\\"command\\":\\"pushall\\",\\"version\\":1,\\"push_target\\":1}}"';
 assert.ok(mqtt.includes(`static final String ASK = ${ASK};`), "the one message, exactly");
 assert.equal(mqtt.match(/\bsend\(0x30\b/g)?.length, 1, "one publish");
@@ -177,8 +188,13 @@ const COMMANDS = /project_file|gcode_line|gcode_file"\s*[,:)]\s*(?!\))|print_spe
 const PRINTER_JAVA = ["PrinterFinder.java", "PrinterMqtt.java", "PrinterState.java", "PrinterTls.java", "PrinterWatch.java"];
 /** Which file may do which thing; every Java file in the app is checked, not only the printer's. */
 const ONLY_IN: Array<[RegExp, string[]]> = [
-  [/\bSSLSocket\b/, ["PrinterTls.java"]],
-  [/\bnew Socket\(/, ["PrinterTls.java"]],
+  // Anything that makes or names a connection. SocketTimeoutException is only a "nothing came".
+  [/\bSSL\w+|\b\w*(?:Server|Local|Multicast|Web)Socket\w*|\bSocket(?:Factory|Channel|Impl)\w*|\w+SocketChannel|\w+SocketFactory|\bcreateSocket\b/, ["PrinterTls.java"]],
+  [/\bnew\s+(?:[\w.]+\s*\.\s*)?Socket\b/, ["PrinterTls.java"]],
+  [/\bSocket\b/, ["PrinterTls.java", "PrinterWatch.java"]],
+  [/\bDatagram(?:Socket|Channel)\w*/, ["PrinterFinder.java", "SonosLan.java"]],
+  // Ways to reach a class without writing its name, or to run something else.
+  [/\bClass\s*\.\s*forName\b|\bjava\s*\.\s*lang\s*\.\s*(?:reflect|invoke)\b|\bloadClass\b|\w+ClassLoader\b|\bloadLibrary\b|\bProcessBuilder\b|\bRuntime\s*\.\s*getRuntime\b/, []],
   [/\b8883\b/, ["PrinterWatch.java"]],
   [/\bbblp\b|\/request"/, ["PrinterMqtt.java"]],
   [/\bPrinterMqtt\b/, ["PrinterMqtt.java", "PrinterWatch.java"]],
@@ -189,7 +205,19 @@ const ONLY_IN: Array<[RegExp, string[]]> = [
 function watchOnlyProblems(files: Map<string, string>): string[] {
   const problems: string[] = [];
   let streams = 0;
+  if (mqttHash(files.get("PrinterMqtt.java") ?? "") !== MQTT_SHA256) {
+    problems.push(
+      "PrinterMqtt.java changed. It is the only code that writes to the 3D printer, and HomeHub may only ever ask it for its status (the owner's rule). " +
+        "Any edit needs a security review (kiosk-security-reviewer) first; only then update MQTT_SHA256 here, on purpose. " +
+        `It is now ${mqttHash(files.get("PrinterMqtt.java") ?? "")}`,
+    );
+  }
   for (const [file, text] of files) {
+    if (!file.endsWith(".java")) {
+      problems.push(`${file}: only Java is read by this check, so nothing else may hold code`);
+      continue;
+    }
+    if (/[\\/]/.test(file)) problems.push(`${file}: the app's code stays in one folder`);
     for (const [pattern, allowed] of ONLY_IN) if (pattern.test(text) && !allowed.includes(file)) problems.push(`${file}: ${pattern}`);
     if (!file.startsWith("Printer")) {
       if (/\\"(?:print|pushing|system|info|upgrade|camera|xcam)\\"\s*:/.test(text)) problems.push(`${file}: a printer message`);
@@ -208,7 +236,21 @@ function watchOnlyProblems(files: Map<string, string>): string[] {
   if (streams !== 1) problems.push(`${streams} ways to write to the printer`);
   return problems;
 }
-const app = new Map(readdirSync(java).filter(file => file.endsWith(".java")).map(file => [file, strip(readFileSync(path.join(java, file), "utf8"))]));
+/** Every file the app is built from except pictures and layouts, by its path under the app's one package; folders below included. */
+const main = path.join(root, "artifacts/wall-screen-android/app/src/main");
+const NOT_CODE = /^(?:AndroidManifest\.xml|res[\\/].+\.(?:xml|png|webp|jpg|ttf|otf|ogg)|resources[\\/]printer[\\/]bambu-ca\.pem)$/;
+const app = new Map(
+  readdirSync(main, { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory())
+    .map(entry => path.join(entry.parentPath, entry.name))
+    .filter(file => !NOT_CODE.test(path.relative(main, file)))
+    .map(file => [path.relative(java, file), file.endsWith(".java") ? stripJava(readFileSync(file, "utf8")) : ""]),
+);
+assert.ok(app.size > 20 && PRINTER_JAVA.every(file => app.has(file)));
+// main is all that goes in the app: no other source folders and no libraries.
+assert.deepEqual(readdirSync(path.dirname(main)).filter(name => !name.startsWith(".")).sort(), ["androidTest", "main", "test"]);
+const gradle = strip(readFileSync(path.join(main, "../../build.gradle"), "utf8"));
+assert.ok(!/sourceSets|srcDirs?\b|externalNativeBuild|\b(?:implementation|api|compileOnly|runtimeOnly|debugImplementation|releaseImplementation)\b\s*[("']/.test(gradle), "the app has no other code or libraries");
 assert.deepEqual(watchOnlyProblems(app), []);
 // …and it does catch one: a command slipped into any of these places fails.
 const slipped = (file: string, line: string) => watchOnlyProblems(new Map(app).set(file, `${app.get(file) ?? ""}\n${line}`));
@@ -220,8 +262,25 @@ assert.ok(slipped("RelayService.java", `String x = "{\\"print\\":{\\"command\\":
 assert.ok(slipped("RelayService.java", "SSLSocket s = null;").length > 0);
 assert.ok(slipped("BambuControl.java", "new PrinterMqtt(in, out, serial);").length > 0);
 assert.ok(slipped("PrinterControl.java", "").length > 0);
+// The security reviewer's four ways past an earlier version of this check (each is a real change to the app).
+const changed = (file: string, change: (code: string) => string) => watchOnlyProblems(new Map(app).set(file, stripJava(change(app.get(file) ?? ""))));
+const PAUSE_IN_BITS = '("{\\"pri" + "nt\\":{\\"comm" + "and\\":\\"pa" + "use\\"}}").getBytes(StandardCharsets.UTF_8)';
+const lastBrace = (code: string, more: string) => code.replace(/\}\s*$/, `${more}\n}`);
+const SOCKET_CLASS = `package com.homehub.wall.x; final class Lamp { void go(javax.net.ssl.SSLSocket s) throws Exception { s.getOutputStream().write(${PAUSE_IN_BITS}); } }`;
+const caught = (problems: string[], why: RegExp) => assert.ok(problems.some(problem => why.test(problem)), `${why} not in ${JSON.stringify(problems)}`);
+caught(changed("PrinterMqtt.java", code => lastBrace(code, `void more() throws IOException { send((0x30), ${PAUSE_IN_BITS}); }`)), /security review/);
+caught(changed("PrinterMqtt.java", code => lastBrace(code, "static void more(OutputStream o) throws IOException { new java.io.DataOutputStream(o).writeByte(0x30); }")), /security review/);
+caught(changed("x/Lamp.java", () => SOCKET_CLASS), /^x\/Lamp\.java: .*(?:SSL|one folder)/);
+caught(changed("x/Lamp.java", () => SOCKET_CLASS), /SSL/);
+caught(changed("Lamp.kt", () => SOCKET_CLASS), /^Lamp\.kt: only Java/);
+caught(changed("../../../../kotlin/Lamp.kt", () => SOCKET_CLASS), /only Java/);
+// A connection made in any file that isn't on the list, however it's written.
+for (const made of ["new Socket(a, 1);", "new java.net.Socket(a, 1);", "SocketFactory.getDefault();", "SocketChannel.open();", "new ServerSocket(1);", "SSLContext.getDefault();", "new DatagramSocket();", 'Class.forName("java.net.Soc" + "ket");', 'String a = "/*"; new Socket(b, 1); String c = "*/";', "new S\\u006fcket(a, 1);"]) {
+  assert.ok(changed("RelayService.java", code => `${code}\n${made}`).length > 0, made);
+}
+assert.equal(changed("PrinterMqtt.java", code => `${code}\n// a comment is fine`).length, 0);
 assert.equal(app.get("PrinterWatch.java")!.match(/askForStatus\(\)/g)?.length, 1);
-const tls = strip(readFileSync(path.join(java, "PrinterTls.java"), "utf8"));
+const tls = stripJava(readFileSync(path.join(java, "PrinterTls.java"), "utf8"));
 assert.ok(!/HostnameVerifier|ALLOW_ALL/.test(tls));
 // Every checkServerTrusted either throws or has checked Bambu's authorities and the serial number.
 assert.match(tls, /authorities\.checkServerTrusted\(chain, authType\);\s*String found = serialOn\(chain\[0\]\);\s*if \(found == null \|\| \(serial != null && !serial\.equals\(found\)\)\) throw/);
