@@ -88,7 +88,7 @@ final class PrinterFinder {
                     }
                     String serial = serialFrom(new String(packet.getData(), 0, packet.getLength(), StandardCharsets.US_ASCII));
                     InetAddress from = privateAddress(packet.getAddress().getHostAddress());
-                    if (serial == null || from == null || found.size() >= 16) continue;
+                    if (serial == null || from == null || (found.size() >= 16 && !serial.equals(wanted))) continue;
                     found.put(serial, from);
                     if (serial.equals(wanted)) return found;
                 }

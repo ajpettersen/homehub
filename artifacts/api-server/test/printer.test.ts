@@ -174,16 +174,53 @@ assert.deepEqual([...mqtt.matchAll(/\bsend\(([^,()]+),/g)].map(match => match[1]
 assert.equal(mqtt.match(/out\.write\(/g)?.length, 1, "one place writes to the printer");
 assert.match(mqtt, /private void send\(int type, byte\[\] body\)/);
 const COMMANDS = /project_file|gcode_line|gcode_file"\s*[,:)]\s*(?!\))|print_speed|ledctrl|ams_change_filament|ams_control|ams_filament_setting|unload_filament|"(?:stop|resume|pause|start|clean_print_error|set_ctt|calibration|extrusion_cali|xcam_control_set|ipcam_record_set|upgrade|firmware|get_access_code|get_version|start_push|set_accessories|skip_objects)"|ftps?:|rtsps?:|\b(?:990|322|6000)\b|jpeg|api\.bambulab|bambulab\.com/i;
-const printerJava = readdirSync(java).filter(file => file.startsWith("Printer"));
-assert.deepEqual(printerJava.sort(), ["PrinterFinder.java", "PrinterMqtt.java", "PrinterState.java", "PrinterTls.java", "PrinterWatch.java"], "a new printer file: check it only watches, then list it here");
-for (const file of printerJava) {
-  const text = strip(readFileSync(path.join(java, file), "utf8"));
-  const hit = COMMANDS.exec(text);
-  assert.ok(!hit || (file === "PrinterState.java" && hit[0].startsWith("gcode_file")), `${file}: ${hit?.[0]}`);
-  if (file !== "PrinterMqtt.java") assert.ok(!/getOutputStream\(\)\.write|\.send\(/.test(text), `${file} writes to the printer itself`);
-  assert.ok(!/\bLog\.|System\.(out|err)|printStackTrace|SharedPreferences|FileOutputStream|openFileOutput/.test(text), `${file}: no logs, nothing kept on the tablet`);
+const PRINTER_JAVA = ["PrinterFinder.java", "PrinterMqtt.java", "PrinterState.java", "PrinterTls.java", "PrinterWatch.java"];
+/** Which file may do which thing; every Java file in the app is checked, not only the printer's. */
+const ONLY_IN: Array<[RegExp, string[]]> = [
+  [/\bSSLSocket\b/, ["PrinterTls.java"]],
+  [/\bnew Socket\(/, ["PrinterTls.java"]],
+  [/\b8883\b/, ["PrinterWatch.java"]],
+  [/\bbblp\b|\/request"/, ["PrinterMqtt.java"]],
+  [/\bPrinterMqtt\b/, ["PrinterMqtt.java", "PrinterWatch.java"]],
+  [/\bPrinterTls\b/, ["PrinterTls.java", "PrinterWatch.java"]],
+  [/\bPrinter(?:Finder|State)\b/, PRINTER_JAVA],
+];
+/** Everything wrong with these files, by name; empty when they can only watch. */
+function watchOnlyProblems(files: Map<string, string>): string[] {
+  const problems: string[] = [];
+  let streams = 0;
+  for (const [file, text] of files) {
+    for (const [pattern, allowed] of ONLY_IN) if (pattern.test(text) && !allowed.includes(file)) problems.push(`${file}: ${pattern}`);
+    if (!file.startsWith("Printer")) {
+      if (/\\"(?:print|pushing|system|info|upgrade|camera|xcam)\\"\s*:/.test(text)) problems.push(`${file}: a printer message`);
+      continue;
+    }
+    if (!PRINTER_JAVA.includes(file)) problems.push(`${file}: a new printer file; check it only watches, then list it`);
+    // As the printer would get it: \" in Java is ".
+    const plain = text.replace(/\\/g, "");
+    const hit = COMMANDS.exec(plain);
+    if (hit && !(file === "PrinterState.java" && hit[0].startsWith("gcode_file"))) problems.push(`${file}: ${hit[0]}`);
+    if ((plain.match(/"command"/g)?.length ?? 0) !== (file === "PrinterMqtt.java" ? 1 : 0)) problems.push(`${file}: a command`);
+    if (/\bLog\.|System\.(out|err)|printStackTrace|SharedPreferences|FileOutputStream|openFileOutput/.test(text)) problems.push(`${file}: a log or a file`);
+    streams += text.match(/getOutputStream/g)?.length ?? 0;
+    if (file === "PrinterWatch.java" && !text.includes("new PrinterMqtt(open.socket.getInputStream(), open.socket.getOutputStream(), open.serial)")) problems.push("PrinterWatch.java: the stream goes elsewhere");
+  }
+  if (streams !== 1) problems.push(`${streams} ways to write to the printer`);
+  return problems;
 }
-assert.equal(readFileSync(path.join(java, "PrinterWatch.java"), "utf8").match(/askForStatus\(\)/g)?.length, 1);
+const app = new Map(readdirSync(java).filter(file => file.endsWith(".java")).map(file => [file, strip(readFileSync(path.join(java, file), "utf8"))]));
+assert.deepEqual(watchOnlyProblems(app), []);
+// …and it does catch one: a command slipped into any of these places fails.
+const slipped = (file: string, line: string) => watchOnlyProblems(new Map(app).set(file, `${app.get(file) ?? ""}\n${line}`));
+for (const command of ["pause", "stop", "resume", "gcode_line", "print_speed", "ledctrl", "project_file", "something_new"]) {
+  assert.ok(slipped("PrinterWatch.java", `String x = "{\\"print\\":{\\"command\\":\\"${command}\\"}}";`).length > 0, command);
+}
+assert.ok(slipped("PrinterWatch.java", "OutputStream raw = open.socket.getOutputStream();").length > 0);
+assert.ok(slipped("RelayService.java", `String x = "{\\"print\\":{\\"command\\":\\"pause\\"}}";`).length > 0);
+assert.ok(slipped("RelayService.java", "SSLSocket s = null;").length > 0);
+assert.ok(slipped("BambuControl.java", "new PrinterMqtt(in, out, serial);").length > 0);
+assert.ok(slipped("PrinterControl.java", "").length > 0);
+assert.equal(app.get("PrinterWatch.java")!.match(/askForStatus\(\)/g)?.length, 1);
 const tls = strip(readFileSync(path.join(java, "PrinterTls.java"), "utf8"));
 assert.ok(!/HostnameVerifier|ALLOW_ALL/.test(tls));
 // Every checkServerTrusted either throws or has checked Bambu's authorities and the serial number.

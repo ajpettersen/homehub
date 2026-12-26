@@ -16,6 +16,7 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -113,9 +114,11 @@ final class PrinterTls {
     /**
      * Connects and checks the certificate. `serial` is this household's printer
      * once known (or what the printer announced itself as), else null.
-     * Nothing of HomeHub's is sent before this returns.
+     * Nothing of HomeHub's is sent before this returns. It gives up after
+     * twice `timeoutMs` in all, however slowly the other end answers; `opening`
+     * holds the socket meanwhile, so closing that stops it at once.
      */
-    Link connect(InetAddress address, int port, String serial, int timeoutMs) throws IOException {
+    Link connect(InetAddress address, int port, String serial, int timeoutMs, AtomicReference<Socket> opening) throws IOException {
         final String[] named = {null};
         final boolean[] refused = {false};
         X509TrustManager check = new X509TrustManager() {
@@ -143,6 +146,17 @@ final class PrinterTls {
             }
         };
         Socket plain = new Socket();
+        opening.set(plain);
+        Thread deadline = new Thread(() -> {
+            try {
+                Thread.sleep(2L * timeoutMs);
+                close(plain);
+            } catch (InterruptedException inTime) {
+                // It answered.
+            }
+        }, "printer-deadline");
+        deadline.setDaemon(true);
+        deadline.start();
         try {
             plain.connect(new InetSocketAddress(address, port), timeoutMs);
             plain.setSoTimeout(timeoutMs);
@@ -167,6 +181,9 @@ final class PrinterTls {
         } catch (GeneralSecurityException error) {
             close(plain);
             throw new IOException("connection failed");
+        } finally {
+            deadline.interrupt();
+            opening.set(null);
         }
     }
 

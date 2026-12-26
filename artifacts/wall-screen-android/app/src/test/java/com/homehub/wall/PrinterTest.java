@@ -16,6 +16,8 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
@@ -23,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /** The printer connection against a made-up printer on this machine: what's checked, what's sent, and when it stops. */
@@ -87,7 +90,7 @@ public class PrinterTest {
 
     private static void refused(PrinterTls tls, FakePrinter printer, String serial) throws Exception {
         try {
-            PrinterTls.close(tls.connect(HERE, printer.port(), serial, 5_000).socket);
+            PrinterTls.close(tls.connect(HERE, printer.port(), serial, 5_000, new AtomicReference<>()).socket);
             fail("connected");
         } catch (PrinterTls.Unrecognised expected) {
             // Refused before anything was said.
@@ -98,17 +101,44 @@ public class PrinterTest {
     @Test
     public void onlyThisPrintersOwnCertificate() throws Exception {
         try (FakePrinter printer = new FakePrinter(shop.printer(FakePrinter.SERIAL), FakePrinter.SERIAL)) {
-            PrinterTls.Link link = trusting(shop).connect(HERE, printer.port(), null, 5_000);
+            PrinterTls.Link link = trusting(shop).connect(HERE, printer.port(), null, 5_000, new AtomicReference<>());
             assertEquals(FakePrinter.SERIAL, link.serial);
             assertEquals("TLSv1.2", link.socket.getSession().getProtocol());
             PrinterTls.close(link.socket);
-            PrinterTls.close(trusting(shop).connect(HERE, printer.port(), FakePrinter.SERIAL, 5_000).socket);
+            PrinterTls.close(trusting(shop).connect(HERE, printer.port(), FakePrinter.SERIAL, 5_000, new AtomicReference<>()).socket);
             refused(trusting(shop), printer, "01P00TEST000002");
             refused(trusting(otherShop), printer, FakePrinter.SERIAL);
             refused(PrinterTls.bambu(), printer, FakePrinter.SERIAL);
         }
         try (FakePrinter nameless = new FakePrinter(shop.printer("printer.example"), FakePrinter.SERIAL)) {
             refused(trusting(shop), nameless, null);
+        }
+    }
+
+    @Test
+    public void somethingThatNeverFinishesAnsweringIsGivenUpOn() throws Exception {
+        try (ServerSocket drip = new ServerSocket(0, 5, HERE)) {
+            Thread slow = new Thread(() -> {
+                try (Socket socket = drip.accept()) {
+                    // A TLS record that promises 16,000 bytes and sends one at a time, always inside the read timeout.
+                    socket.getOutputStream().write(new byte[]{0x16, 3, 3, 0x3e, (byte) 0x80});
+                    while (true) {
+                        socket.getOutputStream().write(2);
+                        Thread.sleep(50);
+                    }
+                } catch (IOException | InterruptedException gone) {
+                    // Hung up on.
+                }
+            });
+            slow.setDaemon(true);
+            slow.start();
+            long start = System.nanoTime();
+            try {
+                trusting(shop).connect(HERE, drip.getLocalPort(), null, 500, new AtomicReference<>());
+                fail("connected");
+            } catch (IOException expected) {
+                assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000);
+            }
         }
     }
 

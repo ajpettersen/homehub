@@ -5,8 +5,10 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.Socket;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -70,6 +72,8 @@ final class PrinterWatch {
         final InetAddress address;
         volatile String serial;
         volatile boolean over;
+        /** A connection still being made, so letting go can stop it. */
+        final AtomicReference<Socket> opening = new AtomicReference<>();
 
         Target(String version, String code, String serial, InetAddress address) {
             this.version = version;
@@ -217,7 +221,11 @@ final class PrinterWatch {
     private void drop() {
         Target old = target;
         target = null;
-        if (old != null) old.over = true;
+        if (old != null) {
+            old.over = true;
+            Socket opening = old.opening.get();
+            if (opening != null) PrinterTls.close(opening);
+        }
         Thread thread = reader;
         if (thread != null) thread.interrupt();
         reader = null;
@@ -277,9 +285,11 @@ final class PrinterWatch {
                     if (last == null) throw new IOException("not found");
                 }
                 String expected = mine.serial != null ? mine.serial : heard;
-                PrinterTls.Link open = tls.connect(last, port, expected, pace.connect);
+                PrinterTls.Link open = tls.connect(last, port, expected, pace.connect, mine.opening);
                 Ended ended;
                 try {
+                    // Disconnected or changed in Settings meanwhile: this code isn't used again.
+                    if (mine.over) return;
                     mine.serial = open.serial;
                     ended = listen(mine, open);
                 } finally {
