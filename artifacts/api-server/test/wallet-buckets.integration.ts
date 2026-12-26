@@ -49,6 +49,7 @@ const migrations = await Promise.all([
   "0064_kids_requests_and_points_cash.sql",
   "0093_kid_routines.sql",
   "0131_wallet_buckets.sql",
+  "0157_money_rewards.sql",
 ].map(name => readFile(path.resolve(process.cwd(), `../../lib/db/migrations/${name}`), "utf8")));
 const moveMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0132_move_from_spend.sql"), "utf8");
 const dailyMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0137_invest_daily_interest.sql"), "utf8");

@@ -48,6 +48,8 @@ export const KIDS_BY_AGE = [
   asc(familyMembersTable.id),
 ];
 export const REWARD_COST_MAX = 100_000;
+/** The most a money reward can pay into the wallet ($1,000). */
+export const REWARD_WALLET_CENTS_MAX = 100_000;
 export const ADJUSTMENT_MAX = 100_000;
 export const REWARD_TITLE_MAX = 60;
 export const NOTE_MAX = 200;
@@ -82,6 +84,15 @@ export function parseRewardFields(title: unknown, cost: unknown):
     return { ok: false, error: `Cost must be a whole number of stars from 1 to ${REWARD_COST_MAX}` };
   }
   return { ok: true, title: cleanTitle, cost: n };
+}
+
+/** What a reward pays into the wallet: undefined when absent, null when it isn't money. */
+export function parseRewardWalletCents(value: unknown): { ok: true; value: number | null | undefined } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: true, value };
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > REWARD_WALLET_CENTS_MAX) {
+    return { ok: false, error: `The dollar amount must be from $0.01 to $${(REWARD_WALLET_CENTS_MAX / 100).toLocaleString("en-US")}` };
+  }
+  return { ok: true, value };
 }
 
 export async function findChild(ex: Executor, householdId: number, memberId: number, lock: boolean) {
@@ -341,6 +352,7 @@ export async function requestReward(
       rewardId: reward.id,
       title: reward.title,
       cost: reward.cost,
+      walletCents: reward.walletCents,
       status: "pending",
       source: args.source,
     }).returning();
@@ -354,7 +366,29 @@ export type DecideResult =
   | { kind: "notPending"; status: string }
   | { kind: "notEnough"; available: number; cost: number };
 
-/** A parent approves a waiting request: the points are spent now, once. */
+/**
+ * A money reward's dollars go into the kid's wallet as "points" money (stars
+ * turned into money, so it counts as earned) and land in To split. Runs in
+ * the transaction that spends the stars, with the kid's row locked. Returns
+ * the wallet row, or null for a reward that isn't money.
+ */
+async function payRewardMoney(
+  tx: Executor,
+  args: { householdId: number; memberId: number; title: string; walletCents: number | null; createdBy: string },
+): Promise<number | null> {
+  if (!args.walletCents) return null;
+  const [wallet] = await tx.insert(walletTransactionsTable).values({
+    householdId: args.householdId,
+    memberId: args.memberId,
+    amountCents: args.walletCents,
+    type: "points",
+    description: `Reward: ${args.title}`,
+    createdBy: args.createdBy,
+  }).returning({ id: walletTransactionsTable.id });
+  return wallet.id;
+}
+
+/** A parent approves a waiting request: the points are spent now, once, and a money reward is paid. */
 export async function approveRewardRequest(
   ex: Executor,
   args: { householdId: number; requestId: number; decidedBy: string },
@@ -384,6 +418,7 @@ export async function approveRewardRequest(
       status: "approved",
       decidedAt: new Date(),
       decidedBy: args.decidedBy,
+      walletTransactionId: await payRewardMoney(tx, { householdId: args.householdId, memberId: child.id, title: request.title, walletCents: request.walletCents, createdBy: args.decidedBy }),
     }).where(eq(rewardRequestsTable.id, request.id)).returning();
     return { kind: "ok", request: updated };
   });
@@ -432,6 +467,8 @@ export async function redeemReward(
       rewardId: reward.id,
       title: reward.title,
       cost: reward.cost,
+      walletCents: reward.walletCents,
+      walletTransactionId: await payRewardMoney(tx, { householdId: args.householdId, memberId: child.id, title: reward.title, walletCents: reward.walletCents, createdBy: args.decidedBy }),
       status: "approved",
       source: "app",
       decidedAt: now,

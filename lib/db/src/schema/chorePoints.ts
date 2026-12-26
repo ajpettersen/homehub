@@ -18,7 +18,8 @@ import { kidRoutinesTable } from "./kidRoutines";
 
 /**
  * Rewards a parent sets up ("30 min screen time = 50 pts"). Kids spend
- * points on them; points are not money and never touch wallet_transactions.
+ * points on them. One with `walletCents` (migration 0157) is money: approving
+ * it pays that much into the kid's wallet.
  */
 export const rewardsTable = pgTable(
   "rewards",
@@ -27,11 +28,13 @@ export const rewardsTable = pgTable(
     householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
     cost: integer("cost").notNull(),
+    walletCents: integer("wallet_cents"), // null = not money
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   table => [
     check("rewards_cost_range", sql`${table.cost} BETWEEN 1 AND 100000`),
+    check("rewards_wallet_cents_range", sql`${table.walletCents} IS NULL OR ${table.walletCents} BETWEEN 1 AND 100000`),
     check("rewards_title_length", sql`char_length(${table.title}) BETWEEN 1 AND 60`),
     index("rewards_household_idx").on(table.householdId),
   ],
@@ -39,7 +42,7 @@ export const rewardsTable = pgTable(
 
 /**
  * A kid asking for a reward (at the wall screen or in the app). Spends
- * nothing until a parent approves it; title and cost are copied so a later
+ * nothing until a parent approves it; title, cost and dollars are copied so a later
  * edit or delete of the reward can't change what was asked for.
  */
 export const rewardRequestsTable = pgTable(
@@ -56,6 +59,8 @@ export const rewardRequestsTable = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     decidedBy: text("decided_by"),
+    walletCents: integer("wallet_cents"), // what approving pays; null = not money
+    walletTransactionId: integer("wallet_transaction_id").references(() => walletTransactionsTable.id),
   },
   table => [
     foreignKey({
@@ -66,6 +71,11 @@ export const rewardRequestsTable = pgTable(
     check("reward_requests_status_check", sql`${table.status} IN ('pending', 'approved', 'declined')`),
     check("reward_requests_source_check", sql`${table.source} IN ('screen', 'app')`),
     check("reward_requests_cost_positive", sql`${table.cost} > 0`),
+    check("reward_requests_wallet_cents_range", sql`${table.walletCents} IS NULL OR ${table.walletCents} BETWEEN 1 AND 100000`),
+    check("reward_requests_wallet_link_check", sql`${table.walletTransactionId} IS NULL OR (${table.status} = 'approved' AND ${table.walletCents} IS NOT NULL)`),
+    uniqueIndex("reward_requests_wallet_unique")
+      .on(table.walletTransactionId)
+      .where(sql`${table.walletTransactionId} IS NOT NULL`),
     index("reward_requests_household_status_idx").on(table.householdId, table.status, table.createdAt),
     // One open request per kid per reward: a second tap is the same request.
     uniqueIndex("reward_requests_one_pending")

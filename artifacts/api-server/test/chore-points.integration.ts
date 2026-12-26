@@ -17,6 +17,7 @@ import {
   MAX_PENDING_PER_KID,
   parseChorePoints,
   parseRewardFields,
+  parseRewardWalletCents,
   redeemReward,
   requestReward,
   takeBackChorePoints,
@@ -37,6 +38,10 @@ assert.deepEqual(parseRewardFields("  Pick   dinner ", "100"), { ok: true, title
 assert.equal(parseRewardFields("", 10).ok, false);
 assert.equal(parseRewardFields("x".repeat(61), 10).ok, false);
 assert.equal(parseRewardFields("Movie", 0).ok, false);
+assert.deepEqual(parseRewardWalletCents(undefined), { ok: true, value: undefined });
+assert.deepEqual(parseRewardWalletCents(null), { ok: true, value: null });
+assert.deepEqual(parseRewardWalletCents(1000), { ok: true, value: 1000 });
+for (const bad of [0, -5, 1.5, 100_001, "1000", "", true]) assert.equal(parseRewardWalletCents(bad).ok, false);
 
 const schemaName = `points_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = await readFile(
@@ -61,6 +66,11 @@ const migration0126 = await readFile(
 // 0077 adds the up-for-grabs columns to chores.
 const migration0077 = await readFile(
   path.resolve(process.cwd(), "../../lib/db/migrations/0077_chores_up_for_grabs.sql"),
+  "utf8",
+);
+// 0157 lets a reward pay the wallet.
+const migration0157 = await readFile(
+  path.resolve(process.cwd(), "../../lib/db/migrations/0157_money_rewards.sql"),
   "utf8",
 );
 
@@ -114,6 +124,8 @@ try {
     await tx.execute(sql.raw(migration0077));
     await tx.execute(sql.raw(migration0093));
     await tx.execute(sql.raw(migration0126));
+    await tx.execute(sql.raw(migration0157));
+    await tx.execute(sql.raw(migration0157)); // safe to run twice
 
     const H = 1;
     const SAM = 1;
@@ -274,6 +286,47 @@ try {
       assert.equal((await requestReward(tx, { householdId: H, memberId: AVA, rewardId: rewardIds[i], source: "screen" })).kind, "ok");
     }
     assert.equal((await requestReward(tx, { householdId: H, memberId: AVA, rewardId: rewardIds[MAX_PENDING_PER_KID], source: "screen" })).kind, "tooManyPending");
+
+    // Money rewards: asking pays nothing, declining pays nothing, approving spends the stars and pays the wallet once.
+    const wallet = async () => (await tx.execute<{ amount_cents: number; type: string; description: string; member_id: number }>(
+      sql`SELECT member_id, amount_cents, type, description FROM wallet_transactions ORDER BY id`)).rows;
+    assert.deepEqual(await wallet(), []); // every approval above was for a reward that isn't money
+    const [ten] = (await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, wallet_cents, created_by) VALUES (1, '$10', 100, 1000, 'p') RETURNING id`)).rows;
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: 300, note: "Saved up", createdBy: by });
+    const ask = async () => {
+      const result = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: ten.id, source: "screen" });
+      assert.equal(result.kind, "ok");
+      return result.kind === "ok" ? result.request.id : 0;
+    };
+    const declined = await ask();
+    assert.equal(await balanceOf(tx, H, SAM), 300);
+    assert.equal((await declineRewardRequest(tx, { householdId: H, requestId: declined, decidedBy: by })).kind, "ok");
+    assert.equal(await balanceOf(tx, H, SAM), 300);
+    assert.deepEqual(await wallet(), []);
+    const asked = await ask();
+    // The reward changes after the ask: the kid gets what they asked for.
+    await tx.execute(sql`UPDATE rewards SET wallet_cents = 500 WHERE id = ${ten.id}`);
+    for (let i = 0; i < 2; i++) {
+      const paid = await approveRewardRequest(tx, { householdId: H, requestId: asked, decidedBy: by });
+      assert.ok(paid.kind === "ok" && paid.request.walletTransactionId !== null);
+    }
+    assert.equal(await balanceOf(tx, H, SAM), 200);
+    assert.deepEqual(await wallet(), [{ member_id: SAM, amount_cents: 1000, type: "points", description: "Reward: $10" }]);
+    // Not enough stars any more: nothing spent and nothing paid.
+    const short = await ask();
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: -150, note: "Oops", createdBy: by });
+    assert.equal((await approveRewardRequest(tx, { householdId: H, requestId: short, decidedBy: by })).kind, "notEnough");
+    assert.equal((await wallet()).length, 1);
+    assert.equal((await declineRewardRequest(tx, { householdId: H, requestId: short, decidedBy: by })).kind, "ok");
+    // Given straight away: paid too, at the reward's amount now.
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: 50, note: "Back", createdBy: by });
+    assert.equal((await redeemReward(tx, { householdId: H, memberId: SAM, rewardId: ten.id, decidedBy: by })).kind, "ok");
+    assert.equal(await balanceOf(tx, H, SAM), 0);
+    assert.deepEqual((await wallet()).map(row => row.amount_cents), [1000, 500]);
+    // The database refuses a payment on a request that wasn't approved.
+    await tx.execute(sql.raw("SAVEPOINT unpaid"));
+    await assert.rejects(tx.execute(sql`UPDATE reward_requests SET wallet_transaction_id = 1 WHERE id = ${declined}`));
+    await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT unpaid"));
 
     // The database itself refuses a second spend for one request.
     const [approved] = await tx.select().from(rewardRequestsTable).where(eq(rewardRequestsTable.id, requestId));

@@ -889,7 +889,8 @@ export const GetPointsResponse = zod.object({
   "rewards": zod.array(zod.object({
   "id": zod.string(),
   "title": zod.string(),
-  "cost": zod.number()
+  "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money')
 })),
   "pendingRequests": zod.array(zod.object({
   "id": zod.string(),
@@ -898,6 +899,7 @@ export const GetPointsResponse = zod.object({
   "rewardId": zod.string().nullish(),
   "title": zod.string(),
   "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money'),
   "status": zod.enum(['pending', 'approved', 'declined']),
   "source": zod.enum(['screen', 'app']),
   "createdAt": zod.coerce.date(),
@@ -1080,17 +1082,21 @@ export const createRewardBodyTitleMax = 60;
 
 export const createRewardBodyCostMax = 100000;
 
+export const createRewardBodyWalletCentsMax = 100000;
+
 
 
 export const CreateRewardBody = zod.object({
   "title": zod.string().min(1).max(createRewardBodyTitleMax),
-  "cost": zod.number().min(1).max(createRewardBodyCostMax)
+  "cost": zod.number().min(1).max(createRewardBodyCostMax),
+  "walletCents": zod.number().min(1).max(createRewardBodyWalletCentsMax).nullish().describe('Dollars (in cents) it pays into the kid\'s wallet; null for none. Left out on an update, it stays as it is')
 })
 
 export const CreateRewardResponse = zod.object({
   "id": zod.string(),
   "title": zod.string(),
-  "cost": zod.number()
+  "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money')
 })
 
 
@@ -1105,17 +1111,21 @@ export const updateRewardBodyTitleMax = 60;
 
 export const updateRewardBodyCostMax = 100000;
 
+export const updateRewardBodyWalletCentsMax = 100000;
+
 
 
 export const UpdateRewardBody = zod.object({
   "title": zod.string().min(1).max(updateRewardBodyTitleMax),
-  "cost": zod.number().min(1).max(updateRewardBodyCostMax)
+  "cost": zod.number().min(1).max(updateRewardBodyCostMax),
+  "walletCents": zod.number().min(1).max(updateRewardBodyWalletCentsMax).nullish().describe('Dollars (in cents) it pays into the kid\'s wallet; null for none. Left out on an update, it stays as it is')
 })
 
 export const UpdateRewardResponse = zod.object({
   "id": zod.string(),
   "title": zod.string(),
-  "cost": zod.number()
+  "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money')
 })
 
 
@@ -1147,6 +1157,7 @@ export const RedeemRewardResponse = zod.object({
   "rewardId": zod.string().nullish(),
   "title": zod.string(),
   "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money'),
   "status": zod.enum(['pending', 'approved', 'declined']),
   "source": zod.enum(['screen', 'app']),
   "createdAt": zod.coerce.date(),
@@ -1168,6 +1179,7 @@ export const ApproveRewardRequestResponse = zod.object({
   "rewardId": zod.string().nullish(),
   "title": zod.string(),
   "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money'),
   "status": zod.enum(['pending', 'approved', 'declined']),
   "source": zod.enum(['screen', 'app']),
   "createdAt": zod.coerce.date(),
@@ -1189,6 +1201,7 @@ export const DeclineRewardRequestResponse = zod.object({
   "rewardId": zod.string().nullish(),
   "title": zod.string(),
   "cost": zod.number(),
+  "walletCents": zod.number().nullable().describe('What approving it pays into the kid\'s wallet, in cents; null when it isn\'t money'),
   "status": zod.enum(['pending', 'approved', 'declined']),
   "source": zod.enum(['screen', 'app']),
   "createdAt": zod.coerce.date(),

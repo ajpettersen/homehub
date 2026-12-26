@@ -17,4 +17,10 @@ export interface RewardInput {
      * @maximum 100000
      */
   cost: number;
+  /**
+     * Dollars (in cents) it pays into the kid's wallet; null for none. Left out on an update, it stays as it is
+     * @minimum 1
+     * @maximum 100000
+     */
+  walletCents?: number | null;
 }

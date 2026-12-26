@@ -4645,7 +4645,11 @@ components:
           type: string
         cost:
           type: integer
-      required: [id, title, cost]
+        walletCents:
+          type: integer
+          nullable: true
+          description: What approving it pays into the kid's wallet, in cents; null when it isn't money
+      required: [id, title, cost, walletCents]
 
     RewardRequest:
       type: object
@@ -4663,6 +4667,10 @@ components:
           type: string
         cost:
           type: integer
+        walletCents:
+          type: integer
+          nullable: true
+          description: What approving it pays into the kid's wallet, in cents; null when it isn't money
         status:
           type: string
           enum: [pending, approved, declined]
@@ -4676,7 +4684,7 @@ components:
           type: string
           format: date-time
           nullable: true
-      required: [id, memberId, memberName, title, cost, status, source, createdAt]
+      required: [id, memberId, memberName, title, cost, walletCents, status, source, createdAt]
 
     PointsOverview:
       type: object
@@ -4800,6 +4808,12 @@ components:
           type: integer
           minimum: 1
           maximum: 100000
+        walletCents:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 100000
+          description: Dollars (in cents) it pays into the kid's wallet; null for none. Left out on an update, it stays as it is
       required: [title, cost]
 
     RedeemRewardInput:

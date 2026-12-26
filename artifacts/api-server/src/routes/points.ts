@@ -28,6 +28,7 @@ import {
   childPointSummaries,
   declineRewardRequest,
   parseRewardFields,
+  parseRewardWalletCents,
   pointHistory,
   redeemReward,
   reversedIds,
@@ -52,7 +53,7 @@ function formatTransaction(row: PointTransaction, reversed: Set<number>) {
 }
 
 function formatReward(row: typeof rewardsTable.$inferSelect) {
-  return { id: String(row.id), title: row.title, cost: row.cost };
+  return { id: String(row.id), title: row.title, cost: row.cost, walletCents: row.walletCents };
 }
 
 function formatRequest(row: typeof rewardRequestsTable.$inferSelect, memberName: string | null) {
@@ -63,6 +64,7 @@ function formatRequest(row: typeof rewardRequestsTable.$inferSelect, memberName:
     rewardId: row.rewardId === null ? null : String(row.rewardId),
     title: row.title,
     cost: row.cost,
+    walletCents: row.walletCents,
     status: row.status,
     source: row.source,
     createdAt: row.createdAt.toISOString(),
@@ -87,6 +89,12 @@ function sendDecision(res: Response, result: DecideResult, memberName: string | 
   } else {
     res.json(formatRequest(result.request, memberName));
   }
+}
+
+/** Activity for the money a reward paid into a kid's wallet (adults only, like every wallet item). */
+async function recordRewardMoney(scope: Parameters<typeof recordForAccount>[0], request: typeof rewardRequestsTable.$inferSelect) {
+  if (request.walletTransactionId === null || request.walletCents === null) return;
+  await recordForAccount(scope, { kind: "wallet.added", subjectMemberId: request.memberId, count: request.walletCents, target: `Reward: ${request.title}` });
 }
 
 // Kids' points are family business: a cleaner account sees none.
@@ -308,11 +316,17 @@ router.post("/rewards", async (req, res) => {
     res.status(400).json({ error: parsed.error });
     return;
   }
+  const money = parseRewardWalletCents(req.body?.walletCents);
+  if (!money.ok) {
+    res.status(400).json({ error: money.error });
+    return;
+  }
   try {
     const [created] = await db.insert(rewardsTable).values({
       householdId: scope.householdId,
       title: parsed.title,
       cost: parsed.cost,
+      walletCents: money.value ?? null,
       createdBy: scope.clerkId,
     }).returning();
     res.status(201).json(formatReward(created));
@@ -335,10 +349,16 @@ router.put("/rewards/:id", async (req, res) => {
     res.status(400).json({ error: parsed.error });
     return;
   }
+  const money = parseRewardWalletCents(req.body?.walletCents);
+  if (!money.ok) {
+    res.status(400).json({ error: money.error });
+    return;
+  }
   try {
-    // Waiting requests keep the title and cost they were made with.
+    // Waiting requests keep the title, cost and dollars they were made with.
+    // Leaving walletCents out keeps what the reward already pays.
     const [updated] = await db.update(rewardsTable)
-      .set({ title: parsed.title, cost: parsed.cost })
+      .set({ title: parsed.title, cost: parsed.cost, ...(money.value === undefined ? {} : { walletCents: money.value }) })
       .where(and(eq(rewardsTable.id, id), eq(rewardsTable.householdId, scope.householdId)))
       .returning();
     if (!updated) {
@@ -389,6 +409,7 @@ router.post("/rewards/:id/redeem", async (req, res) => {
     const result = await redeemReward(db, {
       householdId: scope.householdId, memberId, rewardId, decidedBy: scope.clerkId,
     });
+    if (result.kind === "ok") await recordRewardMoney(scope, result.request);
     sendDecision(res, result);
   } catch (err) {
     req.log.error({ err }, "Failed to redeem reward");
@@ -410,6 +431,7 @@ router.post("/reward-requests/:id/approve", async (req, res) => {
     });
     if (decided.kind === "ok" && decided.request.status === "approved") {
       await recordForAccount(scope, { kind: "reward.approved", subjectMemberId: decided.request.memberId, target: decided.request.title });
+      await recordRewardMoney(scope, decided.request);
     }
     sendDecision(res, decided);
   } catch (err) {

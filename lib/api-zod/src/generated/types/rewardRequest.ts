@@ -15,6 +15,8 @@ export interface RewardRequest {
   rewardId?: string | null;
   title: string;
   cost: number;
+  /** What approving it pays into the kid's wallet, in cents; null when it isn't money */
+  walletCents: number | null;
   status: RewardRequestStatus;
   source: RewardRequestSource;
   createdAt: Date;

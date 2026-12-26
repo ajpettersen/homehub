@@ -56,9 +56,10 @@ assert.equal(cleanScreenText(42, 60), null);
 
 const schemaName = `kids_batch_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const readMigration = (name: string) => readFile(path.resolve(process.cwd(), "../../lib/db/migrations", name), "utf8");
-const [points0058, kids0064, routines0093, wallAsks0116] = await Promise.all([
+const [points0058, kids0064, moneyRewards0157, routines0093, wallAsks0116] = await Promise.all([
   readMigration("0058_chore_points.sql"),
   readMigration("0064_kids_requests_and_points_cash.sql"),
+  readMigration("0157_money_rewards.sql"),
   readMigration("0093_kid_routines.sql"),
   readMigration("0116_grocery_asks_from_wall_screen.sql"),
 ]);
@@ -129,6 +130,7 @@ try {
     // Running it twice must be harmless.
     await tx.execute(sql.raw(kids0064));
     await tx.execute(sql.raw(routines0093));
+    await tx.execute(sql.raw(moneyRewards0157));
 
     // Age order: oldest first, then kids with no birthday by name.
     await tx.execute(sql.raw(`UPDATE family_members SET birth_date = '2015-03-01' WHERE id = 5; UPDATE family_members SET birth_date = '2017-08-20' WHERE id = 1;`));
