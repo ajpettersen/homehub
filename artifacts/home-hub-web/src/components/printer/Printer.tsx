@@ -53,14 +53,17 @@ export function HomePrinter() {
         <h2 className="text-lg font-semibold text-foreground">3D printer</h2>
         <Link href={settingsLink("connections", "printer")} className="inline-flex min-h-11 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground sm:min-h-10">Settings</Link>
       </div>
-      <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+      <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
         <div className="flex items-start gap-3">
-          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${look ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-secondary text-secondary-foreground"}`}>
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${look ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : card.state === "printing" || card.state === "preparing" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
             <Icon className={`h-5 w-5 ${card.state === "preparing" ? "motion-safe:animate-spin" : ""}`} aria-hidden />
           </span>
           <div className="min-w-0 flex-1">
             <p className="break-words font-semibold text-foreground">{card.name ?? "3D print"}</p>
-            <p className={`text-sm ${look ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`}>{printerCardText(card)}</p>
+            {/* One line, to keep Home short: the time left stands in for "Printing", and the layer count needs more room than a phone has. */}
+            <p className={`text-pretty text-sm ${look ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`}>
+              {left ?? printerCardText(card)}{layers && <span className="hidden sm:inline"> · {layers}</span>}
+            </p>
           </div>
           {showBar && <p className="shrink-0 text-lg font-semibold tabular-nums text-foreground">{card.percent}%</p>}
         </div>
@@ -69,7 +72,6 @@ export function HomePrinter() {
             <div className="h-full rounded-full bg-primary" style={{ width: `${card.percent}%` }} />
           </div>
         )}
-        {(left || layers) && <p className="flex flex-wrap justify-between gap-x-4 text-sm text-muted-foreground"><span>{left}</span><span>{layers}</span></p>}
         {card.stale && <p className="text-xs text-muted-foreground">HomeHub hasn't heard from the printer in a few minutes. This is what it said last.</p>}
       </div>
     </section>

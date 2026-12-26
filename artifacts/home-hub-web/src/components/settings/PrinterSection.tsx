@@ -134,11 +134,11 @@ export function PrinterSection() {
 
             {connection.canManage && !editing && (
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant={connection.connected && connection.status !== "code_refused" ? "outline" : "default"} onClick={() => { setEditing(true); setWithAddress(needsAddress); setError(null); }} disabled={busy}>
+                <Button type="button" variant={connection.connected && connection.status !== "code_refused" ? "outline" : "default"} className="max-sm:px-3" onClick={() => { setEditing(true); setWithAddress(needsAddress); setError(null); }} disabled={busy}>
                   {connection.connected ? (needsAddress ? "Enter its address" : "Enter a new code") : "Connect the printer"}
                 </Button>
                 {connection.connected && (
-                  <Button type="button" variant="outline" onClick={() => void disconnect()} disabled={busy}>
+                  <Button type="button" variant="outline" className="max-sm:px-3" onClick={() => void disconnect()} disabled={busy}>
                     {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Unplug className="mr-2 h-4 w-4" />}Disconnect
                   </Button>
                 )}
