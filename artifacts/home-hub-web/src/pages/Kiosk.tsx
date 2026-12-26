@@ -631,9 +631,9 @@ export default function Kiosk() {
     // plays its pop-up is how to stop it (UI review, PR #295).
     ...(gameChant.popup ? [gameChant.popup] : []),
     ...routinePopups(summaryRoutinesForSchool(withStartedAt(readySummary.routines, routines.routines), home), now, readySummary.today, routineDay),
+    ...printerPopups(finishedPrint),
     ...rainPopups(readySummary.weather, now),
     ...vacuumPopups(vacuum),
-    ...printerPopups(finishedPrint),
   ] : [], [readySummary, homeThermostats, now, doorbell, home, routines.routines, routineDay, gameChant.popup, vacuum, finishedPrint]);
   // A tapped thermostat pop-up opens the thermostats on Home.
   /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */

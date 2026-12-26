@@ -103,7 +103,7 @@ jobs:
           for try in 1 2 3 4 5 6 7 8 9 10; do
             adb shell uiautomator dump /sdcard/ui.xml
             adb pull /sdcard/ui.xml shots/installer-ui.xml
-            BOUNDS=$(grep -o 'text="Update"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/installer-ui.xml | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)
+            BOUNDS=$(grep -oE 'text="(Update|UPDATE)"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/installer-ui.xml | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)
             [ -n "$BOUNDS" ] && break
             WAIT=$(grep -o 'text="Wait"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/installer-ui.xml | grep -o '[0-9][0-9]*' | tail -4 | tr '\n' ' ')
             [ -n "$WAIT" ] && adb shell input tap $(echo $WAIT | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
