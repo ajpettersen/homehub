@@ -324,7 +324,10 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
   );
 }
 
-/** A reward's name, stars and, for a money reward, the dollars approving it puts in the kid's wallet. */
+/**
+ * A reward's name, stars and, for a money reward, the dollars approving it puts in the kid's wallet.
+ * The name has a line to itself until 1024 px: beside the sidebar on a tablet, one line left it 68 px.
+ */
 function RewardFields({ title, cost, pays, onTitle, onCost, onPays, adding = false }: {
   title: string; cost: string; pays: string;
   onTitle: (value: string) => void; onCost: (value: string) => void; onPays: (value: string) => void;
@@ -332,7 +335,7 @@ function RewardFields({ title, cost, pays, onTitle, onCost, onPays, adding = fal
 }) {
   return (
     <>
-      <label className="flex-1 min-w-0 text-xs font-bold text-muted-foreground">
+      <label className="flex-1 min-w-0 sm:basis-full lg:basis-0 text-xs font-bold text-muted-foreground">
         Reward
         <input aria-label={adding ? "New reward name" : "Reward name"} required maxLength={60} value={title} onChange={e => onTitle(e.target.value)} className={`${inputClass} mt-1 text-foreground`} placeholder="e.g. 30 min screen time" />
       </label>
@@ -364,7 +367,7 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
     return (
       <li className="py-3">
         <form
-          className="flex flex-col sm:flex-row sm:items-end gap-2"
+          className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2"
           onSubmit={e => {
             e.preventDefault();
             const walletCents = centsFrom(pays);
@@ -397,12 +400,14 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
       <div className="flex items-center gap-3 min-w-0">
         <Gift className="w-4 h-4 shrink-0 text-primary" aria-hidden="true" />
         <div className="min-w-0">
-          <span className="font-semibold text-foreground line-clamp-2 break-words">{reward.title}</span>
+          <p className="font-semibold text-foreground break-words">{reward.title}</p>
+          {/* On a phone the stars go under the name, so the name isn't squeezed between them and the buttons. */}
+          {isParent && <p className="text-xs font-bold tabular-nums text-muted-foreground sm:hidden">{pts(reward.cost)}</p>}
           {reward.walletCents !== null && <p className="text-xs text-muted-foreground">Pays {dollars(reward.walletCents)} into the wallet</p>}
         </div>
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        <span className="text-sm font-bold tabular-nums text-muted-foreground mr-1">{pts(reward.cost)}</span>
+        <span className={`text-sm font-bold tabular-nums text-muted-foreground mr-1 ${isParent ? "hidden sm:inline" : ""}`}>{pts(reward.cost)}</span>
         {isParent && (
           <>
             <button onClick={() => { setPays(savedPays); setEditing(true); }} className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" aria-label={`Edit ${reward.title}`}>
@@ -589,7 +594,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
               const busy = (approve.isPending && approve.variables?.id === request.id) || (decline.isPending && decline.variables?.id === request.id);
               return (
                 <li key={request.id} className="py-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="font-bold text-foreground line-clamp-2 break-words">{isParent ? `${request.memberName}: ${request.title}` : request.title}</p>
                       <p className="text-xs text-muted-foreground">
@@ -607,7 +612,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                         <button disabled={busy} onClick={() => decide(request.id, "approve")} className={`${primaryButton} flex-1 sm:flex-none`}>
                           <Check className="w-4 h-4" /> Approve
                         </button>
-                        <button disabled={busy} onClick={() => decide(request.id, "decline")} className={`${quietButton} flex-1 sm:flex-none`}>
+                        <button disabled={busy} onClick={() => decide(request.id, "decline")} className={`${quietButton} flex-1 sm:flex-none border-2 border-border`}>
                           <X className="w-4 h-4" /> Decline
                         </button>
                       </div>
