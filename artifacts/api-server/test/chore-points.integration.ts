@@ -21,6 +21,7 @@ import {
   redeemReward,
   requestReward,
   takeBackChorePoints,
+  updateReward,
 } from "../src/lib/chorePoints";
 
 import { completeChoreTx } from "../src/routes/chores";
@@ -309,6 +310,7 @@ try {
     for (let i = 0; i < 2; i++) {
       const paid = await approveRewardRequest(tx, { householdId: H, requestId: asked, decidedBy: by });
       assert.ok(paid.kind === "ok" && paid.request.walletTransactionId !== null);
+      assert.equal(paid.kind === "ok" && !!paid.already, i === 1, "a second approve says it was already done");
     }
     assert.equal(await balanceOf(tx, H, SAM), 200);
     assert.deepEqual(await wallet(), [{ member_id: SAM, amount_cents: 1000, type: "points", description: "Reward: $10" }]);
@@ -323,6 +325,20 @@ try {
     assert.equal((await redeemReward(tx, { householdId: H, memberId: SAM, rewardId: ten.id, decidedBy: by })).kind, "ok");
     assert.equal(await balanceOf(tx, H, SAM), 0);
     assert.deepEqual((await wallet()).map(row => row.amount_cents), [1000, 500]);
+    // Asked for before the reward was money: setting the amount reaches the waiting request; a later change doesn't.
+    const [five] = (await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, created_by) VALUES (1, '$5', 50, 'p') RETURNING id`)).rows;
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: 50, note: "More", createdBy: by });
+    const askedEarly = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: five.id, source: "screen" });
+    assert.ok(askedEarly.kind === "ok" && askedEarly.request.walletCents === null);
+    const edit = (walletCents: number | null | undefined, householdId = H) => updateReward(tx, { householdId, rewardId: five.id, title: "$5", cost: 50, walletCents });
+    assert.equal(await edit(500, 2), null, "another household's");
+    assert.equal((await edit(500))?.walletCents, 500);
+    assert.equal((await edit(undefined))?.walletCents, 500, "left out, it stays");
+    await edit(900);
+    const earlyPaid = await approveRewardRequest(tx, { householdId: H, requestId: askedEarly.kind === "ok" ? askedEarly.request.id : 0, decidedBy: by });
+    assert.ok(earlyPaid.kind === "ok" && earlyPaid.request.walletCents === 500);
+    assert.deepEqual((await wallet()).map(row => row.amount_cents), [1000, 500, 500]);
+    assert.equal((await edit(null))?.walletCents, null);
     // The database refuses a payment on a request that wasn't approved.
     await tx.execute(sql.raw("SAVEPOINT unpaid"));
     await assert.rejects(tx.execute(sql`UPDATE reward_requests SET wallet_transaction_id = 1 WHERE id = ${declined}`));

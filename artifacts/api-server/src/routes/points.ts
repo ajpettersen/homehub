@@ -31,6 +31,7 @@ import {
   parseRewardWalletCents,
   pointHistory,
   redeemReward,
+  updateReward,
   reversedIds,
   takeBackChorePoints,
   type DecideResult,
@@ -91,6 +92,12 @@ function sendDecision(res: Response, result: DecideResult, memberName: string | 
   }
 }
 
+/** What a failure logs: its name and code. A database error's message holds the values (titles, amounts, notes). */
+function errorCode(err: unknown) {
+  const error = err as { name?: string; code?: string; cause?: { code?: string } } | null;
+  return { errorName: error?.name ?? "unknown", errorCode: error?.code ?? error?.cause?.code };
+}
+
 /** Activity for the money a reward paid into a kid's wallet (adults only, like every wallet item). */
 async function recordRewardMoney(scope: Parameters<typeof recordForAccount>[0], request: typeof rewardRequestsTable.$inferSelect) {
   if (request.walletTransactionId === null || request.walletCents === null) return;
@@ -133,7 +140,7 @@ router.get("/points", async (req, res) => {
       pendingRequests: requests.map(row => formatRequest(row.request, row.memberName)),
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to load points");
+    req.log.error(errorCode(err), "Failed to load points");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -154,7 +161,7 @@ router.get("/points/:memberId/history", async (req, res) => {
     const reversed = await reversedIds(db, scope.householdId, rows.filter(canTakeBack).map(row => row.id));
     res.json(rows.map(row => formatTransaction(row, reversed)));
   } catch (err) {
-    req.log.error({ err }, "Failed to load point history");
+    req.log.error(errorCode(err), "Failed to load point history");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -180,7 +187,7 @@ router.put("/points/:memberId/goal", async (req, res) => {
     }
     res.json({ goal: result.goal });
   } catch (err) {
-    req.log.error({ err }, "Failed to set reward goal");
+    req.log.error(errorCode(err), "Failed to set reward goal");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -219,7 +226,7 @@ router.post("/points/:memberId/adjust", async (req, res) => {
     });
     res.status(201).json(formatTransaction(result.transaction, new Set()));
   } catch (err) {
-    req.log.error({ err }, "Failed to adjust points");
+    req.log.error(errorCode(err), "Failed to adjust points");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -239,7 +246,7 @@ router.put("/points/value", async (req, res) => {
     await setCentsPerPoint(db, scope.householdId, cents, scope.clerkId);
     res.json({ centsPerPoint: cents });
   } catch (err) {
-    req.log.error({ err }, "Failed to set point value");
+    req.log.error(errorCode(err), "Failed to set point value");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -276,7 +283,7 @@ router.post("/points/:memberId/to-wallet", async (req, res) => {
         res.status(201).json({ points: result.points, amountCents: result.cents });
     }
   } catch (err) {
-    req.log.error({ err }, "Failed to move points to wallet");
+    req.log.error(errorCode(err), "Failed to move points to wallet");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -303,7 +310,7 @@ router.post("/points/transactions/:id/take-back", async (req, res) => {
     }
     res.json({ points: result.points, reopened: result.reopened });
   } catch (err) {
-    req.log.error({ err }, "Failed to take back chore points");
+    req.log.error(errorCode(err), "Failed to take back chore points");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -331,7 +338,7 @@ router.post("/rewards", async (req, res) => {
     }).returning();
     res.status(201).json(formatReward(created));
   } catch (err) {
-    req.log.error({ err }, "Failed to create reward");
+    req.log.error(errorCode(err), "Failed to create reward");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -355,19 +362,17 @@ router.put("/rewards/:id", async (req, res) => {
     return;
   }
   try {
-    // Waiting requests keep the title, cost and dollars they were made with.
     // Leaving walletCents out keeps what the reward already pays.
-    const [updated] = await db.update(rewardsTable)
-      .set({ title: parsed.title, cost: parsed.cost, ...(money.value === undefined ? {} : { walletCents: money.value }) })
-      .where(and(eq(rewardsTable.id, id), eq(rewardsTable.householdId, scope.householdId)))
-      .returning();
+    const updated = await updateReward(db, {
+      householdId: scope.householdId, rewardId: id, title: parsed.title, cost: parsed.cost, walletCents: money.value,
+    });
     if (!updated) {
       res.status(404).json({ error: "Not found" });
       return;
     }
     res.json(formatReward(updated));
   } catch (err) {
-    req.log.error({ err }, "Failed to update reward");
+    req.log.error(errorCode(err), "Failed to update reward");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -391,7 +396,7 @@ router.delete("/rewards/:id", async (req, res) => {
     }
     res.status(204).send();
   } catch (err) {
-    req.log.error({ err }, "Failed to delete reward");
+    req.log.error(errorCode(err), "Failed to delete reward");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -412,7 +417,7 @@ router.post("/rewards/:id/redeem", async (req, res) => {
     if (result.kind === "ok") await recordRewardMoney(scope, result.request);
     sendDecision(res, result);
   } catch (err) {
-    req.log.error({ err }, "Failed to redeem reward");
+    req.log.error(errorCode(err), "Failed to redeem reward");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -429,13 +434,13 @@ router.post("/reward-requests/:id/approve", async (req, res) => {
     const decided = await approveRewardRequest(db, {
       householdId: scope.householdId, requestId, decidedBy: scope.clerkId,
     });
-    if (decided.kind === "ok" && decided.request.status === "approved") {
+    if (decided.kind === "ok" && !decided.already) {
       await recordForAccount(scope, { kind: "reward.approved", subjectMemberId: decided.request.memberId, target: decided.request.title });
       await recordRewardMoney(scope, decided.request);
     }
     sendDecision(res, decided);
   } catch (err) {
-    req.log.error({ err }, "Failed to approve reward request");
+    req.log.error(errorCode(err), "Failed to approve reward request");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -453,7 +458,7 @@ router.post("/reward-requests/:id/decline", async (req, res) => {
       householdId: scope.householdId, requestId, decidedBy: scope.clerkId,
     }));
   } catch (err) {
-    req.log.error({ err }, "Failed to decline reward request");
+    req.log.error(errorCode(err), "Failed to decline reward request");
     res.status(500).json({ error: "Internal server error" });
   }
 });

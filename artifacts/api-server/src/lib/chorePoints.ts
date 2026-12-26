@@ -16,7 +16,7 @@
  * - Only a parent can take points back or adjust them, and those may leave a
  *   balance negative on purpose (the parent decided it).
  */
-import { and, asc, desc, eq, gt, gte, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   db,
   choresTable,
@@ -361,7 +361,8 @@ export async function requestReward(
 }
 
 export type DecideResult =
-  | { kind: "ok"; request: typeof rewardRequestsTable.$inferSelect }
+  // `already`: it was approved before, so nothing was spent or paid this time.
+  | { kind: "ok"; request: typeof rewardRequestsTable.$inferSelect; already?: boolean }
   | { kind: "missing" }
   | { kind: "notPending"; status: string }
   | { kind: "notEnough"; available: number; cost: number };
@@ -399,7 +400,7 @@ export async function approveRewardRequest(
       eq(rewardRequestsTable.householdId, args.householdId),
     )).limit(1).for("update");
     if (!request) return { kind: "missing" };
-    if (request.status === "approved") return { kind: "ok", request };
+    if (request.status === "approved") return { kind: "ok", request, already: true };
     if (request.status !== "pending") return { kind: "notPending", status: request.status };
     const child = await findChild(tx, args.householdId, request.memberId, true);
     if (!child) return { kind: "missing" };
@@ -443,6 +444,34 @@ export async function declineRewardRequest(
     eq(rewardRequestsTable.householdId, args.householdId),
   )).limit(1);
   return existing ? { kind: "notPending", status: existing.status } : { kind: "missing" };
+}
+
+/**
+ * A parent edits a reward. Waiting requests keep the title, cost and dollars
+ * they were asked with, except that one asked for before the reward was money
+ * takes the new amount: otherwise approving it would spend the stars and pay
+ * nothing. `walletCents` undefined leaves the amount as it is.
+ */
+export async function updateReward(
+  ex: Executor,
+  args: { householdId: number; rewardId: number; title: string; cost: number; walletCents: number | null | undefined },
+): Promise<typeof rewardsTable.$inferSelect | null> {
+  return ex.transaction(async tx => {
+    const [updated] = await tx.update(rewardsTable)
+      .set({ title: args.title, cost: args.cost, ...(args.walletCents === undefined ? {} : { walletCents: args.walletCents }) })
+      .where(and(eq(rewardsTable.id, args.rewardId), eq(rewardsTable.householdId, args.householdId)))
+      .returning();
+    if (!updated) return null;
+    if (args.walletCents) {
+      await tx.update(rewardRequestsTable).set({ walletCents: args.walletCents }).where(and(
+        eq(rewardRequestsTable.householdId, args.householdId),
+        eq(rewardRequestsTable.rewardId, updated.id),
+        eq(rewardRequestsTable.status, "pending"),
+        isNull(rewardRequestsTable.walletCents),
+      ));
+    }
+    return updated;
+  });
 }
 
 /** A parent gives a reward straight away, spending the points now. */
