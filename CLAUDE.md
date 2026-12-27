@@ -683,6 +683,11 @@ swallowed for
     pills sit side by side. Local check: `__kioskFakeGame = "hype" |
     "vikings"`. Tests: `test:kiosk-game-hype` (web), `test:game-hype-speech`
     (api-server).
+  - **Family starting lineup** (AJ, 2026-12-26: "a pre game show"): the hype
+    opens with "At left couch, Holden!…" for each kid, oldest first
+    (`LINEUP_POSITIONS`), then the parents as coaches (`hypeLineup` /
+    `hypeShow`; first names from the summary's `kids` and `people`, plain
+    letters only; no kids = just the script). About 85 seconds in all.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
