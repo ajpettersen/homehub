@@ -32,8 +32,9 @@ import { kidRoutineDaysTable, kidRoutineStepsTable, kidRoutinesTable } from "@wo
 import { cleanExternalId, EXTERNAL_ID_RULE } from "./agentSync";
 import {
   GYM_ALL_DAY, GYM_POINTS_DEFAULT, ROUTINE_ICONS, ROUTINE_KIDS_MAX, ROUTINE_NAME_MAX, ROUTINE_POINTS_MAX, ROUTINE_SETS_DEFAULT,
-  ROUTINE_SETS_MAX, ROUTINES_MAX, STEP_TEXT_MAX, STEPS_MAX, childOf, countRoutines, lockHouseholdRoutines, type Executor, type RoutineIcon,
+  ROUTINE_SETS_MAX, ROUTINES_MAX, STEP_TEXT_MAX, STEPS_MAX, childOf, countRoutines, dayBit, lockHouseholdRoutines, realDate, type Executor, type RoutineIcon,
 } from "./kidRoutines";
+import { DATE_AHEAD_DAYS } from "./kidRoutines";
 import { cleanRoutineText, isScoreKind, SCORE_KINDS, type ScoreKind } from "./kidRoutines";
 import { rememberKeepScore, settleKeepScore } from "./kidExerciseScores";
 import { guessRoutineIcon } from "./routineIconGuess";
@@ -41,8 +42,7 @@ import { addMaintenanceDays } from "./maintenanceDates";
 
 export const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 const LONG_DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-/** How far ahead a one-day workout may be set. */
-export const DATE_AHEAD_DAYS = 60;
+export { DATE_AHEAD_DAYS };
 /** One-day workouts are deleted this long after their day. */
 const DATED_KEEP_DAYS = 14;
 /** Payout records (kid_routine_external_days) are kept this long. */
@@ -65,16 +65,6 @@ export interface GymWorkoutInput {
 type Parsed = { ok: true; value: GymWorkoutInput } | { ok: false; error: string };
 
 const utcToday = (now: Date) => now.toISOString().slice(0, 10);
-
-function realDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T12:00:00Z`);
-  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
-}
-
-function dayBit(date: string): number {
-  return 1 << new Date(`${date}T12:00:00Z`).getUTCDay();
-}
 
 /** `days` as names ("mon"…), oldest first from Sunday. */
 export function dayNames(days: number): string[] {

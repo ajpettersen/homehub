@@ -5,6 +5,14 @@ import {
   ROUTINES_MAX, ROUTINE_KIDS_MAX, copyRoutine, deleteRoutine, listRoutines, parseRoutineInput, saveRoutine, type SaveResult,
 } from "../lib/kidRoutines";
 import { deleteScore, listBests } from "../lib/kidExerciseScores";
+import { householdZones } from "../lib/householdClock";
+import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+
+/** The household's day: its own clock (Settings), else the browser's zone, else UTC. */
+async function householdToday(householdId: number, fromBrowser: unknown): Promise<string> {
+  const zone = (await householdZones([householdId])).get(householdId) ?? "UTC";
+  return dateInMaintenanceTimeZone(zone !== "UTC" ? zone : resolveMaintenanceTimeZone(fromBrowser) ?? "UTC");
+}
 
 // Kids' routines in the app (Kids → Routines). The family can see them; only a
 // linked parent (or the owner's assistant key, acting as him) can add, change,
@@ -48,7 +56,9 @@ router.post("/routines", async (req, res) => {
   try {
     const scope = requireApprovedLinkedAdult(res);
     if (!scope) return;
-    const parsed = parseRoutineInput(req.body);
+    // A "Just today" gym workout is checked against the household's own day.
+    const today = req.body?.date ? await householdToday(scope.householdId, req.body?.timezone) : undefined;
+    const parsed = parseRoutineInput(req.body, { today });
     if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;

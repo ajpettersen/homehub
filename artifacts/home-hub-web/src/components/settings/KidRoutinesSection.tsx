@@ -8,6 +8,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { ROUTINE_ICON_KEYS, ROUTINE_ICON_SET, routineIcon } from "@/components/kiosk/routineIcons";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { guessRoutineIcon } from "@/lib/routineIconGuess";
+import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
 // Kids → Routines: morning, after school and bedtime routines per kid, shown
 // on the kitchen's wall screen one step at a time while the window is open.
@@ -95,6 +96,8 @@ type Draft = {
   pointsSet: boolean;
   /** A one-day gym workout's date: shown, never changed here. */
   date: string | null;
+  /** A new gym workout for today only ("Just today"): sent as today's date; any weekday or preset makes it weekly. */
+  justToday?: boolean;
   steps: DraftStep[];
 };
 
@@ -247,9 +250,11 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   const moveTo = (showsOn: Place) => {
     // A one-day workout stays on the gym screen.
     if (!draft || draft.showsOn === showsOn || draft.date) return;
+    // The kitchen has no "Just today": it goes back to weekly on today's weekday.
+    const weekly = draft.justToday ? { justToday: false } : {};
     const allDay = draft.startsAt === ALL_DAY.startsAt && draft.endsAt === ALL_DAY.endsAt;
     setDraft({
-      ...draft, showsOn,
+      ...draft, ...weekly, showsOn,
       points: draft.pointsSet ? draft.points : DEFAULT_POINTS[showsOn],
       // The gym screen has no snowy-or-cold-day exercises.
       steps: showsOn === "gym" ? draft.steps.map(step => ({ ...step, onlyWhen: null })) : draft.steps,
@@ -270,6 +275,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       memberId: forMany ? draft.memberIds[0] : draft.memberId,
       ...(forMany ? { memberIds: draft.memberIds } : {}),
       name: draft.name, days: draft.days,
+      // "Just today": the browser's today; the server checks it against the household's day.
+      ...(!editingId && gym && draft.justToday ? { date: getLocalDateOnly(), timezone: getResolvedTimeZone() } : {}),
       ...(gym ? ALL_DAY : { startsAt: draft.startsAt, endsAt: draft.endsAt }),
       points: Number(draft.points || 0), showsOn: draft.showsOn, sets: draft.sets,
       steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null, keepScore: gym ? step.keepScore ?? null : null })),
@@ -283,7 +290,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       if (forMany && draft.memberIds.length > 1) setNotice(`Made one for each: ${names(draft.memberIds)}. Change each one on its own.`);
     }
   };
-  const names = (ids: string[]) => ids.map(id => kidById.get(id)?.name.split(" ")[0] ?? "a kid").join(", ");
+  const names = (ids: string[]) => ids.map(id => kidById.get(id)?.name.split(" ")[0] ?? "a kid").join(", ").replace(/, ([^,]+)$/, " and $1");
   /** Kids who already have a gym workout by this name (Copy to… skips them). */
   const hasIt = (routine: Routine, kidId: string) => (routines ?? []).some(other =>
     other.memberId === kidId && placeOf(other) === placeOf(routine) && sameName(other.name, routine.name));
@@ -329,10 +336,16 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   ].filter(Boolean);
   /** Who and when, said in words above Save. */
   const forWhom = !draft ? "" : forMany ? (draft.memberIds.length ? names(draft.memberIds) : "") : kidById.get(draft.memberId)?.name.split(" ")[0] ?? "";
-  const when = !draft ? "" : draft.date ? `only ${dateLabel(draft.date, true)}` : draft.days === 0 ? ""
-    : draft.days === 127 ? "every day" : `on ${daysLabel(draft.days)}`;
   const kitchenRoutines = (routines ?? []).filter(routine => placeOf(routine) === "kitchen");
   const gymRoutines = (routines ?? []).filter(routine => placeOf(routine) === "gym");
+  const today = getLocalDateOnly();
+  const todayBit = 1 << new Date().getDay();
+  const justToday = !!draft && !editingId && gymDraft && !!draft.justToday;
+  /** Kids picked who already have a gym workout today (both will show on the gym screen). */
+  const busyToday = !draft || !justToday ? [] : draft.memberIds.filter(id => gymRoutines.some(routine =>
+    routine.memberId === id && (routine.date ? routine.date === today : (routine.days & todayBit) !== 0)));
+  const when = !draft ? "" : justToday ? `only today, ${dateLabel(today, true)}` : draft.date ? `only ${dateLabel(draft.date, true)}` : draft.days === 0 ? ""
+    : draft.days === 127 ? "every day" : `on ${(PRESETS.find(preset => preset.days === draft.days)?.label.toLowerCase()) ?? daysLabel(draft.days)}`;
 
   /** The add or change form: below the list for a new one, in place of its row for a change. */
   const form = (draft: Draft) => (
@@ -433,21 +446,31 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             const on = (draft.days & (1 << index)) !== 0;
             return (
               <button key={index} type="button" aria-pressed={on} aria-label={DAY_NAMES[index]}
-                onClick={() => setDraft({ ...draft, days: draft.days ^ (1 << index) })}
-                className={`h-9 w-9 rounded-full text-sm font-bold ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
+                // From "Just today", a weekday makes it weekly on that day alone.
+                onClick={() => setDraft({ ...draft, justToday: false, days: justToday ? 1 << index : draft.days ^ (1 << index) })}
+                className={`h-9 w-9 rounded-full text-sm font-bold ${on && justToday ? "border-2 border-primary bg-background text-primary" : on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
                 {letter}
               </button>
             );
           })}
         </div>
         <div className="flex flex-wrap gap-1.5">
+          {/* A new gym workout can be for today only (it won't come back next week). */}
+          {!editingId && gymDraft && (
+            <button type="button" aria-pressed={justToday} onClick={() => setDraft({ ...draft, justToday: true, days: todayBit })}
+              className={`min-h-11 rounded-full border px-3 py-1 text-xs md:min-h-9 font-semibold ${justToday ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}>
+              Just today
+            </button>
+          )}
           {PRESETS.map(preset => (
-            <button key={preset.label} type="button" onClick={() => setDraft({ ...draft, days: preset.days })}
-              className={`min-h-9 rounded-full border px-3 py-1 text-xs md:min-h-0 font-semibold ${draft.days === preset.days ? "border-primary text-primary" : "border-border text-muted-foreground"}`}>
+            <button key={preset.label} type="button" onClick={() => setDraft({ ...draft, justToday: false, days: preset.days })}
+              className={`min-h-11 rounded-full border px-3 py-1 text-xs md:min-h-9 font-semibold ${!justToday && draft.days === preset.days ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}>
               {preset.label}
             </button>
           ))}
         </div>
+        {justToday && <p className="text-pretty text-sm text-muted-foreground">Only today, {dateLabel(today, true)}. It won't come back next week.</p>}
+        {busyToday.length > 0 && <p className="text-pretty text-sm text-muted-foreground">{names(busyToday)} already {busyToday.length === 1 ? "has" : "have"} a gym workout today. Both will show.</p>}
       </div>}
 
       <div className="space-y-2">

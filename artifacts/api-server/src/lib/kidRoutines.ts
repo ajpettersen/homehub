@@ -78,6 +78,11 @@ export interface RoutineInput {
   points: number;
   showsOn: RoutinePlace;
   sets: number;
+  /**
+   * A new gym workout for this one day only ("Just today" in the app; `on_date`, migration 0154), else null. Never on a
+   * change: an existing one-day workout keeps its date.
+   */
+  date?: string | null;
   /** keepScore undefined: not said (a replace that leaves it out keeps the kid's setting for those words). */
   steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null; keepScore?: ScoreKind | null }[];
 }
@@ -106,8 +111,27 @@ export function stepShowsToday(onlyWhen: string | null | undefined, snowOrCold: 
 
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
-/** A parent's routine from the app, checked. */
-export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInput } | { ok: false; error: string } {
+/** How far ahead a one-day gym workout may be set (the app's "Just today" and the assistant's `date`). */
+export const DATE_AHEAD_DAYS = 60;
+
+/** A real calendar date written YYYY-MM-DD. */
+export function realDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** The weekday bit (Sunday = 1) of a "YYYY-MM-DD". */
+export function dayBit(date: string): number {
+  return 1 << new Date(`${date}T12:00:00Z`).getUTCDay();
+}
+
+/**
+ * A parent's routine from the app, checked.
+ * `today`: the household's day, given only for a new routine; without it a `date` is refused. A dated routine is a
+ * gym workout for that one day, today to DATE_AHEAD_DAYS ahead, and its days are that date's weekday.
+ */
+export function parseRoutineInput(body: unknown, opts: { today?: string } = {}): { ok: true; value: RoutineInput } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Missing routine" };
   const input = body as Record<string, unknown>;
   const wanted = Array.isArray(input.memberIds) ? input.memberIds : [input.memberId];
@@ -117,9 +141,19 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
   const memberId = memberIds[0];
   const name = typeof input.name === "string" ? cleanRoutineText(input.name) : "";
   if (!name || name.length > ROUTINE_NAME_MAX) return { ok: false, error: `Name it (up to ${ROUTINE_NAME_MAX} characters)` };
-  const days = Number(input.days);
-  if (!Number.isInteger(days) || days < 1 || days > 127) return { ok: false, error: "Pick at least one day" };
   const absent = (value: unknown) => value === undefined || value === null || value === "";
+  let days = Number(input.days);
+  let date: string | null = null;
+  if (!absent(input.date)) {
+    if (!opts.today) return { ok: false, error: "A one-day workout keeps its day. Make a new one for another day." };
+    if (input.showsOn !== "gym") return { ok: false, error: "Just today is for gym workouts" };
+    if (typeof input.date !== "string" || !realDate(input.date)) return { ok: false, error: "That day isn't a real date" };
+    if (input.date < opts.today) return { ok: false, error: "That day is over. Pick today or a day ahead." };
+    if (input.date > addMaintenanceDays(opts.today, DATE_AHEAD_DAYS)) return { ok: false, error: `Pick a day in the next ${DATE_AHEAD_DAYS} days` };
+    date = input.date;
+    days = dayBit(date);
+  }
+  if (!Number.isInteger(days) || days < 1 || days > 127) return { ok: false, error: "Pick at least one day" };
   const showsOn = absent(input.showsOn) ? "kitchen"
     : (ROUTINE_PLACES as readonly string[]).includes(input.showsOn as string) ? input.showsOn as RoutinePlace : null;
   if (!showsOn) return { ok: false, error: "Pick where it shows: the kitchen's wall screen or the gym screen" };
@@ -150,7 +184,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
     // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it. Only gym exercises keep score.
     steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen, keepScore: gym ? keepScore : null });
   }
-  return { ok: true, value: { memberId, memberIds, name, days, startsAt, endsAt, points, showsOn, sets, steps } };
+  return { ok: true, value: { memberId, memberIds, name, days, startsAt, endsAt, points, showsOn, sets, steps, date } };
 }
 
 /** Whether a routine with this day mask (Sunday = 1) runs on a "YYYY-MM-DD". */
@@ -404,6 +438,9 @@ export async function saveRoutine(
     const withPlace = await canWritePlace(tx);
     if (!withPlace && args.input.showsOn !== "kitchen") return { kind: "needsMigration" };
     if (args.input.steps.some(step => step.keepScore) && !(await canWriteScore(tx))) return { kind: "needsMigration" };
+    // A one-day workout needs 0154's on_date; one is only ever made, never set on a change.
+    const date = args.id === undefined ? args.input.date ?? null : null;
+    if (date && !(await hasApiColumns(tx))) return { kind: "needsMigration" };
     // Not said: each kid's setting for those words stays (settleKeepScore), read before anything here changes.
     const settled = new Map<number, Array<ScoreKind | null>>();
     for (const memberId of kids) {
@@ -433,7 +470,13 @@ export async function saveRoutine(
       const made: RoutineJson[] = [];
       for (const memberId of kids) {
         const kinds = settled.get(memberId)!;
-        made.push(await insertRoutine(tx, args.householdId, { ...fields, memberId }, args.input.steps.map((step, i) => ({ ...step, keepScore: kinds[i] })), args.by, withPlace));
+        const routine = await insertRoutine(tx, args.householdId, { ...fields, memberId }, args.input.steps.map((step, i) => ({ ...step, keepScore: kinds[i] })), args.by, withPlace);
+        // "Just today": that one day, like the assistant's dated workouts (deleted two weeks after it).
+        if (date) {
+          await tx.execute(sql`UPDATE kid_routines SET on_date = ${date}::date WHERE id = ${Number(routine.id)}`);
+          routine.date = date;
+        }
+        made.push(routine);
       }
       return { kind: "ok", routine: made[0], copies: made.slice(1) };
     }

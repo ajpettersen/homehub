@@ -32,6 +32,20 @@ globalThis.Date = class extends RealDate {
 const TODAY = "2026-12-24";
 const NEXT_THURSDAY = "2026-12-31";
 
+// ── The app's "Just today" (parseRoutineInput with the household's day) ──────────
+{
+  const gym = { memberIds: [6], name: "Quick", days: 127, showsOn: "gym", steps: [{ text: "Run", icon: "run" }] };
+  const err = (body: unknown, today?: string) => { const parsed = parseRoutineInput(body, { today }); return parsed.ok ? null : parsed.error; };
+  assert.equal(err({ ...gym, date: "2026-12-23" }, TODAY), "That day is over. Pick today or a day ahead.", "yesterday is past");
+  assert.equal(err({ ...gym, date: "2026-02-30" }, TODAY), "That day isn't a real date");
+  assert.equal(err({ ...gym, date: "2027-03-01" }, TODAY), "Pick a day in the next 60 days");
+  assert.equal(err({ ...gym, showsOn: "kitchen", startsAt: "06:00", endsAt: "07:00", date: TODAY }, TODAY), "Just today is for gym workouts");
+  assert.match(err({ ...gym, date: TODAY }) ?? "", /keeps its day/, "a change (no household day) can't set a date");
+  assert.equal(err({ ...gym, date: null }, TODAY), null, "no date: weekly, as before");
+  const weekly = parseRoutineInput({ ...gym, date: "" }, { today: TODAY });
+  assert.ok(weekly.ok && weekly.value.date === null && weekly.value.days === 127);
+}
+
 // ── checking a body ───────────────────────────────────────────────────────────
 const body = {
   memberIds: ["1", 5], title: "  Christmas   workout ", sets: 3, stars: 2, date: TODAY,
@@ -144,8 +158,27 @@ try {
     assert.ok(paidBefore.kind === "ok" && paidBefore.pointsEarned === 3, "a finish pays before 0154 too");
     assert.equal(await countRoutines(tx, H, NOW), 2);
 
+    // The app's "Just today" needs 0154's on_date: refused, nothing made.
+    const justTodayBefore = parseRoutineInput({ memberIds: [6], name: "Quick", days: 127, showsOn: "gym", date: TODAY, steps: [{ text: "Run", icon: "run" }] }, { today: TODAY });
+    assert.ok(justTodayBefore.ok);
+    assert.equal((await saveRoutine(tx, { householdId: H, input: justTodayBefore.value, by: "p" })).kind, "needsMigration");
+    assert.equal((await listRoutines(tx, H)).length, 2);
+
     await tx.execute(sql.raw(m0154));
     await tx.execute(sql.raw(m0154)); // safe to run twice
+
+    // ── The app's "Just today": a gym workout for that one day, for each kid picked ──
+    {
+      const parsed = parseRoutineInput({ memberIds: [6, 1], name: "Quick", days: 127, showsOn: "gym", date: TODAY, steps: [{ text: "Run", icon: "run" }] }, { today: TODAY });
+      assert.ok(parsed.ok && parsed.value.days === 1 << 4 && parsed.value.date === TODAY, "its days are the date's weekday (Thursday)");
+      const saved = await saveRoutine(tx, { householdId: H, input: parsed.value, by: "p" });
+      assert.ok(saved.kind === "ok" && saved.routine.date === TODAY && saved.copies.length === 1 && saved.copies[0].date === TODAY, "both kids' are dated");
+      const ids = [saved.routine.id, ...saved.copies.map(copy => copy.id)];
+      assert.equal((await gymKidWorkouts(tx, H, TODAY)).filter(w => ids.includes(String(w.id))).length, 2, "on the gym screen today");
+      assert.equal((await gymKidWorkouts(tx, H, NEXT_THURSDAY)).filter(w => ids.includes(String(w.id))).length, 0, "not next Thursday");
+      assert.ok((await listRoutines(tx, H)).filter(r => ids.includes(r.id)).every(r => r.date === TODAY), "the app's list shows its day");
+      for (const id of ids) await tx.execute(sql`DELETE FROM kid_routines WHERE id = ${Number(id)}`);
+    }
 
     // ── One workout for two kids, for today only, by the assistant's id ──
     const first = await putGymWorkoutByExternalId(tx, { householdId: H, externalId: "harper-1", input: inputOf(), by: "agent" }, NOW);

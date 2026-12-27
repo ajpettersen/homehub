@@ -30,7 +30,7 @@ const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl) throw new Error("DATABASE_URL must point at a development database");
 const schema = `kiosk_gym_bests_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = (name: string) => readFile(path.resolve(process.cwd(), `../../lib/db/migrations/${name}`), "utf8");
-const [m0144, m0148, m0151, m0155] = await Promise.all(["0144_kid_routine_starts.sql", "0148_gym_screen_settings.sql", "0151_gym_kid_workouts.sql", "0155_kid_exercise_bests.sql"].map(migration));
+const [m0144, m0148, m0151, m0154, m0155] = await Promise.all(["0144_kid_routine_starts.sql", "0148_gym_screen_settings.sql", "0151_gym_kid_workouts.sql", "0154_gym_kid_workouts_api.sql", "0155_kid_exercise_bests.sql"].map(migration));
 
 const PAIRING_KEY = `gym-bests-test-key-${crypto.randomBytes(8).toString("hex")}`;
 const ZONE = "America/Chicago";
@@ -101,7 +101,7 @@ try {
   const { pool } = await import("@workspace/db");
   const { readHouseholdTopic } = await import("../src/lib/voiceHouseholdData");
   const { resetScoreMemory, SCORES_KEPT, SCORES_PER_MINUTE, BESTS_LIST_EXERCISES } = await import("../src/lib/kidExerciseScores");
-  const { dateInMaintenanceTimeZone } = await import("../src/lib/maintenanceDates");
+  const { addMaintenanceDays, dateInMaintenanceTimeZone } = await import("../src/lib/maintenanceDates");
   closePool = () => pool.end();
   server = app.listen(0);
   await new Promise(resolve => server!.once("listening", resolve));
@@ -168,6 +168,24 @@ try {
   ok(await call("DELETE", `/routines/${plain.id}`), 204, "tidy up");
   await admin.query(m0155);
   await admin.query(m0155); // safe to run twice
+
+  // --- Kids → Routines → + Gym workout → "Just today": the household's day, parents only ----------
+  {
+    const quick = { memberIds: [3], name: "Quick", days: EVERY_DAY, showsOn: "gym", steps: [{ text: "Dribble for 2 minutes", icon: "ball" }], timezone: ZONE };
+    ok(await call("POST", "/routines", { ...quick, date: today }, "kid"), 403, "a kid's account can't");
+    ok(await call("POST", "/routines", { ...quick, date: addMaintenanceDays(today, -1) }), 400, "yesterday is over");
+    ok(await call("POST", "/routines", { ...quick, showsOn: "kitchen", startsAt: "06:00", endsAt: "07:00", date: today }), 400, "not for the kitchen");
+    ok(await call("POST", "/routines", { ...quick, date: today }), 503, "before 0154: not switched on, nothing made");
+    await admin.query(m0154);
+    const one = ok(await call("POST", "/routines", { ...quick, date: today }), 201, "just today");
+    assert.equal(one.date, today);
+    assert.equal(one.days, 1 << new Date(`${today}T12:00:00Z`).getUTCDay(), "today's weekday");
+    assert.ok((await kidsAt()).some(kid => kid.id === one.id), "on the gym screen today");
+    ok(await call("PUT", `/routines/${one.id}`, { ...quick, date: addMaintenanceDays(today, 1) }), 400, "a change can't move its day");
+    const kept = ok(await call("PUT", `/routines/${one.id}`, { ...quick, name: "Quick one", days: one.days }), 200, "a change keeps its day");
+    assert.equal(kept.date, today);
+    ok(await call("DELETE", `/routines/${one.id}`), 204, "tidy up");
+  }
 
   // --- Kids → Routines: parents switch it on, gym exercises only ----------------------------------
   ok(await call("POST", "/routines", workout, "kid"), 403, "a kid's account can't");
