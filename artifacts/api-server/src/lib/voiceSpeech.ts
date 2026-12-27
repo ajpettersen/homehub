@@ -63,6 +63,17 @@ export function speechSoundId(sound: SpeechSound): string {
   return sound.style === DEFAULT_SPEECH_STYLE ? sound.voice : `${sound.voice}+${sound.style}`;
 }
 
+/**
+ * The pregame show's co-host (lib/gameShows.ts): a second stock voice, always
+ * another one than the household's and of the other kind (low beside a high
+ * one, high beside a low one), in the household's style. The screen only ever
+ * asks for the role; which voice it is is decided here.
+ */
+const LOW_VOICES: readonly SpeechVoice[] = ["cedar", "ash", "echo", "ballad", "verse"];
+export function cohostSound(sound: SpeechSound): SpeechSound {
+  return { voice: LOW_VOICES.includes(sound.voice) ? "marin" : "cedar", style: sound.style };
+}
+
 /** Longest line spoken in one go (the voice step's answers are capped at 420). */
 export const SPEECH_MAX_CHARS = 450;
 export const SPEECH_TIMEOUT_MS = 10_000;

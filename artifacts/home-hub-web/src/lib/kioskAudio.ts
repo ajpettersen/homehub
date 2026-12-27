@@ -470,6 +470,11 @@ type Line = {
   fetches?: AbortController[];
   /** A part of the game hype (speak's `purpose`): the server also counts it against the hype's own cap. */
   hype?: boolean;
+  /**
+   * A line of a supplied pregame show (speak's `role`): Homie's or the co-host's. The server picks the co-host's
+   * voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
+   */
+  role?: "host" | "cohost";
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -668,7 +673,8 @@ interface StreamedPart {
 
 function streamPart(text: string, line?: Line): StreamedPart {
   // Said before in this voice (lib/kioskSpeechMemory.ts): play it at once.
-  const kept = rememberedSpeech(text);
+  const cohost = line?.role === "cohost";
+  const kept = cohost ? null : rememberedSpeech(text);
   if (kept) {
     keptPlays++;
     return { pieces: [...kept], finished: true, ok: true, wake: () => undefined };
@@ -691,7 +697,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
       const response = await fetch(routes.stream, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(line?.hype ? { text, hype: true } : { text }),
+        body: JSON.stringify(line?.hype ? { text, hype: true, role: line.role } : { text }),
         cache: "no-store",
         signal: controller.signal,
       });
@@ -700,7 +706,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
         return done(false);
       }
       const voice = response.headers.get("X-Speech-Voice");
-      noteSpeechVoice(voice);
+      if (!cohost) noteSpeechVoice(voice);
       // Only a line the server sent whole (made and checked before) is kept: a
       // stream can stop early, and a cut-off line must never be replayed.
       const whole = response.headers.get("X-Speech-Whole") === "1";
@@ -728,7 +734,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
         part.pieces.push(samples);
         part.wake();
       }
-      if (whole && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
+      if (whole && !cohost && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
       done(true);
     } catch {
       done(false);
@@ -791,7 +797,7 @@ async function speakNow(line: Line): Promise<void> {
       }
       return;
     }
-    if (!line.streams && tabletVoiceInUse()) {
+    if (!line.streams && tabletVoiceInUse() && line.role !== "cohost") {
       // "Tablet's own voice": the whole line at once, once the server has cleared it. A
       // line it refused isn't said; only a tablet that couldn't speak falls back to the OpenAI voice.
       if (!(await clearedForDevice(line))) return;
@@ -827,18 +833,24 @@ async function speakNow(line: Line): Promise<void> {
  * Says it after anything already being said. Resolves when it has been said
  * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
  * `after`: it waits for that too (the game-time chant's claps), while its
- * audio is already being asked for (use with `prefetch`).
+ * audio is already being asked for (use with `prefetch`). `role`: a line of a
+ * supplied pregame show, asked for whole; the co-host's is the server's voice
+ * even with "Tablet's own voice" chosen (the tablet has only one), and the
+ * tablet says it only if the server couldn't.
  */
 export function speak(
   text: string,
   owner: string | null = null,
   onFirstSound?: (at: number) => void,
-  options: { prefetch?: boolean; after?: Promise<unknown>; purpose?: "hype" } = {},
+  options: { prefetch?: boolean; after?: Promise<unknown>; purpose?: "hype"; role?: "host" | "cohost" } = {},
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound, ...(options.purpose === "hype" ? { hype: true } : {}) };
-  if (tabletVoiceInUse()) {
+  const line: Line = {
+    text: trimmed, parts: options.role ? [clipForSpeech(trimmed)] : speechParts(trimmed), owner, cancelled: false, onFirstSound,
+    ...(options.purpose === "hype" ? { hype: true, role: options.role } : {}),
+  };
+  if (tabletVoiceInUse() && line.role !== "cohost") {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.
     void clearedForDevice(line);
   } else if (options.prefetch && audioContext()?.state === "running") {

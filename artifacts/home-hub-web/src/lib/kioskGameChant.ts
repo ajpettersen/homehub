@@ -25,6 +25,21 @@ export interface ChantGame {
   teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number;
   /** A Vikings football game in the NFL's months (the server's rule): the game hype may end "Skol!". Only present when true. */
   skol?: true;
+  /** A pregame show supplied for this game: Homie's ("host") and the co-host's lines. Only present when it's whole. */
+  show?: ShowLine[];
+}
+
+export interface ShowLine { role: "host" | "cohost"; text: string }
+
+/** The server's limits (lib/gameShowRules.ts), checked again: a show that isn't quite right is no show. */
+function showLines(value: unknown): ShowLine[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 24) return null;
+  const lines: ShowLine[] = [];
+  for (const line of value as Array<{ role?: unknown; text?: unknown } | null>) {
+    if ((line?.role !== "host" && line?.role !== "cohost") || typeof line.text !== "string" || !line.text.trim() || line.text.length > 200) return null;
+    lines.push({ role: line.role, text: line.text });
+  }
+  return lines;
 }
 
 /** The chant starts this long before the game, and its pop-up stays until the start. */
@@ -41,14 +56,19 @@ export const CHANTS_PER_DAY = 3;
 /** summary.game, checked (it's the server's, but an odd one must never break the screen). */
 export function chantGame(value: unknown): ChantGame | null {
   if (!value || typeof value !== "object") return null;
-  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown };
+  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown; show?: unknown };
   const teamShort = typeof game.teamShort === "string" ? game.teamShort.replace(/\s+/g, " ").trim() : "";
   // No ":" (the server never sends one): chantedLately reads the team back out of "game:<team>:<start>".
   if (!teamShort || teamShort.length > 40 || teamShort.includes(":")) return null;
   const at = typeof game.startsAt === "string" ? Date.parse(game.startsAt) : Number.NaN;
   if (!Number.isFinite(at)) return null;
   const sport = SPORTS.includes(game.sport as ChantSport) ? game.sport as ChantSport : "other";
-  return { teamShort, sport, startsAt: game.startsAt as string, at, ...(game.skol === true && sport === "football" ? { skol: true as const } : {}) };
+  const show = showLines(game.show);
+  return {
+    teamShort, sport, startsAt: game.startsAt as string, at,
+    ...(game.skol === true && sport === "football" ? { skol: true as const } : {}),
+    ...(show ? { show } : {}),
+  };
 }
 
 /** One per game: the team and its start. */

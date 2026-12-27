@@ -25,6 +25,12 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // "top", "drop"), "turn" or "home": the wake listener hears the room while
 // the hype plays, and "stop" ends it.
 //
+// A pregame show supplied for a game (AJ, 2026-12-26: "homie talking with
+// someone else like a pregame show", "Harper could add the games in";
+// summary.game.show, api-server lib/gameShows.ts) plays instead of the script:
+// Homie and a co-host, up to a few minutes with the lineup. However
+// long it is, the hype is over when the game starts (nextShowLine).
+//
 // Pure (no React or browser), so test/kiosk-game-hype.test.mjs runs it as is.
 
 /** The button is there from this long before the start until the start. */
@@ -38,10 +44,9 @@ export const GAME_HYPE_KEY = "homehub.kiosk.gameHype";
 /** Longest line handed to speak() at a time (it splits it again: first sentence, then the rest). */
 export const HYPE_LINE_MAX = 200;
 /**
- * The game pop-up's own time up: the window, plus room for a hype started
- * just before the start to keep its Stop button past the start. (The summary
- * drops a game once it starts, at most a minute later, and that stops the
- * hype: hypeLostItsGame.)
+ * The game pop-up's own time up: the window, with room to spare. (A hype ends
+ * by the start: nextShowLine, and the player's own check. The summary drops a
+ * game once it starts, and that would stop it too: hypeLostItsGame.)
  */
 export const HYPE_POPUP_SHOW_MS = HYPE_LEAD_MS + 3 * 60_000;
 
@@ -187,6 +192,39 @@ export function gameSpeech(game: ChantGame): string | null {
 /** The whole show: the family's lineup, then the speech for this game, else the usual script. */
 export function hypeShow(game: ChantGame, family: HypeFamily): string {
   return [hypeLineup(family), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
+}
+
+/** One line for speak(): a supplied show's line says who has it (and is asked for whole); the lineup and scripts have none. */
+export interface HypeLine { text: string; role?: "host" | "cohost" }
+
+/** What the button plays, line by line: the lineup, then the show supplied for this game, else its speech or script. */
+export function hypeShowLines(game: ChantGame, family: HypeFamily): HypeLine[] {
+  if (!game.show) return hypeLines(hypeShow(game, family)).map(text => ({ text }));
+  return [...hypeLines(hypeLineup(family)).map(text => ({ text })), ...game.show];
+}
+
+/** About how long a line takes to say, a little on the long side, with the breath after it. */
+export function hypeLineMs(text: string): number {
+  return 700 + text.length * 75;
+}
+/** The claps before the first line. */
+export const CLAPS_MS = 2_000;
+/** One round of claps and "Skol!", or the two rounds of claps that end the others. */
+export const CLOSING_ROUND_MS = 3_500;
+
+/**
+ * Which line comes after line `index - 1`, which has just begun, with `msLeft`
+ * until the game starts: the next one while it, the last line and the closing
+ * (`closingMs`) still fit; else straight to the last line, so a show started
+ * late still ends properly; null when even that doesn't fit.
+ */
+export function nextShowLine(lines: readonly HypeLine[], index: number, msLeft: number, closingMs: number): number | null {
+  if (index >= lines.length) return null;
+  const last = lines.length - 1;
+  const left = msLeft - (index > 0 ? hypeLineMs(lines[index - 1].text) : CLAPS_MS);
+  const ending = hypeLineMs(lines[last].text);
+  if (index < last && hypeLineMs(lines[index].text) + ending + closingMs <= left) return index;
+  return ending <= left ? last : null;
 }
 
 /** How many times the show's closing chant goes "clap, clap… Skol!": only where the server allows "Skol!". */

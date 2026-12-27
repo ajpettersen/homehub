@@ -28,6 +28,7 @@ import {
   wasIssuedLine,
   TABLET_VOICE,
   speechSoundId,
+  cohostSound,
   type ConnectRealtime,
   type SpeechSound,
 } from "../lib/voiceSpeech";
@@ -385,7 +386,7 @@ router.post("/kiosk/voice/speak-check", requireKioskPairing, async (req, res) =>
 });
 
 /**
- * POST /api/kiosk/voice/speak-stream {text, hype?} — the same line as raw 24 kHz
+ * POST /api/kiosk/voice/speak-stream {text, hype?, role?} — the same line as raw 24 kHz
  * 16-bit mono PCM, streamed as it's made, so the screen starts talking about
  * a second sooner. Same checks, caps, cache and sharing as /speak; audio goes
  * out only as far as the model's transcript matches the line. Fails before
@@ -425,13 +426,17 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     // A part of the game hype (the "Hype us up!" button): checked like any line, and made fresh
     // it also counts against the hype's own cap (HYPE_SPEECH_LIMITS).
     const hype = req.body?.hype === true;
-    const sound = speechSoundOf(await getVoiceSettings(scope.householdId));
+    // A line of a supplied pregame show (lib/gameShows.ts): Homie's ("host") or the co-host's. Only a
+    // role, never a voice; and always moderated, whatever its words look like, since they came from outside.
+    const role = hype && (req.body?.role === "host" || req.body?.role === "cohost") ? req.body.role as "host" | "cohost" : null;
+    const household = speechSoundOf(await getVoiceSettings(scope.householdId));
+    const sound = role === "cohost" ? cohostSound(household) : household;
     // Voice and style ("marin", "marin+hype"): the screen keeps lines only for the sound they were said in.
     voiceName = speechSoundId(sound);
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, sound, {
-      checked: await alreadyChecked(scope.householdId, text),
+      checked: role ? false : await alreadyChecked(scope.householdId, text),
       limits: hype ? HYPE_SPEECH_RULES : SPEECH_LIMITS,
       signal: cancel.signal,
       onAudio: send,

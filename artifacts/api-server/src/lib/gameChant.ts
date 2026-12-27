@@ -15,7 +15,8 @@
 //
 // The screen gets { teamShort, sport, startsAt } for today's next game: never a title, an
 // opponent, a calendar or a link (plus `skol: true` for a Vikings football game in the NFL's
-// months, for the game hype's last word). Never log titles or which team matched.
+// months, for the game hype's last word). A game supplied with a pregame show (lib/gameShows.ts)
+// counts too, calendar or not, and routes/kiosk.ts then adds its lines. Never log titles or which team matched.
 //
 // Pure: no database, no fetching (routes/kiosk.ts passes the events in), so tests run it as is.
 import { dateInMaintenanceTimeZone } from "./maintenanceDates";
@@ -184,13 +185,8 @@ export interface TeamMatch {
   vikings?: true;
 }
 
-/**
- * A matcher for the household's teams (in Settings' order), or null with none. It names the
- * household's team in a title, never the opponent: only the household's own teams are looked for.
- * A full name or a nickname that's only a team ("Timberwolves") beats an everyday-word nickname
- * ("Wild"); then the team listed first wins.
- */
-export function teamMatcher(teams: Array<{ league: string; name: string; id?: string }>): ((title: string) => TeamMatch | null) | null {
+/** The household's teams in Settings' order; one team in several leagues (the Gophers) is one group. */
+function teamGroups(teams: Array<{ league: string; name: string; id?: string }>): TeamGroup[] {
   const groups: TeamGroup[] = [];
   for (const team of teams) {
     const words = teamWords(team.name);
@@ -205,6 +201,33 @@ export function teamMatcher(teams: Array<{ league: string; name: string; id?: st
     }
     groups.push({ ...words, sports: sport ? [sport] : [], order: groups.length, vikings: isVikings(team) });
   }
+  return groups;
+}
+
+/** The short names of the household's teams, in Settings' order. */
+export function teamShorts(teams: Array<{ league: string; name: string; id?: string }>): string[] {
+  return teamGroups(teams).map(group => group.short);
+}
+
+/**
+ * One of the household's teams by name ("Vikings", "Minnesota Vikings"), for a supplied pregame
+ * show (lib/gameShows.ts): its short name and the sports it plays. Null when it isn't theirs.
+ */
+export function householdTeam(teams: Array<{ league: string; name: string; id?: string }>, name: string): { short: string; sports: GameSport[] } | null {
+  const key = normalizeTitle(name);
+  if (!key) return null;
+  const group = teamGroups(teams).find(entry => normalizeTitle(entry.short) === key || entry.strong.includes(key) || entry.weak.includes(key));
+  return group ? { short: group.short, sports: [...group.sports] } : null;
+}
+
+/**
+ * A matcher for the household's teams (in Settings' order), or null with none. It names the
+ * household's team in a title, never the opponent: only the household's own teams are looked for.
+ * A full name or a nickname that's only a team ("Timberwolves") beats an everyday-word nickname
+ * ("Wild"); then the team listed first wins.
+ */
+export function teamMatcher(teams: Array<{ league: string; name: string; id?: string }>): ((title: string) => TeamMatch | null) | null {
+  const groups = teamGroups(teams);
   if (groups.length === 0) return null;
   return (title: string) => {
     const text = normalizeTitle(title);
@@ -236,6 +259,9 @@ export interface FamilyEventLike extends CalendarEventLike { kind?: "family" | "
 /** The same team within this long is the same game (a family calendar's copy and the schedule's). */
 export const SAME_GAME_MS = 2 * 60 * 60_000;
 
+/** A game a parent or the assistant supplied with a pregame show (lib/gameShows.ts): the team's short name, sport and start. */
+export interface SuppliedGame { team: string; sport: GameSport; startsAt: string }
+
 /**
  * Today's next game (household's day, `timeZone`) that hasn't started, for a team in `teams`,
  * that no other family event covers. Null when there's none.
@@ -251,6 +277,8 @@ export function gameToday(input: {
   family: FamilyEventLike[];
   /** Game schedule calendars' events (Settings → "Game schedule"). */
   schedules: CalendarEventLike[];
+  /** Games supplied with a pregame show, for one of `teams`: a game even when no calendar has it. */
+  supplied?: SuppliedGame[];
   now: Date;
   timeZone: string;
 }): GameToday | null {
@@ -258,29 +286,41 @@ export function gameToday(input: {
   if (!match) return null;
   const today = dateInMaintenanceTimeZone(input.timeZone, input.now);
   const nowMs = input.now.getTime();
-  interface Found extends TeamMatch { at: number; schedule: boolean }
+  /** Whose time wins for one game: a supplied show's (checked for this very game), a schedule's, the family's. */
+  interface Found extends TeamMatch { at: number; source: 0 | 1 | 2 }
   const found: Found[] = [];
-  const consider = (event: CalendarEventLike, schedule: boolean) => {
+  // Today's, and kept up to two hours after the start, only so later copies of the same game merge into it.
+  const counts = (at: number) => Number.isFinite(at) && at > nowMs - SAME_GAME_MS
+    && dateInMaintenanceTimeZone(input.timeZone, new Date(at)) === today;
+  const consider = (event: CalendarEventLike, source: 0 | 1) => {
     if (event.allDay) return;
     const at = Date.parse(event.start);
-    // Kept up to two hours after the start, only so later copies of the same game merge into it.
-    if (!Number.isFinite(at) || at <= nowMs - SAME_GAME_MS) return;
-    if (dateInMaintenanceTimeZone(input.timeZone, new Date(at)) !== today) return;
+    if (!counts(at)) return;
     const team = match(event.title);
-    if (team) found.push({ ...team, at, schedule });
+    if (team) found.push({ ...team, at, source });
   };
-  for (const event of input.family) if (event.kind !== "work") consider(event, false);
-  for (const event of input.schedules) consider(event, true);
+  for (const event of input.family) if (event.kind !== "work") consider(event, 0);
+  for (const event of input.schedules) consider(event, 1);
+  if (input.supplied?.length) {
+    const groups = teamGroups(input.teams);
+    for (const game of input.supplied) {
+      const at = Date.parse(game.startsAt);
+      const group = groups.find(entry => entry.short === game.team);
+      // A team taken out of Settings since takes its supplied games with it.
+      if (!group || !counts(at)) continue;
+      found.push({ short: group.short, sport: game.sport, order: group.order, at, source: 2, ...(group.vikings && game.sport === "football" ? { vikings: true as const } : {}) });
+    }
+  }
   if (found.length === 0) return null;
 
-  // One per game: the same team within two hours (a game that already started included). A game
-  // schedule's time is the official one.
+  // One per game: the same team within two hours (a game that already started included). A supplied
+  // show's time wins, then a game schedule's (the official one), then the family calendar's.
   found.sort((a, b) => a.at - b.at || a.order - b.order);
   const games: Found[] = [];
   for (const game of found) {
     const same = games.findIndex(kept => kept.short === game.short && Math.abs(kept.at - game.at) < SAME_GAME_MS);
     if (same === -1) games.push(game);
-    else if (game.schedule && !games[same].schedule) games[same] = game;
+    else if (game.source > games[same].source) games[same] = game;
   }
 
   // Out at the start: another family event (timed, not work, not a game) covers it.

@@ -4,7 +4,8 @@ import { overlayUp } from "@/lib/kioskCelebrate";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  GAME_HYPE_KEY, hypeCovered, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeShow, hypeWindow, readHypeMemory, skolRounds, type HypeFamily, type HypeMemory,
+  CLOSING_ROUND_MS, GAME_HYPE_KEY, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeWindow, nextShowLine, readHypeMemory, skolRounds, type HypeFamily,
+  type HypeLine, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { kioskCameraOpen } from "./KioskCameraView";
@@ -21,8 +22,8 @@ import { kioskCameraOpen } from "./KioskCameraView";
 // PIN pad (all through the hook's stop), its game leaving the summary (it
 // started, moved, or the Sports switch went off: the hook, hypeLostItsGame), a
 // camera view, any `data-kiosk-overlay` (the bus countdown, a ringing timer's
-// overlay) or 10 PM, when the night clock covers Stop (the watch below,
-// hypeCovered).
+// overlay), 10 PM, when the night clock covers Stop, or the game's start (the
+// watch below, hypeCovered).
 
 /** Who the hype's lines belong to in the speech queue, so stopping it drops only them. */
 export const HYPE_OWNER = "hype";
@@ -69,7 +70,8 @@ export function writeHypeMemory(memory: HypeMemory): void {
 
 /** The hook's word on which game's pop-up is up, and whether the screen is busy. */
 export function publishGameHype(game: ChantGame | null, busy: boolean): void {
-  const same = game && state.game && chantKey(game) === chantKey(state.game) && game.skol === state.game.skol;
+  const same = game && state.game && chantKey(game) === chantKey(state.game) && game.skol === state.game.skol
+    && JSON.stringify(game.show) === JSON.stringify(state.game.show);
   set({ game: same ? state.game : game, busy, playsLeft: game ? hypePlaysLeft(readHypeMemoryNow(), game) : 0 });
 }
 
@@ -103,8 +105,10 @@ export function stopGameHype(): void {
 }
 
 /**
- * The "Hype us up!" button: claps, about a minute of hype in Homie's voice
- * (each line asked for while the one before plays), claps again. Call it in
+ * The "Hype us up!" button: claps, the family's lineup, then the pregame show
+ * supplied for this game (Homie and a co-host, up to a few minutes) or
+ * the usual script (about a minute), each line asked for while the one before
+ * plays, then claps again; over by the time the game starts. Call it in
  * the tap, so sound that was held back until a touch can start. A play counts
  * when it starts (so a stop or a reload still counts it); none starts while
  * the screen is busy, outside the fifteen minutes, in quiet hours or with no
@@ -136,11 +140,11 @@ export async function startGameHype(): Promise<void> {
   const stopped = () => run !== token || kioskSpeechStoppedAll() !== allStops;
   const watch = window.setInterval(() => {
     if (stopped()) window.clearInterval(watch);
-    // Anything that covers Stop (an overlay, a camera, the night clock from 10 PM) ends it at once.
-    else if (hypeCovered(new Date(), overlayUp(), kioskCameraOpen())) stopGameHype();
+    // Anything that covers Stop (an overlay, a camera, the night clock from 10 PM), and the game's start, ends it at once.
+    else if (Date.now() >= game.at || hypeCovered(new Date(), overlayUp(), kioskCameraOpen())) stopGameHype();
   }, WATCH_MS);
   try {
-    await playHype(hypeLines(hypeShow(game, family)), stopped, skolRounds(game));
+    await playHype(hypeShowLines(game, family), stopped, skolRounds(game), () => game.at - Date.now());
   } finally {
     window.clearInterval(watch);
     // Over, or everything was stopped: let go (a stopGameHype in between already did).
@@ -148,22 +152,34 @@ export async function startGameHype(): Promise<void> {
   }
 }
 
-/** Claps, each line queued as the one before starts (so its audio is made meanwhile), then claps twice (the Vikings: claps and "Skol!", a few rounds). */
-async function playHype(lines: string[], stopped: () => boolean, skols: number): Promise<void> {
+/**
+ * Claps, each line queued as the one before starts (so its audio is made
+ * meanwhile), then claps twice (the Vikings: claps and "Skol!", a few rounds).
+ * With little time left before the start it goes straight to the last line,
+ * and leaves out what doesn't fit after it.
+ */
+async function playHype(lines: HypeLine[], stopped: () => boolean, skols: number, msLeft: () => number): Promise<void> {
   const said: Promise<void>[] = [];
-  const queued = new Set<number>();
-  const queue = (index: number, after?: Promise<unknown>) => {
-    if (index >= lines.length || queued.has(index) || stopped()) return;
-    queued.add(index);
+  const closingMs = Math.max(1, skols) * CLOSING_ROUND_MS;
+  let upTo = -1;
+  const queue = (from: number, after?: Promise<unknown>) => {
+    if (from <= upTo || stopped()) return;
+    const index = nextShowLine(lines, from, msLeft(), closingMs);
+    // Nothing more fits, or it was the last: later calls for the lines before it do nothing.
+    upTo = index ?? lines.length;
+    if (index === null) return;
+    const { text, role } = lines[index];
     // The next line is queued at this one's first sound, or when it ends if it never made one.
-    const done = speak(lines[index], HYPE_OWNER, () => queue(index + 1), { prefetch: true, purpose: "hype", after });
+    const done = speak(text, HYPE_OWNER, () => queue(index + 1), { prefetch: true, purpose: "hype", role, after });
     said.push(done);
     void done.then(() => queue(index + 1));
   };
-  queue(0, playClaps());
+  const opening = playClaps();
+  queue(0, opening);
+  await opening;
   for (let i = 0; i < said.length; i++) await said[i];
   for (let i = 0; i < skols; i++) {
-    if (stopped()) return;
+    if (stopped() || msLeft() < CLOSING_ROUND_MS) return;
     await speak("Skol!", HYPE_OWNER, undefined, { prefetch: true, purpose: "hype", after: playClaps() });
   }
   if (stopped()) return;

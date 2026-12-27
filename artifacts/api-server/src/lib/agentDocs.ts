@@ -4,6 +4,7 @@
  * checks every entry against the routes in src/routes, so an endpoint that
  * moves or disappears fails the test instead of leaving the docs wrong.
  */
+import { SHOW_AHEAD_DAYS, SHOW_ID_RULE, SHOW_LINES_MAX, SHOW_LINES_MIN, SHOW_LINE_CHARS, SHOW_TOTAL_CHARS } from "./gameShowRules";
 import { ROUTINE_ICONS } from "./routineIconList";
 
 export interface AgentEndpoint {
@@ -93,6 +94,18 @@ const GYM_KID_BODY = {
   date: "2026-12-25",
   exercises: GYM_KID_EXERCISES,
   externalId: "harper-2026-12-25-kids",
+};
+
+/** Made-up lines, to show the shape. */
+const GAME_SHOW = {
+  id: "game-2027-01-03", team: "Vikings", sport: "football", startsAt: "2027-01-03T18:00:00.000Z",
+  lines: [
+    { role: "host", text: "Welcome to the pregame show! I've got my partner here, and kickoff is almost upon us." },
+    { role: "cohost", text: "I've been waiting all week for this one! Tell them what's on the line." },
+    { role: "host", text: "Here is where a real fact about today's game goes, checked this morning." },
+    { role: "cohost", text: "Then I'm ready. Everybody up, and let's hear it for the Vikings!" },
+  ],
+  seconds: 18, updatedAt: "2027-01-03T15:00:00.000Z",
 };
 
 const GYM_KID_WORKOUT = {
@@ -353,6 +366,26 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
           response: { externalId: "harper-2026-12-25-kids", changed: true, workouts: [GYM_KID_WORKOUT, { ...GYM_KID_WORKOUT, id: "88", memberId: "4", memberName: "Ben" }, { ...GYM_KID_WORKOUT, id: "89", memberId: "5", memberName: "Cleo" }] },
         },
         { method: "DELETE", path: "/api/gym-kid-workouts/by-external-id/:externalId", summary: "Delete every kid's workout with this id. 204, or 404 if none." },
+      ],
+    },
+    {
+      area: "Pregame shows (the wall screen's Hype us up! button)",
+      notes: [
+        "A show for one game of one of the household's Sports teams. From 15 minutes before the start, the kitchen screen's Hype us up! button plays the family's starting lineup, then your lines back and forth between Homie (role host) and a co-host with a second voice (role cohost), then, for the Vikings, the Skol chant. A game with no show gets HomeHub's usual script.",
+        "A game you send counts as a game even when no calendar has it. So sending one also brings, by itself, the game pop-up 15 minutes before the start and, 5 minutes before (unless the button was used), claps and a short chant out loud. If a calendar has it too (the same team within two hours) it's one game, at your time.",
+        `The format: team, startsAt (with its zone, still ahead, up to ${SHOW_AHEAD_DAYS} days), sport only for a team with several, and ${SHOW_LINES_MIN} to ${SHOW_LINES_MAX} lines in order. Each line is { role, text }: up to ${SHOW_LINE_CHARS} characters of whole sentences, ${SHOW_TOTAL_CHARS} characters in all at the most. How long it plays depends on the voices: seconds in the answer is a rough guess for your lines alone, and the lineup and chant add to it. A show near the limits can run past three and a half minutes, so write fewer lines for a shorter one.`,
+        "Public facts about the game only. The lines go to a kitchen screen with no sign-in and are said out loud: never put in family names or anything about the family, phone numbers, addresses, or when anyone is away or the house is empty. Keep names out of the id too; request logs keep the path.",
+        "Use real, verified, current facts about this very game: the records, what's at stake, players to watch, injuries, last meeting. Check them against today's sources the day of the game, leave out anything you can't confirm, and send the show again if something changes. Don't guess or use what you remember.",
+        "Write it to be heard: short sentences, numbers as words (ten and four, not 10-4), hard names spelled the usual way. Kind to the other team and right for young kids. The co-host is our own made-up character: never imitate, name or quote a real broadcaster, and no catchphrases or song lyrics. Don't write the lineup or the Skol chant; HomeHub adds them.",
+        "The screen listens for the word stop and for Homie's name while the show plays, so no line can have stop, spot, top, drop, shop, stomp, turn or home, or longer words made from them (unstoppable, turnover, dropped, hometown). A 400 names each line and word. Plain words only: no links, emoji or markup.",
+        "Every line is checked for kid-safe words when you send it (422 names the lines). Make the last line a good ending: a show started late leaves out lines from the middle, keeps the last one, and is over by the start.",
+        "Send it at least 20 minutes before the start. Changing startsAt in the last 15 minutes can lose the pop-up. PUT is safe to repeat: the same show again answers changed: false. Shows are deleted two weeks after the game.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/game-shows", summary: "Every show, soonest game first (the last two weeks' included).", response: [GAME_SHOW] },
+        { method: "GET", path: "/api/game-shows/:id", summary: "One show.", response: GAME_SHOW },
+        { method: "PUT", path: "/api/game-shows/:id", summary: `Create or replace a game's show. ${SHOW_ID_RULE} 201 when new, 200 otherwise; 400 says what to fix; 409 if the game already has a show under another id; 503 before the database update.`, body: { team: GAME_SHOW.team, startsAt: "2027-01-03T12:00:00-06:00", lines: GAME_SHOW.lines }, response: { changed: true, ...GAME_SHOW } },
+        { method: "DELETE", path: "/api/game-shows/:id", summary: "Delete a show. 204. The game goes back to its usual script; without a calendar's copy, it's no longer a game." },
       ],
     },
     {
