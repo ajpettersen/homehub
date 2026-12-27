@@ -25,12 +25,16 @@ import { renderGameSound, playGameSound, startCrowdBed, stopGameSounds, prepareG
 import { playClaps, kioskAudioReady, kioskAudioContext } from "@/lib/kioskAudio";
 const RATE = ${RATE};
 const send = (name, body) => fetch("/" + name, { method: "POST", body });
-async function sendBuffer(name, buffer, ms) {
+async function sendBuffer(name, buffer, ms, pageMs = 0) {
   const all = new Float32Array(buffer.length * 2);
   all.set(buffer.getChannelData(0), 0);
   all.set(buffer.getChannelData(buffer.numberOfChannels > 1 ? 1 : 0), buffer.length);
-  await send("pcm/" + name + "?ms=" + Math.round(ms), all);
+  await send("pcm/" + name + "?ms=" + Math.round(ms) + "&page=" + Math.round(pageMs), all);
 }
+// How long making a cue holds the page itself (the rest runs on the audio thread).
+let held = 0;
+const startRendering = OfflineAudioContext.prototype.startRendering;
+OfflineAudioContext.prototype.startRendering = function () { held = performance.now(); return startRendering.call(this); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   // The old claps, through the real playClaps on a stand-in context.
@@ -48,7 +52,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     for (const cue of Object.keys(GAME_SOUND_MS)) {
       const t = performance.now();
       const buffer = await renderGameSound(cue, RATE);
-      await sendBuffer(cue, buffer, performance.now() - t);
+      await sendBuffer(cue, buffer, performance.now() - t, held - t);
     }
     // Live: the contract on a real, running context, listened to through a tap on the output.
     const live = {};
@@ -113,7 +117,7 @@ const server = createServer((request, response) => {
     const body = Buffer.concat(parts);
     if (url.pathname.startsWith("/pcm/")) {
       const all = new Float32Array(new Uint8Array(body).buffer);
-      sounds.set(url.pathname.slice(5), { left: all.slice(0, all.length / 2), right: all.slice(all.length / 2), ms: Number(url.searchParams.get("ms")) });
+      sounds.set(url.pathname.slice(5), { left: all.slice(0, all.length / 2), right: all.slice(all.length / 2), ms: Number(url.searchParams.get("ms")), page: Number(url.searchParams.get("page")) });
     } else if (url.pathname === "/live") live = JSON.parse(body.toString());
     else if (url.pathname === "/done") finished();
     response.end();
@@ -209,6 +213,7 @@ function measure(sound) {
     side: +db(rms(side) / total).toFixed(1),
     startEnd: `${db(Math.max(Math.abs(left[0]), Math.abs(right[0]))).toFixed(0)}/${db(peakOf(left.slice(-48))).toFixed(0)}`,
     renderMs: sound.ms,
+    pageMs: sound.page,
   };
 }
 
