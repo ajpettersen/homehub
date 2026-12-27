@@ -18,6 +18,11 @@ function audioContext(): AudioContext | null {
   return context;
 }
 
+/** The page's one audio context, for longer sounds built elsewhere (lib/kioskGameSounds.ts). Null when the browser has none. */
+export function kioskAudioContext(): AudioContext | null {
+  return audioContext();
+}
+
 /** True when the browser is still holding sound back until someone taps. */
 export function kioskAudioLocked(): boolean {
   const ctx = audioContext();
