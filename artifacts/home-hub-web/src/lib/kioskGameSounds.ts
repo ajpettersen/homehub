@@ -10,7 +10,7 @@
 // `dev/game-sounds-render.mjs` renders them all to WAV and measures them; run
 // it after changing anything here.
 
-import { holdKioskSound, kioskAudioContext } from "@/lib/kioskAudio";
+import { gameHypeMix, holdKioskSound, kioskAudioContext } from "@/lib/kioskAudio";
 
 export type GameSoundCue =
   | "basketball-open" | "basketball-sting" | "basketball-close"
@@ -51,7 +51,7 @@ function start(ctx: AudioContext, buffer: AudioBuffer, loop: boolean, ended: () 
   source.buffer = buffer;
   source.loop = loop;
   const gain = ctx.createGain();
-  source.connect(gain).connect(ctx.destination);
+  source.connect(gain).connect(gameHypeMix(ctx));
   const at = ctx.currentTime + 0.02;
   if (loop) {
     gain.gain.setValueAtTime(0, at);

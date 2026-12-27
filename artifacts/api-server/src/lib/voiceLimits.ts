@@ -195,9 +195,10 @@ export const SPEECH_LIMITS: LimitRule[] = [
 // and moderated like any line the server didn't write. A usual show is the
 // family's lineup and a script: about 85 seconds in at most 20 parts. A
 // supplied pregame show (lib/gameShows.ts) is the lineup and up to 24 lines
-// of at most 180 characters (2,200 together), one part each, plus "Skol!":
-// three to four minutes in at most 33 parts. The show asks for a part as the
-// one before starts, so it never makes 30 in a minute.
+// of at most 180 characters (2,200 together), one part each, plus "Skol!" in
+// both voices: three to four minutes in at most 33 parts. The show asks for
+// the first two parts at once and then one as each line starts, so it never
+// makes 30 in a minute.
 //
 // A part made fresh counts against these on top of SPEECH_LIMITS (so hype
 // alone can use at most 100 of a household's 200 a day); a part from the cache

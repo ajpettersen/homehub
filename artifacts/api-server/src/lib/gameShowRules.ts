@@ -1,8 +1,8 @@
 /**
  * What a supplied pregame show may hold, and when the wall screen gets it
  * (lib/gameShows.ts, routes/gameShows.ts; AJ, 2026-12-26). The "Hype us up!"
- * button then plays the family's starting lineup, these lines as Homie (the
- * host) and a co-host, and the Vikings' closing chant.
+ * button then plays the family's starting lineup, these lines as two
+ * announcers with their own voices (host and co-host), and the closing.
  *
  * The words come from outside (the owner's assistant or a parent), so they are
  * only ever text to read aloud: plain words, short, few, checked here when
@@ -32,7 +32,7 @@ export const SHOW_TOTAL_CHARS = 2_200;
 export const SHOW_AHEAD_DAYS = 14;
 /** The screen gets a show from this long before the start: the button's fifteen minutes, and room for its once-a-minute read. */
 export const SHOW_SEND_MS = 17 * 60_000;
-/** Homie's pace, for the length shown to whoever writes one (about 15 characters a second). */
+/** The announcers' pace, for the length shown to whoever writes one (about 15 characters a second). */
 const CHARS_PER_SECOND = 15;
 
 const SPORTS: readonly GameSport[] = ["basketball", "football", "hockey", "baseball", "soccer", "other"];
@@ -131,7 +131,7 @@ export function checkShowLines(lines: unknown): { ok: true; lines: GameShowLine[
   for (const [i, line] of lines.entries()) {
     const { role, text } = (line && typeof line === "object" ? line : {}) as { role?: unknown; text?: unknown };
     if (role !== "host" && role !== "cohost") {
-      problems.push(`Line ${i + 1}: role must be "host" (Homie) or "cohost".`);
+      problems.push(`Line ${i + 1}: role must be "host" or "cohost".`);
       continue;
     }
     const checked = checkShowText(text);

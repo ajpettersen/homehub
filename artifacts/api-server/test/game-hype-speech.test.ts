@@ -125,10 +125,10 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   assert.match(handler, /const hype = req\.body\?\.hype === true;/, "only a plain true counts");
   assert.match(handler, /limits: hype \? HYPE_SPEECH_RULES : SPEECH_LIMITS,/);
   assert.match(handler, /checked: role \? false : await alreadyChecked\(scope\.householdId, text\),/, "moderated unless the server wrote the words; a supplied show's line always");
-  // The screen may ask for a role, never a voice; the server picks the co-host's.
-  assert.match(handler, /const role = hype && \(req\.body\?\.role === "host" \|\| req\.body\?\.role === "cohost"\) \?/, "only the two roles, only for the hype");
-  assert.match(handler, /const sound = role === "cohost" \? cohostSound\(household\) : household;/);
-  assert.ok(!/req\.body\?\.(voice|style|sound)/.test(route), "the screen never names a voice");
+  // The screen may ask for a role, never a voice or how it's said; the server has one fixed sound per role.
+  assert.match(handler, /const role = hype && isShowVoiceRole\(req\.body\?\.role\) \? req\.body\.role : null;/, "only the two roles, only for the hype");
+  assert.match(handler, /const sound = role \? showSound\(role\) : speechSoundOf\(/);
+  assert.ok(!/req\.body\??\.(voice|style|sound|delivery|instructions)/.test(route), "the screen never names a voice");
   // The log call, without its comments.
   const log = handler.slice(handler.indexOf("req.log.info("), handler.indexOf('"Wall screen speech"')).replace(/\/\/[^\n]*/g, "");
   assert.ok(log.length > 0 && !/\btext\b|teamShort|script|line\b/.test(log), "the log has numbers only, never the words");

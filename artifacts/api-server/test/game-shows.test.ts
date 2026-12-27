@@ -7,7 +7,7 @@ import {
 } from "../src/lib/gameShowRules";
 import { DEFAULT_TEAMS } from "../src/lib/kioskTicker";
 import { HYPE_SPEECH_RULES, takeVoiceSlot } from "../src/lib/voiceLimits";
-import { SPEECH_VOICES, cohostSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
+import { SPEECH_STYLES, SPEECH_VOICES, isShowVoiceRole, isSpeechStyle, readAloudRules, showSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
 import { chantGame } from "../../home-hub-web/src/lib/kioskGameChant.ts";
 import { HYPE_LEAD_MS, hypeFamily, hypeLineMs, hypeLineup, hypeLines, hypeShowLines } from "../../home-hub-web/src/lib/kioskGameHype.ts";
 
@@ -45,7 +45,7 @@ assert.match(error(body({ startsAt: "2027-01-03 12:00" })), /with its zone/);
 assert.match(error(body({ startsAt: "2027-01-03T08:59:00-06:00" })), /has passed/);
 assert.match(error(body({ startsAt: "2027-02-03T12:00:00-06:00" })), /14 days/);
 for (const lines of [undefined, "x", [], [LINES[0]], Array.from({ length: SHOW_LINES_MAX + 1 }, () => LINES[0])]) assert.match(error(body({ lines })), /lines must be 2 to 24/);
-assert.match(error(body({ lines: [LINES[0], { role: "marin", text: "Hi there." }] })), /Line 2: role must be "host" \(Homie\) or "cohost"/);
+assert.match(error(body({ lines: [LINES[0], { role: "marin", text: "Hi there." }] })), /Line 2: role must be "host" or "cohost"/);
 {
   const long = Array.from({ length: 14 }, () => ({ role: "host", text: `${"word ".repeat(34)}end.` }));
   assert.match(error(body({ lines: long })), new RegExp(`${SHOW_TOTAL_CHARS} is the most`));
@@ -131,15 +131,25 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
   assert.deepEqual(chantGame(sent)?.show, LINES, "and the screen takes it as sent");
 }
 
-// ── The co-host's voice: another one than the household's, whatever that is, in its style ──
-for (const voice of SPEECH_VOICES) {
-  for (const style of ["calm", "hype"] as const) {
-    const cohost = cohostSound({ voice, style });
-    assert.notEqual(cohost.voice, voice, `${voice}: the co-host sounds different`);
-    assert.ok(SPEECH_VOICES.includes(cohost.voice));
-    assert.equal(cohost.style, style);
-    assert.notEqual(speechSoundId(cohost), speechSoundId({ voice, style }), "so caches never mix them");
+// ── The two announcers: always two different voices, each with its own delivery, whatever the household picked ──
+{
+  const host = showSound("host");
+  const cohost = showSound("cohost");
+  assert.deepEqual([host.voice, cohost.voice], ["coral", "cedar"], "one bright, one deep");
+  const household = new Set(SPEECH_VOICES.flatMap(voice => SPEECH_STYLES.map(style => speechSoundId({ voice, style }))));
+  for (const sound of [host, cohost]) {
+    assert.ok(SPEECH_VOICES.includes(sound.voice));
+    assert.ok(!household.has(speechSoundId(sound)), "never the same sound as a household's, so no cache mixes them");
+    assert.ok(!isSpeechStyle(sound.style), "not something Settings can pick");
+    // The read-exactly rules are the same bytes; only the last line, how it's said, differs.
+    const rules = readAloudRules(sound.style).split("\n");
+    assert.deepEqual(rules.slice(0, -1), readAloudRules("calm").split("\n").slice(0, -1));
+    const delivery = rules.at(-1)!;
+    for (const words of [/TV pregame booth/, /original character: never imitate or impersonate any real person/, /words stay exactly the same: add no words, sounds, laughs or catchphrases/, /never shouting, mocking or scary/]) assert.match(delivery, words);
   }
+  assert.notEqual(speechSoundId(host), speechSoundId(cohost));
+  assert.notEqual(readAloudRules(host.style), readAloudRules(cohost.style));
+  for (const bad of ["marin", "Host", "", null, undefined, ["host"], "constructor"]) assert.ok(!isShowVoiceRole(bad), String(bad));
 }
 
 // ── The longest show against the caps ──
@@ -149,11 +159,11 @@ for (const voice of SPEECH_VOICES) {
   const per = Math.floor(SHOW_TOTAL_CHARS / SHOW_LINES_MAX);
   const longest = parse(body({ lines: Array.from({ length: SHOW_LINES_MAX }, (_, i) => ({ role: i % 2 ? "cohost" : "host", text: `${String.fromCharCode(65 + i)}${"a ".repeat(per)}`.slice(0, per - 1) + "." })) }));
   assert.ok(longest.ok);
-  const lineup = hypeLines(hypeLineup(family)).flatMap(line => speechParts(line)).length;
-  const parts = lineup + SHOW_LINES_MAX + 1;
+  const lineup = hypeLines(hypeLineup(family)).length;
+  const parts = lineup + SHOW_LINES_MAX + 2; // and "Skol!" by each of the two
   assert.ok(parts <= 33, `${parts} parts at most, as lib/voiceLimits.ts says`);
   const game = chantGame({ teamShort: "Vikings", sport: "football", startsAt: START, skol: true, show: longest.value.lines })!;
-  // Asked for as the screen does: the next line when the one before begins. Three different shows in a day all fit.
+  // Asked for as the screen does: the first two at once, then each as the one two before it begins. Three different shows in a day all fit.
   let now = NOW.getTime();
   let refused = 0;
   for (let show = 0; show < 3; show++, now += 3 * 60 * MINUTE) {
@@ -161,7 +171,7 @@ for (const voice of SPEECH_VOICES) {
       for (let part = 0; part < (line.role ? 1 : speechParts(line.text).length); part++) if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
       now += hypeLineMs(line.text) / 2; // even at twice the usual pace
     }
-    if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
+    for (let skol = 0; skol < 2; skol++) if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
   }
   assert.equal(refused, 0, "three full shows a day are never cut by a cap");
   console.log(`longest show: ${lineup} lineup parts, ${parts} in all, about ${Math.round(hypeShowLines(game, family).reduce((sum, line) => sum + line.text.length, 0) / 15)} s of talk`);

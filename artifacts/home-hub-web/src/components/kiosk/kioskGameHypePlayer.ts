@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { holdKioskSound, kioskAudioReady, kioskSpeechStoppedAll, onKioskSpeechStoppedAll, playClaps, speak, stopClaps, stopSpeaking } from "@/lib/kioskAudio";
 import { overlayUp } from "@/lib/kioskCelebrate";
-import { playGameSound, prepareGameSounds, startCrowdBed, stopGameSounds } from "@/lib/kioskGameSounds";
+import { GAME_SOUND_MS, playGameSound, prepareGameSounds, startCrowdBed, stopGameSounds } from "@/lib/kioskGameSounds";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  GAME_HYPE_KEY, HYPE_CUE_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeSounds,
+  GAME_HYPE_KEY, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeSounds,
   hypeStepMs, hypeWindow, nextShowLine, openingMs, readHypeMemory, skolRounds, type HypeCue, type HypeFamily, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { isQuietHour } from "@/lib/kioskPopups";
@@ -125,8 +125,8 @@ export function stopGameHype(): void {
  * The "Hype us up!" button: an opener (claps, or the team's sound set), the
  * family's lineup and the pregame show supplied for this game (two
  * announcers, up to a few minutes) or the usual script (about a minute), each
- * line asked for while the ones before * play, then a big finish; over by the time the game starts. Call it in
- * the tap, so sound that was held back until a touch can start. A play counts
+ * line asked for while the ones before play, then a big finish; over by the
+ * time the game starts. Call it in the tap, so sound that was held back until a touch can start. A play counts
  * when it starts (so a stop or a reload still counts it); none starts while
  * the screen is busy, outside the fifteen minutes, in quiet hours or with no
  * plays left.
@@ -179,8 +179,8 @@ async function cue(name: HypeCue, overMs = 0): Promise<void> {
   cues += 1;
   const played = playGameSound(name).catch(() => undefined);
   // The longest it can take, with time to be made the first time.
-  const whole = Promise.race([played, halted, sleep(HYPE_CUE_MS[name] + 3_000)]).finally(() => { cues -= 1; });
-  await (overMs > 0 ? Promise.race([whole, sleep(HYPE_CUE_MS[name] - overMs)]) : whole);
+  const whole = Promise.race([played, halted, sleep(GAME_SOUND_MS[name] + 3_000)]).finally(() => { cues -= 1; });
+  await (overMs > 0 ? Promise.race([whole, sleep(GAME_SOUND_MS[name] - overMs)]) : whole);
 }
 
 /** Lines asked for beyond the one being said, so a short one ("Be loud!") never leaves the next one still being made. */
@@ -216,7 +216,7 @@ async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> 
     for (let i = 0; i < skols; i++) {
       const before = async () => {
         await beatOver;
-        if (stopped() || msLeft() < HYPE_CUE_MS["viking-skol-beat"]) return false;
+        if (stopped() || msLeft() < GAME_SOUND_MS["viking-skol-beat"]) return false;
         beatOver = cue("viking-skol-beat");
         await Promise.race([sleep(SKOL_SAY_AT_MS), halted]);
         return !stopped();
@@ -257,7 +257,7 @@ async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> 
   quietCrowd?.();
   if (stopped()) return;
   if (sounds) {
-    if (msLeft() >= HYPE_CUE_MS[sounds.close]) await cue(sounds.close);
+    if (msLeft() >= GAME_SOUND_MS[sounds.close]) await cue(sounds.close);
     return;
   }
   await playClaps();

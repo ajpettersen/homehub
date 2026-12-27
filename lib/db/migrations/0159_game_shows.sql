@@ -2,7 +2,7 @@
 -- "Could even be homie talking with someone else like a pregame show?",
 -- "Harper could add the games in"). One row is one game of one of the
 -- household's Sports teams: the start and an ordered list of lines, each
--- Homie's ("host") or the co-host's ("cohost"). Written by a parent or the
+-- the host's ("host") or the co-host's ("cohost"). Written by a parent or the
 -- owner's assistant through /api/game-shows (api-server routes/gameShows.ts,
 -- lib/gameShows.ts); the paired home screen gets a game's lines only from
 -- shortly before its start.

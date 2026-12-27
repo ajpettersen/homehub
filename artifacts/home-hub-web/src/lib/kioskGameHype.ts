@@ -1,4 +1,5 @@
 import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport } from "./kioskGameChant.ts";
+import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, type GameSoundCue } from "./kioskGameSounds.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The game hype (AJ, 2026-12-23) ──────────────────────────────────────────
@@ -197,18 +198,14 @@ export function hypeShow(game: ChantGame, family: HypeFamily): string {
 // ── The sound of it (lib/kioskGameSounds.ts) ────────────────────────────────
 //
 // Basketball has an arena set, a Vikings football game (summary.game.skol) a
-// horn-and-drums set; every other sport keeps the claps. Lengths are written
-// here too, so this file stays pure (test:kiosk-game-hype keeps them equal).
+// horn-and-drums set; every other sport keeps the claps. Every length comes
+// from the sounds themselves, so a changed cue changes the timing with it.
 
-export type HypeCue = "basketball-open" | "basketball-sting" | "basketball-close" | "viking-open" | "viking-skol-beat" | "viking-close";
-export const HYPE_CUE_MS: Readonly<Record<HypeCue, number>> = {
-  "basketball-open": 6_000, "basketball-sting": 1_500, "basketball-close": 6_400,
-  "viking-open": 6_200, "viking-skol-beat": 3_000, "viking-close": 6_400,
-};
+export type HypeCue = Exclude<GameSoundCue, "crowd-bed">;
 /** Talk begins this long before an opener or a sting is quite over, over its tail. */
 export const TALK_OVER_MS = 700;
-/** Into the drum beat, when "Skol!" is said, so its vowel lands with the clap (kioskGameSounds SKOL_CLAP_AT_MS). */
-export const SKOL_SAY_AT_MS = 1_230;
+/** Into the drum beat, when the spoken "Skol!" starts: a little early, so its vowel (not its "sk") lands on the clap. */
+export const SKOL_SAY_AT_MS = SKOL_CLAP_AT_MS - 230;
 
 export interface HypeSounds { set: "basketball" | "viking"; open: HypeCue; sting: HypeCue; close: HypeCue }
 export function hypeSounds(game: ChantGame): HypeSounds | null {
@@ -252,7 +249,7 @@ export function hypeLineMs(text: string): number {
 }
 /** The same with the sting before it. */
 export function hypeStepMs(line: HypeLine): number {
-  return hypeLineMs(line.text) + (line.cue ? HYPE_CUE_MS[line.cue] : 0);
+  return hypeLineMs(line.text) + (line.cue ? GAME_SOUND_MS[line.cue] : 0);
 }
 /** The claps before the first line. */
 export const CLAPS_MS = 2_000;
@@ -262,12 +259,12 @@ export const CLOSING_CLAPS_MS = 3_500;
 /** What plays before the first line. */
 export function openingMs(game: ChantGame): number {
   const sounds = hypeSounds(game);
-  return sounds ? HYPE_CUE_MS[sounds.open] : CLAPS_MS;
+  return sounds ? GAME_SOUND_MS[sounds.open] : CLAPS_MS;
 }
 /** What plays after the last line: the Vikings' drum rounds, then the big close. */
 export function closingMs(game: ChantGame): number {
   const sounds = hypeSounds(game);
-  return sounds ? skolRounds(game) * HYPE_CUE_MS["viking-skol-beat"] + HYPE_CUE_MS[sounds.close] : CLOSING_CLAPS_MS;
+  return sounds ? skolRounds(game) * GAME_SOUND_MS["viking-skol-beat"] + GAME_SOUND_MS[sounds.close] : CLOSING_CLAPS_MS;
 }
 
 /**

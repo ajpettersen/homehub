@@ -25,7 +25,7 @@ export interface ChantGame {
   teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number;
   /** A Vikings football game in the NFL's months (the server's rule): the game hype may end "Skol!". Only present when true. */
   skol?: true;
-  /** A pregame show supplied for this game: Homie's ("host") and the co-host's lines. Only present when it's whole. */
+  /** A pregame show supplied for this game: the host's and the co-host's lines. Only present when it's whole. */
   show?: ShowLine[];
 }
 

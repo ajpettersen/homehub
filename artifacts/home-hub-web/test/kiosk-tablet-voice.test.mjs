@@ -206,18 +206,18 @@ await audio.speak(showLine, "hype", undefined, { purpose: "hype", role: "cohost"
 assert.deepEqual(asked.filter(item => item.url.endsWith("speak-stream")).map(item => item.body), [
   { text: showLine, hype: true, role: "host" }, { text: showLine, hype: true, role: "cohost" },
 ]);
-// With "Tablet's own voice" chosen, Homie is the tablet and the co-host is still the server's voice, so they differ.
+// With "Tablet's own voice" chosen, both announcers are still the server's voices, so they differ.
 tabletChosen = true;
 await device.readSpeechChoice();
 assert.equal(device.tabletVoiceInUse(), true);
 asked.length = 0;
 count = said.length;
 await audio.speak("I have the snacks, partner.", "hype", undefined, { purpose: "hype", role: "host", prefetch: true });
-assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-check"], "the host: checked, then the tablet");
+assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-stream", "/api/kiosk/voice/speak-check"], "the host: the server's voice; it failed here, so the tablet, once cleared");
 assert.equal(said.length, count + 1);
 asked.length = 0;
 await audio.speak("And I have the pompoms.", "hype", undefined, { purpose: "hype", role: "cohost", prefetch: true });
-assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-stream", "/api/kiosk/voice/speak-check"], "the co-host: the server's voice; it failed here, so the tablet, once cleared");
+assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-stream", "/api/kiosk/voice/speak-check"], "the co-host the same");
 assert.equal(said.at(-1).text, "And I have the pompoms.");
 count = said.length;
 await audio.speak("refuseme, partner.", "hype", undefined, { purpose: "hype", role: "cohost", prefetch: true });

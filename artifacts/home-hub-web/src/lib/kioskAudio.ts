@@ -23,6 +23,25 @@ export function kioskAudioContext(): AudioContext | null {
   return audioContext();
 }
 
+let mixes: { ctx: AudioContext; into: AudioNode } | null = null;
+/**
+ * Where the game hype's voices and its cues both go: one limiter, so "Skol!"
+ * on top of the drums, or a line over a horn's tail, can't distort.
+ */
+export function gameHypeMix(ctx: AudioContext): AudioNode {
+  if (mixes?.ctx === ctx) return mixes.into;
+  if (typeof ctx.createDynamicsCompressor !== "function") return ctx.destination;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -4;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.001;
+  limiter.release.value = 0.12;
+  limiter.connect(ctx.destination);
+  mixes = { ctx, into: limiter };
+  return limiter;
+}
+
 /** True when the browser is still holding sound back until someone taps. */
 export function kioskAudioLocked(): boolean {
   const ctx = audioContext();
@@ -799,7 +818,7 @@ async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): 
       buffer.copyToChannel(samples, 0);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      source.connect(line.hype ? gameHypeMix(ctx) : ctx.destination);
       // Late (or first): start a moment from now; otherwise right after the piece before.
       if (at < ctx.currentTime + 0.02) at = ctx.currentTime + STREAM_LEAD_S;
       if (line.hype && !last) {
