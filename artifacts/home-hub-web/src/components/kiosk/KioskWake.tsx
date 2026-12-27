@@ -326,9 +326,9 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
             stopGameHype();
           }
         } else if (message.type === "wake") {
+          if (pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
           // A drum, horn or buzzer of the game hype isn't its name ("stop" above still works through them).
           if (gameCuePlaying()) return;
-          if (pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
           const byVoice = message.via === "voice";
           // Sent just before it was told the taught voices are off.
           if (byVoice && voicesOff.current) return;

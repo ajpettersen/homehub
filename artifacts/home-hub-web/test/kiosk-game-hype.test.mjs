@@ -541,7 +541,8 @@ for (const sport of SPORTS) {
 
   // A drum or a horn isn't its name: no wake (or false-wake count) from a cue, while "stop" still works through it.
   const wakeHandler = wake.slice(wake.indexOf('message.type === "wake"'));
-  assert.ok(wakeHandler.indexOf("if (gameCuePlaying()) return;") > 0 && wakeHandler.indexOf("if (gameCuePlaying()) return;") < wakeHandler.indexOf("pausedForPage()"));
+  const wakeOrder = ["pausedForPage()", "if (gameCuePlaying()) return;", "wakeHeard("].map(text => wakeHandler.indexOf(text));
+  assert.ok(wakeOrder.every((index, i) => index > 0 && (i === 0 || index > wakeOrder[i - 1])), `wake handler: ${wakeOrder}`);
   assert.ok(!stopHandler.slice(0, stopHandler.indexOf("stopGameHype()")).includes("gameCuePlaying"));
 
   // The pop-up: only the X closes the game's (its button sits in it); the X stops the hype (onClose).
