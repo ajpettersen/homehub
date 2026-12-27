@@ -36,7 +36,9 @@ import {
 } from "../lib/kioskAccess";
 import { TooManyScreens } from "../lib/kioskScreens";
 import { getGameScheduleCalendar, getKioskWeather, type KioskCalendarEvent } from "../lib/kioskFeeds";
-import { gameChantOn, gameToday, type FamilyEventLike, type GameToday } from "../lib/gameChant";
+import { gameChantOn, gameToday, type FamilyEventLike } from "../lib/gameChant";
+import { gameShowsForScreen } from "../lib/gameShows";
+import { gameWithShow } from "../lib/gameShowRules";
 import type { TickerSettings } from "../lib/kioskTicker";
 import { getWeatherAlerts } from "../lib/weatherAlerts";
 import { withRadar } from "../lib/weatherWear";
@@ -128,12 +130,15 @@ const GAME_SCHEDULE_WAIT_MS = 1_000;
 
 /**
  * Today's next game for the game-time chant (lib/gameChant.ts), or null. Only the team's short
- * name, the sport and the start leave here. Never throws, never logs a title or a match.
+ * name, the sport and the start leave here, plus, close to the start, the lines of a pregame show
+ * supplied for it (lib/gameShowRules.ts gameWithShow). Never throws, never logs a title or a match.
  */
-async function gameForScreen(settings: TickerSettings | null, family: FamilyEventLike[], schedule: Promise<KioskCalendarEvent[]>, timeZone: string): Promise<GameToday | null> {
+async function gameForScreen(householdId: number, settings: TickerSettings | null, family: FamilyEventLike[], schedule: Promise<KioskCalendarEvent[]>, timeZone: string): Promise<ReturnType<typeof gameWithShow>> {
   if (!gameChantOn(settings)) return null;
   try {
-    return gameToday({ teams: settings.teams, family, schedules: await schedule, now: new Date(), timeZone });
+    const now = new Date();
+    const supplied = await gameShowsForScreen(householdId, now);
+    return gameWithShow(gameToday({ teams: settings.teams, family, schedules: await schedule, supplied, now, timeZone }), supplied, now);
   } catch {
     return null;
   }
@@ -615,8 +620,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...calendarCountdowns,
       ], today),
       // The game-time chant: today's next game the family will be home for, as a team's short name,
-      // its sport and the start (lib/gameChant.ts). Never a title, an opponent or a calendar.
-      game: await gameForScreen(await pickupSettings, calendar?.events ?? [], gameSchedule, timeZone),
+      // its sport and the start (lib/gameChant.ts), and from 17 minutes before it a supplied pregame show's
+      // lines (lib/gameShows.ts). Never a title, a calendar, or a show's id.
+      game: await gameForScreen(scope.householdId, await pickupSettings, calendar?.events ?? [], gameSchedule, timeZone),
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
         // `pending`: still downloading for the first time; the next refresh has them.

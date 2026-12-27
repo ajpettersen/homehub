@@ -20,6 +20,7 @@ const {
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
   hypedThisGame, readHypeMemory, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
+  CLAPS_MS, CLOSING_ROUND_MS, hypeLineMs, hypeShowLines, nextShowLine,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
 const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
@@ -174,6 +175,59 @@ for (const sport of SPORTS) {
   assert.equal(skolRounds(gameOn("Vikings", "football", local(26, 19))), 0, "not without the server's word");
   assert.equal(skolRounds(wolves), 0);
   console.log(`tonight: ${hypeWords(hypeShow(tonight, { kids: ["A", "B", "C"], parents: ["D", "E"] }))} words, ${parts.length} parts`);
+}
+
+// ── A pregame show supplied for the game (two hosts) ──
+{
+  const show = [
+    { role: "host", text: "Welcome to the pregame show, everybody!" },
+    { role: "cohost", text: "I've got my popcorn. Tell me something good!" },
+    ...Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? "cohost" : "host", text: `Line number ${"a".repeat(i + 1)}. ${"And more to say here. ".repeat(3)}`.trim() })),
+    { role: "host", text: "Let's go, Vikings!" },
+  ];
+  const vikings = gameOn("Vikings", "football", local(27, 12), { skol: true, show });
+  assert.deepEqual(vikings.show, show);
+  assert.equal(chantKey(vikings), chantKey(gameOn("Vikings", "football", local(27, 12))), "a show never makes it another game");
+  const family = { kids: ["Holden", "Daphne"], parents: ["Emily", "AJ"] };
+  const lines = hypeShowLines(vikings, family);
+  const lineup = hypeLines(hypeLineup(family));
+  assert.deepEqual(lines.slice(0, lineup.length), lineup.map(text => ({ text })), "the lineup first");
+  assert.deepEqual(lines.slice(lineup.length), show, "then the show, every line as it was written");
+  assert.deepEqual(hypeShowLines(wolves, family), hypeLines(hypeShow(wolves, family)).map(text => ({ text })), "no show: today's usual script");
+  // Anything not quite right is no show at all, and the script plays.
+  for (const bad of [
+    "text", [], [show[0]], Array.from({ length: 25 }, () => show[0]), [show[0], { role: "marin", text: "Hi." }], [show[0], { text: "Hi." }],
+    [show[0], { role: "host", text: "" }], [show[0], { role: "host", text: "a".repeat(201) }], [show[0], null],
+  ]) assert.equal("show" in gameOn("Wolves", "basketball", local(23, 19), { show: bad }), false, JSON.stringify(bad)?.slice(0, 60));
+
+  // Played from each second of the last five minutes before the start, by the player's own rule: it's always over by
+  // the start (with a voice as slow as the estimate), the last line is said whenever anything is, in order, once.
+  const play = (all, leftAtTap, skols) => {
+    const closing = Math.max(1, skols) * CLOSING_ROUND_MS;
+    const said = [];
+    let startsIn = CLAPS_MS; // when the next line begins, from the tap
+    let begins = 0;
+    let index = nextShowLine(all, 0, leftAtTap, closing);
+    while (index !== null) {
+      said.push(index);
+      begins = startsIn;
+      startsIn = begins + hypeLineMs(all[index].text);
+      index = index + 1 < all.length ? nextShowLine(all, index + 1, leftAtTap - begins, closing) : null;
+    }
+    return { said, endsAt: startsIn };
+  };
+  const last = lines.length - 1;
+  const full = play(lines, 15 * min, SKOL_ROUNDS);
+  assert.deepEqual(full.said, lines.map((_, i) => i), "with time to spare, all of it");
+  assert.ok(full.endsAt < 4 * min);
+  for (let left = 0; left <= 5 * min; left += 1_000) {
+    const { said, endsAt } = play(lines, left, SKOL_ROUNDS);
+    if (said.length === 0) { assert.ok(left < CLAPS_MS + hypeLineMs(lines[last].text)); continue; }
+    assert.equal(said.at(-1), last, `tapped ${left / 1000} s before: the ending is always said`);
+    assert.deepEqual(said.slice(0, -1), said.slice(0, -1).map((_, i) => i), "what's left out comes from the middle");
+    assert.ok(endsAt <= left, `tapped ${left / 1000} s before the start, done ${Math.round(endsAt / 1000)} s after the tap`);
+    if (said.length > 1) assert.ok(endsAt + SKOL_ROUNDS * CLOSING_ROUND_MS <= left, "with room for the chant");
+  }
 }
 
 // ── The pop-up and the pill ──
@@ -411,11 +465,11 @@ for (const sport of SPORTS) {
   assert.match(start, /const memory = hypeMemoryAfterPlay\(readHypeMemoryNow\(\), game, Date\.now\(\)\);/);
   // A camera view, any data-kiosk-overlay (the bus countdown, a ringing timer's overlay) or the night clock (10 PM)
   // stops it, looked at every half second while it plays.
-  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(hypeCovered\(new Date\(\), overlayUp\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
+  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(Date\.now\(\) >= game\.at \|\| hypeCovered\(new Date\(\), overlayUp\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
   assert.match(player, /const WATCH_MS = 500;/);
   // Talk starting stops every line at once: that ends the hype too.
   assert.match(start, /const stopped = \(\) => run !== token \|\| kioskSpeechStoppedAll\(\) !== allStops;/);
-  assert.match(player, /speak\(lines\[index\], HYPE_OWNER, \(\) => queue\(index \+ 1\), \{ prefetch: true, purpose: "hype", after \}\)/, "each line asked for ahead, marked as hype");
+  assert.match(player, /speak\(text, HYPE_OWNER, \(\) => queue\(index \+ 1\), \{ prefetch: true, purpose: "hype", role, after \}\)/, "each line asked for ahead, marked as hype");
   const stop = body(player, "export function stopGameHype");
   for (const text of ["run++", "stopSpeaking(HYPE_OWNER)", "stopClaps()", "release?.()", "set({ playing: null })"]) assert.ok(stop.includes(text), `Stop does ${text}`);
 
@@ -465,7 +519,13 @@ for (const sport of SPORTS) {
   assert.ok(!/soundHolds/.test(body(audio, "export function kioskChiming")), "the listener isn't paused by it");
   assert.ok(!/soundHolds/.test(body(audio, "export function kioskRingingOrChiming")));
   // Its parts are marked for the server's hype cap.
-  assert.match(audio, /JSON\.stringify\(line\?\.hype \? \{ text, hype: true \} : \{ text \}\)/);
+  assert.match(audio, /JSON\.stringify\(line\?\.hype \? \{ text, hype: true, role: line\.role \} : \{ text \}\)/);
+  // The co-host's sound is another voice: never kept, looked up, or allowed to drop the household's kept lines.
+  assert.match(audio, /const kept = cohost \? null : rememberedSpeech\(text\);/);
+  assert.match(audio, /if \(!cohost\) noteSpeechVoice\(voice\);/);
+  assert.match(audio, /if \(whole && !cohost && /);
+  // "Tablet's own voice": the co-host is still the server's, so the two sound different.
+  assert.equal((audio.match(/tabletVoiceInUse\(\) && line\.role !== "cohost"/g) ?? []).length, 2);
 }
 
 console.log("kiosk game hype tests passed");

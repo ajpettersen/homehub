@@ -35,7 +35,7 @@ let tabletChosen = true;
 const asked = [];
 globalThis.fetch = async (url, init = {}) => {
   const body = init.body ? JSON.parse(init.body) : null;
-  asked.push({ url: String(url), text: body?.text });
+  asked.push({ url: String(url), text: body?.text, body });
   const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   // Asked with the screen's time zone (hype cheers' seasonal sets go by its date).
   if (String(url).startsWith("/api/kiosk/voice/speech?timezone=")) return json(200, { tablet: tabletChosen, style: "calm", sound: "marin" });
@@ -196,6 +196,32 @@ assert.ok(firstPart && secondPart && secondPart.includes("refuseme"));
 await audio.speak(twoParts);
 assert.deepEqual(said.slice(count).map(item => item.text), [firstPart]);
 assert.deepEqual(asked.filter(item => item.url === "/api/kiosk/voice/speak-check").map(item => item.text), [firstPart], "only the failed part is checked, on its own");
+
+// A supplied pregame show (speak's `role`): the screen asks for each line whole, by role, never by voice.
+asked.length = 0;
+const showLine = "What a day for football. The whole kitchen is ready to cheer for this one.";
+assert.equal(audio.speechParts(showLine).length, 2, "an ordinary line would go in two parts");
+await audio.speak(showLine, "hype", undefined, { purpose: "hype", role: "host" });
+await audio.speak(showLine, "hype", undefined, { purpose: "hype", role: "cohost" });
+assert.deepEqual(asked.filter(item => item.url.endsWith("speak-stream")).map(item => item.body), [
+  { text: showLine, hype: true, role: "host" }, { text: showLine, hype: true, role: "cohost" },
+]);
+// With "Tablet's own voice" chosen, Homie is the tablet and the co-host is still the server's voice, so they differ.
+tabletChosen = true;
+await device.readSpeechChoice();
+assert.equal(device.tabletVoiceInUse(), true);
+asked.length = 0;
+count = said.length;
+await audio.speak("I have the snacks, partner.", "hype", undefined, { purpose: "hype", role: "host", prefetch: true });
+assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-check"], "the host: checked, then the tablet");
+assert.equal(said.length, count + 1);
+asked.length = 0;
+await audio.speak("And I have the pompoms.", "hype", undefined, { purpose: "hype", role: "cohost", prefetch: true });
+assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/voice/speak-stream", "/api/kiosk/voice/speak-check"], "the co-host: the server's voice; it failed here, so the tablet, once cleared");
+assert.equal(said.at(-1).text, "And I have the pompoms.");
+count = said.length;
+await audio.speak("refuseme, partner.", "hype", undefined, { purpose: "hype", role: "cohost", prefetch: true });
+assert.equal(said.length, count, "a co-host line the server refused is said by no voice");
 
 app.port1.close();
 console.log("kiosk tablet voice tests passed");

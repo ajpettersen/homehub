@@ -55,7 +55,7 @@
 // window.__kioskFakeGame (summary.game: the game pop-up, its hype button and the chant; lib/kioskGameChant.ts and
 // lib/kioskGameHype.ts): "soon" (the Wolves, tip-off 4 minutes from the first load: the pop-up, claps and chant once the
 // screen's sound works; a tap unlocks it), "hype" (the Wolves in 12 minutes: the pop-up and its "Hype us up!" button, no chant
-// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "hockey" (the Wild, puck drop in 4 minutes),
+// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "show" (the same with a two-host pregame show), "hockey" (the Wild, puck drop in 4 minutes),
 // "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet)
 // or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
 // (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
@@ -723,14 +723,21 @@
     if (!gameMode || gameMode === "off") window.__fakeGame = null;
     else if (!window.__fakeGame || window.__fakeGame.mode !== gameMode) {
       // On the minute, so the pop-up's "at 7:00" reads like a real start; the same start on every refresh.
-      const lead = { later: 20, hype: 12, long: 12, vikings: 10 }[gameMode] ?? 4;
+      const lead = { later: 20, hype: 12, long: 12, vikings: 10, show: 10 }[gameMode] ?? 4;
       window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString() };
     }
     const game = window.__fakeGame && {
-      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" ? "Vikings" : "Wolves",
-      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" ? "football" : "basketball",
+      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" || gameMode === "show" ? "Vikings" : "Wolves",
+      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" || gameMode === "show" ? "football" : "basketball",
       startsAt: window.__fakeGame.startsAt,
-      ...(gameMode === "vikings" ? { skol: true } : {}),
+      ...(gameMode === "vikings" || gameMode === "show" ? { skol: true } : {}),
+      ...(gameMode === "show" ? { show: [
+        { role: "host", text: "Welcome to the pregame show, everybody! I'm here with my partner, and we have a big one today." },
+        { role: "cohost", text: "Big is right! I've been up since breakfast practicing my touchdown dance." },
+        { role: "host", text: "Save some energy, partner! Tell the family what to watch for." },
+        { role: "cohost", text: "Watch the very first drive. A quick score gets this whole kitchen jumping!" },
+        { role: "host", text: "You heard it here first. Everybody on your feet for the Vikings!" },
+      ] } : {}),
     };
     const money = window.__kioskFakeMoney !== "off";
     const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, people: peopleList, tomorrow: tomorrowInfo, game: game || null, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],

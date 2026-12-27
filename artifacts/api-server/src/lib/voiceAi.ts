@@ -89,7 +89,7 @@ export const VOICE_AI_MAX_OUTPUT_TOKENS = 800;
 /** Spoken answers are cut to this, at a sentence end where possible. Room for a short summary. */
 export const VOICE_ANSWER_MAX = 420;
 export const MAX_SCREEN_TIMERS = 6;
-const MODERATION_MODEL = "omni-moderation-latest";
+export const MODERATION_MODEL = "omni-moderation-latest";
 
 export const GENERAL_OFF_REPLY = "I can't answer general questions right now. A parent can turn them on in HomeHub's settings.";
 export const UNSUITABLE_REPLY = "That's a good one to ask a grown-up.";
