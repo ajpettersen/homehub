@@ -290,7 +290,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       if (forMany && draft.memberIds.length > 1) setNotice(`Made one for each: ${names(draft.memberIds)}. Change each one on its own.`);
     }
   };
-  const names = (ids: string[]) => ids.map(id => kidById.get(id)?.name.split(" ")[0] ?? "a kid").join(", ");
+  const names = (ids: string[]) => ids.map(id => kidById.get(id)?.name.split(" ")[0] ?? "a kid").join(", ").replace(/, ([^,]+)$/, " and $1");
   /** Kids who already have a gym workout by this name (Copy to… skips them). */
   const hasIt = (routine: Routine, kidId: string) => (routines ?? []).some(other =>
     other.memberId === kidId && placeOf(other) === placeOf(routine) && sameName(other.name, routine.name));
@@ -345,7 +345,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   const busyToday = !draft || !justToday ? [] : draft.memberIds.filter(id => gymRoutines.some(routine =>
     routine.memberId === id && (routine.date ? routine.date === today : (routine.days & todayBit) !== 0)));
   const when = !draft ? "" : justToday ? `only today, ${dateLabel(today, true)}` : draft.date ? `only ${dateLabel(draft.date, true)}` : draft.days === 0 ? ""
-    : draft.days === 127 ? "every day" : `on ${daysLabel(draft.days)}`;
+    : draft.days === 127 ? "every day" : `on ${(PRESETS.find(preset => preset.days === draft.days)?.label.toLowerCase()) ?? daysLabel(draft.days)}`;
 
   /** The add or change form: below the list for a new one, in place of its row for a change. */
   const form = (draft: Draft) => (
@@ -446,8 +446,8 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             const on = (draft.days & (1 << index)) !== 0;
             return (
               <button key={index} type="button" aria-pressed={on} aria-label={DAY_NAMES[index]}
-                // From "Just today", a weekday makes it weekly: today's letter keeps today, another adds that day.
-                onClick={() => setDraft({ ...draft, justToday: false, days: justToday && index === new Date().getDay() ? draft.days : draft.days ^ (1 << index) })}
+                // From "Just today", a weekday makes it weekly on that day alone.
+                onClick={() => setDraft({ ...draft, justToday: false, days: justToday ? 1 << index : draft.days ^ (1 << index) })}
                 className={`h-9 w-9 rounded-full text-sm font-bold ${on && justToday ? "border-2 border-primary bg-background text-primary" : on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground"}`}>
                 {letter}
               </button>
