@@ -458,19 +458,19 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
           {/* A new gym workout can be for today only (it won't come back next week). */}
           {!editingId && gymDraft && (
             <button type="button" aria-pressed={justToday} onClick={() => setDraft({ ...draft, justToday: true, days: todayBit })}
-              className={`min-h-9 rounded-full border px-3 py-1 text-xs md:min-h-0 font-semibold ${justToday ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}>
+              className={`min-h-11 rounded-full border px-3 py-1 text-xs md:min-h-9 font-semibold ${justToday ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}>
               Just today
             </button>
           )}
           {PRESETS.map(preset => (
             <button key={preset.label} type="button" onClick={() => setDraft({ ...draft, justToday: false, days: preset.days })}
-              className={`min-h-9 rounded-full border px-3 py-1 text-xs md:min-h-0 font-semibold ${!justToday && draft.days === preset.days ? "border-primary text-primary" : "border-border text-muted-foreground"}`}>
+              className={`min-h-11 rounded-full border px-3 py-1 text-xs md:min-h-9 font-semibold ${!justToday && draft.days === preset.days ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}>
               {preset.label}
             </button>
           ))}
         </div>
-        {justToday && <p className="text-sm text-muted-foreground">Only today, {dateLabel(today, true)}. It won't come back next week.</p>}
-        {busyToday.length > 0 && <p className="text-sm text-muted-foreground">{names(busyToday)} already {busyToday.length === 1 ? "has" : "have"} a gym workout today. Both will show.</p>}
+        {justToday && <p className="text-pretty text-sm text-muted-foreground">Only today, {dateLabel(today, true)}. It won't come back next week.</p>}
+        {busyToday.length > 0 && <p className="text-pretty text-sm text-muted-foreground">{names(busyToday)} already {busyToday.length === 1 ? "has" : "have"} a gym workout today. Both will show.</p>}
       </div>}
 
       <div className="space-y-2">
