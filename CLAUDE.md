@@ -688,6 +688,10 @@ swallowed for
     (`LINEUP_POSITIONS`), then the parents as coaches (`hypeLineup` /
     `hypeShow`; first names from the summary's `kids` and `people`, plain
     letters only; no kids = just the script). About 85 seconds in all.
+    `GAME_SPEECHES` (AJ, same day) holds a fixed speech for one real game by
+    team and date, which may name the opponent and players (public facts,
+    checked that day); other games keep the usual scripts. Where `skol` is
+    set the show ends with 4 rounds of claps and "Skol!" (`skolRounds`).
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,

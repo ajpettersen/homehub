@@ -4,7 +4,7 @@ import { overlayUp } from "@/lib/kioskCelebrate";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  GAME_HYPE_KEY, hypeCovered, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeShow, hypeWindow, readHypeMemory, type HypeFamily, type HypeMemory,
+  GAME_HYPE_KEY, hypeCovered, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeShow, hypeWindow, readHypeMemory, skolRounds, type HypeFamily, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { kioskCameraOpen } from "./KioskCameraView";
@@ -140,7 +140,7 @@ export async function startGameHype(): Promise<void> {
     else if (hypeCovered(new Date(), overlayUp(), kioskCameraOpen())) stopGameHype();
   }, WATCH_MS);
   try {
-    await playHype(hypeLines(hypeShow(game, family)), stopped);
+    await playHype(hypeLines(hypeShow(game, family)), stopped, skolRounds(game));
   } finally {
     window.clearInterval(watch);
     // Over, or everything was stopped: let go (a stopGameHype in between already did).
@@ -148,8 +148,8 @@ export async function startGameHype(): Promise<void> {
   }
 }
 
-/** Claps, each line queued as the one before starts (so its audio is made meanwhile), then claps twice. */
-async function playHype(lines: string[], stopped: () => boolean): Promise<void> {
+/** Claps, each line queued as the one before starts (so its audio is made meanwhile), then claps twice (the Vikings: claps and "Skol!", a few rounds). */
+async function playHype(lines: string[], stopped: () => boolean, skols: number): Promise<void> {
   const said: Promise<void>[] = [];
   const queued = new Set<number>();
   const queue = (index: number, after?: Promise<unknown>) => {
@@ -162,8 +162,12 @@ async function playHype(lines: string[], stopped: () => boolean): Promise<void> 
   };
   queue(0, playClaps());
   for (let i = 0; i < said.length; i++) await said[i];
+  for (let i = 0; i < skols; i++) {
+    if (stopped()) return;
+    await speak("Skol!", HYPE_OWNER, undefined, { prefetch: true, purpose: "hype", after: playClaps() });
+  }
   if (stopped()) return;
   await playClaps();
-  if (stopped()) return;
+  if (stopped() || skols > 0) return;
   await playClaps();
 }

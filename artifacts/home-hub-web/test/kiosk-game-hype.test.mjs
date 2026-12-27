@@ -19,7 +19,7 @@ const {
   GAME_HYPE_KEY, HYPE_LEAD_MS, HYPE_LINE_MAX, HYPE_PLAYS_PER_GAME, HYPE_POPUP_SHOW_MS, HYPE_QUIETS_CHANT_MS, HYPE_SCRIPTS,
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
-  hypedThisGame, readHypeMemory, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow,
+  hypedThisGame, readHypeMemory, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
 const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
@@ -141,7 +141,7 @@ for (const sport of SPORTS) {
   const people = [{ id: "8", name: "AJ" }, { id: "9", name: "AJ Pettersen" }, { id: "7", name: "Emily" }, ...kids];
   const family = hypeFamily(kids, people);
   assert.deepEqual(family, { kids: ["Holden", "Brody", "Daphne"], parents: ["AJ", "Emily"] }, "first names, each once");
-  const vikings = gameOn("Vikings", "football", local(26, 19), { skol: true });
+  const vikings = gameOn("Vikings", "football", local(27, 12), { skol: true });
   const show = hypeShow(vikings, family);
   assert.match(show, /At left couch, Holden! At right couch, Brody! At popcorn patrol, Daphne! And your coaches, AJ and Emily!/);
   assert.ok(show.endsWith(hypeScript(vikings)), "then the script, unchanged");
@@ -153,6 +153,27 @@ for (const sport of SPORTS) {
   assert.deepEqual(hypeFamily([{ id: "1", name: "<b>x</b>" }, { id: "2", name: "http://x.co" }, { id: "3", name: "" }]).kids, [], "only plain names");
   for (const line of hypeLines(show)) assert.ok(line.length <= HYPE_LINE_MAX);
   assert.ok(hypeLines(show).flatMap(line => speechParts(line)).length <= 20, "three fresh shows fit the hype's 60 parts a day");
+}
+
+// ── A speech for one real game, and the Skol chant ──
+{
+  const tonight = gameOn("Vikings", "football", local(26, 19), { skol: true });
+  const speech = gameSpeech(tonight);
+  assert.ok(speech && hypeShow(tonight, { kids: ["Holden"], parents: [] }).endsWith(speech), "tonight's own speech, after the lineup");
+  assert.equal(gameSpeech(gameOn("Vikings", "football", local(27, 12))), null, "only on its date");
+  assert.equal(gameSpeech(gameOn("Wolves", "basketball", local(26, 19))), null, "only its team");
+  for (const text of Object.values(GAME_SPEECHES)) {
+    for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(text), `a game's speech never says ${what}: ${text.match(pattern)?.[0]}`);
+    const lines = hypeLines(text);
+    assert.equal(lines.join(" "), text);
+    for (const line of lines) assert.ok(line.length <= HYPE_LINE_MAX);
+  }
+  const parts = hypeLines(hypeShow(tonight, { kids: ["Alex", "Blake", "Casey", "Drew", "Eli", "Finn"], parents: ["Gale", "Harper"] })).flatMap(line => speechParts(line));
+  assert.ok(parts.length + 1 <= 20, `three fresh shows fit 60 parts a day ("Skol!" is one, then cached): ${parts.length + 1}`);
+  assert.equal(skolRounds(tonight), SKOL_ROUNDS);
+  assert.equal(skolRounds(gameOn("Vikings", "football", local(26, 19))), 0, "not without the server's word");
+  assert.equal(skolRounds(wolves), 0);
+  console.log(`tonight: ${hypeWords(hypeShow(tonight, { kids: ["A", "B", "C"], parents: ["D", "E"] }))} words, ${parts.length} parts`);
 }
 
 // ── The pop-up and the pill ──

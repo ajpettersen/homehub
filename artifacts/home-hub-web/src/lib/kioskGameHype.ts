@@ -168,9 +168,31 @@ export function hypeLineup(family: HypeFamily): string {
   return ["Welcome to the family pregame show!", "It's time to meet your starting lineup!", ...kids, ...coaches, "Give them all a great big cheer!"].join(" ");
 }
 
-/** The whole show: the family's lineup, then the game's script. */
+/**
+ * Speeches written for one real game (AJ, 2026-12-26: "more specific to the actual game tonight"),
+ * by team and the game's local date; any other game has its usual script. Fixed text, facts checked
+ * against that day's previews; public facts only, kind to the other team.
+ */
+export const GAME_SPEECHES: Readonly<Record<string, string>> = {
+  "Vikings:2026-12-26": "Now, football fans, it's Saturday night in Minneapolis, and the whole country is watching! The Washington Commanders are in town to take on your Minnesota Vikings! And this one is big. Win tonight, and the Vikings are in the playoffs! Let me hear you make some noise for that! Our Vikings have ten wins and only four losses. Last week was a tough one. They lost to Detroit by just three points. But great teams get back up, and tonight they get to show it! Here is what to watch. Number one, that Vikings defense! Nobody in the league gives up fewer points, and nobody blitzes more. So when Washington has the ball, get loud! Their quarterback, Jayden Daniels, is quick on his feet, so everybody help chase him down! Number two, our quarterback, Kirk Cousins. He used to play for Washington, and tonight he faces his old team! So let's give him time to throw, and hang on to that football! Are you ready, kitchen? I said, are you ready? Let's go get that playoff ticket! Let's go, Vikings! Now everybody on your feet for the Skol chant. Arms up high, clap with me, and shout it out!",
+};
+
+/** The speech written for this very game, or null. */
+export function gameSpeech(game: ChantGame): string | null {
+  const start = new Date(game.at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return GAME_SPEECHES[`${game.teamShort}:${start.getFullYear()}-${two(start.getMonth() + 1)}-${two(start.getDate())}`] ?? null;
+}
+
+/** The whole show: the family's lineup, then the speech for this game, else the usual script. */
 export function hypeShow(game: ChantGame, family: HypeFamily): string {
-  return [hypeLineup(family), hypeScript(game)].filter(Boolean).join(" ");
+  return [hypeLineup(family), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
+}
+
+/** How many times the show's closing chant goes "clap, clap… Skol!": only where the server allows "Skol!". */
+export const SKOL_ROUNDS = 4;
+export function skolRounds(game: ChantGame): number {
+  return game.sport === "football" && game.skol === true ? SKOL_ROUNDS : 0;
 }
 
 /** Words, as a person counts them ("tip-off" is one). */
