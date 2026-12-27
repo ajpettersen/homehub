@@ -42,6 +42,8 @@ interface Playing { stop: (fadeS: number) => void }
 const playing = new Set<Playing>();
 /** Bumped by stopGameSounds, so a cue still being prepared never starts. */
 let stops = 0;
+/** Plays waiting for their cue to be made: a stop lets go of them at once. */
+const waiting = new Set<() => void>();
 
 /** Starts a finished buffer; `ended` runs once, when it's over or stopped. */
 function start(ctx: AudioContext, buffer: AudioBuffer, loop: boolean, ended: () => void): Playing {
@@ -105,7 +107,11 @@ export async function playGameSound(cue: GameSoundCue): Promise<void> {
   const ctx = kioskAudioContext();
   if (!ctx || ctx.state !== "running") return;
   const token = stops;
-  const buffer = await gameSoundBuffer(cue, ctx.sampleRate);
+  const buffer = await new Promise<AudioBuffer | null>(resolve => {
+    const letGo = () => { waiting.delete(letGo); resolve(null); };
+    waiting.add(letGo);
+    void gameSoundBuffer(cue, ctx.sampleRate).then(ready => { waiting.delete(letGo); resolve(ready); });
+  });
   if (!buffer || token !== stops || ctx.state !== "running") return;
   await new Promise<void>(resolve => {
     start(ctx, buffer, false, resolve);
@@ -133,6 +139,7 @@ export function startCrowdBed(): () => void {
 /** Silences every cue and the crowd bed within about 50 ms, and lets go of anything waiting on them. */
 export function stopGameSounds(): void {
   stops += 1;
+  for (const letGo of [...waiting]) letGo();
   for (const entry of [...playing]) entry.stop(STOP_FADE_S);
 }
 
@@ -279,15 +286,17 @@ function makeStage(ctx: OfflineAudioContext, seed: number, shape: HallShape): St
 
   // Everything → no rumble or DC → glue → soft edges → out.
   const mix = ctx.createGain();
+  // Headroom, so hits stay hits: the last few dB come from finishCue.
+  mix.gain.value = 0.42;
   const rumble = filter(ctx, "highpass", 38, 0.7);
   const glue = ctx.createDynamicsCompressor();
-  glue.threshold.value = -16;
-  glue.knee.value = 10;
-  glue.ratio.value = 3;
+  glue.threshold.value = -12;
+  glue.knee.value = 12;
+  glue.ratio.value = 2;
   glue.attack.value = 0.008;
   glue.release.value = 0.16;
   const edges = ctx.createWaveShaper();
-  edges.curve = softCurve(1.1);
+  edges.curve = softCurve(0.9);
   mix.connect(rumble).connect(glue).connect(edges).connect(filterTo(ctx, "highpass", 25, 0.7, ctx.destination));
 
   const hall = ctx.createGain();
@@ -361,11 +370,13 @@ function panTo(ctx: BaseAudioContext, pan: number, to: AudioNode): StereoPannerN
 
 type Points = ReadonlyArray<readonly [at: number, value: number]>;
 
-/** Straight lines between points (absolute seconds). */
+/** Straight lines between points (absolute seconds); a point never lands before the one ahead of it. */
 function lines(param: AudioParam, points: Points): void {
+  let last = 0;
   points.forEach(([at, value], index) => {
-    if (index === 0) param.setValueAtTime(value, Math.max(0, at));
-    else param.linearRampToValueAtTime(value, Math.max(0, at));
+    last = Math.max(last, at);
+    if (index === 0) param.setValueAtTime(value, last);
+    else param.linearRampToValueAtTime(value, last);
   });
 }
 
@@ -424,28 +435,30 @@ function thud(stage: Stage, to: AudioNode, at: number, wave: OscillatorType, fro
 function warDrums(stage: Stage, at: number, level: number, hall = 0.5, long = 1): void {
   const { ctx, random } = stage;
   const bus = out(stage, 0.8 * level, hall * level);
-  for (const [tune, pan, late] of [[1, 0, 0], [1.13, -0.55, 0.009], [0.9, 0.55, 0.016]] as const) {
+  for (const [tune, pan, late] of [[1, 0, 0], [1.16, -0.6, 0.011], [0.87, 0.6, 0.019]] as const) {
     const drive = ctx.createWaveShaper();
-    drive.curve = softCurve(2.6);
+    drive.curve = softCurve(1.7);
     drive.connect(panTo(ctx, pan, bus));
     const when = at + late + random() * 0.004;
-    const main = pan === 0 ? 1 : 0.62;
-    thud(stage, drive, when, "sine", 135 * tune, 56 * tune, 0.75 * main, 0.62 * long);
-    thud(stage, drive, when, "triangle", 260 * tune, 158 * tune, 0.5 * main, 0.34 * long);
-    thud(stage, drive, when, "triangle", 415 * tune, 287 * tune, 0.24 * main, 0.17 * long);
-    burst(stage, drive, when, "bandpass", 420 * tune, 0.7, 1.1 * main, 0.09);
-    burst(stage, drive, when, "bandpass", 2400, 0.8, 0.4 * main, 0.025);
+    const main = pan === 0 ? 1 : 0.55;
+    // Only the middle drum has the boom: three of them beat against each other.
+    if (pan === 0) thud(stage, drive, when, "sine", 150, 62, 0.5, 0.42 * long);
+    thud(stage, drive, when, "triangle", 290 * tune, 172 * tune, 0.42 * main, 0.36 * long);
+    thud(stage, drive, when, "triangle", 470 * tune, 318 * tune, 0.24 * main, 0.2 * long);
+    burst(stage, drive, when, "bandpass", 480 * tune, 0.7, 0.95 * main, 0.1);
+    burst(stage, drive, when, "bandpass", 1900, 0.7, 0.75 * main, 0.035);
+    burst(stage, drive, when, "highpass", 3500, 0.7, 0.2 * main, 0.012);
   }
 }
 
 /** A tight kick with enough click and middle to be heard on a small speaker. */
 function kick(stage: Stage, at: number, level: number): void {
   const drive = stage.ctx.createWaveShaper();
-  drive.curve = softCurve(3);
+  drive.curve = softCurve(2);
   drive.connect(out(stage, 0.7 * level, 0.08 * level));
-  thud(stage, drive, at, "sine", 210, 58, 0.95, 0.24);
-  thud(stage, drive, at, "triangle", 420, 170, 0.45, 0.09);
-  burst(stage, drive, at, "bandpass", 3000, 0.8, 0.5, 0.012);
+  thud(stage, drive, at, "sine", 220, 64, 0.6, 0.2);
+  thud(stage, drive, at, "triangle", 480, 190, 0.5, 0.1);
+  burst(stage, drive, at, "bandpass", 3000, 0.7, 0.8, 0.014);
 }
 
 /** Hundreds of feet on a wooden floor: low, woody, a little apart. */
@@ -477,7 +490,7 @@ function clapCrowd(stage: Stage, hands: number, spread: number): AudioBuffer {
   const right = buffer.getChannelData(1);
   for (let hand = 0; hand < hands; hand++) {
     // Most land together, with stragglers after.
-    const late = Math.pow(random(), 1.9) * spread;
+    const late = Math.pow(random(), 2.5) * spread;
     const near = Math.pow(random(), 3);
     const level = (0.18 + 0.82 * near) * (0.7 + random() * 0.5);
     const cupped = random() < 0.55;
@@ -652,7 +665,7 @@ function warHorn(stage: Stage, at: number, seconds: number, note: number, level:
   const { ctx, random } = stage;
   const end = at + seconds;
   const swell: Points = [
-    [at, 0], [at + 0.12, 0.16], [at + 0.45, 0.42], [at + seconds * 0.35, 0.62], [at + seconds * 0.72, 1],
+    [at, 0], [at + 0.12, 0.14], [at + 0.45, 0.36], [at + seconds * 0.35, 0.5], [at + seconds * 0.72, 1],
     [end - 0.3, 0.9], [end, 0],
   ];
   const bore = ctx.createGain();
@@ -670,15 +683,15 @@ function warHorn(stage: Stage, at: number, seconds: number, note: number, level:
   lip.stop(end);
 
   const drive = ctx.createWaveShaper();
-  drive.curve = softCurve(2.2);
+  drive.curve = softCurve(1.8);
   const tone = filter(ctx, "lowpass", 300, 0.9);
-  lines(tone.frequency, [[at, 240], [at + 0.5, 520], [at + seconds * 0.4, 950], [at + seconds * 0.74, 2700], [end - 0.25, 1900], [end, 420]]);
+  lines(tone.frequency, [[at, 240], [at + 0.5, 520], [at + seconds * 0.4, 1100], [at + seconds * 0.74, 3800], [end - 0.25, 2600], [end, 420]]);
   // The horn's own body, shifting as the bell fills.
-  const body = filter(ctx, "peaking", 330, 1.6, 7);
+  const body = filter(ctx, "peaking", 330, 1.3, 9);
   lines(body.frequency, [[at, 260], [at + seconds * 0.7, 410], [end, 330]]);
-  const bell = filter(ctx, "peaking", 780, 2, 5);
+  const bell = filter(ctx, "peaking", 780, 1.4, 9);
   lines(bell.frequency, [[at, 620], [at + seconds * 0.7, 980], [end, 700]]);
-  bore.connect(rattle).connect(drive).connect(body).connect(bell).connect(tone).connect(out(stage, 0.6 * level, 0.62 * level));
+  bore.connect(rattle).connect(drive).connect(filter(ctx, "lowshelf", 170, 0.7, -6)).connect(body).connect(bell).connect(tone).connect(out(stage, 0.6 * level, 0.62 * level));
 
   // The pitch: from well under, up into the note, a slow lean, a sag at the end.
   const wander: Array<[number, number]> = [];
@@ -689,8 +702,8 @@ function warHorn(stage: Stage, at: number, seconds: number, note: number, level:
     wander.push([at + t, rise * lean * sag * (0.996 + random() * 0.008)]);
   }
   for (const [ratio, wave, loud, cents] of [
-    [1, "sawtooth", 0.34, -7], [1, "sawtooth", 0.34, 6], [1.0015, "sawtooth", 0.26, 13], [1, "square", 0.14, -2],
-    [0.5, "triangle", 0.26, 0], [2, "sawtooth", 0.13, -5], [3, "sawtooth", 0.05, 4],
+    [1, "sawtooth", 0.5, 0], [1, "sawtooth", 0.2, -8], [1, "sawtooth", 0.17, 11], [1, "square", 0.1, 3],
+    [0.5, "triangle", 0.12, 0], [2, "sawtooth", 0.16, -5], [3, "sawtooth", 0.05, 4],
   ] as const) {
     const reed = ctx.createOscillator();
     reed.type = wave;
@@ -707,38 +720,52 @@ function warHorn(stage: Stage, at: number, seconds: number, note: number, level:
   air.connect(out(stage, 0.5 * level, 0.4 * level));
 }
 
-/** Two or three wolves: a slide up, a long held cry that wavers, a fall. */
+/**
+ * Wolves: a low start that breaks upward, a long cry that wavers and slowly
+ * sinks, a sigh down at the end; two more answer, lower and higher, each on
+ * its own path.
+ */
 function howl(stage: Stage, at: number, seconds: number, level: number): void {
   const { ctx, random } = stage;
-  for (const [late, tune, loud, pan, long] of [[0, 1, 1, -0.15, 1], [0.32, 0.8, 0.5, 0.6, 0.86], [0.5, 1.21, 0.36, -0.7, 0.76]] as const) {
+  for (const [late, tune, loud, pan, long, slow] of [[0, 1, 1, -0.15, 1, 1], [0.38, 0.74, 0.5, 0.6, 0.8, 1.5], [0.62, 1.17, 0.3, -0.7, 0.66, 0.8]] as const) {
     const begin = at + late;
     const last = seconds * long;
     const end = begin + last;
-    const top = 540 * tune;
-    const curve: Array<[number, number]> = [
-      [begin, top * 0.5], [begin + 0.14, top * 0.6], [begin + 0.34, top * 1.05], [begin + 0.45, top],
-    ];
-    for (let t = 0.55; t < last * 0.72; t += 0.08) {
-      curve.push([begin + t, top * (1 + 0.014 * Math.sin(t * 2 * Math.PI * 4.6)) * (0.995 + random() * 0.01) * (1 + 0.03 * Math.sin(t * 2.1))]);
+    const top = 560 * tune;
+    const curve: Array<[number, number]> = [];
+    const waver = 4.4 + random() * 1.4;
+    const phase = random() * 6;
+    for (let t = 0; t <= last; t += 0.025) {
+      const through = t / last;
+      // Up in a curve with a small break in the throat, over the top, then down slowly and then quickly.
+      const up = Math.min(1, t / (0.42 * slow));
+      let pitch = 0.46 + 0.6 * Math.pow(Math.sin((up * Math.PI) / 2), 1.6) + (up > 0.45 ? 0.03 : -0.02);
+      pitch -= 0.17 * Math.pow(Math.max(0, through - 0.25) / 0.75, 1.3) + 0.42 * Math.pow(Math.max(0, through - 0.74) / 0.26, 1.5);
+      pitch *= 1 + 0.02 * Math.min(1, through * 2.5) * Math.sin(phase + t * 2 * Math.PI * waver) + 0.012 * Math.sin(phase + t * 9);
+      curve.push([begin + t, top * pitch * (0.997 + random() * 0.006)]);
     }
-    curve.push([begin + last * 0.76, top * 0.97], [begin + last * 0.9, top * 0.76], [end, top * 0.52]);
     const bus = ctx.createGain();
-    lines(bus.gain, [[begin, 0], [begin + 0.12, 0.35], [begin + 0.4, 1], [begin + last * 0.7, 0.85], [begin + last * 0.88, 0.4], [end, 0]]);
-    // A throat that opens from "oo" to "ow" and closes again.
-    const throat = filter(ctx, "lowpass", 700, 1.2);
-    lines(throat.frequency, [[begin, 600], [begin + 0.45, 2300 * tune], [begin + last * 0.7, 1700 * tune], [end, 600]]);
-    const mouth = filter(ctx, "peaking", 1050 * tune, 1.6, 7);
-    bus.connect(mouth).connect(throat).connect(panTo(ctx, pan, out(stage, 0.5 * level * loud, 0.75 * level * loud)));
-    for (const [wave, share, cents] of [["triangle", 0.62, 0], ["sawtooth", 0.13, 5]] as const) {
+    const strength: Array<[number, number]> = [[begin, 0]];
+    for (let t = 0.06; t < last; t += 0.06) {
+      const through = t / last;
+      strength.push([begin + t, Math.min(1, t / (0.4 * slow)) * Math.pow(Math.max(0, 1 - through), 0.6) * (0.82 + 0.18 * Math.sin(phase + t * 2 * Math.PI * waver + 1)) * (0.93 + random() * 0.14)]);
+    }
+    strength.push([end, 0]);
+    lines(bus.gain, strength);
+    // A muzzle that opens from "oo" to "ow" and closes again.
+    const throat = filter(ctx, "lowpass", 700, 0.9);
+    lines(throat.frequency, [[begin, 500], [begin + 0.45 * slow, 2600 * tune], [begin + last * 0.6, 1700 * tune], [end, 500]]);
+    const mouth = filter(ctx, "peaking", 1000, 1.2, 6);
+    lines(mouth.frequency, [[begin, 600], [begin + 0.5 * slow, 1250 * tune], [end, 650]]);
+    bus.connect(mouth).connect(throat).connect(panTo(ctx, pan, out(stage, 0.5 * level * loud, 0.8 * level * loud)));
+    for (const [ratio, share] of [[1, 0.62], [2, 0.24], [3, 0.09], [4, 0.04]] as const) {
       const voice = ctx.createOscillator();
-      voice.type = wave;
-      voice.detune.value = cents;
-      lines(voice.frequency, curve);
+      lines(voice.frequency, curve.map(([t, pitch]) => [t, pitch * ratio]));
       voice.connect(gainTo(ctx, share, bus));
       voice.start(begin);
       voice.stop(end);
     }
-    noiseSource(stage, begin, last).connect(filterTo(ctx, "bandpass", top * 2, 1.6, gainTo(ctx, 0.07, bus)));
+    noiseSource(stage, begin, last).connect(filterTo(ctx, "bandpass", top * 2, 1.2, gainTo(ctx, 0.09, bus)));
   }
 }
 
@@ -748,12 +775,14 @@ function hornSection(stage: Stage, at: number, seconds: number, notes: readonly 
   const end = at + seconds;
   const bus = out(stage, 0.55 * level, 0.28 * level);
   const brass = ctx.createGain();
-  lines(brass.gain, [[at, 0], [at + 0.018, 1], [at + 0.09, 0.78], [Math.max(at + 0.1, end - 0.05), 0.7], [end, 0]]);
+  // A held chord dies away; a short one is cut off clean.
+  const release = seconds > 0.45 ? seconds * 0.6 : 0.05;
+  lines(brass.gain, [[at, 0], [at + 0.018, 1], [Math.min(at + 0.09, end - 0.03), 0.8], [Math.max(at + 0.1, end - release), 0.72], [end, 0]]);
   const tone = filter(ctx, "lowpass", 900, 1);
   lines(tone.frequency, [[at, 700], [at + 0.045, 4200 * bright], [Math.max(at + 0.12, end - 0.04), 2300 * bright], [end, 900]]);
   brass.connect(tone).connect(bus);
   const organ = ctx.createGain();
-  lines(organ.gain, [[at, 0], [at + 0.008, 1], [Math.max(at + 0.02, end - 0.02), 1], [end, 0]]);
+  lines(organ.gain, [[at, 0], [at + 0.008, 1], [Math.max(at + 0.02, end - (release > 0.05 ? release : 0.02)), 1], [end, 0]]);
   organ.connect(bus);
   const share = 1 / Math.sqrt(notes.length);
   notes.forEach((note, index) => {
@@ -829,7 +858,7 @@ function grooveBar(stage: Stage, at: number, hands: AudioBuffer, level: number):
   for (const [step, loud] of [[0, 1], [3, 0.7], [8, 1], [10, 0.85], [15, 0.55]] as const) kick(stage, at + step * STEP, loud * level);
   for (const step of [0, 6, 8]) stomp(stage, at + step * STEP, 0.55 * level);
   for (const step of [4, 12]) {
-    clap(stage, hands, at + step * STEP, 0.62 * level, 0.4, 0.35);
+    clap(stage, hands, at + step * STEP, 1.5 * level, 0.35, 0.35);
     snare(stage, at + step * STEP, 0.7 * level);
   }
   for (let step = 2; step < 16; step += 4) burst(stage, out(stage, 0.14 * level, 0.03 * level), at + step * STEP, "highpass", 7000, 0.7, 0.8, 0.04);
@@ -849,9 +878,9 @@ function riff(stage: Stage, at: number, level: number, until = 16): void {
 function bigHit(stage: Stage, at: number, seconds: number, hands: AudioBuffer, level: number): void {
   kick(stage, at, level);
   warDrums(stage, at, 0.75 * level, 0.4, 0.8);
-  clap(stage, hands, at, 0.6 * level, 0.6);
+  clap(stage, hands, at, 1.8 * level, 0.5);
   hornSection(stage, at, seconds, [D4, A4, D5, F5, A5], 1.25 * level, 1.2);
-  bass(stage, at, seconds, D2, level);
+  bass(stage, at, Math.min(0.7, seconds), D2, 0.8 * level);
 }
 
 interface Recipe { seed: number; hall: HallShape; level: number; ceiling?: number; build: (stage: Stage) => void }
@@ -860,22 +889,22 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
   "viking-open": {
     seed: 11, hall: { seconds: 2.8, dark: 1.3, wet: 0.75 }, level: 1,
     build: stage => {
-      warHorn(stage, 0.02, 3.95, A2, 1);
-      warDrums(stage, 4.02, 1.25, 0.6, 1.1);
-      warDrums(stage, 4.62, 1.45, 0.7, 1.3);
+      warHorn(stage, 0.02, 3.95, A2, 1.1);
+      warDrums(stage, 4.02, 1.3, 1, 1.15);
+      warDrums(stage, 4.62, 1.55, 1.2, 1.4);
     },
   },
   "viking-skol-beat": {
     // A little lower on top: a spoken "Skol!" is added over the clap.
-    seed: 23, hall: { seconds: 1.9, dark: 1.8, wet: 0.6 }, level: 1, ceiling: 0.7,
+    seed: 23, hall: { seconds: 2.5, dark: 1.2, wet: 0.6 }, level: 1.2, ceiling: 0.7,
     build: stage => {
       const hands = clapCrowd(stage, 340, 0.075);
       const at = SKOL_CLAP_AT_MS / 1000;
-      warDrums(stage, 0.02, 1.2, 0.28, 0.75);
-      warDrums(stage, 0.47, 1.35, 0.28, 0.75);
-      clap(stage, hands, at - 0.012, 1.25, 0.95, 0.8);
-      skolShout(stage, at, 0.8);
-      roar(stage, [[at - 0.1, 0], [at + 0.12, 0.8], [at + 0.7, 0.5], [2.95, 0]], 0.22, 10);
+      warDrums(stage, 0.02, 1.2, 0.2, 0.75);
+      warDrums(stage, 0.47, 1.35, 0.2, 0.75);
+      clap(stage, hands, at - 0.012, 5, 1.3, 0.4);
+      skolShout(stage, at + 0.03, 0.35);
+      roar(stage, [[at - 0.1, 0], [at + 0.2, 0.6], [at + 0.8, 0.8], [2.95, 0]], 0.28, 12);
     },
   },
   "viking-close": {
@@ -887,20 +916,20 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
       let at = 0.02;
       let gap = 0.44;
       for (let i = 0; at < finish - 0.09; i++) {
-        const push = 0.65 + 0.35 * (at / finish);
+        const push = 0.62 + 0.18 * (at / finish);
         if (i % 2 === 0) warDrums(stage, at, push, 0.22, 0.6);
         else {
-          clap(stage, hands, at, 0.75 * push, 0.5, 0.6);
+          clap(stage, hands, at, 2.2 * push, 0.4, 0.45);
           if (gap < 0.2) warDrums(stage, at, 0.55 * push, 0.15, 0.4);
         }
         at += gap;
         gap = Math.max(0.115, gap * 0.9);
       }
-      roar(stage, [[0.4, 0], [2.4, 0.35], [finish, 0.85], [finish + 0.3, 1], [5.3, 0.7], [6.35, 0]], 0.62, 34);
-      warHorn(stage, 2.05, 3.1, A2, 0.8);
-      warDrums(stage, finish, 1.6, 0.7, 1.3);
-      clap(stage, hands, finish, 1.2, 0.9, 0.8);
-      skolShout(stage, finish + 0.02, 0.8);
+      roar(stage, [[0.4, 0], [2.4, 0.3], [finish - 0.05, 0.6], [finish + 0.35, 1.3], [5.6, 1.15], [6.35, 0]], 1, 44);
+      warHorn(stage, 2.05, 3.1, A2, 0.62);
+      warDrums(stage, finish, 2, 1, 1.3);
+      clap(stage, hands, finish, 5, 0.7, 0.4);
+      skolShout(stage, finish + 0.03, 0.55);
     },
   },
   "basketball-open": {
@@ -909,7 +938,7 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
       const hands = clapCrowd(stage, 160, 0.045);
       const go = 0.86;
       const hit = go + 6 * BEAT;
-      roar(stage, [[0, 0], [0.8, 0.9], [1.1, 0.42], [hit - 0.4, 0.45], [hit + 0.2, 1], [5.1, 0.7], [5.95, 0]], 0.5, 30);
+      roar(stage, [[0, 0.1], [0.75, 1.5], [1.1, 0.5], [hit - 0.4, 0.5], [hit + 0.2, 1], [5.1, 0.8], [5.95, 0]], 0.62, 30);
       stomp(stage, go - 2 * STEP, 0.7);
       kick(stage, go - STEP, 0.7);
       grooveBar(stage, go, hands, 1);
@@ -923,21 +952,21 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
       hornSection(stage, answer + 3 * STEP, 1.4 * STEP, [F4, C5, F5], 1);
       bass(stage, answer + 3 * STEP, 1.4 * STEP, F2, 1);
       for (const step of [4, 5, 6, 7]) snare(stage, answer + step * STEP, 0.5 + 0.1 * (step - 4));
-      clap(stage, hands, answer + 4 * STEP, 0.6, 0.4, 0.35);
+      clap(stage, hands, answer + 4 * STEP, 1.4, 0.4, 0.35);
       bigHit(stage, hit, 1.1, hands, 1);
       howl(stage, hit + 0.12, 1.85, 1.15);
     },
   },
   "basketball-sting": {
-    seed: 53, hall: { seconds: 1.1, dark: 2.2, wet: 0.5 }, level: 1,
+    seed: 53, hall: { seconds: 1.1, dark: 2.2, wet: 0.5 }, level: 1.15,
     build: stage => {
       const hands = clapCrowd(stage, 160, 0.045);
       kick(stage, 0.02, 0.9);
       hornSection(stage, 0.02, 0.1, [G4, C5], 0.95);
       snare(stage, 0.02 + STEP, 0.6);
       hornSection(stage, 0.02 + STEP, 0.1, [A3, F4, C5], 0.95);
-      bigHit(stage, 0.02 + 2 * STEP, 0.55, hands, 1);
-      roar(stage, [[0.2, 0], [0.45, 0.8], [1.45, 0]], 0.4, 10);
+      bigHit(stage, 0.02 + 2 * STEP, 1.1, hands, 1);
+      roar(stage, [[0.15, 0], [0.42, 1], [0.9, 0.8], [1.45, 0]], 0.7, 14);
     },
   },
   "basketball-close": {
@@ -946,7 +975,7 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
       const hands = clapCrowd(stage, 200, 0.05);
       const go = 0.03;
       const hit = go + 4 * BEAT;
-      roar(stage, [[0, 0.25], [1.6, 0.5], [hit + 0.2, 0.9], [4.3, 0.8], [5.4, 1], [6.35, 0]], 0.62, 46);
+      roar(stage, [[0, 0.25], [1.6, 0.5], [hit + 0.2, 0.9], [4.3, 0.9], [5.4, 1.2], [6.35, 0]], 0.72, 46);
       grooveBar(stage, go, hands, 1);
       riff(stage, go, 0.95);
       bigHit(stage, hit, 1, hands, 1);
@@ -954,20 +983,20 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
       // The crowd claps the clock out, faster, then the horn on the wall.
       for (const [beat, loud] of [[2, 0.6], [3, 0.65], [4, 0.7], [4.5, 0.7], [5, 0.75], [5.5, 0.8]] as const) {
         stomp(stage, hit + beat * BEAT, loud * 0.9);
-        clap(stage, hands, hit + beat * BEAT, loud, 0.5, 0.4);
+        clap(stage, hands, hit + beat * BEAT, 2.2 * loud, 0.4, 0.4);
       }
       const last = hit + 6 * BEAT - 0.35;
-      buzzer(stage, last, 0.95, 1);
+      buzzer(stage, last, 0.95, 1.25);
     },
   },
   "crowd-bed": {
-    seed: 79, hall: { seconds: 1.6, dark: 2.5, wet: 0.7 }, level: 0.1,
+    seed: 79, hall: { seconds: 1.6, dark: 2.5, wet: 0.7 }, level: 0.24,
     build: stage => {
       const { ctx, random } = stage;
       const end = 8 + LOOP_OVERLAP_S;
       const far = filter(ctx, "lowpass", 1900, 0.6);
       far.connect(out(stage, 0.5, 0.6));
-      for (const [frequency, q, loud] of [[330, 0.8, 0.5], [700, 0.9, 0.3], [1300, 1, 0.12]] as const) {
+      for (const [frequency, q, loud] of [[330, 0.8, 0.2], [700, 0.9, 0.12], [1300, 1, 0.04]] as const) {
         noiseSource(stage, 0, end).connect(filterTo(ctx, "bandpass", frequency, q, gainTo(ctx, loud, far)));
       }
       // Talk too far off to make out: voices that go syllable by syllable.
@@ -979,7 +1008,7 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
         const level: Array<[number, number]> = [[0, 0]];
         const tune: Array<[number, number]> = [[0, pitch]];
         for (let t = random() * 0.3; t < end - 0.2; t += 0.16 + random() * 0.14) {
-          level.push([t + 0.05, random() < 0.25 ? 0 : 0.05 + random() * 0.12], [t + 0.13, 0.02]);
+          level.push([t + 0.05, random() < 0.25 ? 0 : 0.12 + random() * 0.3], [t + 0.13, 0.03]);
           tune.push([t + 0.06, pitch * (0.88 + random() * 0.3)]);
         }
         lines(talk.gain, level);
