@@ -60,6 +60,8 @@ jobs:
           set -x
           D="$RUNNER_TEMP/apks"
           mkdir -p shots
+          # Android's own log, to say why when something fails. It is read as it comes, so "logcat -c" below doesn't empty it.
+          (adb logcat -b main,system,crash,events -v threadtime > shots/system-log.txt 2>/dev/null &)
           adb install -r -g "$D/old.apk"
           adb install -r "$D/check.apk"
           for f in newer other-key; do adb push "$D/$f.apk" /data/local/tmp/; done
@@ -101,7 +103,7 @@ jobs:
           for try in 1 2 3 4 5 6 7 8 9 10; do
             adb shell uiautomator dump /sdcard/ui.xml
             adb pull /sdcard/ui.xml shots/installer-ui.xml
-            BOUNDS=$(grep -o 'text="Update"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/installer-ui.xml | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)
+            BOUNDS=$(grep -oE 'text="(Update|UPDATE)"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/installer-ui.xml | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | head -1)
             [ -n "$BOUNDS" ] && break
             WAIT=$(grep -o 'text="Wait"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' shots/installer-ui.xml | grep -o '[0-9][0-9]*' | tail -4 | tr '\n' ' ')
             [ -n "$WAIT" ] && adb shell input tap $(echo $WAIT | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
@@ -130,7 +132,10 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
-          target: google_apis
+          # Plain Android, not google_apis: there Google's own apps broke this check about half the time. Pixel Launcher
+          # froze while booting and its "isn't responding" box covered Android's update screen, and Play services
+          # restarted itself a minute in, which makes Android close the app in front. This check needs neither.
+          target: default
           arch: x86_64
           profile: pixel_tablet
           disable-animations: true

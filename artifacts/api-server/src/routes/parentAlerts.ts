@@ -9,7 +9,7 @@ import { PARENT_ALERT_KINDS, TIME_PATTERN, validTimezone, type ParentAlertPrefs 
 
 const router = Router();
 /** Switches added after the first ones: a page from before one leaves it out. */
-const LATER_KEYS = new Set<string>(["calendarIdeas", "homeChecks", "ringBattery"]);
+const LATER_KEYS = new Set<string>(["calendarIdeas", "homeChecks", "ringBattery", "printer"]);
 
 router.get("/parent-alerts", async (req, res): Promise<void> => {
   const scope = requireApprovedLinkedAdult(res);
@@ -31,7 +31,7 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
   if (!scope) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
   for (const key of [...PARENT_ALERT_KINDS, "quietHours"] as const) {
-    // Added later (migrations 0130, 0136 and 0138): a page from before them leaves each as it was.
+    // Added later (migrations 0130, 0136, 0138 and 0158): a page from before them leaves each as it was.
     if (LATER_KEYS.has(key) && body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") {
       res.status(400).json({ error: `${key} must be true or false` });
@@ -65,6 +65,7 @@ router.put("/parent-alerts", async (req, res): Promise<void> => {
     calendarIdeas: typeof body.calendarIdeas === "boolean" ? body.calendarIdeas : before?.calendarIdeas ?? true,
     homeChecks: typeof body.homeChecks === "boolean" ? body.homeChecks : before?.homeChecks ?? true,
     ringBattery: typeof body.ringBattery === "boolean" ? body.ringBattery : before?.ringBattery ?? true,
+    printer: typeof body.printer === "boolean" ? body.printer : before?.printer ?? true,
     quietHours: body.quietHours as boolean,
     quietStart: body.quietStart,
     quietEnd: body.quietEnd,

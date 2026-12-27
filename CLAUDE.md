@@ -3620,6 +3620,41 @@ record) on every route; connecting and disconnecting need a household admin
   `alerts.connection` on the owner's models, and whether history comes back
   without a Ring subscription.
 
+## 3D printer (Bambu Lab, watch only)
+
+Settings → Home & devices → 3D printer (AJ, 2026-12-26; PR #317, migration
+0158; `lib/printerRules.ts`, `lib/printerStore.ts`, `lib/printerRelay.ts`,
+`routes/printer.ts`, `routes/printerRelayDevice.ts`, `routes/kioskPrinter.ts`;
+tablet `PrinterWatch` / `PrinterMqtt` / `PrinterTls` / `PrinterFinder` /
+`PrinterState`). The wall app (1.1 and later) reads the printer over local
+MQTT (TLS 1.2, port 8883, user `bblp`, the access code) and posts a checked
+status to `POST /api/relay/printer` with its relay token. Unofficial; not
+tried on a real P1S or P2S when built.
+
+- **Watching only (owner's rule).** The only message ever published is
+  `PrinterMqtt.ASK` (`pushall`), at most every 5 minutes. No command, camera,
+  Bambu cloud, login or Developer Mode, and never work around a refusal.
+  `test:printer` pins `PrinterMqtt.java` by hash and fails on another writer,
+  socket, source kind or library in the app; the Android workflow won't build
+  an APK without it. It reads source, so a change to that test needs a
+  security review like the code.
+- The access code is sealed with its household (purpose
+  `bambu-printer-access-v1`), write-only, and given only to that household's
+  relay (one tablet at a time), in memory there. `PrinterTls` trusts only
+  Bambu's bundled authorities; the certificate's name is the serial, pinned
+  after the first connection (at first setup any genuine Bambu printer on the
+  Wi-Fi is accepted). Private IPv4 only.
+- A print is known by when HomeHub first saw it going, so a restart, a
+  reconnect or a printer found finished never alerts. Alerts:
+  `parent.printer-done` / `-failed` / `-help`, switch `printer`, once each a
+  print, no print name.
+- The wall screen gets an opaque id for a print that finished in the last 10
+  minutes and nothing else. Print names show only on parents' Home card
+  (hidden when nothing is printing), and are never logged. Homie doesn't have
+  it yet.
+- Tests: `test:printer`, `test:printer-routes`, web `test:kiosk-printer`,
+  `PrinterTest`, `PrinterStateTest`.
+
 ## People and the Babysitter tab
 
 People (`pages/People.tsx`, `routes/people.ts`) groups everyone as Family,

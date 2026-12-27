@@ -45,6 +45,9 @@ import java.util.regex.Pattern;
  * music started over the home network isn't Spotify Connect, so this is how
  * the wall screen's player knows about it. Every 5 s while something plays,
  * every 30 s otherwise, and only when something changed (or once a minute).
+ *
+ * With a 3D printer connected in Settings, PrinterWatch reads its status here
+ * too (watching only) and tells HomeHub (POST /api/relay/printer).
  */
 public class RelayService extends Service {
     static final String PREFS = "relay";
@@ -57,6 +60,8 @@ public class RelayService extends Service {
     private volatile boolean running;
     private Thread loop;
     private Thread reporter;
+    private Thread printerThread;
+    private volatile PrinterWatch printer;
     private WifiManager.WifiLock wifiLock;
     private WifiManager.MulticastLock multicastLock;
     /** Bumped by each play, so a list still being added for an earlier play stops. */
@@ -115,6 +120,9 @@ public class RelayService extends Service {
             reporter = new Thread(this::report, "sonos-state");
             reporter.setDaemon(true);
             reporter.start();
+            printerThread = new Thread(this::watchPrinter, "printer-home");
+            printerThread.setDaemon(true);
+            printerThread.start();
         }
         return START_STICKY;
     }
@@ -124,6 +132,9 @@ public class RelayService extends Service {
         running = false;
         if (loop != null) loop.interrupt();
         if (reporter != null) reporter.interrupt();
+        PrinterWatch watch = printer;
+        if (watch != null) watch.stop();
+        if (printerThread != null) printerThread.interrupt();
         background.shutdownNow();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
@@ -133,6 +144,21 @@ public class RelayService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    /** The 3D printer, if there is one: separate from the music, so neither can hold the other up. */
+    private void watchPrinter() {
+        try {
+            PrinterWatch watch = PrinterWatch.create(body -> {
+                String token = token(this);
+                if (token == null) throw new Unpaired();
+                return post("/api/relay/printer", body, token, 15_000);
+            });
+            printer = watch;
+            if (running) watch.run();
+        } catch (Exception unavailable) {
+            // The music relay carries on without it.
+        }
     }
 
     private void run() {

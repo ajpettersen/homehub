@@ -1,6 +1,6 @@
 import { FitPillText, FitText, usePillWidths } from "./KioskFitText";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, Disc3, ListChecks, Megaphone, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, Disc3, ListChecks, Megaphone, Printer, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
 import { START_WORD } from "@/lib/kioskGameChant";
 import { hypeCardHidden } from "@/lib/kioskGameHype";
@@ -13,7 +13,7 @@ import { useScreenShape } from "./kioskLayout";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
 // ── someone at the door, motion at a camera, a game about to start (its hype button and chant), ──
-// ── and the vacuum cleaning (its Pause, Resume and Send home) ──
+// ── the vacuum cleaning (its Pause, Resume and Send home), and a 3D print that's done ──
 //
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
 // its line) once, can be closed, and closes itself after POPUP_SHOW_MS (or
@@ -114,6 +114,7 @@ function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "doorbell") return item.soft ? Cctv : BellRing;
   if (item.kind === "game") return Megaphone;
   if (item.kind === "vacuum") return item.tone === "amber" ? AlertTriangle : Disc3;
+  if (item.kind === "printer") return Printer;
   return CloudRain;
 }
 
@@ -199,7 +200,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
               </div>
             ) : (
               /* As tall as the card, so a tap anywhere on it counts, not just near the words. */
-              <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 self-stretch text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
+              <button type="button" onClick={() => { closePopup(item.key); onClose?.(item); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 self-stretch text-left" disabled={item.kind === "rain" || item.kind === "leave" || item.kind === "printer" || (item.kind === "doorbell" && !item.cameraKey)}>
                 <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${badgeFor(item)}`}><Icon className="h-6 w-6" aria-hidden /></span>
                 {/* Room above and below the words, so a title that wraps (a long camera name, a narrow screen) grows the
                     card instead of touching its edges; one line still fits the 64 px card. A motion title is in the

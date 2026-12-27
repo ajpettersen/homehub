@@ -16,10 +16,13 @@ import { openSpanAt, routineClock, routineMinutes, routineWindow, type RoutineDa
 // voice, the app or its own schedule, with Pause, Resume and Send home on the
 // card, and keeps a pill while it's going.
 //
+// A 3D print finishing (GET /api/kiosk/printer) is one pop-up and nothing
+// else: no print name, no progress, no pill.
+//
 // Everything here is pure (a summary and the screen's clock in, lines out),
 // so test/kiosk-popups.test.mjs can check it.
 
-export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell" | "game" | "vacuum";
+export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell" | "game" | "vacuum" | "printer";
 export type PopupTone = "amber" | "red" | "sky" | "primary";
 
 export interface PopupItem {
@@ -75,6 +78,11 @@ export function popupOrder(items: PopupItem[]): PopupItem[] {
     .map((item, index) => ({ item, index, rank: rank(item) }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map(entry => entry.item);
+}
+
+/** A 3D print that just finished: once per print, a chime and fixed words, gone by itself. */
+export function printerPopups(finished: { id: string } | null): PopupItem[] {
+  return finished ? [{ key: `printer:${finished.id}`, kind: "printer", tone: "primary", title: "The 3D print is done" }] : [];
 }
 
 /** No chimes or speech from 10 pm to 6 am (the night clock is up then anyway). */

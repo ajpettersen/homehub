@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 // Encrypts stored third-party logins at rest (AES-256-GCM): the Hatch password,
-// the Spotify, Sonos, Honeywell, ecobee, SimpliSafe and Ring refresh tokens, the Roborock login, a private ESPN league's login cookies, the titles of calendar events a parent sorted by hand, and the wordings Homie learned at the wall screen. Each kind gets its own key (the `purpose`),
+// the Spotify, Sonos, Honeywell, ecobee, SimpliSafe and Ring refresh tokens, the Roborock login, the 3D printer's access code, a private ESPN league's login cookies, the titles of calendar events a parent sorted by hand, and the wordings Homie learned at the wall screen. Each kind gets its own key (the `purpose`),
 // so one can never be decrypted as the other. The key is derived from
 // SESSION_SECRET, which production already has, so there is no extra setup.
 // If that secret ever changes, stored passwords simply stop decrypting and the
@@ -23,6 +23,8 @@ export const SIMPLISAFE_TOKEN_PURPOSE = "simplisafe-refresh-token-v1";
 export const RING_TOKEN_PURPOSE = "ring-refresh-token-v1";
 /** The Roborock login: Roborock's user data (token and MQTT keys), the home id, each vacuum's id and local key, room names (the password and emailed code are never stored). */
 export const ROBOROCK_LOGIN_PURPOSE = "roborock-login-v1";
+/** The 3D printer's access code (from its own screen), with its serial number and home-network address once known. */
+export const PRINTER_ACCESS_PURPOSE = "bambu-printer-access-v1";
 /** Titles of calendar events a parent sorted by hand, kept as examples for the sorter. */
 export const CALENDAR_SORT_EXAMPLES_PURPOSE = "calendar-sort-examples-v1";
 /** A rental listing's calendar export link (Airbnb, VRBO…): whoever holds it sees the bookings. */

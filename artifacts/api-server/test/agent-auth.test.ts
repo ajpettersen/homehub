@@ -152,6 +152,7 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "POST /relay/pair": "the Sonos relay device's own Bearer token: the key's middleware never handles /relay",
   "POST /relay/poll": "the Sonos relay device's own Bearer token",
   "POST /relay/state": "the Sonos relay device's own Bearer token",
+  "POST /relay/printer": "the Sonos relay device's own Bearer token",
   "GET /workout-sessions": "workouts", "GET /workout-sessions/overdue": "workouts",
   "POST /workout-sessions": "workouts", "POST /workout-sessions/:id/complete": "workouts",
   "POST /workout-sessions/:id/status": "workouts", "POST /workout-sessions/:id/reschedule": "workouts",

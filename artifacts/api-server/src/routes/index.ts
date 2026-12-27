@@ -93,6 +93,9 @@ import memberAvatarsRouter from "./memberAvatars";
 import kioskAvatarsRouter from "./kioskAvatars";
 import kioskMaintenanceRouter from "./kioskMaintenance";
 import kioskVacuumRouter from "./kioskVacuum";
+import kioskPrinterRouter from "./kioskPrinter";
+import printerRouter from "./printer";
+import printerRelayDeviceRouter from "./printerRelayDevice";
 import rentalsRouter from "./rentals";
 import schoolCalendarRouter from "./schoolCalendar";
 import agentRouter from "./agent";
@@ -129,8 +132,11 @@ router.use(kioskGymKidsRouter);
 router.use(kioskAvatarsRouter);
 router.use(kioskMaintenanceRouter);
 router.use(kioskVacuumRouter);
+router.use(kioskPrinterRouter);
 // The wall screen app's Sonos relay: a relay token, not a sign-in (routes/sonosRelayDevice.ts).
 router.use(sonosRelayDeviceRouter);
+// The same app's 3D printer reports: the same relay token (routes/printerRelayDevice.ts).
+router.use(printerRelayDeviceRouter);
 router.use(requireApprovedHousehold);
 // The owner's assistant, with its API key only (lib/agentAuth.ts).
 router.use(agentRouter);
@@ -167,6 +173,7 @@ router.use(ecobeeRouter);
 router.use(simplisafeRouter);
 router.use(ringRouter);
 router.use(roborockRouter);
+router.use(printerRouter);
 router.use(fantasyRouter);
 router.use(appScreensRouter);
 router.use(sonosRouter);

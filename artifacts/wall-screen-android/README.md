@@ -156,6 +156,15 @@ the app speaks with Android's own text-to-speech:
   most 30 lines a minute and 3 waiting. A new page, leaving the wall screen,
   or the page saying stop (the wake name, Talk) ends what it's saying.
 
+## A 3D printer (app 1.1)
+
+If a Bambu Lab printer is connected in HomeHub (Settings, Home & devices, 3D
+printer), this app reads its status over your Wi-Fi and tells HomeHub. There's
+nothing to set up on the tablet beyond pairing it. It only watches: it can't
+start, pause or stop a print. The tablet and the printer must be on the same
+Wi-Fi; if the tablet can't find the printer by itself, enter the printer's
+address in HomeHub.
+
 ## Updates
 
 From version 4 on, the app updates itself, with a parent's OK:
@@ -216,6 +225,13 @@ key, and then the old app has to be uninstalled first.
   - `SonosLan`: SSDP and SOAP, the same requests SoCo's ShareLinkPlugin sends.
   - `TabletVoice` / `TabletSpeech`: Homie's voice on the tablet (Android's
     TextToSpeech) and its message rules (`TabletSpeechTest`).
+  - `PrinterWatch`, `PrinterMqtt`, `PrinterTls`, `PrinterFinder`,
+    `PrinterState`: reading a Bambu Lab 3D printer for HomeHub, **watching
+    only** (`PrinterTest`, `PrinterStateTest`, against a made-up printer).
+    `PrinterMqtt.ASK` is the one message it ever publishes. The trusted
+    certificate authorities are Bambu Lab's own public ones, in
+    `src/main/resources/printer/bambu-ca.pem`. The access code comes from
+    HomeHub (`POST /api/relay/printer`) and stays in memory.
   - `Updates` / `UpdateReceiver`: the update check, download, checks and
     Android's installer. `.github/workflows/wall-screen-android-update-check.yml`
     tests them on an emulator (accept/refuse cases, a real update, data kept).

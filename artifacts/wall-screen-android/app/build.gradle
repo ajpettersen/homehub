@@ -22,7 +22,7 @@ android {
         minSdk 29
         targetSdk 35
         versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())
-        versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName "1.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         // The only server this app talks to, and the only site its screen shows.
         buildConfigField "String", "HOMEHUB_HOST", '"homehub-production-5db0.up.railway.app"'
         buildConfigField "String", "RELEASE", "\"${releaseName}\""
@@ -66,4 +66,6 @@ android {
 dependencies {
     // Plain-Java unit tests only (app/src/test); nothing here goes into the APK.
     testImplementation "junit:junit:4.13.2"
+    // Android's own org.json is only a stub in these tests.
+    testImplementation "org.json:json:20240303"
 }
