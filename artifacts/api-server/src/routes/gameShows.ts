@@ -18,7 +18,7 @@ const router = Router();
 
 function failed(req: { log: { error: (obj: unknown, msg: string) => void } }, res: Response, err: unknown, what: string) {
   if (err instanceof GameShowsNeedMigration) {
-    res.status(503).json({ error: "Pregame shows aren't switched on yet (migration 0158). Try again after HomeHub's next update." });
+    res.status(503).json({ error: "Pregame shows aren't switched on yet (migration 0159). Try again after HomeHub's next update." });
     return;
   }
   req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, what);

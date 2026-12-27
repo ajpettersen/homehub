@@ -6,7 +6,7 @@ export interface GameShowLine { role: "host" | "cohost"; text: string }
 
 /**
  * A pregame show for one game of one of the household's Sports teams (migration
- * 0158; api-server lib/gameShows.ts). `showId` is the writer's own id for it.
+ * 0159; api-server lib/gameShows.ts). `showId` is the writer's own id for it.
  */
 export const gameShowsTable = pgTable("game_shows", {
   id: serial("id").primaryKey(),

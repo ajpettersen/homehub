@@ -44,6 +44,7 @@ const allowedTests = new Set([
   "game-hype-speech.test.ts",
   "game-shows.test.ts",
   "game-shows.integration.ts",
+  "game-show-stage.sim.ts",
   "workout-health.test.ts",
   "workout-reminder.integration.ts",
   "parent-alerts.test.ts",

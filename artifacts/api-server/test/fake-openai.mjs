@@ -20,6 +20,8 @@
 // word's audio, then "word "), "before" (" word" first, then its audio, with
 // a leading space like OpenAI's deltas) or "late" (" word" only after the
 // next word's audio; test/speech-gate.sim.ts measures what each costs).
+// FAKE_SPEECH_PAD_MS (default 0) puts that much silence before and after each
+// line's words, as a real voice does. Each voice has its own pitch.
 // Chat completions return a
 // made-up recipe (for the recipe photo reader), streamed or not:
 // FAKE_CHAT_FIRST_MS (default 1500) then FAKE_CHAT_TOKENS_PER_SECOND (120).
@@ -87,6 +89,8 @@ const RATE = 24_000;
 const MAKE_SPEED = 3;
 const SPEECH_TEXT = process.env.FAKE_SPEECH_TEXT ?? "after";
 const SECONDS_PER_WORD = 0.36;
+const PAD = Buffer.alloc(Math.round((ms("FAKE_SPEECH_PAD_MS", 0) / 1000) * RATE) * 2);
+const VOICE_PITCH = { cedar: 110, ash: 125, echo: 130, coral: 235, marin: 200 };
 
 const dir = mkdtempSync(join(tmpdir(), "fake-openai-"));
 execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem"), "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost"], { stdio: "ignore" });
@@ -231,10 +235,12 @@ const wss = new WebSocketServer({ server, path: "/v1/realtime", verifyClient: (_
 wss.on("connection", (socket, request) => {
   if (new URL(request.url ?? "/", "https://fake").searchParams.get("intent") === "transcription") return transcription(socket);
   let line = "";
+  let voicePitch = 180;
   const send = event => socket.readyState === 1 && socket.send(JSON.stringify(event));
   send({ type: "session.created", session: {} });
   socket.on("message", async raw => {
     const event = JSON.parse(raw.toString());
+    if (event.type === "session.update") voicePitch = VOICE_PITCH[event.session?.audio?.output?.voice] ?? 180;
     if (event.type === "conversation.item.create") {
       const text = event.item?.content?.[0]?.text ?? "";
       line = text.replace(/^<read>|<\/read>$/g, "");
@@ -243,12 +249,12 @@ wss.on("connection", (socket, request) => {
     const started = Date.now();
     await sleep(FIRST_AUDIO_MS);
     const words = line.split(/\s+/).filter(Boolean);
-    let pitch = 180;
+    let pitch = voicePitch;
     let held = null;
     for (const [index, word] of words.entries()) {
       const seconds = SECONDS_PER_WORD + word.length * 0.02;
-      const audio = tone(seconds, pitch);
-      pitch = pitch === 180 ? 210 : 180;
+      const audio = Buffer.concat([...(index === 0 ? [PAD] : []), tone(seconds, pitch), ...(index === words.length - 1 ? [PAD] : [])]);
+      pitch = pitch === voicePitch ? voicePitch * 7 / 6 : voicePitch;
       const text = index === 0 ? word : ` ${word}`;
       if (SPEECH_TEXT === "before") send({ type: "response.output_audio_transcript.delta", delta: text });
       // Real deltas are ~100 ms of audio each.

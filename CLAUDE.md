@@ -605,8 +605,8 @@ swallowed for
   stops it (a camera or overlay within a second). The line takes the normal
   speech path (the household's voice and style, moderated like any line the
   server didn't write), never `isOwnLine`. No real person's catchphrases.
-  - **Finding the game** (calendars and supplied pregame shows, below; no
-    sports-data service, no AI): a timed event today (household zone) that hasn't started, whose title
+  - **Finding the game** (calendar first: no sports-data service, no AI): a
+    timed event today (household zone) that hasn't started, whose title
     names a household team as whole words (`TEAM_ALIASES`, one tested
     table; an everyday-word nickname like "Wild", "Twins" or "Wolves" only
     in a game-shaped title like "Wild vs Kings", "Go Twins" or "Wolves
@@ -617,9 +617,9 @@ swallowed for
   - **Only when home**: skipped when another family event covers the start
     (timed, not work, not itself a game). All-day events never count as
     being out. A family event for going to the game counts as the game.
-  - The summary carries only `game: { teamShort, sport, startsAt }` (plus
-    `skol`, and a supplied show's lines near the start, below) or null: never a title,
-    calendar or link. Never log titles or which team matched.
+  - The summary carries only `game: { teamShort, sport, startsAt }` or
+    null: never a title, opponent, calendar or link. Never log titles or
+    which team matched.
   - **Game schedule calendars** (Settings → Calendar & weather, label "Game
     schedule", `kind: "games"` in the encrypted calendars JSON, no
     migration): a team's schedule, for example from Calendar Labs
@@ -652,12 +652,9 @@ swallowed for
     wall for 15 minutes up to 3 times a day and use up those arrivals
     (security review; nothing from the invitation is ever spoken, and a tap
     is still needed to play). Its **Hype us up!** button (56 px, wraps,
-    never cut) plays claps, the family's lineup, then a pregame show supplied
-    for the game (below), else about a minute from one of two fixed original
-    scripts per sport (150–180 words, by the household's date), then claps
-    twice. **It is always over by the start**: with little time left it skips
-    from the middle to the last line (`nextShowLine`, on a slow estimate of
-    each line), and the player's 0.5 s watch cuts it at the start. Scripts use the team's short name only, never the title,
+    never cut) plays about a minute: claps, one of two fixed original
+    scripts per sport (150–180 words, by the household's date), claps
+    twice. Scripts use the team's short name only, never the title,
     opponent or players, and end with "Skol!" only when the summary's
     `skol` says so (the Vikings in the NFL's months, the one team chant
     allowed). They never say "stop", words like it, or "home…". The tap
@@ -667,20 +664,20 @@ swallowed for
     one plays, cached by text, voice and style so a replay is free. Stop,
     the X, "stop" (the spotter's stop word, when no timer is ringing), Talk
     or the wake name, a ringing timer, the bus takeover, a camera, anything
-    `data-kiosk-overlay`, 10 PM (the night clock) or the game's start (the
-    watch catches those last four within 0.5 s) stop it at once. So does
-    anything that takes its Stop away: its game leaving the summary
-    (`hypeLostItsGame`: moved; Sports off) and its card pushed out of the two pop-ups
+    `data-kiosk-overlay` or 10 PM (the night clock; the watch catches those
+    last three within 0.5 s) stop it at once. So does anything that takes
+    its Stop away: its game leaving the summary (`hypeLostItsGame`: started,
+    since the server sends only games ahead, so within a minute of the
+    start; moved; Sports off) and its card pushed out of the two pop-ups
     shown (`hypeCardHidden`). The screen counts as talking meanwhile
     (`holdKioskSound`). Caps: 3 plays a game per screen (counted at the
     start). Fresh parts count against `HYPE_SPEECH_LIMITS` (30 a minute and
-    100 a day per household, 60 a minute and 300 a day server-wide, each
+    60 a day per household, 60 a minute and 300 a day server-wide, each
     under `SPEECH_LIMITS`' matching cap, since both are checked and a looser
     one would never take effect) on top of `SPEECH_LIMITS`; the screen
     chooses whether to send `hype`, so the real ceiling stays
-    `SPEECH_LIMITS`. A usual show is at most 20 parts, a supplied one 33
-    (three a day fit, tested), about 9 cents; worst case about $0.55 a day
-    per household ($2 at the token cap) and $1.70 server-wide ($6). Never
+    `SPEECH_LIMITS`. About 3 cents a script; worst case about $0.35 a day
+    per household ($1.20 at the token cap) and $1.70 server-wide ($6). Never
     log a script or a team. On Home's header the pill column is capped
     (21% of the bar below about 1220 px wide), and in a short window two
     pills sit side by side. Local check: `__kioskFakeGame = "hype" |
@@ -690,52 +687,11 @@ swallowed for
     opens with "At left couch, Holden!…" for each kid, oldest first
     (`LINEUP_POSITIONS`), then the parents as coaches (`hypeLineup` /
     `hypeShow`; first names from the summary's `kids` and `people`, plain
-    letters only; no kids = just the script). About 85 seconds with a script.
+    letters only; no kids = just the script). About 85 seconds in all.
     `GAME_SPEECHES` (AJ, same day) holds a fixed speech for one real game by
     team and date, which may name the opponent and players (public facts,
     checked that day); other games keep the usual scripts. Where `skol` is
     set the show ends with 4 rounds of claps and "Skol!" (`skolRounds`).
-  - **Two-host pregame shows** (AJ, 2026-12-26: "homie talking with someone
-    else like a pregame show", "Harper could add the games in"; migration
-    0158 `game_shows`, rules `lib/gameShowRules.ts`, storage
-    `lib/gameShows.ts`, `routes/gameShows.ts`). Parents or Harper's key, app
-    side only (`/api/game-shows`, GET/PUT/DELETE by the writer's own id, PUT
-    idempotent; documented in `lib/agentDocs.ts`): one of the Sports teams,
-    the start (≤ 14 days ahead) and 2–24 lines, each `host` (Homie) or
-    `cohost`, ≤ 180 characters, 2,200 in all. How long that plays
-    depends on the voices (a near-maximum show took 3 min 34 s with a fake
-    voice; the real pace isn't measured). One show per game (same team within 2 hours), 20 ahead, deleted
-    two weeks after. Before 0158 the scripts play and the API answers 503.
-    - **The lines are untrusted speech.** Plain words only (`plainText`:
-      A–Z, accented letters and a short list of others; no links, markup,
-      emoji, invisible characters or look-alikes like ı and ĸ), never an own
-      line, moderated when saved (422 names the lines, 503 when moderation is
-      down). When the server makes a line's audio it is always moderated
-      again (`role` skips `alreadyChecked`); a replay from the cache isn't. A
-      line the tablet's own voice says goes
-      through `/speak-check`, which passes cheer-shaped lines and ones cleared
-      recently without asking moderation again. Re-checked on read, and a
-      show that fails is left out whole. `listenedForWord` refuses stop,
-      spot, top, drop, shop, stomp, turn, home and longer words from them,
-      since the wake listener hears the show: keep it with the scripts'
-      `NOT_SAID` test. Never log a line.
-    - **The co-host is a role, not a voice**: the screen sends `role`
-      (`host` / `cohost`, only with `hype`), and `cohostSound` picks a stock
-      voice that is never the household's (cedar beside a high voice, marin
-      beside a low one), in its style. An original character: never a real
-      broadcaster. Server caches key on the voice as usual; the screen never
-      keeps or looks up a co-host line in its one-voice memory. With "Tablet's
-      own voice", Homie is the tablet and the co-host is still the server's.
-    - **A supplied game is a game** even with no calendar copy (`supplied` in
-      `gameToday`), merged by the same-team rule at the supplied time, still
-      only when no family event covers it and Sports is on. Moving its start
-      inside the last 15 minutes can lose the pop-up (`arrivedLately`).
-    - **To the screen**: `summary.game.show` = `[{role, text}]`, only from 17
-      minutes before the start (`SHOW_SEND_MS`), home screens only; no id or
-      dates. Supplied lines are asked for whole (one part each).
-    - Local check: `__kioskFakeGame = "show"`. Tests: `test:game-shows`
-      (rules, then Postgres and HTTP), `test:kiosk-game-hype`,
-      `test:kiosk-tablet-voice`.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,

@@ -28,7 +28,8 @@ import {
   wasIssuedLine,
   TABLET_VOICE,
   speechSoundId,
-  cohostSound,
+  isShowVoiceRole,
+  showSound,
   type ConnectRealtime,
   type SpeechSound,
 } from "../lib/voiceSpeech";
@@ -426,11 +427,11 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     // A part of the game hype (the "Hype us up!" button): checked like any line, and made fresh
     // it also counts against the hype's own cap (HYPE_SPEECH_LIMITS).
     const hype = req.body?.hype === true;
-    // A line of a supplied pregame show (lib/gameShows.ts): Homie's ("host") or the co-host's. Only a
-    // role, never a voice; and always moderated, whatever its words look like, since they came from outside.
-    const role = hype && (req.body?.role === "host" || req.body?.role === "cohost") ? req.body.role as "host" | "cohost" : null;
-    const household = speechSoundOf(await getVoiceSettings(scope.householdId));
-    const sound = role === "cohost" ? cohostSound(household) : household;
+    // A line of a supplied pregame show (lib/gameShows.ts): the host's or the co-host's. Only a role,
+    // never a voice (showSound picks it); and always moderated, whatever its words look like, since they
+    // came from outside.
+    const role = hype && isShowVoiceRole(req.body?.role) ? req.body.role : null;
+    const sound = role ? showSound(role) : speechSoundOf(await getVoiceSettings(scope.householdId));
     // Voice and style ("marin", "marin+hype"): the screen keeps lines only for the sound they were said in.
     voiceName = speechSoundId(sound);
     const cancel = new AbortController();

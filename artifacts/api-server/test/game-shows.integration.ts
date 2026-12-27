@@ -1,4 +1,4 @@
-// Pregame shows over HTTP and Postgres (routes/gameShows.ts, lib/gameShows.ts, migration 0158): 503 before the
+// Pregame shows over HTTP and Postgres (routes/gameShows.ts, lib/gameShows.ts, migration 0159): 503 before the
 // migration, the idempotent PUT, one show per game, each household its own, moderation before saving, parents only.
 // A throwaway schema in the database DATABASE_URL points at (development only), dropped at the end; moderation is a
 // local fake, so nothing leaves this machine.
@@ -16,7 +16,7 @@ const pg = createRequire(path.resolve(process.cwd(), "../../lib/db/package.json"
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl) throw new Error("DATABASE_URL must point at a development database");
 const schema = `game_shows_test_${crypto.randomUUID().replaceAll("-", "")}`;
-const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0158_game_shows.sql"), "utf8");
+const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0159_game_shows.sql"), "utf8");
 
 let moderation: "ok" | "down" = "ok";
 let moderationCalls = 0;
@@ -70,7 +70,7 @@ try {
   const inHours = (hours: number) => new Date(Math.floor(Date.now() / 60_000) * 60_000 + hours * 3_600_000).toISOString();
   const show = (startsAt: string, last = "Let's go, Vikings!") => ({ team: "Vikings", startsAt, lines: [{ role: "host", text: "Welcome to the pregame show!" }, { role: "cohost", text: last }] });
 
-  // Before 0158: nothing for the screen, 503 for everything else.
+  // Before 0159: nothing for the screen, 503 for everything else.
   assert.deepEqual(await gameShowsForScreen(1), []);
   for (const result of [await call("GET"), await call("GET", "a"), await call("PUT", "a", show(inHours(5))), await call("DELETE", "a")]) assert.equal(result.status, 503);
   await admin.query(migration);

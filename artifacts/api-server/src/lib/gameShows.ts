@@ -1,11 +1,11 @@
 /**
  * Pregame shows a parent or the owner's assistant supplies for a game (AJ,
  * 2026-12-26: "Harper could add the games in"; routes/gameShows.ts, migration
- * 0158 `game_shows`; the rules are lib/gameShowRules.ts). A supplied game
+ * 0159 `game_shows`; the rules are lib/gameShowRules.ts). A supplied game
  * counts as today's game even when no calendar has it, merged with a
  * calendar's copy by the usual same-team rule (lib/gameChant.ts).
  *
- * Before 0158 the wall screen reads none and everything else throws
+ * Before 0159 the wall screen reads none and everything else throws
  * GameShowsNeedMigration (503). Never log a team or a line.
  */
 import { and, asc, eq, gt, lt, or, sql } from "drizzle-orm";
@@ -29,7 +29,7 @@ async function ready<T>(work: Promise<T>): Promise<T> {
   try {
     return await work;
   } catch (err) {
-    if (isMissingTable(err)) throw new GameShowsNeedMigration("Migration 0158 hasn't been applied");
+    if (isMissingTable(err)) throw new GameShowsNeedMigration("Migration 0159 hasn't been applied");
     throw err;
   }
 }
@@ -49,7 +49,7 @@ export async function getGameShow(ex: Executor, householdId: number, showId: str
   return row ? asShow(row) : null;
 }
 
-/** For the wall screen's summary: games from two hours ago to a day ahead. None before 0158, or when they can't be read. */
+/** For the wall screen's summary: games from two hours ago to a day ahead. None before 0159, or when they can't be read. */
 export async function gameShowsForScreen(householdId: number, now = new Date(), ex: Executor = db): Promise<GameShow[]> {
   try {
     const rows = await ex.select().from(gameShowsTable).where(and(
