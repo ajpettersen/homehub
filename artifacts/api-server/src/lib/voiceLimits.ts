@@ -196,7 +196,7 @@ export const SPEECH_LIMITS: LimitRule[] = [
 // family's lineup and a script: about 85 seconds in at most 20 parts. A
 // supplied pregame show (lib/gameShows.ts) is the lineup and up to 24 lines
 // of at most 180 characters (2,200 together), one part each, plus "Skol!":
-// about three minutes in at most 33 parts. The show asks for a part as the
+// three to four minutes in at most 33 parts. The show asks for a part as the
 // one before starts, so it never makes 30 in a minute.
 //
 // A part made fresh counts against these on top of SPEECH_LIMITS (so hype

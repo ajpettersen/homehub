@@ -702,14 +702,20 @@ swallowed for
     side only (`/api/game-shows`, GET/PUT/DELETE by the writer's own id, PUT
     idempotent; documented in `lib/agentDocs.ts`): one of the Sports teams,
     the start (≤ 14 days ahead) and 2–24 lines, each `host` (Homie) or
-    `cohost`, ≤ 180 characters, 2,200 in all: about three minutes with the
-    lineup. One show per game (same team within 2 hours), 20 ahead, deleted
+    `cohost`, ≤ 180 characters, 2,200 in all. How long that plays
+    depends on the voices (a near-maximum show took 3 min 34 s with a fake
+    voice; the real pace isn't measured). One show per game (same team within 2 hours), 20 ahead, deleted
     two weeks after. Before 0158 the scripts play and the API answers 503.
-    - **The lines are untrusted speech.** Plain Latin text only (no links,
-      markup, emoji, look-alike letters), never an own line, moderated when
-      saved (422 names the lines, 503 when moderation is down) and always
-      again when spoken (`role` skips `alreadyChecked`); re-checked on read,
-      and a show that fails is left out whole. `listenedForWord` refuses stop,
+    - **The lines are untrusted speech.** Plain words only (`plainText`:
+      A–Z, accented letters and a short list of others; no links, markup,
+      emoji, invisible characters or look-alikes like ı and ĸ), never an own
+      line, moderated when saved (422 names the lines, 503 when moderation is
+      down). When the server makes a line's audio it is always moderated
+      again (`role` skips `alreadyChecked`); a replay from the cache isn't. A
+      line the tablet's own voice says goes
+      through `/speak-check`, which passes cheer-shaped lines and ones cleared
+      recently without asking moderation again. Re-checked on read, and a
+      show that fails is left out whole. `listenedForWord` refuses stop,
       spot, top, drop, shop, stomp, turn, home and longer words from them,
       since the wake listener hears the show: keep it with the scripts'
       `NOT_SAID` test. Never log a line.

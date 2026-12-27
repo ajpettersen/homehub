@@ -8,11 +8,11 @@
  * Before 0158 the wall screen reads none and everything else throws
  * GameShowsNeedMigration (503). Never log a team or a line.
  */
-import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lt, or, sql } from "drizzle-orm";
 import { db, gameShowsTable } from "@workspace/db";
 import { isMissingTable } from "./dbErrors";
 import { isSameGame, sameShow, type GameShow, type GameShowInput } from "./gameShowRules";
-import type { GameSport } from "./gameChant";
+import { SAME_GAME_MS, type GameSport } from "./gameChant";
 
 type Executor = typeof db | Parameters<Parameters<typeof db["transaction"]>[0]>[0];
 
@@ -74,7 +74,12 @@ export async function putGameShow(ex: Executor, householdId: number, showId: str
     // One write at a time per household, so two ids can't both take a game.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('homehub-game-shows'), ${householdId})`);
     await tx.delete(gameShowsTable).where(and(eq(gameShowsTable.householdId, householdId), lt(gameShowsTable.startsAt, new Date(now.getTime() - KEEP_MS))));
-    const shows = await listGameShows(tx, householdId);
+    // This id's own row, and every game still ahead (or just started, which may be this same game): never a page of
+    // old ones that could leave those out.
+    const shows = (await tx.select().from(gameShowsTable).where(and(
+      eq(gameShowsTable.householdId, householdId),
+      or(eq(gameShowsTable.showId, showId), gt(gameShowsTable.startsAt, new Date(now.getTime() - SAME_GAME_MS))),
+    )).orderBy(asc(gameShowsTable.startsAt))).map(asShow);
     const before = shows.find(show => show.id === showId);
     if (before && sameShow(before, input)) return { kind: "ok" as const, created: false, changed: false, show: before };
     const clash = shows.find(show => show.id !== showId && isSameGame(show, input));

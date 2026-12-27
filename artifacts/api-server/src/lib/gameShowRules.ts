@@ -6,7 +6,7 @@
  *
  * The words come from outside (the owner's assistant or a parent), so they are
  * only ever text to read aloud: plain words, short, few, checked here when
- * saved and again when read back, and each one moderated when it's spoken
+ * saved and again when read back, and each one moderated when the server speaks it
  * (routes/kioskSpeech.ts, `role`), whatever was checked before.
  *
  * Pure: no database, no fetching, so tests run it as is.
@@ -26,7 +26,7 @@ export const SHOW_LINES_MIN = 2;
 export const SHOW_LINES_MAX = 24;
 /** About as long as the usual scripts' longest part (12 seconds): one speech call has ten seconds to make it. */
 export const SHOW_LINE_CHARS = 180;
-/** All lines together: about two and a half minutes, which with the lineup and the closing chant is about three. */
+/** All lines together: two and a half minutes or more, plus the lineup and the closing chant; how long depends on the voices' pace. */
 export const SHOW_TOTAL_CHARS = 2_200;
 /** How far ahead a show may be written: facts go stale. */
 export const SHOW_AHEAD_DAYS = 14;
@@ -48,20 +48,38 @@ export interface GameShow extends GameShowInput { id: string; updatedAt: string 
  */
 const LISTENED_FOR = /(?<![\p{L}\p{N}])(?:[\p{L}\p{N}]*stop(?!her)\p{L}*|spot\p{L}*|tops?|drop\p{L}*|shop\p{L}*|stomp\p{L}*|turn\p{L}*|home(?!r)\p{L}*|hom(?:ie|ies|ey|y))(?![\p{L}\p{N}])/iu;
 
+/**
+ * Letters a line may have: A to Z, those with accents (é, ñ, ū: A to Z once the marks are off), and the few
+ * others ordinary names use. Not all of Latin Extended: it holds letters that only look like another (ı, ĸ, ƙ, Ɩ, ƨ,
+ * ǃ), which would hide a word from moderation and from listenedForWord.
+ */
+const OTHER_LETTERS = "ßæœøłđðþÆŒØŁĐÐÞ";
+function plainLetter(char: string): boolean {
+  if (/[A-Za-z]/.test(char)) return true;
+  return /[\u00C0-\u024F]/.test(char) && (OTHER_LETTERS.includes(char) || /^[A-Za-z]\p{M}+$/u.test(char.normalize("NFD")));
+}
+/** Every character is a plain letter, a digit, a space or everyday punctuation: no loose accents, nothing invisible. */
+function plainText(text: string): boolean {
+  return [...text].every(char => /[0-9 .,'"!?&()%$+:;–—-]/.test(char) || plainLetter(char));
+}
+const UNMARKED: Readonly<Record<string, string>> = { ø: "o", ł: "l", đ: "d", ð: "d" };
+
 /** The first word of `text` the wake listener could act on, or null. Accents don't hide one. */
 export function listenedForWord(text: string): string | null {
-  return LISTENED_FOR.exec(text.normalize("NFKD").replace(/\p{M}+/gu, ""))?.[0] ?? null;
+  return LISTENED_FOR.exec(text.normalize("NFKD").replace(/\p{M}+/gu, "").replace(/[øłđð]/giu, char => UNMARKED[char.toLowerCase()]))?.[0] ?? null;
 }
 
 /** One line's words, tidied, or why it can't be said. */
 export function checkShowText(value: unknown): { ok: true; text: string } | { ok: false; why: string } {
   const no = (why: string) => ({ ok: false as const, why });
   if (typeof value !== "string") return no("needs text");
+  // An invisible U+FEFF counts as a space to \s, so it's looked for before spaces are tidied.
+  if (value.includes("\uFEFF")) return no("has an invisible character in it. Type it again as plain words");
+  // NFKC joins an accent to its letter, so "José" passes however it was typed.
   const text = value.normalize("NFKC").replace(/[‘’]/g, "'").replace(/[“”]/g, "\"").replace(/\s+/g, " ").trim();
   if (!text) return no("is empty");
   if (text.length > SHOW_LINE_CHARS) return no(`is ${text.length} characters; ${SHOW_LINE_CHARS} is the most. Split it into two lines`);
-  // Latin letters only: a look-alike letter from another alphabet could hide a word from the checks below.
-  if (!/^[\p{Script=Latin}\p{Mn}0-9 .,'"!?&()%$+:;–—-]+$/u.test(text)) return no("must be plain words: letters, numbers and everyday punctuation (no links, emoji, markup or line breaks)");
+  if (!plainText(text)) return no("must be plain words: ordinary and accented letters, numbers and everyday punctuation (no links, emoji, markup, invisible characters or look-alike letters)");
   if (/www\.|[\p{L}\p{N}]\.[a-z]{2,}\b/iu.test(text)) return no("looks like it has a link in it, or no space after a full stop");
   if (!/\p{L}/u.test(text)) return no("needs words");
   if (!/[.!?]["')]*$/.test(text)) return no("must end with a full stop, ! or ?");
@@ -77,7 +95,7 @@ export function checkShowText(value: unknown): { ok: true; text: string } | { ok
 export function cleanShowId(value: unknown): string | null {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) ? value : null;
 }
-export const SHOW_ID_RULE = "The id is yours to pick: 1 to 80 letters, numbers, dots, dashes or underscores, like vikings-2027-01-02.";
+export const SHOW_ID_RULE = "The id is yours to pick: 1 to 80 letters, numbers, dots, dashes or underscores, like game-2027-01-03. Leave names out of it: request logs keep the path.";
 
 /** A PUT's body, checked against the household's Sports teams. Errors say which line and what to change. */
 export function parseGameShow(body: unknown, teams: Array<{ league: string; name: string; id?: string }>, now: Date): { ok: true; value: GameShowInput } | { ok: false; error: string } {
@@ -123,7 +141,7 @@ export function checkShowLines(lines: unknown): { ok: true; lines: GameShowLine[
   // Every line's problem at once, so one fix-up is enough.
   if (problems.length) return { ok: false, error: problems.join(" ") };
   const total = showChars(out);
-  if (total > SHOW_TOTAL_CHARS) return { ok: false, error: `The lines are ${total} characters together; ${SHOW_TOTAL_CHARS} is the most (about three minutes with the family's lineup).` };
+  if (total > SHOW_TOTAL_CHARS) return { ok: false, error: `The lines are ${total} characters together; ${SHOW_TOTAL_CHARS} is the most.` };
   return { ok: true, lines: out };
 }
 

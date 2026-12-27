@@ -117,6 +117,16 @@ try {
   await call("PUT", "vikings-3", show(inHours(100)));
   assert.deepEqual((await gameShowsForScreen(1)).map(entry => entry.id), ["vikings-1"]);
 
+  // More than a hundred finished games (inside the two weeks): one show per game and the count ahead still hold.
+  await admin.query("INSERT INTO game_shows (household_id, show_id, team, sport, starts_at, lines) SELECT 1, 'past-' || n, team, sport, now() - interval '3 days' - n * interval '1 hour', lines FROM game_shows, generate_series(1, 120) n WHERE household_id = 1 AND show_id = 'vikings-1'");
+  result = await call("PUT", "same-game", show(inHours(6)));
+  assert.equal(result.status, 409, "the game's show is found past 120 old ones");
+  assert.match(result.body.error, /vikings-1/);
+  result = await call("PUT", "vikings-1", show(start, "One more win, and they're in!"));
+  assert.deepEqual([result.status, result.body.changed], [200, false], "and so is this id's own row");
+  assert.equal((await call("PUT", "past-120", show(inHours(60)))).body.changed, true, "an old id can be used again");
+  assert.equal((await call("DELETE", "past-120")).status, 204);
+
   // Old ones go with the next save; at most twenty games ahead.
   await admin.query("INSERT INTO game_shows (household_id, show_id, team, sport, starts_at, lines) SELECT 1, 'old', team, sport, now() - interval '15 days', lines FROM game_shows WHERE household_id = 1 AND show_id = 'vikings-1'");
   for (let i = 0; i < SHOWS_AHEAD_MAX - 2; i++) assert.equal((await call("PUT", `more-${i}`, show(inHours(110 + i * 3)))).status, 201);

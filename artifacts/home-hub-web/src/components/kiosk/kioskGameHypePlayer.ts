@@ -106,7 +106,7 @@ export function stopGameHype(): void {
 
 /**
  * The "Hype us up!" button: claps, the family's lineup, then the pregame show
- * supplied for this game (Homie and a co-host, up to about three minutes) or
+ * supplied for this game (Homie and a co-host, up to a few minutes) or
  * the usual script (about a minute), each line asked for while the one before
  * plays, then claps again; over by the time the game starts. Call it in
  * the tap, so sound that was held back until a touch can start. A play counts

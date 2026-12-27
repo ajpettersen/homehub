@@ -5,7 +5,7 @@ import { startGameHype, stopGameHype, useGameHype } from "./kioskGameHypePlayer"
 
 /**
  * The game pop-up's big "Hype us up!" button (lib/kioskGameHype.ts, the
- * player in kioskGameHypePlayer.ts): one to three minutes of hype, then Stop while
+ * player in kioskGameHypePlayer.ts): a minute or more of hype, then Stop while
  * it plays. Both words sit in the same spot, so the button keeps one size and
  * nothing under a finger moves. Dimmed while Talk, a ringing timer, cooking
  * or a PIN pad is going; gone once this screen used the game's plays, and in

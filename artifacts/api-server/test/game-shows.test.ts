@@ -73,7 +73,32 @@ for (const text of [
 ]) assert.equal(checkShowText(text).ok, false, `refused: ${String(text)}`);
 for (const text of ["It's 7:15, and he's thrown for 3,412 yards!", "José said, \"Let's go!\"", "St. Paul's own - ready?", "The U.S. is watching (really)."]) assert.equal(checkShowText(text).ok, true, `fine: ${text}`);
 
-for (const id of ["vikings-2027-01-03", "a", "A.b_c-9"]) assert.equal(cleanShowId(id), id);
+// Look-alikes and invisible characters that could hide a word from moderation or the wake words.
+for (const text of [
+  "Please \uA731\u1D1B\u1D0F\u1D18 now.", "We will \u1D0B\u026A\u029F\u029F them all today.", "We will \u0251tt\u0251ck them.", "Hey hom\u0131e, hello there.",
+  "We ki\u034Fll it.", "We ki\uFE0Fll it.", "We ki\uFEFFll it.", "We ki\u200Dll it.", "We ki\u00ADll it.", "We \u0138ill it.", "We \u0199ill it.", "We k\u0196ll it.", "Wow\u01C3 Great.",
+  "We \u01A8ing.", "Three \u00D7 two.", "Six \u00F7 two.", "x\u0302 marks it.",
+]) assert.equal(checkShowText(text).ok, false, `refused: ${JSON.stringify(text)}`);
+// Of the whole range, only letters that are A to Z under their accents, or on the short list.
+{
+  const extra: string[] = [];
+  for (let code = 0xC0; code <= 0x24F; code++) {
+    const char = String.fromCharCode(code);
+    if (checkShowText(`Go ${char} go.`).ok && !/^[A-Za-z]+\p{M}*$/u.test(char.normalize("NFKD"))) extra.push(char);
+  }
+  assert.deepEqual(extra.sort(), [..."ßæœøłđðþÆŒØŁĐÐÞ"].sort());
+}
+// A stroke through a letter doesn't hide a word either.
+for (const text of ["st\u00F8p", "\u0111rop", "h\u00F8me", "\u00D0rop"]) assert.ok(listenedForWord(text), text);
+// Ordinary accented names, typed either way, are the same line.
+for (const name of ["José Ramírez", "Nikola Jokić", "Luka Dončić", "Kirill Kaprizov", "Mikko Rantanen", "Peyton Müller", "Søren Łukasz", "Joel Eriksson Ek", "Dāvis Bertāns", "Şengün", "Åke Nuñez", "Weiß", "Þór"]) {
+  const line = `Watch ${name} tonight!`;
+  const composed = checkShowText(line.normalize("NFC"));
+  assert.deepEqual(composed, { ok: true, text: line.normalize("NFC") }, name);
+  assert.deepEqual(checkShowText(line.normalize("NFD")), composed, `${name}, decomposed`);
+}
+
+for (const id of ["game-2027-01-03", "a", "A.b_c-9"]) assert.equal(cleanShowId(id), id);
 for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal(cleanShowId(id), null);
 
 // ── A supplied game is today's game, calendar or not ──

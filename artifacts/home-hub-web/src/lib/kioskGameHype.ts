@@ -28,7 +28,7 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // A pregame show supplied for a game (AJ, 2026-12-26: "homie talking with
 // someone else like a pregame show", "Harper could add the games in";
 // summary.game.show, api-server lib/gameShows.ts) plays instead of the script:
-// Homie and a co-host, up to about three minutes with the lineup. However
+// Homie and a co-host, up to a few minutes with the lineup. However
 // long it is, the hype is over when the game starts (nextShowLine).
 //
 // Pure (no React or browser), so test/kiosk-game-hype.test.mjs runs it as is.
