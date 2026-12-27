@@ -58,6 +58,8 @@ import { celebrateStars, noteTap } from "@/lib/kioskCelebrate";
 import { cheer } from "@/lib/kioskCheers";
 import { useKioskCheers } from "@/components/kiosk/useKioskCheers";
 import { useKioskGameChant } from "@/components/kiosk/useKioskGameChant";
+import { publishHypeFamily } from "@/components/kiosk/kioskGameHypePlayer";
+import { hypeFamily } from "@/lib/kioskGameHype";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay } from "@/components/kiosk/kioskSchool";
 import type { KioskChore, KioskSummary, Tab } from "@/components/kiosk/kioskTypes";
@@ -614,6 +616,8 @@ export default function Kiosk() {
   // is home for it), a pop-up, claps and a short chant, once per game. It waits while Talk is open, a timer rings,
   // cooking or a PIN pad is up (and behind any overlay, a camera, quiet hours or locked sound).
   const gameChant = useKioskGameChant(readySummary?.game, !!readySummary, voice.phase.kind !== "idle" || ringing || !!cooking || pinUp);
+  // The hype opens with the family's starting lineup.
+  useEffect(() => { publishHypeFamily(hypeFamily(readySummary?.kids, readySummary?.people)); }, [readySummary?.kids, readySummary?.people]);
   // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way,
   // a game about to start. Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
   const doorbell = useKioskDoorbell(!!readySummary);

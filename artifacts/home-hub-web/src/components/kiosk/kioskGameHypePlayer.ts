@@ -4,7 +4,7 @@ import { overlayUp } from "@/lib/kioskCelebrate";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  GAME_HYPE_KEY, hypeCovered, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeScript, hypeWindow, readHypeMemory, type HypeMemory,
+  GAME_HYPE_KEY, hypeCovered, hypeLines, hypeMemoryAfterPlay, hypePlaysLeft, hypeShow, hypeWindow, readHypeMemory, type HypeFamily, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { kioskCameraOpen } from "./KioskCameraView";
@@ -73,6 +73,12 @@ export function publishGameHype(game: ChantGame | null, busy: boolean): void {
   set({ game: same ? state.game : game, busy, playsLeft: game ? hypePlaysLeft(readHypeMemoryNow(), game) : 0 });
 }
 
+/** The family for the hype's starting lineup (first names the summary already carries). */
+let family: HypeFamily = { kids: [], parents: [] };
+export function publishHypeFamily(next: HypeFamily): void {
+  family = next;
+}
+
 export function useGameHype(): GameHypeState {
   return useSyncExternalStore(subscribe, () => state);
 }
@@ -134,7 +140,7 @@ export async function startGameHype(): Promise<void> {
     else if (hypeCovered(new Date(), overlayUp(), kioskCameraOpen())) stopGameHype();
   }, WATCH_MS);
   try {
-    await playHype(hypeLines(hypeScript(game)), stopped);
+    await playHype(hypeLines(hypeShow(game, family)), stopped);
   } finally {
     window.clearInterval(watch);
     // Over, or everything was stopped: let go (a stopGameHype in between already did).

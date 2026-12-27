@@ -19,7 +19,7 @@ const {
   GAME_HYPE_KEY, HYPE_LEAD_MS, HYPE_LINE_MAX, HYPE_PLAYS_PER_GAME, HYPE_POPUP_SHOW_MS, HYPE_QUIETS_CHANT_MS, HYPE_SCRIPTS,
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
-  hypedThisGame, readHypeMemory,
+  hypedThisGame, readHypeMemory, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
 const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
@@ -133,6 +133,26 @@ for (const sport of SPORTS) {
   for (const script of everyScript("basketball", "Wolves", { skol: true })) assert.ok(!/skol/i.test(script), "never outside football");
   assert.equal(gameOn("Wolves", "basketball", local(23, 19), { skol: true }).skol, undefined, "the screen drops it outside football");
   assert.equal(gameOn("Vikings", "football", local(27, 12), { skol: "yes" }).skol, undefined, "only true counts");
+}
+
+// ── The family's starting lineup, before the script ──
+{
+  const kids = [{ id: "1", name: "Holden" }, { id: "2", name: "Brody" }, { id: "3", name: "Daphne" }];
+  const people = [{ id: "8", name: "AJ" }, { id: "9", name: "AJ Pettersen" }, { id: "7", name: "Emily" }, ...kids];
+  const family = hypeFamily(kids, people);
+  assert.deepEqual(family, { kids: ["Holden", "Brody", "Daphne"], parents: ["AJ", "Emily"] }, "first names, each once");
+  const vikings = gameOn("Vikings", "football", local(26, 19), { skol: true });
+  const show = hypeShow(vikings, family);
+  assert.match(show, /At left couch, Holden! At right couch, Brody! At popcorn patrol, Daphne! And your coaches, AJ and Emily!/);
+  assert.ok(show.endsWith(hypeScript(vikings)), "then the script, unchanged");
+  assert.equal(hypeShow(vikings, hypeFamily()), hypeScript(vikings), "no kids known, just the script");
+  assert.match(hypeLineup({ kids: ["Holden"], parents: ["Emily"] }), /your coach, Emily!/);
+  const many = hypeLineup(hypeFamily("ABCDEFGH".split("").map((c, i) => ({ id: String(i), name: `${c}lex` }))));
+  for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(many), `the lineup never says ${what}`);
+  assert.ok(LINEUP_POSITIONS.every(position => many.includes(position)));
+  assert.deepEqual(hypeFamily([{ id: "1", name: "<b>x</b>" }, { id: "2", name: "http://x.co" }, { id: "3", name: "" }]).kids, [], "only plain names");
+  for (const line of hypeLines(show)) assert.ok(line.length <= HYPE_LINE_MAX);
+  assert.ok(hypeLines(show).flatMap(line => speechParts(line)).length <= 20, "three fresh shows fit the hype's 60 parts a day");
 }
 
 // ── The pop-up and the pill ──

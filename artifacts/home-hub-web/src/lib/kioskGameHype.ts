@@ -133,6 +133,46 @@ export function hypeScript(game: ChantGame): string {
   return script.replace(/\{team\}/g, game.teamShort).replace(/\{skol\}/g, skol);
 }
 
+// ── The family's starting lineup (AJ, 2026-12-26) ───────────────────────────
+
+/** What each kid "plays", oldest first; a seventh kid is left out. Our own, and none of the words the wake listener acts on. */
+export const LINEUP_POSITIONS = ["left couch", "right couch", "popcorn patrol", "victory dance", "snack defense", "loudest cheer"] as const;
+
+export interface HypeFamily { kids: string[]; parents: string[] }
+
+/** First names only, plain letters, each once ("AJ" and "AJ Pettersen" are one), at most `max`. */
+function lineupNames(names: readonly string[], max: number): string[] {
+  const out: string[] = [];
+  for (const name of names) {
+    const first = name.trim().split(/\s+/)[0] ?? "";
+    if (!/^\p{L}[\p{L}'’-]{0,23}$/u.test(first)) continue;
+    if (!out.some(kept => kept.toLowerCase() === first.toLowerCase())) out.push(first);
+  }
+  return out.slice(0, max);
+}
+
+/** The household's kids and parents from the summary's `kids` and `people` (parents and kids, never pets). */
+export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = []): HypeFamily {
+  const kidIds = new Set(kids.map(kid => kid.id));
+  return {
+    kids: lineupNames(kids.map(kid => kid.name), LINEUP_POSITIONS.length),
+    parents: lineupNames(people.filter(person => !kidIds.has(person.id)).map(person => person.name), 2),
+  };
+}
+
+/** "And now, your starting lineup! At left couch, Holden! … And your coaches, Emily and AJ!", or "" with no kids. */
+export function hypeLineup(family: HypeFamily): string {
+  if (family.kids.length === 0) return "";
+  const kids = family.kids.map((name, i) => `At ${LINEUP_POSITIONS[i]}, ${name}!`);
+  const coaches = family.parents.length === 0 ? [] : [`And your ${family.parents.length > 1 ? "coaches" : "coach"}, ${family.parents.join(" and ")}!`];
+  return ["Welcome to the family pregame show!", "It's time to meet your starting lineup!", ...kids, ...coaches, "Give them all a great big cheer!"].join(" ");
+}
+
+/** The whole show: the family's lineup, then the game's script. */
+export function hypeShow(game: ChantGame, family: HypeFamily): string {
+  return [hypeLineup(family), hypeScript(game)].filter(Boolean).join(" ");
+}
+
 /** Words, as a person counts them ("tip-off" is one). */
 export function hypeWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
