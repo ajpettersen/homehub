@@ -111,7 +111,6 @@ export function stepShowsToday(onlyWhen: string | null | undefined, snowOrCold: 
 
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
-/** A parent's routine from the app, checked. */
 /** How far ahead a one-day gym workout may be set (the app's "Just today" and the assistant's `date`). */
 export const DATE_AHEAD_DAYS = 60;
 
@@ -128,6 +127,7 @@ export function dayBit(date: string): number {
 }
 
 /**
+ * A parent's routine from the app, checked.
  * `today`: the household's day, given only for a new routine; without it a `date` is refused. A dated routine is a
  * gym workout for that one day, today to DATE_AHEAD_DAYS ahead, and its days are that date's weekday.
  */

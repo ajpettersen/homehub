@@ -2490,7 +2490,16 @@ screen) or `workout` (a tablet in the gym). Things to know:
   movement words (squat, lunge, plank, push-up, crawl, jump, hoop, ball…),
   then stretch / timer; whole words only, never AI. A parent's pick wins; the
   API guesses only when `icon` is left out. "+ Gym workout" starts with no
-  kid and only today.
+  kid, weekly on today's weekday.
+- **"Just today"** (AJ, 2026-12-27; Kids → Routines → + Gym workout, new gym
+  workouts only): a one-day workout made in the app, the same `on_date` the
+  assistant's `date` sets. `POST /api/routines` takes `date` and the
+  browser's `timezone`; `parseRoutineInput(body, { today })` allows the
+  household's day (`householdZones`, else the browser's zone) up to
+  `DATE_AHEAD_DAYS` ahead and sets `days` to that weekday. A `PUT` never sets
+  or moves a date. The date helpers live in `lib/kidRoutines.ts`, shared with
+  the assistant's API. The form says when a kid already has a gym workout
+  that day, since both show.
 - **Personal bests** (AJ, 2026-12-24; migration 0155,
   `lib/kidExerciseScores.ts`, `KioskGymNumberPad.tsx`,
   `settings/KidBestsList.tsx`): a parent sets an exercise's Keep score (Kids →
