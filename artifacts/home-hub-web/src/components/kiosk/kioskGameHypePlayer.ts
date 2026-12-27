@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { holdKioskSound, kioskAudioReady, kioskSpeechStoppedAll, playClaps, speak, stopClaps, stopSpeaking } from "@/lib/kioskAudio";
+import { holdKioskSound, kioskAudioReady, kioskSpeechStoppedAll, onKioskSpeechStoppedAll, playClaps, speak, stopClaps, stopSpeaking } from "@/lib/kioskAudio";
 import { overlayUp } from "@/lib/kioskCelebrate";
+import { playGameSound, prepareGameSounds, startCrowdBed, stopGameSounds } from "@/lib/kioskGameSounds";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  CLOSING_ROUND_MS, GAME_HYPE_KEY, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeWindow, nextShowLine, readHypeMemory, skolRounds, type HypeFamily,
-  type HypeLine, type HypeMemory,
+  GAME_HYPE_KEY, HYPE_CUE_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeSounds,
+  hypeStepMs, hypeWindow, nextShowLine, openingMs, readHypeMemory, skolRounds, type HypeCue, type HypeFamily, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { kioskCameraOpen } from "./KioskCameraView";
@@ -17,7 +18,8 @@ import { kioskCameraOpen } from "./KioskCameraView";
 // going), the pop-up's "Hype us up!" button starts and stops the hype, Home's
 // pill and the wake listener ("stop") read it. While it plays the screen
 // counts as making sound (holdKioskSound): no cheer, chant or follow-up
-// listen starts in a gap between lines. It stops at once on Stop, the X, a
+// listen starts in a gap between lines, and the wake listener won't take a
+// drum or a horn for the name (gameCuePlaying). It stops at once on Stop, the X, a
 // plain "stop" heard by the wake listener, Talk, a ringing timer, cooking, a
 // PIN pad (all through the hook's stop), its game leaving the summary (it
 // started, moved, or the Sports switch went off: the hook, hypeLostItsGame), a
@@ -73,6 +75,9 @@ export function publishGameHype(game: ChantGame | null, busy: boolean): void {
   const same = game && state.game && chantKey(game) === chantKey(state.game) && game.skol === state.game.skol
     && JSON.stringify(game.show) === JSON.stringify(state.game.show);
   set({ game: same ? state.game : game, busy, playsLeft: game ? hypePlaysLeft(readHypeMemoryNow(), game) : 0 });
+  // Its sounds are made while the pop-up waits, so the tap starts at once.
+  const sounds = !same && game ? hypeSounds(game) : null;
+  if (sounds) void prepareGameSounds(sounds.set).catch(() => undefined);
 }
 
 /** The family for the hype's starting lineup (first names the summary already carries). */
@@ -92,23 +97,35 @@ export function gameHypePlaying(): boolean {
 /** Bumped to stop a hype under way. */
 let run = 0;
 let release: (() => void) | null = null;
+/** Lets go of whatever the hype is waiting for (a cue, a beat) the moment it stops. */
+let halt: () => void = () => undefined;
+let halted: Promise<void> = Promise.resolve();
+
+/** Drum, horn and arena cues under way (not the quiet crowd under the talk). */
+let cues = 0;
+/** So the wake listener doesn't take one for its name; "stop" still ends the hype through them. */
+export function gameCuePlaying(): boolean {
+  return cues > 0;
+}
 
 /** Stops the hype at once (no closing claps). */
 export function stopGameHype(): void {
   run++;
   if (state.playing === null && !release) return;
+  halt();
   stopSpeaking(HYPE_OWNER);
   stopClaps();
+  stopGameSounds();
   release?.();
   release = null;
   set({ playing: null });
 }
 
 /**
- * The "Hype us up!" button: claps, the family's lineup, then the pregame show
- * supplied for this game (Homie and a co-host, up to a few minutes) or
- * the usual script (about a minute), each line asked for while the one before
- * plays, then claps again; over by the time the game starts. Call it in
+ * The "Hype us up!" button: an opener (claps, or the team's sound set), the
+ * family's lineup and the pregame show supplied for this game (two
+ * announcers, up to a few minutes) or the usual script (about a minute), each
+ * line asked for while the ones before * play, then a big finish; over by the time the game starts. Call it in
  * the tap, so sound that was held back until a touch can start. A play counts
  * when it starts (so a stop or a reload still counts it); none starts while
  * the screen is busy, outside the fifteen minutes, in quiet hours or with no
@@ -135,55 +152,114 @@ export async function startGameHype(): Promise<void> {
   stopSpeaking("chant");
   stopClaps();
   release = holdKioskSound();
+  halted = new Promise(resolve => { halt = resolve; });
   // Talk starting stops every line at once, a moment before the hook hears it's busy: that ends the hype too.
   const allStops = kioskSpeechStoppedAll();
   const stopped = () => run !== token || kioskSpeechStoppedAll() !== allStops;
+  const unlisten = onKioskSpeechStoppedAll(() => { if (run === token) stopGameHype(); });
   const watch = window.setInterval(() => {
     if (stopped()) window.clearInterval(watch);
     // Anything that covers Stop (an overlay, a camera, the night clock from 10 PM), and the game's start, ends it at once.
     else if (Date.now() >= game.at || hypeCovered(new Date(), overlayUp(), kioskCameraOpen())) stopGameHype();
   }, WATCH_MS);
   try {
-    await playHype(hypeShowLines(game, family), stopped, skolRounds(game), () => game.at - Date.now());
+    await playHype(game, stopped);
   } finally {
+    unlisten();
     window.clearInterval(watch);
     // Over, or everything was stopped: let go (a stopGameHype in between already did).
     if (run === token) stopGameHype();
   }
 }
 
+const sleep = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms); });
+
+/** Plays a cue; resolves `overMs` before it's over (talk may begin over its tail), or as soon as the hype stops. Never hangs. */
+async function cue(name: HypeCue, overMs = 0): Promise<void> {
+  cues += 1;
+  const played = playGameSound(name).catch(() => undefined);
+  // The longest it can take, with time to be made the first time.
+  const whole = Promise.race([played, halted, sleep(HYPE_CUE_MS[name] + 3_000)]).finally(() => { cues -= 1; });
+  await (overMs > 0 ? Promise.race([whole, sleep(HYPE_CUE_MS[name] - overMs)]) : whole);
+}
+
+/** Lines asked for beyond the one being said, so a short one ("Be loud!") never leaves the next one still being made. */
+const LINES_AHEAD = 2;
+
 /**
- * Claps, each line queued as the one before starts (so its audio is made
- * meanwhile), then claps twice (the Vikings: claps and "Skol!", a few rounds).
+ * The opener, the lines (two always asked for ahead, so each follows the one
+ * before like people talking), then the finish: claps twice, or the arena's
+ * big close, or the Vikings' drum rounds with "Skol!" on the clap and the horn.
  * With little time left before the start it goes straight to the last line,
  * and leaves out what doesn't fit after it.
  */
-async function playHype(lines: HypeLine[], stopped: () => boolean, skols: number, msLeft: () => number): Promise<void> {
+async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> {
+  const lines = hypeShowLines(game, family);
+  const sounds = hypeSounds(game);
+  const skols = skolRounds(game);
+  const closing = closingMs(game);
+  const msLeft = () => game.at - Date.now();
+  const beganAt = Date.now();
+  let openerOver = false;
+  /** Queued and not yet over: how long each takes, and when it began. */
+  const queued: Array<{ ms: number; beganAt: number | null }> = [];
+  const ahead = () => queued.reduce(
+    (sum, line) => sum + (line.beganAt === null ? line.ms : Math.max(0, line.ms - (Date.now() - line.beganAt))),
+    openerOver ? 0 : Math.max(0, openingMs(game) - (Date.now() - beganAt)),
+  );
   const said: Promise<void>[] = [];
-  const closingMs = Math.max(1, skols) * CLOSING_ROUND_MS;
-  let upTo = -1;
-  const queue = (from: number, after?: Promise<unknown>) => {
-    if (from <= upTo || stopped()) return;
-    const index = nextShowLine(lines, from, msLeft(), closingMs);
-    // Nothing more fits, or it was the last: later calls for the lines before it do nothing.
-    upTo = index ?? lines.length;
-    if (index === null) return;
-    const { text, role } = lines[index];
-    // The next line is queued at this one's first sound, or when it ends if it never made one.
-    const done = speak(text, HYPE_OWNER, () => queue(index + 1), { prefetch: true, purpose: "hype", role, after });
-    said.push(done);
-    void done.then(() => queue(index + 1));
+  let next = 0;
+  let beatOver: Promise<void> = Promise.resolve();
+
+  // Asked for with the last line, so both voices' "Skol!" is here before the drums.
+  const queueSkols = () => {
+    for (let i = 0; i < skols; i++) {
+      const before = async () => {
+        await beatOver;
+        if (stopped() || msLeft() < HYPE_CUE_MS["viking-skol-beat"]) return false;
+        beatOver = cue("viking-skol-beat");
+        await Promise.race([sleep(SKOL_SAY_AT_MS), halted]);
+        return !stopped();
+      };
+      const role = game.show ? (i % 2 ? "cohost" as const : "host" as const) : undefined;
+      said.push(speak("Skol!", HYPE_OWNER, undefined, { prefetch: true, purpose: "hype", role, before }));
+    }
   };
-  const opening = playClaps();
-  queue(0, opening);
+
+  const fill = (after?: Promise<unknown>) => {
+    while (next < lines.length && !stopped() && queued.filter(line => line.beganAt === null).length < LINES_AHEAD) {
+      const index = nextShowLine(lines, next, msLeft(), closing, ahead());
+      next = index === null ? lines.length : index + 1;
+      if (index !== null) {
+        const line = lines[index];
+        const entry: { ms: number; beganAt: number | null } = { ms: hypeStepMs(line), beganAt: null };
+        queued.push(entry);
+        const sting = line.cue;
+        const before = sting ? async () => { entry.beganAt = Date.now(); await cue(sting, TALK_OVER_MS); return !stopped(); } : undefined;
+        const done = speak(line.text, HYPE_OWNER, () => { entry.beganAt ??= Date.now(); fill(); }, { prefetch: true, purpose: "hype", role: line.role, after, before });
+        said.push(done);
+        // Over, or it never made a sound: either way the next may go.
+        void done.then(() => { queued.splice(queued.indexOf(entry), 1); fill(); });
+      }
+      if (next >= lines.length) queueSkols();
+    }
+  };
+
+  const opening = sounds ? cue(sounds.open, TALK_OVER_MS) : playClaps();
+  fill(opening);
   await opening;
-  for (let i = 0; i < said.length; i++) await said[i];
-  for (let i = 0; i < skols; i++) {
-    if (stopped() || msLeft() < CLOSING_ROUND_MS) return;
-    await speak("Skol!", HYPE_OWNER, undefined, { prefetch: true, purpose: "hype", after: playClaps() });
-  }
+  openerOver = true;
   if (stopped()) return;
+  const quietCrowd = sounds ? startCrowdBed() : null;
+  // It grows as lines are queued.
+  for (let i = 0; i < said.length; i++) await said[i];
+  await beatOver;
+  quietCrowd?.();
+  if (stopped()) return;
+  if (sounds) {
+    if (msLeft() >= HYPE_CUE_MS[sounds.close]) await cue(sounds.close);
+    return;
+  }
   await playClaps();
-  if (stopped() || skols > 0) return;
-  await playClaps();
+  if (!stopped()) await playClaps();
 }

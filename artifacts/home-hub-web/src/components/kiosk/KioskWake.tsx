@@ -5,7 +5,7 @@ import { VOICE_WAKES_OFF_MS, keepWakePause, onFalseWake, pauseLeftMs, voicesOffD
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
 import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 import { noteWakeSpeaker } from "@/lib/kioskWakeSpeaker";
-import { gameHypePlaying, stopGameHype } from "./kioskGameHypePlayer";
+import { gameCuePlaying, gameHypePlaying, stopGameHype } from "./kioskGameHypePlayer";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -326,6 +326,8 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
             stopGameHype();
           }
         } else if (message.type === "wake") {
+          // A drum, horn or buzzer of the game hype isn't its name ("stop" above still works through them).
+          if (gameCuePlaying()) return;
           if (pausedForPage() || (ringingRef.current ? kioskChiming() : kioskRingingOrChiming()) || Date.now() < quietUntil) return;
           const byVoice = message.via === "voice";
           // Sent just before it was told the taught voices are off.
