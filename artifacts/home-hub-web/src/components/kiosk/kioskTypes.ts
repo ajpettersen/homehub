@@ -123,6 +123,8 @@ export interface KioskGame {
   teamShort: string; sport: KioskGameSport; startsAt: string;
   /** A Vikings football game in the NFL's months: the game hype (lib/kioskGameHype.ts) may end "Skol!". Missing otherwise. */
   skol?: boolean;
+  /** A pregame show supplied for this game (a parent's or the owner's assistant's), only from about 17 minutes before the start: who says each line, in order. */
+  show?: Array<{ role: "host" | "cohost"; text: string }>;
 }
 
 export interface KioskOccasion { id: string; kind: "birthday" | "anniversary" | "holiday"; text: string; daysAway: number; names: string[] }

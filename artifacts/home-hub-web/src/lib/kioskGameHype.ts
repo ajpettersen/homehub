@@ -1,4 +1,5 @@
 import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport } from "./kioskGameChant.ts";
+import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, type GameSoundCue } from "./kioskGameSounds.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The game hype (AJ, 2026-12-23) ──────────────────────────────────────────
@@ -7,8 +8,8 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // between 15 minutes prior to a game and tip off." The game pop-up (the
 // game-time chant's, lib/kioskGameChant.ts) now arrives when that window
 // opens and carries a "Hype us up!" button; a tap plays about a minute of
-// hype in Homie's voice and the household's style, with claps at the start
-// and the end (components/kiosk/kioskGameHypePlayer.ts). The pop-up arrives
+// hype in Homie's voice and the household's style, with claps (or the team's
+// sound set, below) at the start and the end (components/kiosk/kioskGameHypePlayer.ts). The pop-up arrives
 // once per game, by the chant's own guard (never twice for a team within two
 // hours, at most three a day: strangers' calendar invitations can't make it
 // pop up more), never 10 PM–6 AM; a pill on Home brings it back until the
@@ -25,6 +26,12 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // "top", "drop"), "turn" or "home": the wake listener hears the room while
 // the hype plays, and "stop" ends it.
 //
+// A pregame show supplied for a game (AJ, 2026-12-26: "homie talking with
+// someone else like a pregame show", "Harper could add the games in";
+// summary.game.show, api-server lib/gameShows.ts) plays instead of the script:
+// two announcers with their own voices, up to a few minutes with the lineup. However
+// long it is, the hype is over when the game starts (nextShowLine).
+//
 // Pure (no React or browser), so test/kiosk-game-hype.test.mjs runs it as is.
 
 /** The button is there from this long before the start until the start. */
@@ -38,10 +45,9 @@ export const GAME_HYPE_KEY = "homehub.kiosk.gameHype";
 /** Longest line handed to speak() at a time (it splits it again: first sentence, then the rest). */
 export const HYPE_LINE_MAX = 200;
 /**
- * The game pop-up's own time up: the window, plus room for a hype started
- * just before the start to keep its Stop button past the start. (The summary
- * drops a game once it starts, at most a minute later, and that stops the
- * hype: hypeLostItsGame.)
+ * The game pop-up's own time up: the window, with room to spare. (A hype ends
+ * by the start: nextShowLine, and the player's own check. The summary drops a
+ * game once it starts, and that would stop it too: hypeLostItsGame.)
  */
 export const HYPE_POPUP_SHOW_MS = HYPE_LEAD_MS + 3 * 60_000;
 
@@ -189,7 +195,95 @@ export function hypeShow(game: ChantGame, family: HypeFamily): string {
   return [hypeLineup(family), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
 }
 
-/** How many times the show's closing chant goes "clap, clap… Skol!": only where the server allows "Skol!". */
+// ── The sound of it (lib/kioskGameSounds.ts) ────────────────────────────────
+//
+// Basketball has an arena set, a Vikings football game (summary.game.skol) a
+// horn-and-drums set; every other sport keeps the claps. Every length comes
+// from the sounds themselves, so a changed cue changes the timing with it.
+
+export type HypeCue = Exclude<GameSoundCue, "crowd-bed">;
+/** Talk begins this long before an opener or a sting is quite over, over its tail. */
+export const TALK_OVER_MS = 700;
+/** Into the drum beat, when the spoken "Skol!" starts: a little early, so its vowel (not its "sk") lands on the clap. */
+export const SKOL_SAY_AT_MS = SKOL_CLAP_AT_MS - 230;
+
+export interface HypeSounds { set: "basketball" | "viking"; open: HypeCue; sting: HypeCue; close: HypeCue }
+export function hypeSounds(game: ChantGame): HypeSounds | null {
+  if (skolRounds(game) > 0) return { set: "viking", open: "viking-open", sting: "viking-skol-beat", close: "viking-close" };
+  return game.sport === "basketball" ? { set: "basketball", open: "basketball-open", sting: "basketball-sting", close: "basketball-close" } : null;
+}
+
+/** One line for speak(): a supplied show's line says which announcer has it (and is asked for whole); the scripts have none. `cue`: played just before it. */
+export interface HypeLine { text: string; role?: "host" | "cohost"; cue?: HypeCue }
+
+/**
+ * What the button plays, line by line: the lineup, then the show supplied for
+ * this game (its host calls the lineup too, so the whole show is the two
+ * announcers'), else its speech or script. With a sound set, a sting comes
+ * where a show would break: between the lineup and the show, and (basketball)
+ * once more past the middle, before the host picks it up again; a script gets
+ * one halfway.
+ */
+export function hypeShowLines(game: ChantGame, family: HypeFamily): HypeLine[] {
+  const lineup: HypeLine[] = game.show ? hypeLines(hypeLineup(family)).map(text => ({ text, role: "host" })) : [];
+  const rest: HypeLine[] = game.show ?? hypeLines(hypeShow(game, family)).map(text => ({ text }));
+  const lines = [...lineup, ...rest];
+  const sounds = hypeSounds(game);
+  if (!sounds) return lines;
+  const breaks = new Set<number>();
+  if (game.show) {
+    if (lineup.length > 0) breaks.add(lineup.length);
+    if (sounds.set === "basketball" || lineup.length === 0) {
+      const middle = lineup.length + Math.round(rest.length * 0.6);
+      // The host's line nearest past the middle, never the last line (it's always said, right before the ending).
+      const at = lines.findIndex((line, i) => i >= middle && i > lineup.length + 1 && i < lines.length - 1 && line.role === "host");
+      if (at > 0) breaks.add(at);
+    }
+  } else if (lines.length > 3) breaks.add(Math.ceil(lines.length / 2));
+  return lines.map((line, i) => (breaks.has(i) ? { ...line, cue: sounds.sting } : line));
+}
+
+/** About how long a line takes to say, a little on the long side, with the breath after it. */
+export function hypeLineMs(text: string): number {
+  return 700 + text.length * 75;
+}
+/** The same with the sting before it. */
+export function hypeStepMs(line: HypeLine): number {
+  return hypeLineMs(line.text) + (line.cue ? GAME_SOUND_MS[line.cue] : 0);
+}
+/** The claps before the first line. */
+export const CLAPS_MS = 2_000;
+/** The two rounds of claps that end a show without a sound set. */
+export const CLOSING_CLAPS_MS = 3_500;
+
+/** What plays before the first line. */
+export function openingMs(game: ChantGame): number {
+  const sounds = hypeSounds(game);
+  return sounds ? GAME_SOUND_MS[sounds.open] : CLAPS_MS;
+}
+/** What plays after the last line: the Vikings' drum rounds, then the big close. */
+export function closingMs(game: ChantGame): number {
+  const sounds = hypeSounds(game);
+  return sounds ? skolRounds(game) * GAME_SOUND_MS["viking-skol-beat"] + GAME_SOUND_MS[sounds.close] : CLOSING_CLAPS_MS;
+}
+
+/**
+ * Which line to queue at `index`, with `msLeft` until the game starts and
+ * `ahead` until everything already queued is over: that one while it, the
+ * last line and the closing (`closing`) still fit; else straight to the last
+ * line, so a show started late still ends properly; null when even that
+ * doesn't fit.
+ */
+export function nextShowLine(lines: readonly HypeLine[], index: number, msLeft: number, closing: number, ahead: number): number | null {
+  if (index >= lines.length) return null;
+  const last = lines.length - 1;
+  const left = msLeft - ahead;
+  const ending = hypeStepMs(lines[last]);
+  if (index < last && hypeStepMs(lines[index]) + ending + closing <= left) return index;
+  return ending <= left ? last : null;
+}
+
+/** How many times the show's closing chant goes (drums, clap, "Skol!"): only where the server allows "Skol!". */
 export const SKOL_ROUNDS = 4;
 export function skolRounds(game: ChantGame): number {
   return game.sport === "football" && game.skol === true ? SKOL_ROUNDS : 0;

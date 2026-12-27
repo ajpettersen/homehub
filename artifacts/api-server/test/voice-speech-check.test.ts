@@ -136,7 +136,7 @@ function harness(over: Partial<SpeechCheckDeps> = {}) {
   for (const path of ['"/kiosk/voice/speak"', '"/kiosk/voice/speak-stream"']) {
     const at = route.indexOf(`router.post(${path}`);
     assert.ok(at >= 0, path);
-    assert.match(route.slice(at, route.indexOf("\n});", at)), /checked: await alreadyChecked\(scope\.householdId, text\)/, `${path} skips moderation only for lines alreadyChecked knows`);
+    assert.match(route.slice(at, route.indexOf("\n});", at)), /checked: (?:role \? false : )?await alreadyChecked\(scope\.householdId, text\)/, `${path} skips moderation only for lines alreadyChecked knows (a pregame show's line, never)`);
   }
 }
 

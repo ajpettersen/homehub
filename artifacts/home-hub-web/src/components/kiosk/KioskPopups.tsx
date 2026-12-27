@@ -182,7 +182,9 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
       {shown.map(item => {
         const Icon = iconFor(item);
         return (
-          <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
+          // The game's card is drawn on the right of two, or on top when they stack, whichever is more urgent: its Stop
+          // stays where it was when another pop-up arrives in the middle of a show.
+          <li key={item.key} className={`flex min-h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${item.kind === "game" ? (shape.wide ? "order-last" : "order-first") : ""} ${glass}`}>
             {item.kind === "vacuum" ? (
               // Like the game's: its buttons sit in it, so only the X closes it.
               <KioskVacuumCard item={item} Icon={Icon} badge={TONE[item.tone]} />

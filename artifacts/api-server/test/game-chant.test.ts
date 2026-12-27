@@ -437,7 +437,7 @@ function fakeClient() {
   for (const file of files) {
     const source = read(file);
     if (/\bgetGameScheduleCalendar\b/.test(source)) assert.ok(["lib/kioskFeeds.ts", "routes/kiosk.ts"].includes(file), `${file} reads game schedules`);
-    if (/from "\.\.?\/(?:lib\/)?gameChant"/.test(source)) assert.ok(file === "routes/kiosk.ts", `${file} uses the chant's matcher`);
+    if (/from "\.\.?\/(?:lib\/)?gameChant"/.test(source)) assert.ok(["routes/kiosk.ts", "routes/gameShows.ts", "lib/gameShows.ts", "lib/gameShowRules.ts"].includes(file), `${file} uses the chant's matcher`);
     if (/voice/i.test(file)) assert.ok(!/gameSchedules\(|getGameScheduleCalendar|gameChant/.test(source), `${file} never sees game schedules`);
   }
   // The family's calendars leave game schedules out where they're counted or listed.

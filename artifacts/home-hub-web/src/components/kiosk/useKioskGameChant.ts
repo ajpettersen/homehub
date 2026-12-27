@@ -51,10 +51,12 @@ function writeMemory(memory: ChantMemory): void {
  * hype.
  */
 export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean): { popup: PopupItem | null; stop: () => void } {
-  const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown } | null | undefined;
+  const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown; show?: unknown } | null | undefined;
+  // The lines as one string: each minute's summary brings a new array of the same show.
+  const show = raw?.show ? JSON.stringify(raw.show) : "";
   const parsed = useMemo(
-    () => chantGame(raw ? { teamShort: raw.teamShort, sport: raw.sport, startsAt: raw.startsAt, skol: raw.skol } : null),
-    [raw?.teamShort, raw?.sport, raw?.startsAt, raw?.skol], // eslint-disable-line react-hooks/exhaustive-deps
+    () => chantGame(raw ? { teamShort: raw.teamShort, sport: raw.sport, startsAt: raw.startsAt, skol: raw.skol, show: show ? JSON.parse(show) : undefined } : null),
+    [raw?.teamShort, raw?.sport, raw?.startsAt, raw?.skol, show], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const item = useMemo(() => (parsed ? hypePopup(parsed) : null), [parsed]);
   const busyRef = useRef(busy);

@@ -266,6 +266,20 @@ for (const [name, why] of Object.entries(GYM_KID_ROUTES)) {
 }
 assert.deepEqual([...routes].filter(name => / \/gym-kid-workouts/.test(name)).sort(), Object.keys(GYM_KID_ROUTES).sort(), "every kids' gym route is classified here");
 
+// Pregame shows (owner, 2026-12-26: "Harper could add the games in"; routes/gameShows.ts). Words for the wall
+// screen to read aloud at a game, moderated and capped; the same as a parent's own, and nothing about the screen itself.
+const GAME_SHOW_ROUTES: Record<string, string> = {
+  "GET /game-shows": "read the shows it wrote",
+  "GET /game-shows/:id": "read one show",
+  "PUT /game-shows/:id": "add or replace a game's show under its own id",
+  "DELETE /game-shows/:id": "remove a show",
+};
+for (const [name, why] of Object.entries(GAME_SHOW_ROUTES)) {
+  assert.ok(why && !denied(name.split(" ")[0], name.split(" ")[1].replace(/:[A-Za-z]+/g, "x")), `${name} should be open to the key (${why})`);
+  assert.ok(documentedRoutes().includes(name), `${name} is in /api/agent/docs`);
+}
+assert.deepEqual([...routes].filter(name => / \/game-shows/.test(name)).sort(), Object.keys(GAME_SHOW_ROUTES).sort(), "every pregame show route is classified here");
+
 // Every wall-screen route is refused, by name, and so is every sign-in route.
 for (const name of routes) {
   const [method, route] = name.split(" ");

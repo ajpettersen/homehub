@@ -55,7 +55,7 @@
 // window.__kioskFakeGame (summary.game: the game pop-up, its hype button and the chant; lib/kioskGameChant.ts and
 // lib/kioskGameHype.ts): "soon" (the Wolves, tip-off 4 minutes from the first load: the pop-up, claps and chant once the
 // screen's sound works; a tap unlocks it), "hype" (the Wolves in 12 minutes: the pop-up and its "Hype us up!" button, no chant
-// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "hockey" (the Wild, puck drop in 4 minutes),
+// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "show" (the same with a two-host pregame show), "show-basketball" (that for the Wolves, tip-off in 12 minutes), "hockey" (the Wild, puck drop in 4 minutes),
 // "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet)
 // or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
 // (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
@@ -723,14 +723,44 @@
     if (!gameMode || gameMode === "off") window.__fakeGame = null;
     else if (!window.__fakeGame || window.__fakeGame.mode !== gameMode) {
       // On the minute, so the pop-up's "at 7:00" reads like a real start; the same start on every refresh.
-      const lead = { later: 20, hype: 12, long: 12, vikings: 10 }[gameMode] ?? 4;
+      const lead = { later: 20, hype: 12, long: 12, vikings: 10, show: 10, "show-basketball": 12 }[gameMode] ?? 4;
       window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString() };
     }
     const game = window.__fakeGame && {
-      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" ? "Vikings" : "Wolves",
-      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" ? "football" : "basketball",
+      teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" || gameMode === "show" ? "Vikings" : "Wolves",
+      sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" || gameMode === "show" ? "football" : "basketball",
       startsAt: window.__fakeGame.startsAt,
-      ...(gameMode === "vikings" ? { skol: true } : {}),
+      ...(gameMode === "vikings" || gameMode === "show" ? { skol: true } : {}),
+      ...(gameMode === "show-basketball" ? { show: [
+        { role: "host", text: "Good evening, basketball fans, and welcome to the pregame show! Tip-off is just minutes away and this building is buzzing." },
+        { role: "cohost", text: "I can smell the popcorn already, partner. This is my favorite part of the night." },
+        { role: "host", text: "So let's get right to it. What wins this game tonight?" },
+        { role: "cohost", text: "Rebounds. When a shot goes up, find somebody, put a body on them, and go get the ball. Simple as that." },
+        { role: "host", text: "And that starts with footwork, doesn't it?" },
+        { role: "cohost", text: "It sure does. Big feet, low hips, strong hands. My old coach made us do it a hundred times a day, and he was right." },
+        { role: "host", text: "Now give the kids at home a player to watch." },
+        { role: "cohost", text: "Watch the one without the ball. The best cut of the night happens when nobody is looking." },
+        { role: "host", text: "I love that! Sneaky and smart. What about the defense?" },
+        { role: "cohost", text: "Hands up, talk to each other, and get back. If you hear five voices out there, that's a good defense." },
+        { role: "host", text: "Halfway through our keys, so time for a quick quiz. How many points is a shot from way downtown?" },
+        { role: "cohost", text: "Everybody at home, shout it out! That's three, and I hope we see a bunch of them." },
+        { role: "host", text: "Three it is! And what do you do when you miss one?" },
+        { role: "cohost", text: "You shoot the next one. Great shooters have a very short memory." },
+        { role: "host", text: "That is good advice for homework, too." },
+        { role: "cohost", text: "Ha, it is! Miss one, take a breath, and try the next one." },
+        { role: "host", text: "The players are heading to the floor. One last thought before we go?" },
+        { role: "cohost", text: "Be loud!" },
+        { role: "host", text: "You heard the coach. How loud?" },
+        { role: "cohost", text: "Loud enough to shake the cupboards, partner. Give them everything you've got." },
+        { role: "host", text: "Then everybody up, everybody loud, and let's go, Wolves!" },
+      ] } : {}),
+      ...(gameMode === "show" ? { show: [
+        { role: "host", text: "Welcome to the pregame show, everybody! I'm here with my partner, and we have a big one today." },
+        { role: "cohost", text: "Big is right! I've been up since breakfast practicing my touchdown dance." },
+        { role: "host", text: "Save some energy, partner! Tell the family what to watch for." },
+        { role: "cohost", text: "Watch the very first drive. A quick score gets this whole kitchen jumping!" },
+        { role: "host", text: "You heard it here first. Everybody on your feet for the Vikings!" },
+      ] } : {}),
     };
     const money = window.__kioskFakeMoney !== "off";
     const merged = { ...s, maintenanceTab: window.__kioskFakeMaintenance !== "off", money, occasions, people: peopleList, tomorrow: tomorrowInfo, game: game || null, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, routineDay, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
@@ -740,6 +770,22 @@
     if (window.__kioskFakeCalendar === "none") merged.calendar = { configured: false, events: [], failedCalendars: [] };
     return new Response(JSON.stringify(merged), { status: 200, headers: { "Content-Type": "application/json" } });
   };
+  // window.__kioskShowGaps(): the quiet between one spoken line and the next since the page's sound began, in ms, from
+  // the sound itself (each piece of speech is a 24 kHz buffer): what it holds and when it was scheduled.
+  if (!window.__kioskShowGaps) {
+    const spoken = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
+      if (this.buffer?.sampleRate === 24000 && this.buffer.numberOfChannels === 1) {
+        const data = this.buffer.getChannelData(0);
+        let first = -1, last = -1;
+        for (let i = 0; i < data.length; i++) if (Math.abs(data[i]) > 0.01) { if (first < 0) first = i; last = i; }
+        if (first >= 0) spoken.push([Math.max(when, this.context.currentTime) + first / 24000, Math.max(when, this.context.currentTime) + last / 24000]);
+      }
+      return start.call(this, when, ...rest);
+    };
+    window.__kioskShowGaps = () => spoken.slice(1).map(([from], i) => Math.round((from - spoken[i][1]) * 1000)).filter(gap => gap > 60);
+  }
   document.dispatchEvent(new Event("visibilitychange"));
   return "patched";
 })()

@@ -18,6 +18,30 @@ function audioContext(): AudioContext | null {
   return context;
 }
 
+/** The page's one audio context, for longer sounds built elsewhere (lib/kioskGameSounds.ts). Null when the browser has none. */
+export function kioskAudioContext(): AudioContext | null {
+  return audioContext();
+}
+
+let mixes: { ctx: AudioContext; into: AudioNode } | null = null;
+/**
+ * Where the game hype's voices and its cues both go: one limiter, so "Skol!"
+ * on top of the drums, or a line over a horn's tail, can't distort.
+ */
+export function gameHypeMix(ctx: AudioContext): AudioNode {
+  if (mixes?.ctx === ctx) return mixes.into;
+  if (typeof ctx.createDynamicsCompressor !== "function") return ctx.destination;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -4;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.001;
+  limiter.release.value = 0.12;
+  limiter.connect(ctx.destination);
+  mixes = { ctx, into: limiter };
+  return limiter;
+}
+
 /** True when the browser is still holding sound back until someone taps. */
 export function kioskAudioLocked(): boolean {
   const ctx = audioContext();
@@ -470,6 +494,11 @@ type Line = {
   fetches?: AbortController[];
   /** A part of the game hype (speak's `purpose`): the server also counts it against the hype's own cap. */
   hype?: boolean;
+  /**
+   * A line of a supplied pregame show (speak's `role`): the host's or the co-host's. The server gives each its own
+   * voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
+   */
+  role?: "host" | "cohost";
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -655,6 +684,34 @@ const STREAM_RATE = 24_000;
 // A little cushion before the first piece, and after a gap, so small delays between pieces don't click.
 const STREAM_LEAD_S = 0.12;
 
+// The game hype's lines follow each other like two people talking: the
+// silence a recording has before its first word and after its last isn't
+// waited for, and the next line's first word comes HANDOFF_S after the last
+// one's, on the audio clock, when its sound is already here.
+/** The quiet between one hype line's last word and the next one's first. */
+export const HANDOFF_S = 0.15;
+/** Below this (about -40 dBFS) a recording counts as quiet. */
+const QUIET_LEVEL = 0.01;
+/** Kept before the first sound, so a soft first letter isn't clipped. */
+const SOFT_START_S = 0.05;
+/** The line hands over this long before its last word is over, so the next can be placed on the audio clock. */
+const HANDOVER_EARLY_S = 0.05;
+/** With this much of a line here it can start without the cushion. */
+const READY_S = 0.4;
+/** When the last hype line's last word ends (audio clock), and whose line it was. */
+let lastWordEndsAt = 0;
+let lastOwner: string | null = null;
+
+/** The first and last samples that are more than quiet, or null. */
+function loudSpan(samples: Float32Array): { first: number; last: number } | null {
+  let first = 0;
+  while (first < samples.length && Math.abs(samples[first]) <= QUIET_LEVEL) first++;
+  if (first === samples.length) return null;
+  let last = samples.length - 1;
+  while (Math.abs(samples[last]) <= QUIET_LEVEL) last--;
+  return { first, last };
+}
+
 /** One part being fetched: its PCM pieces so far, and whether more may come. */
 interface StreamedPart {
   pieces: Float32Array<ArrayBuffer>[];
@@ -668,7 +725,8 @@ interface StreamedPart {
 
 function streamPart(text: string, line?: Line): StreamedPart {
   // Said before in this voice (lib/kioskSpeechMemory.ts): play it at once.
-  const kept = rememberedSpeech(text);
+  const announcer = line?.role !== undefined;
+  const kept = announcer ? null : rememberedSpeech(text);
   if (kept) {
     keptPlays++;
     return { pieces: [...kept], finished: true, ok: true, wake: () => undefined };
@@ -691,7 +749,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
       const response = await fetch(routes.stream, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(line?.hype ? { text, hype: true } : { text }),
+        body: JSON.stringify(line?.hype ? { text, hype: true, role: line.role } : { text }),
         cache: "no-store",
         signal: controller.signal,
       });
@@ -700,7 +758,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
         return done(false);
       }
       const voice = response.headers.get("X-Speech-Voice");
-      noteSpeechVoice(voice);
+      if (!announcer) noteSpeechVoice(voice);
       // Only a line the server sent whole (made and checked before) is kept: a
       // stream can stop early, and a cut-off line must never be replayed.
       const whole = response.headers.get("X-Speech-Whole") === "1";
@@ -728,7 +786,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
         part.pieces.push(samples);
         part.wake();
       }
-      if (whole && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
+      if (whole && !announcer && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
       done(true);
     } catch {
       done(false);
@@ -742,21 +800,37 @@ async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): 
   let next = 0;
   let at = 0;
   let last: AudioBufferSourceNode | null = null;
+  let wordsEndAt = 0;
   for (;;) {
     if (line.cancelled) return "played";
     if (next < part.pieces.length) {
-      const samples = part.pieces[next++];
+      let samples = part.pieces[next++];
+      const span = line.hype ? loudSpan(samples) : null;
+      let softStart = 0;
+      if (line.hype && !last) {
+        // Nothing but quiet yet: not waited for.
+        if (!span) continue;
+        const from = Math.max(0, span.first - Math.round(SOFT_START_S * STREAM_RATE));
+        softStart = (span.first - from) / STREAM_RATE;
+        samples = samples.subarray(from);
+      }
       const buffer = ctx.createBuffer(1, samples.length, STREAM_RATE);
       buffer.copyToChannel(samples, 0);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      source.connect(line.hype ? gameHypeMix(ctx) : ctx.destination);
       // Late (or first): start a moment from now; otherwise right after the piece before.
       if (at < ctx.currentTime + 0.02) at = ctx.currentTime + STREAM_LEAD_S;
+      if (line.hype && !last) {
+        const here = samples.length + part.pieces.slice(next).reduce((sum, piece) => sum + piece.length, 0);
+        const soonest = ctx.currentTime + (part.finished || here >= READY_S * STREAM_RATE ? 0.02 : STREAM_LEAD_S);
+        at = Math.max(soonest, lastWordEndsAt + HANDOFF_S - softStart);
+      }
       // Never over the "got it" note: a reply from memory can be ready within its 150 ms.
       if (at < heardCueEndsAt) at = heardCueEndsAt;
       source.start(at);
       firstSound(line, performance.now() + Math.max(0, at - ctx.currentTime) * 1000);
+      if (span) wordsEndAt = at + (last ? (span.last + 1) / STREAM_RATE : softStart + (span.last - span.first + 1) / STREAM_RATE);
       at += buffer.duration;
       currentSources.add(source);
       source.onended = () => currentSources.delete(source);
@@ -768,10 +842,18 @@ async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): 
   }
   if (!last) return part.ok ? "played" : "failed";
   const final = last;
+  let timer: number | null = null;
   await new Promise<void>(resolve => {
     if (!currentSources.has(final)) return resolve();
+    // Stopping it ends it too.
     final.addEventListener("ended", () => resolve(), { once: true });
+    if (line.hype) timer = window.setTimeout(resolve, Math.max(0, (wordsEndAt - ctx.currentTime - HANDOVER_EARLY_S) * 1000));
   });
+  if (timer !== null) window.clearTimeout(timer);
+  if (line.hype && !line.cancelled) {
+    lastWordEndsAt = wordsEndAt;
+    lastOwner = line.owner;
+  }
   return "played";
 }
 
@@ -791,7 +873,7 @@ async function speakNow(line: Line): Promise<void> {
       }
       return;
     }
-    if (!line.streams && tabletVoiceInUse()) {
+    if (!line.streams && tabletVoiceInUse() && !line.role) {
       // "Tablet's own voice": the whole line at once, once the server has cleared it. A
       // line it refused isn't said; only a tablet that couldn't speak falls back to the OpenAI voice.
       if (!(await clearedForDevice(line))) return;
@@ -827,18 +909,26 @@ async function speakNow(line: Line): Promise<void> {
  * Says it after anything already being said. Resolves when it has been said
  * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
  * `after`: it waits for that too (the game-time chant's claps), while its
- * audio is already being asked for (use with `prefetch`).
+ * audio is already being asked for (use with `prefetch`). `before`: run when
+ * its turn comes, just before it's said (the pregame show's drums); false
+ * means don't say it after all. `role`: a line of a supplied pregame show,
+ * asked for whole; it's the server's voice for that role even with "Tablet's
+ * own voice" chosen (the tablet has only one), and the tablet says it only if
+ * the server couldn't.
  */
 export function speak(
   text: string,
   owner: string | null = null,
   onFirstSound?: (at: number) => void,
-  options: { prefetch?: boolean; after?: Promise<unknown>; purpose?: "hype" } = {},
+  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype"; role?: "host" | "cohost" } = {},
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound, ...(options.purpose === "hype" ? { hype: true } : {}) };
-  if (tabletVoiceInUse()) {
+  const line: Line = {
+    text: trimmed, parts: options.role ? [clipForSpeech(trimmed)] : speechParts(trimmed), owner, cancelled: false, onFirstSound,
+    ...(options.purpose === "hype" ? { hype: true, role: options.role } : {}),
+  };
+  if (tabletVoiceInUse() && !line.role) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.
     void clearedForDevice(line);
   } else if (options.prefetch && audioContext()?.state === "running") {
@@ -848,7 +938,14 @@ export function speak(
   }
   pending.add(line);
   const after = options.after;
-  const next = speechQueue.then(() => after?.catch(() => undefined)).then(() => speakNow(line)).catch(() => undefined);
+  const before = options.before;
+  const next = speechQueue.then(() => after?.catch(() => undefined)).then(async () => {
+    if (before && !line.cancelled && !(await before().catch(() => false))) {
+      line.cancelled = true;
+      for (const controller of line.fetches ?? []) controller.abort();
+    }
+    await speakNow(line);
+  }).catch(() => undefined);
   speechQueue = next;
   return next;
 }
@@ -885,6 +982,13 @@ export function kioskSpeechStoppedAll(): number {
   return stoppedAll;
 }
 
+const stopAllListeners = new Set<() => void>();
+/** Told the moment everything is stopped, so sound that isn't speech (the game hype's drums and crowd) stops with it. */
+export function onKioskSpeechStoppedAll(listener: () => void): () => void {
+  stopAllListeners.add(listener);
+  return () => { stopAllListeners.delete(listener); };
+}
+
 /**
  * Stops speech. With an owner, only that owner's lines (said now or waiting);
  * without one, everything, e.g. when someone taps Talk.
@@ -897,6 +1001,12 @@ export function stopSpeaking(owner?: string): void {
     line.cancelled = true;
     // Asked for ahead (prefetch) and now never said: stop paying for it.
     for (const controller of line.fetches ?? []) controller.abort();
+  }
+  if (owner === undefined) for (const listener of [...stopAllListeners]) listener();
+  if (!current && (owner === undefined || owner === lastOwner)) {
+    // The very end of a hype line that already handed over.
+    for (const source of currentSources) { try { source.stop(); } catch { /* already stopped */ } }
+    currentSources.clear();
   }
   if (!current || !matches(current)) return;
   current.cancelled = true;

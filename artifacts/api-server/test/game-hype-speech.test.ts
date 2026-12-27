@@ -59,18 +59,18 @@ assert.equal(HYPE_SPEECH_RULES.length, SPEECH_LIMITS.length + HYPE_SPEECH_LIMITS
 }
 // Room for what the screen allows: the pop-up comes for at most three games a day, each game's three plays say
 // the same script (from the cache after the first), so three fresh scripts a day always fit.
-assert.ok(3 * mostParts <= 60, "three scripts a day fit the household's daily cap");
+assert.ok(3 * mostParts <= 100, "three scripts a day fit the household's daily cap");
 assert.equal(HYPE_PLAYS_PER_GAME, 3);
 
 {
-  // A household asking for a whole script every two minutes: 60 fresh parts a day, then no more.
+  // A household asking for a whole script every two minutes: 100 fresh parts a day, then no more.
   const household = 9_001;
   let now = Date.UTC(2026, 11, 23, 18, 0, 0);
   let taken = 0;
   for (let round = 0; round < 12; round++, now += 2 * MINUTE) {
     for (let i = 0; i < 11; i++) if (takeVoiceSlot(HYPE_SPEECH_RULES, household, now + i * 1_000)) taken++;
   }
-  assert.equal(taken, 60, "sixty fresh hype parts a day per household");
+  assert.equal(taken, 100, "a hundred fresh hype parts a day per household");
   assert.equal(takeVoiceSlot(HYPE_SPEECH_RULES, household, now), false, "then none today");
   assert.equal(takeVoiceSlot(SPEECH_LIMITS, household, now), true, "Homie's other speech goes on (its own 200 a day include these)");
   assert.equal(takeVoiceSlot(HYPE_SPEECH_RULES, 9_002, now), true, "another household isn't held up");
@@ -124,7 +124,11 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   const handler = route.slice(from, next > 0 ? next : undefined);
   assert.match(handler, /const hype = req\.body\?\.hype === true;/, "only a plain true counts");
   assert.match(handler, /limits: hype \? HYPE_SPEECH_RULES : SPEECH_LIMITS,/);
-  assert.match(handler, /checked: await alreadyChecked\(scope\.householdId, text\),/, "moderated unless the server wrote the words");
+  assert.match(handler, /checked: role \? false : await alreadyChecked\(scope\.householdId, text\),/, "moderated unless the server wrote the words; a supplied show's line always");
+  // The screen may ask for a role, never a voice or how it's said; the server has one fixed sound per role.
+  assert.match(handler, /const role = hype && isShowVoiceRole\(req\.body\?\.role\) \? req\.body\.role : null;/, "only the two roles, only for the hype");
+  assert.match(handler, /const sound = role \? showSound\(role\) : speechSoundOf\(/);
+  assert.ok(!/req\.body\??\.(voice|style|sound|delivery|instructions)/.test(route), "the screen never names a voice");
   // The log call, without its comments.
   const log = handler.slice(handler.indexOf("req.log.info("), handler.indexOf('"Wall screen speech"')).replace(/\/\/[^\n]*/g, "");
   assert.ok(log.length > 0 && !/\btext\b|teamShort|script|line\b/.test(log), "the log has numbers only, never the words");

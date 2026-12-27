@@ -1,10 +1,20 @@
 // The wall screen's pop-ups and Home's small pills (src/lib/kioskPopups.ts):
 // a thermostat alert, a routine starting, "leave by", rain on the way.
 import assert from "node:assert/strict";
-import {
+import { registerHooks } from "node:module";
+
+// "@/lib/x" → src/lib/x.ts, as Vite resolves it (the game hype's sounds import that way).
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith("@/")) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
+    return next(specifier, context);
+  },
+});
+
+const {
   POPUP_FORGET_MS, POPUP_SHOW_MS, isQuietHour, leavePill, popupMemoryAfter, leavePopups, openRoutineGroups, rainArriving, rainPopups,
   doorbellPopups, popupOrder, routinePill, routinePopups, thermostatPill, thermostatPopups,
-} from "../src/lib/kioskPopups.ts";
+} = await import("../src/lib/kioskPopups.ts");
 
 const today = "2026-12-14";
 const at = (hhmm) => { const d = new Date(2026, 11, 14); const [h, m] = hhmm.split(":").map(Number); d.setHours(h, m, 0, 0); return d; };
