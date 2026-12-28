@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { HYPE_SPEECH_LIMITS, HYPE_SPEECH_RULES, NEWS_SPEECH_LIMITS, NEWS_SPEECH_RULES, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "../src/lib/voiceLimits";
-import { SPEECH_MAX_CHARS, speechParts } from "../src/lib/voiceSpeech";
+import { SPEECH_MAX_CHARS, showSoundIds, speechParts } from "../src/lib/voiceSpeech";
 import { isOwnLine } from "../src/lib/voiceOwnLines";
 import { isCheerLine } from "../src/lib/voiceCheers";
 // The wall screen's own scripts and how it cuts them into lines (pure).
@@ -154,6 +154,15 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   assert.ok(log.length > 0 && !/\btext\b|teamShort|script|line\b/.test(log), "the log has numbers only, never the words");
   assert.equal((log.match(/\.\.\.\(hype \? \{ hype: true \} : \{\}\)/g) ?? []).length, 2, "and whether it was hype");
   assert.equal((log.match(/\.\.\.\(news \? \{ news: true \} : \{\}\)/g) ?? []).length, 2, "or the news");
+
+  // After a show the screen asks for the finished copy of its fixed lines, to keep on the tablet: from the cache or not at all.
+  const cached = handler.slice(handler.indexOf("if (req.body?.cached === true) {"), handler.indexOf("const cancel = new AbortController();"));
+  assert.match(cached, /const copy = cachedSpeech\(clipForSpeech\(text\), sound\);\s*if \(!copy\) \{\s*res\.status\(204\)\.end\(\);\s*return;/);
+  assert.ok(!/speakLine|takeVoiceSlot|synthesize|moderation|req\.log/.test(cached) && /return;\s*\}\s*$/.test(cached), "never made, counted or logged, and it ends there");
+  // What tells the screen a kept line is out of date.
+  const now = showSoundIds();
+  assert.deepEqual([now.host, now.cohost, now.rookie], ["coral+booth-host", "cedar+booth-cohost", "verse+booth-rookie"]);
+  assert.match(now.made, /^[0-9a-f]{12}$/);
 
   // Nothing else uses the hype cap, and nothing else reads the flag.
   const src = path.resolve("src");

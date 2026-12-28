@@ -6,7 +6,8 @@ import { TIMER_ALARM_DEFAULTS, type TimerAlarmSound, type TimerAlarmVolume } fro
 import { noteSpeechVoice, rememberSpeech, rememberedSpeech, resetSpeechMemory } from "@/lib/kioskSpeechMemory";
 import { deviceVoiceAvailable, sayOnTablet, stopTablet, tabletVoiceInUse, tabletVoiceReady } from "@/lib/deviceSpeech";
 import { isOwnLine } from "@/lib/kioskOwnLines";
-import { onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
+import { keepLine, keptAs, keptLine, lineIsKept, noteLineSound, tidyLines } from "@/lib/kioskLineStore";
+import { KITCHEN_SPEECH, onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
 import type { ShowRole } from "@/lib/kioskGameChant";
 
 let context: AudioContext | null = null;
@@ -527,6 +528,8 @@ type Line = {
    * screen, whose server route tells whose it is from the line). The server gives each its own voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
    */
   role?: ShowRole;
+  /** One of the shows' fixed lines (speak's `keep`): the tablet may have its sound from another day, and may keep it. */
+  keep?: boolean;
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -770,6 +773,8 @@ function streamPart(text: string, line?: Line): StreamedPart {
     keptPlays++;
     return { pieces: [...kept], finished: true, ok: true, wake: () => undefined };
   }
+  // A fixed line of a show, on the kitchen's screen only: its sound may be on the tablet from another day.
+  const keep = line?.keep === true && speechRoutes() === KITCHEN_SPEECH;
   const part: StreamedPart = { pieces: [], finished: false, ok: true, wake: () => undefined };
   const controller = new AbortController();
   currentFetches.add(controller);
@@ -785,6 +790,11 @@ function streamPart(text: string, line?: Line): StreamedPart {
   const routes = speechRoutes();
   void (async () => {
     try {
+      const stored = keep ? await keptLine(text, line.role) : null;
+      if (stored && routes === speechRoutes()) {
+        part.pieces.push(stored);
+        return done(true);
+      }
       const response = await fetch(routes.stream, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -798,6 +808,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
       }
       const voice = response.headers.get("X-Speech-Voice");
       if (!announcer) noteSpeechVoice(voice);
+      if (keep) noteLineSound(line.role, voice);
       // Only a line the server sent whole (made and checked before) is kept: a
       // stream can stop early, and a cut-off line must never be replayed.
       const whole = response.headers.get("X-Speech-Whole") === "1";
@@ -826,12 +837,61 @@ function streamPart(text: string, line?: Line): StreamedPart {
         part.wake();
       }
       if (whole && !announcer && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
+      // Put away after the show (keepShowLines), never while it plays.
+      const under = keep && routes === speechRoutes() ? keptAs(voice) : null;
+      if (voice && under) linesToKeep.set(`${under}\n${text}`, { text, voice, under, role: line!.role, news: line!.news === true, pieces: whole ? part.pieces.slice() : null });
       done(true);
     } catch {
       done(false);
     }
   })();
   return part;
+}
+
+/** Fixed lines said since the last keepShowLines: their sound when the server sent it whole, else to be asked for once more. */
+const linesToKeep = new Map<string, { text: string; voice: string; under: string; role: ShowRole | undefined; news: boolean; pieces: Float32Array[] | null }>();
+onSpeechRoutesChange(() => linesToKeep.clear());
+
+/**
+ * Once a show is over: keeps the sound of its fixed lines on the tablet
+ * (lib/kioskLineStore.ts). A line that was made while it played came in as a
+ * stream, which can't be told from one cut short, so it's asked for again
+ * from the server's own finished copy (`cached`: that copy or nothing, never
+ * made or paid for). One at a time, in the background, given up as soon as
+ * `stillQuiet` says no; every failure just means asking again another day.
+ */
+export async function keepShowLines(stillQuiet: () => boolean): Promise<void> {
+  const list = [...linesToKeep.values()];
+  linesToKeep.clear();
+  for (const line of list) {
+    if (!stillQuiet() || speechRoutes() !== KITCHEN_SPEECH) return;
+    if (await lineIsKept(line.text, line.under)) continue;
+    const pieces = line.pieces ?? await finishedCopy(line);
+    if (pieces) await keepLine(line.text, line.under, pieces);
+  }
+  if (stillQuiet()) await tidyLines();
+}
+
+async function finishedCopy(line: { text: string; voice: string; role: ShowRole | undefined; news: boolean }): Promise<Float32Array[] | null> {
+  try {
+    const response = await fetch(KITCHEN_SPEECH.stream, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: line.text, [line.news ? "news" : "hype"]: true, role: line.role, cached: true }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(SERVER_SPEECH_TIMEOUT_MS),
+    });
+    // Whole, and in the voice it was heard in; anything else (204: the server has no copy) isn't kept.
+    if (response.status !== 200 || response.headers.get("X-Speech-Whole") !== "1" || response.headers.get("X-Speech-Voice") !== line.voice) return null;
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength === 0 || bytes.byteLength % 2 === 1) return null;
+    const view = new DataView(bytes);
+    const samples = new Float32Array(bytes.byteLength / 2);
+    for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+    return [samples];
+  } catch {
+    return null;
+  }
 }
 
 /** Plays a streamed part piece by piece as it arrives; resolves when the last piece has played. */
@@ -953,19 +1013,21 @@ async function speakNow(line: Line): Promise<void> {
  * means don't say it after all. `role`: a line of a supplied pregame show,
  * asked for whole; it's the server's voice for that role even with "Tablet's
  * own voice" chosen (the tablet has only one), and the tablet says it only if
- * the server couldn't.
+ * the server couldn't. `keep`: one of the shows' fixed lines
+ * (lib/kioskShowFixedLines.ts), whose sound may be kept on the tablet.
  */
 export function speak(
   text: string,
   owner: string | null = null,
   onFirstSound?: (at: number) => void,
-  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype" | "news"; role?: ShowRole } = {},
+  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype" | "news"; role?: ShowRole; keep?: boolean } = {},
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
   const line: Line = {
     text: trimmed, parts: options.role ? [clipForSpeech(trimmed)] : speechParts(trimmed), owner, cancelled: false, onFirstSound,
     ...(options.role ? { role: options.role } : {}), ...(options.purpose ? { hype: true } : {}), ...(options.purpose === "news" ? { news: true } : {}),
+    ...(options.keep && options.purpose ? { keep: true } : {}),
   };
   if (tabletVoiceInUse() && !line.role) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.

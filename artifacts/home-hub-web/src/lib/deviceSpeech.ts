@@ -159,7 +159,7 @@ export async function readSpeechChoice(): Promise<void> {
     const routes = speechRoutes();
     const response = await fetch(`${routes.choice}?timezone=${encodeURIComponent(getResolvedTimeZone())}`, { cache: "no-store" });
     if (!response.ok || routes !== speechRoutes()) return;
-    const body = await response.json() as { tablet?: unknown; style?: unknown; cheers?: unknown; sound?: unknown };
+    const body = await response.json() as { tablet?: unknown; style?: unknown; cheers?: unknown; sound?: unknown; show?: unknown };
     chosen = body.tablet === true;
     noteSpeechChoice(body);
   } catch {

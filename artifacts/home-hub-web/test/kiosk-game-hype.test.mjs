@@ -551,7 +551,7 @@ for (const sport of SPORTS) {
   // Talk starting stops every line at once: that ends the hype too.
   assert.match(start, /const stopped = \(\) => run !== token \|\| kioskSpeechStoppedAll\(\) !== allStops;/);
   assert.match(start, /onKioskSpeechStoppedAll\(\(\) => \{ if \(run === token\) stopGameHype\(\); \}\)/, "at once, drums and crowd too");
-  assert.match(player, /speak\(line\.text, HYPE_OWNER, \(\) => \{\s*entry\.beganAt \?\?= Date\.now\(\);\s*if \(!stopped\(\)\) shown = stageLine\([^\n]*\);\s*showing = \{ line, at: Date\.now\(\) \};\s*fill\(\);\s*\}, \{ prefetch: true, purpose: game\.news \? "news" : "hype", role: line\.role, after, before \}\)/, "each line asked for ahead, marked as hype or news");
+  assert.match(player, /speak\(line\.text, HYPE_OWNER, \(\) => \{\s*entry\.beganAt \?\?= Date\.now\(\);\s*if \(!stopped\(\)\) shown = stageLine\([^\n]*\);\s*showing = \{ line, at: Date\.now\(\) \};\s*fill\(\);\s*\}, \{ prefetch: true, purpose: game\.news \? "news" : "hype", role: line\.role, after, before, keep: isShowFixedLine\(line\.text, family\.name\) \}\)/, "each line asked for ahead, marked as hype or news");
   // Nothing the hype waits for can hold it (or the speech queue) up: a cue gives way to Stop and to a longest time.
   assert.match(player, /Promise\.race\(\[played, halted, sleep\(GAME_SOUND_MS\[name\] \+ 3_000\)\]\)/);
   const stop = body(player, "export function stopGameHype");

@@ -30,6 +30,7 @@ import {
   speechSoundId,
   isShowVoiceRole,
   showSound,
+  showSoundIds,
   type ConnectRealtime,
   type SpeechSound,
 } from "../lib/voiceSpeech";
@@ -327,7 +328,8 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
  * the screen needs it (asked every minute): `tablet` (the tablet's own
  * voice), `style` (Homie's style), `sound` (the voice and style the server
  * speaks in, as X-Speech-Voice names it, so the screen forgets lines kept in
- * another), and in hype only `cheers`: today's hype cheer set ids
+ * another), `show` (the same for each of the shows' announcers, for the fixed
+ * lines the screen keeps for weeks), and in hype only `cheers`: today's hype cheer set ids
  * (lib/voiceCheerSeason.ts, by the screen's local date). Never the teams or
  * any other setting.
  */
@@ -336,10 +338,11 @@ router.get("/kiosk/voice/speech", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
     const settings = await getVoiceSettings(scope.householdId);
-    const answer: { tablet: boolean; style: string; sound: string; cheers?: string[] } = {
+    const answer: { tablet: boolean; style: string; sound: string; show: Record<string, string>; cheers?: string[] } = {
       tablet: settings.speechChoice === TABLET_VOICE,
       style: settings.speechStyle,
       sound: speechSoundId(speechSoundOf(settings)),
+      show: showSoundIds(),
     };
     const timeZone = req.query.timezone === undefined ? null : resolveMaintenanceTimeZone(req.query.timezone);
     if (settings.speechStyle === "hype" && timeZone) {
@@ -387,7 +390,7 @@ router.post("/kiosk/voice/speak-check", requireKioskPairing, async (req, res) =>
 });
 
 /**
- * POST /api/kiosk/voice/speak-stream {text, hype? | news?, role?} — the same line as raw 24 kHz
+ * POST /api/kiosk/voice/speak-stream {text, hype? | news?, role?, cached?} — the same line as raw 24 kHz
  * 16-bit mono PCM, streamed as it's made, so the screen starts talking about
  * a second sooner. Same checks, caps, cache and sharing as /speak; audio goes
  * out only as far as the model's transcript matches the line. Fails before
@@ -436,6 +439,19 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     const sound = role ? showSound(role) : speechSoundOf(await getVoiceSettings(scope.householdId));
     // Voice and style ("marin", "marin+hype"): the screen keeps lines only for the sound they were said in.
     voiceName = speechSoundId(sound);
+    if (req.body?.cached === true) {
+      // After a show the screen asks for the finished copy of its fixed lines, to keep on the tablet (home-hub-web
+      // lib/kioskLineStore.ts): what's in the cache, checked on both sides, or nothing. Never made, moderated or counted.
+      const copy = cachedSpeech(clipForSpeech(text), sound);
+      if (!copy) {
+        res.status(204).end();
+        return;
+      }
+      whole = true;
+      send(wavToPcm(copy));
+      res.end();
+      return;
+    }
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, sound, {

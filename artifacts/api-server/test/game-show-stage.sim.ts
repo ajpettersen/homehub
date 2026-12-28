@@ -15,7 +15,7 @@
 // window.__kioskShowGaps() lists the quiet between one line and the next.
 import http from "node:http";
 import { HYPE_SPEECH_RULES, NEWS_SPEECH_RULES } from "../src/lib/voiceLimits";
-import { isShowVoiceRole, showSound, speechSoundId, wavToPcm, type SpeechSound } from "../src/lib/voiceSpeech";
+import { cachedSpeech, isShowVoiceRole, showSound, showSoundIds, speechSoundId, wavToPcm, type SpeechSound } from "../src/lib/voiceSpeech";
 import { speakLineShared } from "../src/routes/kioskSpeech";
 
 const PORT = Number(process.env.GAME_SHOW_STAGE_PORT ?? 5078);
@@ -41,15 +41,21 @@ const server = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk as Buffer);
   if (path === "/api/kiosk/screen") return json(200, { role: "home" });
   if (path === "/api/kiosk/summary") return json(200, summary());
-  if (path === "/api/kiosk/voice/speech") return json(200, { tablet: false, style: HOMIE.style, sound: speechSoundId(HOMIE) });
+  if (path === "/api/kiosk/voice/speech") return json(200, { tablet: false, style: HOMIE.style, sound: speechSoundId(HOMIE), show: showSoundIds() });
   if (path !== "/api/kiosk/voice/speak-stream") return json(404, {});
-  const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { text: string; hype?: boolean; news?: boolean; role?: unknown };
+  const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { text: string; hype?: boolean; news?: boolean; role?: unknown; cached?: boolean };
   const sound = isShowVoiceRole(body.role) ? showSound(body.role) : HOMIE;
   const cancel = new AbortController();
   res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
   const begin = (whole: boolean) => {
     if (!res.headersSent) res.writeHead(200, { "Content-Type": "application/octet-stream", "X-Speech-Voice": speechSoundId(sound), ...(whole ? { "X-Speech-Whole": "1" } : {}) });
   };
+  if (body.cached === true) {
+    const copy = cachedSpeech(body.text, sound);
+    if (!copy) return void res.writeHead(204).end();
+    begin(true);
+    return void res.end(wavToPcm(copy));
+  }
   const outcome = await speakLineShared(1, body.text, sound, {
     checked: false, limits: body.news === true ? NEWS_SPEECH_RULES : HYPE_SPEECH_RULES, signal: cancel.signal,
     onAudio: pcm => { begin(false); res.write(pcm); },

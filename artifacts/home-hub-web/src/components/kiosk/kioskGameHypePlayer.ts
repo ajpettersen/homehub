@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { holdKioskSound, kioskAudioReady, kioskSpeechStoppedAll, onKioskSpeechStoppedAll, playClaps, speak, stopClaps, stopSpeaking } from "@/lib/kioskAudio";
+import { holdKioskSound, kioskAudioReady, keepShowLines, kioskSpeechStoppedAll, onKioskSpeechStoppedAll, playClaps, speak, stopClaps, stopSpeaking } from "@/lib/kioskAudio";
 import { overlayOverShow } from "@/lib/kioskCelebrate";
 import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, playGameSound, prepareGameSounds, startCrowdBed, stopGameSounds } from "@/lib/kioskGameSounds";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
@@ -12,6 +12,8 @@ import {
 import { SAMPLE_PLAYS_KEY, hypeSampleOpen, readSamplePlays, samplePlaysLeft } from "@/lib/kioskHypeSample";
 import { NEWS_NEEDS_MS, NEWS_PLAYS_KEY, newsCursors, newsPlaysAfter, newsPlaysLeft, type BitCursors } from "@/lib/kioskNewsShow";
 import { isQuietHour } from "@/lib/kioskPopups";
+import { warmLines } from "@/lib/kioskLineStore";
+import { isShowFixedLine } from "@/lib/kioskShowFixedLines";
 import { kioskCameraOpen } from "./KioskCameraView";
 
 // ── The game hype's player (lib/kioskGameHype.ts) ───────────────────────────
@@ -124,6 +126,7 @@ export function publishGameHype(game: ChantGame | null, busy: boolean, also: Cha
   for (const one of [state.game, state.also]) {
     const sounds = one && !known.includes(one) ? hypeSounds(one) : null;
     if (sounds) void prepareGameSounds(sounds.set).catch(() => undefined);
+    if (one && !known.includes(one)) warmLines();
   }
 }
 /** The show on offer with this pop-up key, and its plays left. */
@@ -225,8 +228,12 @@ export async function startGameHype(popupKey?: string): Promise<void> {
     window.clearInterval(watch);
     // Over, or everything was stopped: let go (a stopGameHype in between already did).
     if (run === token) stopGameHype();
+    // Its fixed lines' sound is put away a little later, in the background, and never while another show plays.
+    window.setTimeout(() => { if (state.playing === null) void keepShowLines(() => state.playing === null).catch(() => undefined); }, KEEP_AFTER_MS);
   }
 }
+
+const KEEP_AFTER_MS = 5_000;
 
 const sleep = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms); });
 
@@ -284,7 +291,7 @@ async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> 
         return !stopped();
       };
       const role = game.show ? (i % 2 ? "cohost" as const : "host" as const) : undefined;
-      const done = speak("Skol!", HYPE_OWNER, () => { if (!stopped()) shown = stageLine({ who: "all", text: "Skol!" }); }, { prefetch: true, purpose: "hype", role, before });
+      const done = speak("Skol!", HYPE_OWNER, () => { if (!stopped()) shown = stageLine({ who: "all", text: "Skol!" }); }, { prefetch: true, purpose: "hype", role, before, keep: true });
       said.push(done);
       void done.then(() => stageQuiet(shown));
     }
@@ -316,7 +323,7 @@ async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> 
           if (!stopped()) shown = stageLine({ who: line.role ?? "host", text: line.text, lineup: line.lineup });
           showing = { line, at: Date.now() };
           fill();
-        }, { prefetch: true, purpose: game.news ? "news" : "hype", role: line.role, after, before });
+        }, { prefetch: true, purpose: game.news ? "news" : "hype", role: line.role, after, before, keep: isShowFixedLine(line.text, family.name) });
         said.push(done);
         // Over, or it never made a sound: either way the next may go.
         void done.then(() => { stageQuiet(shown); queued.splice(queued.indexOf(entry), 1); fill(); });
