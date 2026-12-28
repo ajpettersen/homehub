@@ -36,7 +36,7 @@ export const NEWS_SHOW_ON: boolean = false;
  * One morning's trial: `on: true` shows it on December 28, 2026, 8 to 11 AM in
  * Chicago, and never again. A day without school, so that's the whole window.
  */
-export const NEWS_TRIAL = { on: false as boolean, from: Date.parse("2026-12-28T08:00:00-06:00"), until: Date.parse("2026-12-28T11:00:00-06:00") };
+export const NEWS_TRIAL = { on: true as boolean, from: Date.parse("2026-12-28T08:00:00-06:00"), until: Date.parse("2026-12-28T11:00:00-06:00") };
 export function newsSwitchedOn(now: number, trial = NEWS_TRIAL): boolean {
   return NEWS_SHOW_ON || (trial.on && now >= trial.from && now < trial.until);
 }

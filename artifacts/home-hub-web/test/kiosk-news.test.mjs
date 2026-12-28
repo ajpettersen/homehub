@@ -26,7 +26,7 @@ const source = path => readFileSync(new URL(path, import.meta.url), "utf8");
 assert.equal(show.NEWS_SHOW_ON, false, "merging changes nothing until the owner says yes");
 {
   const time = text => Date.parse(`${text}-06:00`);
-  assert.equal(show.NEWS_TRIAL.on, false, "nor the one-morning trial");
+  assert.equal(show.NEWS_TRIAL.on, true, "only the one-morning trial (the owner, 2026-12-27)");
   const on = { ...show.NEWS_TRIAL, on: true };
   assert.deepEqual(["2026-12-27T09:00", "2026-12-28T07:59", "2026-12-28T08:00", "2026-12-28T10:59", "2026-12-28T11:00", "2026-12-29T09:00", "2027-12-28T09:00"].map(at => show.newsSwitchedOn(time(at), on)), [false, false, true, true, false, false, false], "that one morning only");
   assert.equal(show.newsSwitchedOn(time("2026-12-28T09:00")), false);
