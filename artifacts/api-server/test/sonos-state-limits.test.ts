@@ -167,6 +167,54 @@ try {
       forgetRelayGroups();
     }
   }
+  // Volumes kept between polls never come back after a command, and voice never lowers or restores by them.
+  {
+    const { runSonosCommand } = await import("../src/lib/kioskSonos");
+    const group = ([...fakeState.groups.values()] as Array<{ coordinatorId: string; playback: string; volume: number }>).find(item => item.coordinatorId === SPORT)!;
+    const volume = async (poll: boolean) => (await getSonosState(47, config, store, { poll })).groups.find(item => item.coordinatorId === SPORT)?.volume;
+    const realNow = Date.now;
+    const realFetch = globalThis.fetch;
+    let clock = realNow();
+    Date.now = () => clock;
+    try {
+      for (const playback of ["PLAYBACK_STATE_IDLE", "PLAYBACK_STATE_PLAYING"]) {
+        forgetSonosCache(47);
+        group.playback = playback;
+        group.volume = 77;
+        assert.equal(await volume(true), 77);
+        // Turned down in the Sonos app: polling may show the old one for a while, voice never does.
+        group.volume = 15;
+        clock += 31_000;
+        assert.equal(await volume(true), 77, "kept for the screen");
+        assert.equal(await volume(false), 15, `voice reads it afresh right after a poll that kept it (${playback})`);
+        assert.equal(await volume(true), 15, "and the screen has it from then on");
+      }
+      // A poll that read the volume before a command, and finishes after it.
+      forgetSonosCache(47);
+      group.volume = 20;
+      let release = () => {};
+      const held = new Promise<void>(resolve => { release = resolve; });
+      let reached = () => {};
+      const waiting = new Promise<void>(resolve => { reached = resolve; });
+      globalThis.fetch = async (input, init) => {
+        const response = await realFetch(input, init);
+        if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/groupVolume")) { reached(); await held; }
+        return response;
+      };
+      const late = getSonosState(47, config, store, { poll: true });
+      await waiting;
+      await runSonosCommand(47, { kind: "volume", roomId: SPORT, percent: 60 }, config, store, null);
+      release();
+      await late;
+      globalThis.fetch = realFetch;
+      assert.equal(await volume(true), 60, "the late poll doesn't put the old volume back");
+      clock += 40_000;
+      assert.equal(await volume(true), 60);
+    } finally {
+      Date.now = realNow;
+      globalThis.fetch = realFetch;
+    }
+  }
   console.log("sonos-state-limits: ok");
 } finally {
   resetRelays();

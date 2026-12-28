@@ -160,13 +160,15 @@ export interface SonosState {
   groups: SonosGroupState[];
 }
 
-interface CachedState { at: number; value: Promise<SonosState>; state?: SonosState; failedAt?: number; holdMs?: number }
+interface CachedState { at: number; value: Promise<SonosState>; state?: SonosState; /** A volume or track in it is from an earlier look: good enough for polling only. */ reused?: boolean; failedAt?: number; holdMs?: number }
 const stateCache = new Map<number, CachedState>();
 const lastGood = new Map<number, SonosState>();
 const commandTimes = new Map<number, number[]>();
 interface GroupDetail { at: number; playback: SonosPlayback; volume: number | null; nowPlaying: SonosNowPlaying | null; playModes: PlayModes | null }
 /** Each group's volume and track from an earlier look, by group id (a regroup makes a new id). */
 const detailCache = new Map<number, Map<string, GroupDetail>>();
+/** Bumped by forgetLook, so a look already on its way when a command ran can't put the old volume back. */
+const lookGeneration = new Map<number, number>();
 
 /** Drops only the short state cache, so the next look asks Sonos (an outage's hold stays). */
 export function forgetSonosStateCache(householdId: number): void {
@@ -176,6 +178,7 @@ export function forgetSonosStateCache(householdId: number): void {
 
 /** A command just changed something: the next look asks for everything again. */
 function forgetLook(householdId: number): void {
+  lookGeneration.set(householdId, (lookGeneration.get(householdId) ?? 0) + 1);
   stateCache.delete(householdId);
   detailCache.delete(householdId);
 }
@@ -192,7 +195,7 @@ function pollFreshMs(householdId: number, state: SonosState | undefined): number
   }
   const playing = state.groups.filter(group => group.playback === "playing");
   if (playing.length === 0) return reported.size > 0 ? POLL_IDLE_MS : POLL_PLAYING_MS;
-  return playing.every(group => reported.has(group.coordinatorId)) ? POLL_PLAYING_MS : POLL_UNREPORTED_MS;
+  return playing.every(group => reported.get(group.coordinatorId)?.track) ? POLL_PLAYING_MS : POLL_UNREPORTED_MS;
 }
 
 export function forgetSonosCache(householdId: number): void {
@@ -236,7 +239,9 @@ async function loadGroupsOrRepick(householdId: number, session: SonosSession, st
   return { rooms: better.rooms, groups: better.groups };
 }
 
-async function loadState(householdId: number, session: SonosSession, store: SonosTokenStore, poll: boolean): Promise<SonosState> {
+async function loadState(householdId: number, session: SonosSession, store: SonosTokenStore, poll: boolean): Promise<SonosState & { reused: boolean }> {
+  const generation = lookGeneration.get(householdId) ?? 0;
+  let reused = false;
   // The groups call goes first: it may refresh the token, which the rest then reuse.
   const { rooms, groups } = await loadGroupsOrRepick(householdId, session, store);
   const now = Date.now();
@@ -248,15 +253,17 @@ async function loadState(householdId: number, session: SonosSession, store: Sono
     const path = `/groups/${encodeURIComponent(group.id)}`;
     const kept = earlier?.get(group.id);
     const playing = group.playback === "playing";
-    // An idle group's volume is kept for everyone (nobody lowers or raises a silent room by what it was); the rest only for polling.
-    if (kept && kept.playback === group.playback && (poll || group.playback === "idle") && now - kept.at < (playing ? DETAIL_PLAYING_MS : DETAIL_IDLE_MS)) {
+    // Only for polling: voice lowers and restores music by these volumes, so it always reads them afresh.
+    if (kept && kept.playback === group.playback && poll && now - kept.at < (playing ? DETAIL_PLAYING_MS : DETAIL_IDLE_MS)) {
       // A playing group the relay reports has its song, place and play modes from there; without it only the volume is kept.
       if (!playing || reported.get(group.coordinatorId)?.track) {
         details.set(group.id, kept);
+        reused = true;
         return { ...group, volume: kept.volume, nowPlaying: kept.nowPlaying, playModes: kept.playModes };
       }
     }
     const keptVolume = poll && kept && kept.playback === group.playback && kept.volume !== null && now - kept.at < DETAIL_PLAYING_MS ? kept : null;
+    if (keptVolume) reused = true;
     // A failed detail (group changed mid-poll) only blanks that detail.
     const idle = group.playback === "idle";
     let failed = false;
@@ -271,8 +278,8 @@ async function loadState(householdId: number, session: SonosSession, store: Sono
     if (!failed) details.set(group.id, { at: keptVolume?.at ?? now, playback: group.playback, ...detail });
     return { ...group, ...detail };
   }));
-  detailCache.set(householdId, details);
-  return { rooms, groups: detailed };
+  if ((lookGeneration.get(householdId) ?? 0) === generation) detailCache.set(householdId, details);
+  return { rooms, groups: detailed, reused };
 }
 
 /**
@@ -282,11 +289,14 @@ async function loadState(householdId: number, session: SonosSession, store: Sono
  */
 export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore, { poll = false }: { poll?: boolean } = {}): Promise<SonosState & { error: SonosError | null }> {
   let cached = stateCache.get(householdId);
-  const stale = !cached
+  const stale = !cached || (!poll && cached.reused === true)
     || (cached.failedAt === undefined ? Date.now() - cached.at > (poll ? pollFreshMs(householdId, cached.state) : STATE_FRESH_MS) : Date.now() - cached.failedAt > (cached.holdMs ?? OUTAGE_HOLD_MS));
   if (stale) {
-    const value = loadState(householdId, sonosSession(householdId, config, store), store, poll);
-    const entry: CachedState = cached = { at: Date.now(), value };
+    const load = loadState(householdId, sonosSession(householdId, config, store), store, poll);
+    const value: Promise<SonosState> = load.then(({ rooms, groups }) => ({ rooms, groups }));
+    // Until a polling look is in, it counts as reused: voice asks for its own rather than wait and act on it.
+    const entry: CachedState = cached = { at: Date.now(), value, reused: poll };
+    load.then(look => { entry.reused = look.reused; }, () => { entry.reused = false; });
     stateCache.set(householdId, entry);
     // A Sonos outage keeps its failure for a while, so polling screens don't retry every few seconds.
     // Anything else (not connected, reconnect) is looked at again on the next poll.
