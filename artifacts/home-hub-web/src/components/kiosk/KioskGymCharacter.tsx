@@ -12,8 +12,12 @@ import { PennyArm, PennyBody, RookieArm, RookieBody, WaltArm, WaltBody } from ".
 // this, which is its own download, and leaves this side of its card empty). The
 // drawings are the pregame show's.
 //
-// It takes no taps itself: any tap anywhere sends them off at once and still
-// does what it was for, so the next kid's set never waits. Transforms and
+// A tap on them or their bubble only sends them off: it never reaches what's
+// under them (a set's button there would finish a kid's workout and pay its
+// stars), nor does a quick second one. A tap anywhere else sends them off too
+// and still does what it was for, so the next kid's set never waits. It's the
+// finished click, not the finger going down, that sends them off: otherwise
+// the next kid's card could come up under the finger. Transforms and
 // opacity only; with reduced motion or a warm tablet they just appear, without
 // the jump or the arm (mouths and blinks stay, as on the stage). Everything it
 // starts ends with it: one timer for the mouth and the blink, the animations
@@ -33,6 +37,8 @@ const ELBOW: Readonly<Record<GymCharacter, string>> = {
   host: `${(326 / STAGE_W) * 100}% ${(530 / STAGE_H) * 100}%`, cohost: `${(796 / STAGE_W) * 100}% ${(540 / STAGE_H) * 100}%`, rookie: `${(576 / STAGE_W) * 100}% ${(555 / STAGE_H) * 100}%`,
 };
 const LEAVE_MS = 220;
+/** After a tap on them they still catch taps this long, unseen: a kid's second poke isn't for the button behind. */
+const POKED_MS = 500;
 const BLINK_EVERY_MS = 1_900;
 const BLINK_MS = 160;
 
@@ -118,11 +124,21 @@ export default function KioskGymCharacter({ appearance, onGone }: { appearance: 
         leaving.onfinish = () => gone.current();
       }
     }, step);
-    // Any tap: gone at once, and the tap goes on to what was tapped.
-    const off = () => gone.current();
-    window.addEventListener("pointerdown", off, true);
+    let poked = false;
+    const off = (event: MouseEvent) => {
+      // Anywhere else: gone at once, and the tap goes on to what was tapped.
+      if (!(event.target instanceof Node) || !element.contains(event.target)) { gone.current(); return; }
+      event.stopPropagation();
+      if (poked) return;
+      poked = true;
+      if (leaving) { leaving.onfinish = null; leaving.cancel(); }
+      stopSpeaking(CHARACTER_OWNER);
+      leaving = element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, endDelay: POKED_MS, easing: "ease-in", fill: "forwards" });
+      leaving.onfinish = () => gone.current();
+    };
+    window.addEventListener("click", off, true);
     return () => {
-      window.removeEventListener("pointerdown", off, true);
+      window.removeEventListener("click", off, true);
       window.clearInterval(timer);
       if (leaving) { leaving.onfinish = null; leaving.cancel(); }
       stopSpeaking(CHARACTER_OWNER);
@@ -138,15 +154,15 @@ export default function KioskGymCharacter({ appearance, onGone }: { appearance: 
   return (
     <div ref={root} data-testid="gym-character" data-who={appearance.who} style={size}
       className={`pointer-events-none fixed bottom-0 right-0 z-[44] flex flex-col items-center overflow-hidden px-1.5 pt-2 portrait:w-full ${trio ? "landscape:w-1/2" : "landscape:w-[41%]"} ${tall}`}>
-      <div data-gym-bubble role="status" className="relative mx-2 mb-4 max-w-md rounded-3xl bg-white px-5 py-3 text-center text-[#22103f] shadow-lg">
+      <div data-gym-bubble role="status" className="pointer-events-auto relative mx-2 mb-4 max-w-md rounded-3xl bg-white px-5 py-3 text-center text-[#22103f] shadow-lg">
         <p className="text-sm font-bold text-[#6d28a8]">{STAGE_NAMES[appearance.speaker]}</p>
         <p className="break-words text-2xl font-semibold leading-snug [@media(max-height:560px)]:text-xl" data-testid="gym-character-words">{appearance.text}</p>
         <span className="absolute -bottom-2 left-1/2 h-5 w-5 -translate-x-1/2 rotate-45 bg-white" style={trio ? { left: `${TAIL[appearance.speaker]}%` } : undefined} aria-hidden="true" />
       </div>
       <div className="flex justify-center" aria-hidden="true">
         {cast.map((who, i) => (
-          <div key={who} data-gym-character={who} className="relative shrink-0" style={{ width: u(BOX[who].w), height: u(TALL), marginLeft: i ? u(-OVERLAP) : undefined }}>
-            <div className="absolute inset-0">
+          <div key={who} data-gym-character={who} className="pointer-events-auto relative shrink-0" style={{ width: u(BOX[who].w), height: u(TALL), marginLeft: i ? u(-OVERLAP) : undefined }}>
+            <div className="pointer-events-none absolute inset-0">
               <div className="absolute" style={{ left: u(-BOX[who].x), top: u(-TOP), width: u(STAGE_W), height: u(STAGE_H) }}>
                 {BODY[who]}
                 <div data-gym-arm className="absolute inset-0" style={{ transformOrigin: ELBOW[who] }}>{ARM[who]}</div>

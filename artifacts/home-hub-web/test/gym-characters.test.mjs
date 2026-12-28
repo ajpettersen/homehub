@@ -137,7 +137,10 @@ const dayOf = n => new Date(Date.UTC(2027, 0, 1 + n, 12)).toISOString().slice(0,
   assert.match(card, /<CongratsView key=\{showing\.id\}/);
   assert.match(card, /<CharacterBoundary key=\{`visitor-\$\{visitor\.id\}`\}/, "siblings: never the card's key, or the card stays behind, unseen, taking every tap");
   assert.match(view, /pointer-events-none fixed/, "it never blocks the screen");
-  assert.match(view, /addEventListener\("pointerdown", off, true\)/, "any tap sends them off");
+  assert.match(view, /addEventListener\("click", off, true\)/, "any finished tap sends them off");
+  assert.doesNotMatch(view, /addEventListener\("pointerdown"/, "never while the finger is still down: the click would land on what's under them");
+  assert.match(view, /data-gym-bubble role="status" className="pointer-events-auto /, "a tap on the bubble stays with it");
+  assert.match(view, /data-gym-character=\{who\} className="pointer-events-auto /, "a tap on a character stays with them");
   assert.ok(!/onKidBest|gymScreen|weight/i.test(source("../src/lib/gymCharacters.ts").replace(/\/\/.*/g, "")), "finishes only");
   assert.match(card, /setQueue\(list => \[\.\.\.list\.slice\(-3\), \{ kind: "best" as const, \.\.\.best, id, askedAt/, "a personal best brings nobody");
   assert.ok(!/console\./.test(card + view + source("../src/lib/gymCharacters.ts")));
