@@ -618,7 +618,7 @@ export default function Kiosk() {
   // The game-time chant (lib/kioskGameChant.ts): five minutes before one of the household's teams plays (and the family
   // is home for it), a pop-up, claps and a short chant, once per game. It waits while Talk is open, a timer rings,
   // cooking or a PIN pad is up (and behind any overlay, a camera, quiet hours or locked sound).
-  // The family news (lib/kioskNewsShow.ts, off until the owner says yes): from this load's own summary only, never the saved or offline one.
+  // The family news (lib/kioskNewsShow.ts, every morning from the kids' routine time): from this load's own summary only, never the saved or offline one.
   const news = useKioskNews({
     summary: !offline && readySummary && loadedDay.current === readySummary.today ? readySummary : null, now, schoolDay: schoolToday, everyoneHome: home.everyone,
     departures: schoolDepartures ?? [],

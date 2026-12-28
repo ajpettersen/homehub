@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import { newsFacts } from "@/lib/kioskNewsFacts";
-import { newsGame, newsOpen, newsSchoolDay, newsSwitchedOn, newsWindow } from "@/lib/kioskNewsShow";
+import { morningRoutineStart, newsGame, newsOpen, newsSchoolDay, newsSwitchedOn, newsWindow } from "@/lib/kioskNewsShow";
 import type { KioskDeparture } from "./departureTimes";
 import { useGameHype } from "./kioskGameHypePlayer";
 import type { KioskSummary } from "./kioskTypes";
@@ -34,7 +34,7 @@ export function useKioskNews(input: {
   const { summary, now, everyoneHome, departures } = input;
   const schoolDay = newsSchoolDay(input.schoolDay, now.getTime());
   const shown = newsOn(now.getTime()) ? summary : null;
-  const span = shown ? newsWindow({ now, schoolDay, departures }) : null;
+  const span = shown ? newsWindow({ now, schoolDay, departures, routineStart: morningRoutineStart(shown.routines) }) : null;
   const open = newsOpen(span, now.getTime());
   const until = open ? span!.until : null;
   const day = shown?.today ?? "";

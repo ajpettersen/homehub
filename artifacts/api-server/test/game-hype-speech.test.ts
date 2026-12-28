@@ -54,8 +54,8 @@ assert.deepEqual(NEWS_SPEECH_RULES, [...SPEECH_LIMITS, ...NEWS_SPEECH_LIMITS]);
   const size = (rule: LimitRule) => rule.limiter as unknown as { limit: number; windowMs: number };
   for (const rule of [...HYPE_SPEECH_LIMITS, ...NEWS_SPEECH_LIMITS]) {
     const { limit, windowMs } = size(rule);
-    const usual = SPEECH_LIMITS.find(other => other.perHousehold === rule.perHousehold && size(other).windowMs === windowMs);
-    assert.ok(usual, `a usual speech cap over the same ${windowMs} ms (${rule.perHousehold ? "per household" : "server-wide"})`);
+    const usual = SPEECH_LIMITS.find(other => other.perHousehold === rule.perHousehold && size(other).windowMs >= windowMs && size(other).windowMs <= 2 * windowMs);
+    assert.ok(usual, `a usual speech cap over the same ${windowMs} ms or a little longer (${rule.perHousehold ? "per household" : "server-wide"})`);
     assert.ok(limit < size(usual).limit, `${limit} sits under the usual ${size(usual).limit} (${rule.perHousehold ? "per household" : "server-wide"}, ${windowMs} ms)`);
   }
 }
@@ -126,6 +126,11 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   let hype = 0;
   for (let i = 0; i < 120; i++, now += 5_000) if (takeVoiceSlot(HYPE_SPEECH_RULES, household, now)) hype++;
   assert.equal(hype, 100, "and the hype still has all of its own");
+  // Two days off in a row, the second show two hours earlier: both whole (56 lines at most).
+  const day = 1_900_000_000_000;
+  let refusedLines = 0;
+  for (const start of [day, day + 22 * 3_600_000]) for (let line = 0, at = start; line < 56; line++, at += 4_000) if (!takeVoiceSlot(NEWS_SPEECH_RULES, 88_123, at)) refusedLines++;
+  assert.equal(refusedLines, 0, "yesterday's news never cuts today's short");
 }
 
 // ---------------------------------------------------------------------------
