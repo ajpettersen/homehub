@@ -16,7 +16,7 @@ import {
   sonosRedirectUri,
 } from "../lib/sonosClient";
 import { deleteSonosConnection, getSonosConnectionInfo, saveSonosConnection } from "../lib/sonosConnection";
-import { forgetSonosCache } from "../lib/kioskSonos";
+import { forgetSonosFavorites, forgetSonosCache } from "../lib/kioskSonos";
 
 // Connecting Sonos, from Settings → Music → Sonos speakers. Mounted after
 // requireApprovedHousehold, so a signed-in household member is required, and
@@ -144,6 +144,7 @@ router.get("/sonos/callback", async (req, res) => {
     });
     forgetSonosSession(scope.householdId);
     forgetSonosCache(scope.householdId);
+    forgetSonosFavorites(scope.householdId);
     back("connected");
   } catch (err) {
     // Never the raw error: a database error's message holds the values it tried to save (the encrypted token).
@@ -160,6 +161,7 @@ router.delete("/sonos/connection", async (req, res) => {
     await deleteSonosConnection(scope.householdId);
     forgetSonosSession(scope.householdId);
     forgetSonosCache(scope.householdId);
+    forgetSonosFavorites(scope.householdId);
     res.status(204).send();
   } catch (err) {
     req.log.error({ err: { name: err instanceof Error ? err.name : "unknown" } }, "Failed to disconnect Sonos");

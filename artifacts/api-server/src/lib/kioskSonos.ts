@@ -25,6 +25,7 @@ import {
   type SonosRoom,
   type SonosSession,
   type SonosTokenStore,
+  sonosRequestsToday,
 } from "./sonosClient";
 import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
 import { spotifySpeakerForRoom } from "./musicPlaces";
@@ -43,6 +44,23 @@ import { relayPlayMode, relayRooms, sendToRelay, type RelayCommand } from "./son
  * 2026-12-14 Sonos answered 429 to HomeHub's calls, connecting included. A command still clears it.
  */
 export const STATE_FRESH_MS = 12_000;
+/**
+ * How long a look serves the screens' polling (`{ poll: true }`). Every day from 2026-12-21 to 28 Sonos answered
+ * HomeHub normally until 9 or 10 AM (5 AM by the 28th), then 429 to everything until about 6 PM Central: it seems to
+ * count requests per day, and looking at every group every 12 s, day and night, used them up. So polling looks
+ * rarely: the relay reports what the speakers play from the home network, and what it can't is asked for sooner.
+ * Voice and commands still look afresh (STATE_FRESH_MS), and a command clears it all.
+ */
+export const POLL_IDLE_MS = 60_000;
+export const POLL_PLAYING_MS = 30_000;
+/** Something plays and the relay isn't reporting it (another app or no relay): the song and Pause come from the cloud. */
+export const POLL_UNREPORTED_MS = 15_000;
+/** An idle or paused group's volume and track are kept this long between polls; a playing group's volume a minute. */
+export const DETAIL_IDLE_MS = 30 * 60_000;
+export const DETAIL_PLAYING_MS = 60_000;
+/** Past this many requests in one UTC day, polling looks every five minutes, so taps and voice still get through. */
+export const DAILY_POLL_BUDGET = 12_000;
+export const POLL_OVER_BUDGET_MS = 5 * 60_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
 const OUTAGE_HOLD_MS = 20_000;
 /**
@@ -142,19 +160,46 @@ export interface SonosState {
   groups: SonosGroupState[];
 }
 
-interface CachedState { at: number; value: Promise<SonosState>; failedAt?: number; holdMs?: number }
+interface CachedState { at: number; value: Promise<SonosState>; state?: SonosState; /** A volume or track in it is from an earlier look: good enough for polling only. */ reused?: boolean; failedAt?: number; holdMs?: number }
 const stateCache = new Map<number, CachedState>();
 const lastGood = new Map<number, SonosState>();
 const commandTimes = new Map<number, number[]>();
+interface GroupDetail { at: number; playback: SonosPlayback; volume: number | null; nowPlaying: SonosNowPlaying | null; playModes: PlayModes | null }
+/** Each group's volume and track from an earlier look, by group id (a regroup makes a new id). */
+const detailCache = new Map<number, Map<string, GroupDetail>>();
+/** Bumped by forgetLook, so a look already on its way when a command ran can't put the old volume back. */
+const lookGeneration = new Map<number, number>();
 
 /** Drops only the short state cache, so the next look asks Sonos (an outage's hold stays). */
 export function forgetSonosStateCache(householdId: number): void {
   const cached = stateCache.get(householdId);
-  if (cached && cached.failedAt === undefined) stateCache.delete(householdId);
+  if (cached && cached.failedAt === undefined) forgetLook(householdId);
+}
+
+/** A command just changed something: the next look asks for everything again. */
+function forgetLook(householdId: number): void {
+  lookGeneration.set(householdId, (lookGeneration.get(householdId) ?? 0) + 1);
+  stateCache.delete(householdId);
+  detailCache.delete(householdId);
+}
+
+/** How long polling may go on with this look (see POLL_IDLE_MS). */
+function pollFreshMs(householdId: number, state: SonosState | undefined): number {
+  if (sonosRequestsToday(householdId) >= DAILY_POLL_BUDGET) return POLL_OVER_BUDGET_MS;
+  if (!state) return STATE_FRESH_MS;
+  const reported = relayGroups(householdId);
+  // The relay sees something the last look didn't (music started, stopped or moved): look now.
+  for (const [leader, seen] of reported) {
+    const group = state.groups.find(item => item.coordinatorId === leader);
+    if (!group || (group.playback === "playing") !== (seen.playback === "playing")) return STATE_FRESH_MS;
+  }
+  const playing = state.groups.filter(group => group.playback === "playing");
+  if (playing.length === 0) return reported.size > 0 ? POLL_IDLE_MS : POLL_PLAYING_MS;
+  return playing.every(group => reported.get(group.coordinatorId)?.track) ? POLL_PLAYING_MS : POLL_UNREPORTED_MS;
 }
 
 export function forgetSonosCache(householdId: number): void {
-  stateCache.delete(householdId);
+  forgetLook(householdId);
   forgetHouseholdPick(householdId);
   lastGood.delete(householdId);
   refusals.delete(householdId);
@@ -194,36 +239,64 @@ async function loadGroupsOrRepick(householdId: number, session: SonosSession, st
   return { rooms: better.rooms, groups: better.groups };
 }
 
-async function loadState(householdId: number, session: SonosSession, store: SonosTokenStore): Promise<SonosState> {
+async function loadState(householdId: number, session: SonosSession, store: SonosTokenStore, poll: boolean): Promise<SonosState & { reused: boolean }> {
+  const generation = lookGeneration.get(householdId) ?? 0;
+  let reused = false;
   // The groups call goes first: it may refresh the token, which the rest then reuse.
   const { rooms, groups } = await loadGroupsOrRepick(householdId, session, store);
+  const now = Date.now();
+  const earlier = detailCache.get(householdId);
+  const details = new Map<string, GroupDetail>();
+  const reported = relayGroups(householdId);
   const detailed = await Promise.all(groups.map(async (group, index): Promise<SonosGroupState> => {
     if (index >= MAX_GROUP_DETAILS) return { ...group, volume: null, nowPlaying: null, playModes: null };
     const path = `/groups/${encodeURIComponent(group.id)}`;
+    const kept = earlier?.get(group.id);
+    const playing = group.playback === "playing";
+    // Only for polling: voice lowers and restores music by these volumes, so it always reads them afresh.
+    if (kept && kept.playback === group.playback && poll && now - kept.at < (playing ? DETAIL_PLAYING_MS : DETAIL_IDLE_MS)) {
+      // A playing group the relay reports has its song, place and play modes from there; without it only the volume is kept.
+      if (!playing || reported.get(group.coordinatorId)?.track) {
+        details.set(group.id, kept);
+        reused = true;
+        return { ...group, volume: kept.volume, nowPlaying: kept.nowPlaying, playModes: kept.playModes };
+      }
+    }
+    const keptVolume = poll && kept && kept.playback === group.playback && kept.volume !== null && now - kept.at < DETAIL_PLAYING_MS ? kept : null;
+    if (keptVolume) reused = true;
     // A failed detail (group changed mid-poll) only blanks that detail.
     const idle = group.playback === "idle";
+    let failed = false;
+    const blank = () => { failed = true; return null; };
     const [volume, metadata, playback] = await Promise.all([
-      session.request("GET", `${path}/groupVolume`).then(parseSonosVolume, () => null),
-      idle ? null : session.request("GET", `${path}/playbackMetadata`).then(parseSonosMetadata, () => null),
-      idle ? null : session.request("GET", `${path}/playback`).then(parseSonosPlayback, () => null),
+      keptVolume ? keptVolume.volume : session.request("GET", `${path}/groupVolume`).then(parseSonosVolume, blank),
+      idle ? null : session.request("GET", `${path}/playbackMetadata`).then(parseSonosMetadata, blank),
+      idle ? null : session.request("GET", `${path}/playback`).then(parseSonosPlayback, blank),
     ]);
     const nowPlaying = metadata && playback?.positionMs != null ? { ...metadata, progressMs: playback.positionMs } : metadata;
-    return { ...group, volume, nowPlaying, playModes: playback?.playModes ?? null };
+    const detail = { volume, nowPlaying, playModes: playback?.playModes ?? null };
+    if (!failed) details.set(group.id, { at: keptVolume?.at ?? now, playback: group.playback, ...detail });
+    return { ...group, ...detail };
   }));
-  return { rooms, groups: detailed };
+  if ((lookGeneration.get(householdId) ?? 0) === generation) detailCache.set(householdId, details);
+  return { rooms, groups: detailed, reused };
 }
 
 /**
  * What the Rooms view shows. Never throws: a Sonos problem comes back as
  * `error`, alongside the last rooms we saw (so the screen doesn't blank).
+ * `poll`: a screen refreshing by itself, which may get an older look (POLL_IDLE_MS).
  */
-export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosState & { error: SonosError | null }> {
+export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore, { poll = false }: { poll?: boolean } = {}): Promise<SonosState & { error: SonosError | null }> {
   let cached = stateCache.get(householdId);
-  const stale = !cached
-    || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > (cached.holdMs ?? OUTAGE_HOLD_MS));
+  const stale = !cached || (!poll && cached.reused === true)
+    || (cached.failedAt === undefined ? Date.now() - cached.at > (poll ? pollFreshMs(householdId, cached.state) : STATE_FRESH_MS) : Date.now() - cached.failedAt > (cached.holdMs ?? OUTAGE_HOLD_MS));
   if (stale) {
-    const value = loadState(householdId, sonosSession(householdId, config, store), store);
-    const entry: CachedState = cached = { at: Date.now(), value };
+    const load = loadState(householdId, sonosSession(householdId, config, store), store, poll);
+    const value: Promise<SonosState> = load.then(({ rooms, groups }) => ({ rooms, groups }));
+    // Until a polling look is in, it counts as reused: voice asks for its own rather than wait and act on it.
+    const entry: CachedState = cached = { at: Date.now(), value, reused: poll };
+    load.then(look => { entry.reused = look.reused; }, () => { entry.reused = false; });
     stateCache.set(householdId, entry);
     // A Sonos outage keeps its failure for a while, so polling screens don't retry every few seconds.
     // Anything else (not connected, reconnect) is looked at again on the next poll.
@@ -241,8 +314,10 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
   }
   try {
     const state = await cached!.value;
+    cached!.state = state;
     lastGood.set(householdId, state);
     refusals.delete(householdId);
+    if (poll) noteRequests(householdId);
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
     rememberSonosRooms(householdId, state.rooms.map(room => room.name));
     // What the wall screen app's relay sees on the speakers: music it started over the home network included.
@@ -292,7 +367,16 @@ function noteStateFailure(householdId: number, problem: string, kept: "last" | "
   const last = failureNoted.get(key);
   if (last && last.kept === kept && now - last.at < 60_000) return;
   failureNoted.set(key, { at: now, kept });
-  reportSpeakerEvent({ event: "sonos_state", householdId, outcome: problem, kept });
+  reportSpeakerEvent({ event: "sonos_state", householdId, outcome: problem, kept, requestsToday: sonosRequestsToday(householdId) });
+}
+
+/** How many requests Sonos has had today, once an hour: what a day really costs shows in the logs. */
+const requestsNoted = new Map<number, number>();
+function noteRequests(householdId: number): void {
+  const now = Date.now();
+  if (now - (requestsNoted.get(householdId) ?? 0) < 60 * 60_000) return;
+  requestsNoted.set(householdId, now);
+  reportSpeakerEvent({ event: "sonos_requests", householdId, requestsToday: sonosRequestsToday(householdId) });
 }
 
 /** Rooms whose names appear in `text` (e.g. "the kitchen and the basement"), longest names first. */
@@ -513,7 +597,7 @@ export async function runSonosCommand(
     if (!(await relayStandsIn(householdId, command, error))) throw error;
   } finally {
     // The next look should show the change, not a cached copy.
-    stateCache.delete(householdId);
+    forgetLook(householdId);
   }
 }
 
@@ -605,7 +689,7 @@ async function releaseHelper(householdId: number, session: SonosSession, helperI
       await setMuted(session, helperId, false).catch(() => reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "unmute_failed" }));
     }
     lentHelpers.get(householdId)?.delete(helperId);
-    stateCache.delete(householdId);
+    forgetLook(householdId);
   }
 }
 
@@ -745,7 +829,7 @@ export async function readyRoomsForSpotify(
       return await wakeForSpotify(householdId, ids, session, ready, config, store, error, spotify);
     }
   } finally {
-    stateCache.delete(householdId);
+    forgetLook(householdId);
   }
 }
 
@@ -964,7 +1048,7 @@ export function forgetKeepReady(householdId: number): void {
 // What a room can play without Spotify Connect: things the family saved in the
 // Sonos app. Read and played only; HomeHub never adds, removes or edits them.
 
-const FAVORITES_FRESH_MS = 5 * 60_000;
+const FAVORITES_FRESH_MS = 30 * 60_000;
 /** A failed read is remembered this long, so screens polling a failing Sonos don't add to its load. */
 const FAVORITES_RETRY_MS = 60_000;
 const favoritesCache = new Map<number, { at: number; value: Promise<SonosFavorite[]> }>();
@@ -976,7 +1060,7 @@ export function forgetSonosFavorites(householdId: number): void {
   favoritesFailed.delete(householdId);
 }
 
-/** The household's Sonos Favorites, then its Sonos playlists (cached five minutes). Throws SonosError. */
+/** The household's Sonos Favorites, then its Sonos playlists (cached half an hour). Throws SonosError. */
 export async function getSonosFavorites(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosFavorite[]> {
   const cached = favoritesCache.get(householdId);
   if (cached && Date.now() - cached.at < FAVORITES_FRESH_MS) return cached.value;
@@ -1050,6 +1134,6 @@ export async function playSonosFavorite(
     if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
     return { item, roomNames: await playFavoriteOnce(ids, item, session) };
   } finally {
-    stateCache.delete(householdId);
+    forgetLook(householdId);
   }
 }

@@ -267,7 +267,7 @@ router.get("/kiosk/gym/music", requireWorkoutScreen, withGymSettings, async (req
   }
   const [music, rooms, people] = await Promise.all([
     spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore) : null,
-    getSonosState(scope.householdId, sonos, sonosTokenStore),
+    getSonosState(scope.householdId, sonos, sonosTokenStore, { poll: true }),
     playlistPeople(scope.householdId),
   ]);
   // Sonos busy or down for a moment: the rooms kept meanwhile (its last answer, else the relay's, with what the
