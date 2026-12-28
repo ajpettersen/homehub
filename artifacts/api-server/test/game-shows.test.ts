@@ -9,6 +9,7 @@ import { DEFAULT_TEAMS } from "../src/lib/kioskTicker";
 import { HYPE_SPEECH_RULES, takeVoiceSlot } from "../src/lib/voiceLimits";
 import { SPEECH_STYLES, SPEECH_VOICES, isShowVoiceRole, isSpeechStyle, readAloudRules, showSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
 import { chantGame } from "../../home-hub-web/src/lib/kioskGameChant.ts";
+import { SAMPLE_SHOW } from "../../home-hub-web/src/lib/kioskHypeSample.ts";
 import { HYPE_LEAD_MS, hypeFamily, hypeLineMs, hypeLineup, hypeLines, hypeShowLines } from "../../home-hub-web/src/lib/kioskGameHype.ts";
 
 const MINUTE = 60_000;
@@ -45,7 +46,7 @@ assert.match(error(body({ startsAt: "2027-01-03 12:00" })), /with its zone/);
 assert.match(error(body({ startsAt: "2027-01-03T08:59:00-06:00" })), /has passed/);
 assert.match(error(body({ startsAt: "2027-02-03T12:00:00-06:00" })), /14 days/);
 for (const lines of [undefined, "x", [], [LINES[0]], Array.from({ length: SHOW_LINES_MAX + 1 }, () => LINES[0])]) assert.match(error(body({ lines })), /lines must be 2 to 24/);
-assert.match(error(body({ lines: [LINES[0], { role: "marin", text: "Hi there." }] })), /Line 2: role must be "host" or "cohost"/);
+assert.match(error(body({ lines: [LINES[0], { role: "marin", text: "Hi there." }] })), /Line 2: role must be "host", "cohost" or "rookie"/);
 {
   const long = Array.from({ length: 14 }, () => ({ role: "host", text: `${"word ".repeat(34)}end.` }));
   assert.match(error(body({ lines: long })), new RegExp(`${SHOW_TOTAL_CHARS} is the most`));
@@ -101,6 +102,14 @@ for (const name of ["José Ramírez", "Nikola Jokić", "Luka Dončić", "Kirill 
 for (const id of ["game-2027-01-03", "a", "A.b_c-9"]) assert.equal(cleanShowId(id), id);
 for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal(cleanShowId(id), null);
 
+// ── The rookie, and the one-day sample's lines (home-hub-web lib/kioskHypeSample.ts) keep a supplied show's rules ──
+{
+  const interview = parse(body({ lines: [LINES[0], { role: "rookie", text: "I brought a cookie!" }, LINES[2]] }));
+  assert.ok(interview.ok && interview.value.lines[1].role === "rookie");
+  const sample = parse(body({ lines: SAMPLE_SHOW }));
+  assert.ok(sample.ok, sample.ok ? "" : sample.error);
+}
+
 // ── A supplied game is today's game, calendar or not ──
 {
   const ZONE = "America/Chicago";
@@ -135,9 +144,10 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
 {
   const host = showSound("host");
   const cohost = showSound("cohost");
-  assert.deepEqual([host.voice, cohost.voice], ["coral", "cedar"], "one bright, one deep");
+  const rookie = showSound("rookie");
+  assert.deepEqual([host.voice, cohost.voice, rookie.voice], ["coral", "cedar", "verse"], "one bright, one deep, one bouncy");
   const household = new Set(SPEECH_VOICES.flatMap(voice => SPEECH_STYLES.map(style => speechSoundId({ voice, style }))));
-  for (const sound of [host, cohost]) {
+  for (const sound of [host, cohost, rookie]) {
     assert.ok(SPEECH_VOICES.includes(sound.voice));
     assert.ok(!household.has(speechSoundId(sound)), "never the same sound as a household's, so no cache mixes them");
     assert.ok(!isSpeechStyle(sound.style), "not something Settings can pick");
@@ -147,9 +157,11 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
     const delivery = rules.at(-1)!;
     for (const words of [/TV pregame booth/, /original character: never imitate or impersonate any real person/, /words stay exactly the same: add no words, sounds, laughs or catchphrases/, /never shouting, mocking or scary/]) assert.match(delivery, words);
   }
-  assert.notEqual(speechSoundId(host), speechSoundId(cohost));
-  assert.notEqual(readAloudRules(host.style), readAloudRules(cohost.style));
-  for (const bad of ["marin", "Host", "", null, undefined, ["host"], "constructor"]) assert.ok(!isShowVoiceRole(bad), String(bad));
+  assert.equal(new Set([host, cohost, rookie].map(speechSoundId)).size, 3);
+  assert.equal(new Set([host, cohost, rookie].map(sound => readAloudRules(sound.style))).size, 3);
+  assert.match(readAloudRules(rookie.style), /made-up cartoon rookie/, "a character, never a real player");
+  assert.ok(isShowVoiceRole("rookie"));
+  for (const bad of ["marin", "Host", "Rookie", "player", "", null, undefined, ["host"], "constructor"]) assert.ok(!isShowVoiceRole(bad), String(bad));
 }
 
 // ── The longest show against the caps ──
@@ -164,18 +176,36 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
   const parts = lineup + SHOW_LINES_MAX + 2; // and "Skol!" by each of the two
   assert.ok(parts <= 33, `${parts} parts at most, as lib/voiceLimits.ts says`);
   const game = chantGame({ teamShort: "Vikings", sport: "football", startsAt: START, skol: true, show: longest.value.lines })!;
-  // Asked for as the screen does: the first two at once, then each as the one two before it begins. Three different shows in a day all fit.
+  // Asked for as the screen does: the first two at once, then each as the one two before it begins. Three different
+  // games in a day, each played three times: the show comes from the cache after the first play, the mixed-up lineup
+  // is made afresh each time.
   let now = NOW.getTime();
   let refused = 0;
+  let fresh = 0;
+  const cache = new Set<string>();
+  const ask = (key: string) => {
+    if (cache.has(key)) return;
+    cache.add(key);
+    fresh++;
+    if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
+  };
   for (let show = 0; show < 3; show++, now += 3 * 60 * MINUTE) {
-    for (const line of hypeShowLines(game, family, Math.random)) {
-      for (let part = 0; part < (line.role ? 1 : speechParts(line.text).length); part++) if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
-      now += hypeLineMs(line.text) / 2; // even at twice the usual pace
+    const tonight = { ...game, show: game.show!.map(line => ({ ...line, text: `${show}${line.text}` })) };
+    for (let play = 0; play < 3; play++, now += MINUTE / 2) {
+      // No lineup ever comes twice here, though a real one sometimes does.
+      for (const line of hypeShowLines(tonight, family, Math.random)) {
+        assert.ok(line.role, "every line of a supplied show is one whole part");
+        ask(line.lineup ? `${show}:${play}:${line.text}` : `${line.role}:${line.text}`);
+        now += hypeLineMs(line.text) / 2; // even at twice the usual pace
+      }
+      ask("host:Skol!");
+      ask("cohost:Skol!");
     }
-    for (let skol = 0; skol < 2; skol++) if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
   }
-  assert.equal(refused, 0, "three full shows a day are never cut by a cap");
-  console.log(`longest show: ${lineup} lineup parts, ${parts} in all, about ${Math.round(hypeShowLines(game, family).reduce((sum, line) => sum + line.text.length, 0) / 15)} s of talk`);
+  assert.equal(refused, 0, "three plays of each of three full shows a day are never cut by a cap");
+  assert.ok(fresh <= 3 * (SHOW_LINES_MAX + 3 * lineup) + 2 && fresh <= 100, `${fresh} fresh parts`);
+  assert.ok(lineup <= 2, `the lineup is ${lineup} parts at most, as lib/voiceLimits.ts says`);
+  console.log(`longest show: ${lineup} lineup parts, ${parts} in all, ${fresh} made for nine plays, about ${Math.round(hypeShowLines(game, family).reduce((sum, line) => sum + line.text.length, 0) / 15)} s of talk`);
 }
 
 console.log("game show tests passed");

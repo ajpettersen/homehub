@@ -51,14 +51,14 @@ export function isSpeechStyle(value: unknown): value is SpeechStyle {
  * Who says a supplied pregame show's line (lib/gameShows.ts). The wall screen
  * names one of these and nothing else; BOOTH decides how each sounds.
  */
-export const SHOW_VOICE_ROLES = ["host", "cohost"] as const;
+export const SHOW_VOICE_ROLES = ["host", "cohost", "rookie"] as const;
 export type ShowVoiceRole = (typeof SHOW_VOICE_ROLES)[number];
 
 export function isShowVoiceRole(value: unknown): value is ShowVoiceRole {
   return typeof value === "string" && (SHOW_VOICE_ROLES as readonly string[]).includes(value);
 }
 
-/** How a line is delivered: Homie's style, or one of the two pregame announcers (never a Settings choice). */
+/** How a line is delivered: Homie's style, or one of the pregame show's characters (never a Settings choice). */
 export type SpeechDelivery = SpeechStyle | `booth-${ShowVoiceRole}`;
 
 /** What one recording sounds like: a voice in a delivery. Every cache, share and memory of audio keys on both. */
@@ -79,14 +79,17 @@ export function speechSoundId(sound: SpeechSound): string {
 
 /**
  * The pregame show's two announcers (AJ, 2026-12-27: a TV pregame booth with
- * two voices): each role always has this voice and its own delivery (DELIVERY
- * below), whatever voice and style the household picked, so they sound like a
- * pair rather than Homie reading twice. One bright voice and one deep one.
- * Both are original characters, never an imitation of anyone.
+ * two voices) and the rookie they interview (AJ, the same day: "could they
+ * interview a cartoon player"): each role always has this voice and its own
+ * delivery (DELIVERY below), whatever voice and style the household picked, so
+ * they sound like three people rather than Homie reading. One bright voice,
+ * one deep one, one young and bouncy. All are original characters, never an
+ * imitation of anyone; the rookie is a made-up player, never a real one.
  */
 const BOOTH: Readonly<Record<ShowVoiceRole, SpeechSound>> = {
   host: { voice: "coral", style: "booth-host" },
   cohost: { voice: "cedar", style: "booth-cohost" },
+  rookie: { voice: "verse", style: "booth-rookie" },
 };
 export function showSound(role: ShowVoiceRole): SpeechSound {
   return BOOTH[role];
@@ -121,9 +124,10 @@ const DELIVERY: Record<SpeechDelivery, string> = {
   calm: "Sound like a warm, upbeat person talking to their family in the kitchen, not someone reading aloud: natural rhythm and expression, a light smile in the voice, at an easy conversational pace (a touch quicker than slow and careful).",
   // An original style, not anyone in particular (AJ asked for a famous player's voice; declined 2026-12-23).
   hype: "Deliver it with the excited, upbeat energy of a sports announcer calling a great play at a family game: big enthusiasm, a huge smile in the voice, punchy emphasis on the exciting words. Keep every word clear and easy for young kids to follow: never shouting, mocking or scary. Use your own voice only: never imitate or impersonate any real person, announcer or athlete. The words stay exactly the same: add no words, sounds, cheers or catchphrases of your own; only the delivery changes.",
-  // The pregame booth (BOOTH above): two original characters, not anyone in particular.
+  // The pregame booth (BOOTH above): original characters, not anyone in particular.
   "booth-host": "Sound like the play-by-play announcer in a TV pregame booth, minutes before the game: a quick, bright, crisp voice with a lively pace, clean diction, a big smile, and energy that rises through the line so its last words land with a lift. Sound like someone talking to the partner in the next chair, not reading a script: a question sounds curious, big news sounds big. Every word stays clear for young kids: never shouting, mocking or scary. This is an original character: never imitate or impersonate any real person, announcer or athlete. The words stay exactly the same: add no words, sounds, laughs or catchphrases of your own; only the delivery changes.",
   "booth-cohost": "Sound like the analyst in a TV pregame booth, minutes before the game: a seasoned former player who loves teaching it. A warm, deep, relaxed voice, a little lower and easier than a play-by-play announcer's: quiet confidence, a chuckle in the tone, leaning on the words that matter as if explaining a favorite play to a friend, and building to real excitement on the big moments. Every word stays clear for young kids: never shouting, mocking or scary. This is an original character: never imitate or impersonate any real person, announcer or athlete. The words stay exactly the same: add no words, sounds, laughs or catchphrases of your own; only the delivery changes.",
+  "booth-rookie": "Sound like a made-up cartoon rookie player being interviewed in a TV pregame booth, minutes before his very first game: a young, light, bouncy voice, a bit higher and quicker than the announcers', wide-eyed and goofy, thrilled that anyone asked him anything. Jokes are said with complete sincerity, as if they were great sports wisdom, and the last words of a line bounce. Every word stays clear for young kids: never shouting, mocking or scary. This is an original character: never imitate or impersonate any real person, announcer or athlete. The words stay exactly the same: add no words, sounds, laughs or catchphrases of your own; only the delivery changes.",
 };
 
 /** The Realtime instructions for a delivery: the read-exactly rules, then how to deliver the line. */

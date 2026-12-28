@@ -54,6 +54,7 @@ import { AvatarNamesContext, idsByName } from "@/lib/memberAvatars";
 import { useKioskRoutines, withStartedAt } from "@/components/kiosk/KioskRoutines";
 import type { RoutineDay } from "@/lib/routineWindow";
 import { KioskStarBurst } from "@/components/kiosk/KioskStarBurst";
+import { KioskGameStage } from "@/components/kiosk/KioskGameStage";
 import { ReadyCelebration } from "@/components/kiosk/KioskReadyCelebration";
 import { celebrateStars, noteTap } from "@/lib/kioskCelebrate";
 import { cheer } from "@/lib/kioskCheers";
@@ -618,7 +619,7 @@ export default function Kiosk() {
   // cooking or a PIN pad is up (and behind any overlay, a camera, quiet hours or locked sound).
   const gameChant = useKioskGameChant(readySummary?.game, !!readySummary, voice.phase.kind !== "idle" || ringing || !!cooking || pinUp);
   // The hype opens with the family's starting lineup.
-  useEffect(() => { publishHypeFamily(hypeFamily(readySummary?.kids, readySummary?.people)); }, [readySummary?.kids, readySummary?.people]);
+  useEffect(() => { publishHypeFamily(hypeFamily(readySummary?.kids, readySummary?.people, readySummary?.familyName)); }, [readySummary?.kids, readySummary?.people, readySummary?.familyName]);
   // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way,
   // a game about to start. Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
   const doorbell = useKioskDoorbell(!!readySummary);
@@ -894,6 +895,8 @@ export default function Kiosk() {
       {/* Stars flying to a kid's chip, and "Everyone's ready!" once a school morning (lib/kioskCelebrate.ts). Both wait behind the overlays below. */}
       <KioskStarBurst />
       <ReadyCelebration schoolMorning={morningOn} allDone={allMorningRoutinesDone(schoolRoutines.routines)} today={summary.today} kids={readyKids} />
+      {/* The pregame show's cartoon stage (z-[43]), only while a hype plays: under everything that ends one. */}
+      <KioskGameStage familyName={summary.familyName} />
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} hushed={alarmHushed} voiceStop={wake.kind === "listening"} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />

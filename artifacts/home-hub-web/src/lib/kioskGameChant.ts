@@ -25,18 +25,22 @@ export interface ChantGame {
   teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number;
   /** A Vikings football game in the NFL's months (the server's rule): the game hype may end "Skol!". Only present when true. */
   skol?: true;
-  /** A pregame show supplied for this game: the host's and the co-host's lines. Only present when it's whole. */
+  /** A pregame show supplied for this game: the host's, the co-host's and the made-up rookie's lines. Only present when it's whole. */
   show?: ShowLine[];
+  /** Not a game: the one-day sample (lib/kioskHypeSample.ts). Only that file sets it; nothing from the summary can. */
+  sample?: true;
 }
 
-export interface ShowLine { role: "host" | "cohost"; text: string }
+export type ShowRole = "host" | "cohost" | "rookie";
+const isShowRole = (value: unknown): value is ShowRole => value === "host" || value === "cohost" || value === "rookie";
+export interface ShowLine { role: ShowRole; text: string }
 
 /** The server's limits (lib/gameShowRules.ts), checked again: a show that isn't quite right is no show. */
 function showLines(value: unknown): ShowLine[] | null {
   if (!Array.isArray(value) || value.length < 2 || value.length > 24) return null;
   const lines: ShowLine[] = [];
   for (const line of value as Array<{ role?: unknown; text?: unknown } | null>) {
-    if ((line?.role !== "host" && line?.role !== "cohost") || typeof line.text !== "string" || !line.text.trim() || line.text.length > 200) return null;
+    if (!line || !isShowRole(line.role) || typeof line.text !== "string" || !line.text.trim() || line.text.length > 200) return null;
     lines.push({ role: line.role, text: line.text });
   }
   return lines;
@@ -73,7 +77,7 @@ export function chantGame(value: unknown): ChantGame | null {
 
 /** One per game: the team and its start. */
 export function chantKey(game: ChantGame): string {
-  return `game:${game.teamShort}:${game.startsAt}`;
+  return game.sample ? "sample:pregame-show" : `game:${game.teamShort}:${game.startsAt}`;
 }
 
 /** Before the five minutes, in them, or over (the game has started). */

@@ -1,5 +1,6 @@
-import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport } from "./kioskGameChant.ts";
+import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport, type ShowRole } from "./kioskGameChant.ts";
 import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, type GameSoundCue } from "./kioskGameSounds.ts";
+import { samplePill } from "./kioskHypeSample.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The game hype (AJ, 2026-12-23) ──────────────────────────────────────────
@@ -29,7 +30,9 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // A pregame show supplied for a game (AJ, 2026-12-26: "homie talking with
 // someone else like a pregame show", "Harper could add the games in";
 // summary.game.show, api-server lib/gameShows.ts) plays instead of the script:
-// two announcers with their own voices, up to a few minutes with the lineup. However
+// two announcers with their own voices and a made-up rookie player they may
+// interview, up to a few minutes with the lineup. A full-screen cartoon stage
+// shows while any hype plays (lib/kioskGameStage.ts). However
 // long it is, the hype is over when the game starts (nextShowLine).
 //
 // Pure (no React or browser), so test/kiosk-game-hype.test.mjs runs it as is.
@@ -84,7 +87,7 @@ export function hypeCardHidden(playing: string | null, shownKeys: readonly strin
 /**
  * Whether something now covers a playing hype's Stop, so it stops at once: a
  * full-screen overlay (`data-kiosk-overlay`: a ringing timer, the bus
- * countdown, a PIN pad), a camera view, or the night clock, which takes the
+ * countdown, a PIN pad; never the show's own stage, see overlayOverShow), a camera view, or the night clock, which takes the
  * screen from 10 PM (quiet hours; a hype started at 9:59 stops at 10:00).
  */
 export function hypeCovered(now: Date, overlay: boolean, camera: boolean): boolean {
@@ -143,11 +146,11 @@ export function hypeScript(game: ChantGame): string {
 
 /** Kids called by name; a seventh is left out. */
 export const LINEUP_KIDS_MAX = 6;
-/** What a kid can "play". Our own, and none of the words the wake listener acts on. */
+/** What a kid can "play". Our own, and none of the words the wake listener acts on, nor any that sound like them ("sock" for "stop", "foam" for "Homie"). */
 export const LINEUP_POSITIONS = [
   "left couch", "right couch", "popcorn patrol", "victory dance", "snack defense", "loudest cheer",
-  "high fives", "pillow defense", "blanket fort", "silly dance", "foam finger", "nacho patrol",
-  "sock slide", "air guitar", "lucky socks", "happy dance", "cookie defense", "drum solo",
+  "high fives", "pillow defense", "blanket fort", "silly dance", "cheer captain", "nacho patrol",
+  "dance floor", "air guitar", "lucky hat", "happy dance", "cookie defense", "drum solo",
 ] as const;
 /** How the lineup can begin and end: right at any time of day. */
 export const LINEUP_OPENERS = [
@@ -164,7 +167,17 @@ export const LINEUP_CLOSERS = [
   "That is one tough family to beat!",
 ] as const;
 
-export interface HypeFamily { kids: string[]; parents: string[] }
+export interface HypeFamily { kids: string[]; parents: string[]; /** The family's name (summary.familyName), for "From the … Sports Network". */ name?: string }
+
+/**
+ * One more way to begin, with the name on the stage's desk (lib/kioskGameStage.ts
+ * networkName): said like any lineup line, moderated. Null without a plain
+ * family name, or with one the wake listener might act on.
+ */
+function networkOpener(name: string | undefined): string | null {
+  if (!name || !/^\p{L}[\p{L}'’-]{1,30}$/u.test(name) || /stop|spot|top|drop|shop|stomp|turn|hom/i.test(name)) return null;
+  return `From the ${name} Sports Network, this is the pregame show!`;
+}
 
 /** First names only, plain letters, each once ("AJ" and "AJ Pettersen" are one), at most `max`. */
 function lineupNames(names: readonly string[], max: number): string[] {
@@ -178,11 +191,12 @@ function lineupNames(names: readonly string[], max: number): string[] {
 }
 
 /** The household's kids and parents from the summary's `kids` and `people` (parents and kids, never pets). */
-export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = []): HypeFamily {
+export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = [], name?: string | null): HypeFamily {
   const kidIds = new Set(kids.map(kid => kid.id));
   return {
     kids: lineupNames(kids.map(kid => kid.name), LINEUP_KIDS_MAX),
     parents: lineupNames(people.filter(person => !kidIds.has(person.id)).map(person => person.name), 2),
+    ...(name?.trim() ? { name: name.trim() } : {}),
   };
 }
 
@@ -209,7 +223,8 @@ export function hypeLineup(family: HypeFamily, random?: () => number): string {
   const kids = mix(family.kids.slice(0, LINEUP_KIDS_MAX)).map((name, i) => `At ${positions[i]}, ${name}!`);
   const parents = mix(family.parents);
   const coaches = parents.length === 0 ? [] : [`And your ${parents.length > 1 ? "coaches" : "coach"}, ${parents.join(" and ")}!`];
-  return [mix(LINEUP_OPENERS)[0], ...kids, ...coaches, mix(LINEUP_CLOSERS)[0]].join(" ");
+  const network = networkOpener(family.name);
+  return [mix(network ? [...LINEUP_OPENERS, network] : LINEUP_OPENERS)[0], ...kids, ...coaches, mix(LINEUP_CLOSERS)[0]].join(" ");
 }
 
 /**
@@ -226,11 +241,6 @@ export function gameSpeech(game: ChantGame): string | null {
   const start = new Date(game.at);
   const two = (n: number) => String(n).padStart(2, "0");
   return GAME_SPEECHES[`${game.teamShort}:${start.getFullYear()}-${two(start.getMonth() + 1)}-${two(start.getDate())}`] ?? null;
-}
-
-/** The whole show: the family's lineup, then the speech for this game, else the usual script. */
-export function hypeShow(game: ChantGame, family: HypeFamily, random?: () => number): string {
-  return [hypeLineup(family, random), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
 }
 
 // ── The sound of it (lib/kioskGameSounds.ts) ────────────────────────────────
@@ -251,8 +261,12 @@ export function hypeSounds(game: ChantGame): HypeSounds | null {
   return game.sport === "basketball" ? { set: "basketball", open: "basketball-open", sting: "basketball-sting", close: "basketball-close" } : null;
 }
 
-/** One line for speak(): a supplied show's line says which announcer has it (and is asked for whole); the scripts have none. `cue`: played just before it. */
-export interface HypeLine { text: string; role?: "host" | "cohost"; cue?: HypeCue }
+/**
+ * One line for speak(): a supplied show's line says whose it is (and is asked
+ * for whole); the scripts have no role (Homie's own voice). `cue`: played just
+ * before it. `lineup`: part of the family's lineup (everyone on stage jumps).
+ */
+export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup?: true }
 
 /**
  * What the button plays, line by line: the lineup, then the show supplied for
@@ -260,11 +274,13 @@ export interface HypeLine { text: string; role?: "host" | "cohost"; cue?: HypeCu
  * announcers'), else its speech or script. With a sound set, a sting comes
  * where a show would break: between the lineup and the show, and (basketball)
  * once more past the middle, before the host picks it up again; a script gets
- * one halfway.
+ * one halfway. The lineup and the script are cut into lines apart: the lineup is
+ * mixed up on each play, and packed together it would move the script's lines
+ * too, so a replay would pay for all of it again instead of the lineup alone.
  */
 export function hypeShowLines(game: ChantGame, family: HypeFamily, random?: () => number): HypeLine[] {
-  const lineup: HypeLine[] = game.show ? hypeLines(hypeLineup(family, random)).map(text => ({ text, role: "host" })) : [];
-  const rest: HypeLine[] = game.show ?? hypeLines(hypeShow(game, family, random)).map(text => ({ text }));
+  const lineup: HypeLine[] = hypeLines(hypeLineup(family, random)).map(text => ({ text, ...(game.show ? { role: "host" as const } : {}), lineup: true as const }));
+  const rest: HypeLine[] = game.show ?? hypeLines(gameSpeech(game) ?? hypeScript(game)).map(text => ({ text }));
   const lines = [...lineup, ...rest];
   const sounds = hypeSounds(game);
   if (!sounds) return lines;
@@ -362,6 +378,7 @@ export function hypePopup(game: ChantGame): PopupItem {
 
 /** Home's pill once the pop-up was closed: "Wolves 7:00"; a tap brings the pop-up back. */
 export function gamePill(game: ChantGame): HomePill {
+  if (game.sample) return samplePill(chantKey(game));
   const clock = startClock(game);
   return {
     key: "game",

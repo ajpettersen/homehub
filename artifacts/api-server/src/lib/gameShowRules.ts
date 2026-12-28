@@ -2,7 +2,8 @@
  * What a supplied pregame show may hold, and when the wall screen gets it
  * (lib/gameShows.ts, routes/gameShows.ts; AJ, 2026-12-26). The "Hype us up!"
  * button then plays the family's starting lineup, these lines as two
- * announcers with their own voices (host and co-host), and the closing.
+ * announcers and a made-up rookie player they may interview, each with their
+ * own voice, and the closing.
  *
  * The words come from outside (the owner's assistant or a parent), so they are
  * only ever text to read aloud: plain words, short, few, checked here when
@@ -17,7 +18,11 @@ import { isOwnLine } from "./voiceOwnLines";
 
 export type { GameShowLine };
 
-export const SHOW_ROLES = ["host", "cohost"] as const;
+export const SHOW_ROLES = ["host", "cohost", "rookie"] as const;
+
+function isShowRole(value: unknown): value is GameShowLine["role"] {
+  return typeof value === "string" && (SHOW_ROLES as readonly string[]).includes(value);
+}
 export const SHOW_LINES_MIN = 2;
 /**
  * One speech call a line, so this and the lineup's few parts fit the hype's
@@ -130,8 +135,8 @@ export function checkShowLines(lines: unknown): { ok: true; lines: GameShowLine[
   const problems: string[] = [];
   for (const [i, line] of lines.entries()) {
     const { role, text } = (line && typeof line === "object" ? line : {}) as { role?: unknown; text?: unknown };
-    if (role !== "host" && role !== "cohost") {
-      problems.push(`Line ${i + 1}: role must be "host" or "cohost".`);
+    if (!isShowRole(role)) {
+      problems.push(`Line ${i + 1}: role must be "host", "cohost" or "rookie".`);
       continue;
     }
     const checked = checkShowText(text);

@@ -1,8 +1,8 @@
 import { index, integer, jsonb, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { householdsTable } from "./households";
 
-/** One line of a pregame show: the host's ("host") or the co-host's ("cohost"). */
-export interface GameShowLine { role: "host" | "cohost"; text: string }
+/** One line of a pregame show: the host's ("host"), the co-host's ("cohost") or the made-up rookie player's ("rookie"). */
+export interface GameShowLine { role: "host" | "cohost" | "rookie"; text: string }
 
 /**
  * A pregame show for one game of one of the household's Sports teams (migration

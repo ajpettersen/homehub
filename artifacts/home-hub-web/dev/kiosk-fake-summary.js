@@ -55,10 +55,11 @@
 // window.__kioskFakeGame (summary.game: the game pop-up, its hype button and the chant; lib/kioskGameChant.ts and
 // lib/kioskGameHype.ts): "soon" (the Wolves, tip-off 4 minutes from the first load: the pop-up, claps and chant once the
 // screen's sound works; a tap unlocks it), "hype" (the Wolves in 12 minutes: the pop-up and its "Hype us up!" button, no chant
-// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "show" (the same with a two-host pregame show), "show-basketball" (that for the Wolves, tip-off in 12 minutes), "hockey" (the Wild, puck drop in 4 minutes),
+// yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "show" (the same with a supplied pregame show: two hosts and the rookie), "show-basketball" (that for the Wolves, tip-off in 12 minutes), "hockey" (the Wild, puck drop in 4 minutes),
 // "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet)
 // or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
 // (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
+// Until SAMPLE_ENDS_AT (lib/kioskHypeSample.ts), no game means the one-day sample card shows instead.
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now), "motion"
 // (motion at the driveway camera, set to pop up on motion), "both" (the ring and the motion), "long" (motion at a
 // camera with a long name, plus the ring) or "other" (a doorbell not allowed: the server sends nothing) answers
@@ -759,6 +760,8 @@
         { role: "cohost", text: "Big is right! I've been up since breakfast practicing my touchdown dance." },
         { role: "host", text: "Save some energy, partner! Tell the family what to watch for." },
         { role: "cohost", text: "Watch the very first drive. A quick score gets this whole kitchen jumping!" },
+        { role: "host", text: "Let's ask our rookie! Bo Biscuit, how did you get ready?" },
+        { role: "rookie", text: "I stretched, I studied the plays, and I put my helmet on backwards. Twice!" },
         { role: "host", text: "You heard it here first. Everybody on your feet for the Vikings!" },
       ] } : {}),
     };
