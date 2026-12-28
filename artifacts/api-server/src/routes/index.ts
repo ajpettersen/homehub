@@ -65,6 +65,9 @@ import routinesRouter from "./routines";
 import gymKidWorkoutsRouter from "./gymKidWorkouts";
 import gameShowsRouter from "./gameShows";
 import newsItemsRouter from "./newsItems";
+import kioskShowsRouter from "./kioskShows";
+import savedShowsRouter from "./savedShows";
+import sharedShowRouter from "./sharedShow";
 import kioskRadarRouter from "./kioskRadar";
 import kioskMoneyRouter from "./kioskMoney";
 import walletBucketsRouter from "./walletBuckets";
@@ -137,6 +140,9 @@ router.use(kioskAvatarsRouter);
 router.use(kioskMaintenanceRouter);
 router.use(kioskVacuumRouter);
 router.use(kioskPrinterRouter);
+router.use(kioskShowsRouter);
+// One show for whoever has its link: no sign-in, before the household check on purpose.
+router.use(sharedShowRouter);
 // The wall screen app's Sonos relay: a relay token, not a sign-in (routes/sonosRelayDevice.ts).
 router.use(sonosRelayDeviceRouter);
 // The same app's 3D printer reports: the same relay token (routes/printerRelayDevice.ts).
@@ -187,6 +193,7 @@ router.use(routinesRouter);
 router.use(gymKidWorkoutsRouter);
 router.use(gameShowsRouter);
 router.use(newsItemsRouter);
+router.use(savedShowsRouter);
 router.use(departuresRouter);
 router.use(kidPicturesRouter);
 router.use(schoolCalendarRouter);

@@ -7,6 +7,7 @@
 // every minute on the paired screen. Calm until the server says otherwise.
 
 import { isHypeCheerSet, type HypeCheerSet } from "@/lib/kioskCheers";
+import { noteLineSounds, resetLineSounds } from "@/lib/kioskLineStore";
 import { noteSpeechVoice } from "@/lib/kioskSpeechMemory";
 
 export type KioskSpeechStyle = "calm" | "hype";
@@ -27,17 +28,20 @@ export function kioskCheerSets(): readonly HypeCheerSet[] {
  * What /api/kiosk/voice/speech said. A reply without a style (an older
  * server, or one that couldn't read the settings) changes nothing.
  */
-export function noteSpeechChoice(body: { style?: unknown; cheers?: unknown; sound?: unknown } | null | undefined): void {
+export function noteSpeechChoice(body: { style?: unknown; cheers?: unknown; sound?: unknown; show?: unknown } | null | undefined): void {
   if (!body || typeof body.style !== "string") return;
   style = body.style === "hype" ? "hype" : "calm";
   cheerSets = style === "hype" && Array.isArray(body.cheers) ? body.cheers.filter(isHypeCheerSet).slice(0, 6) : [];
   // The voice and style the server speaks in now: anything kept in another is dropped at once,
   // rather than when the next line comes back from the server.
   if (typeof body.sound === "string" && /^[a-z]{1,20}(\+[a-z]{1,20})?$/.test(body.sound)) noteSpeechVoice(body.sound);
+  // And the shows' announcers', for the lines the tablet keeps for weeks.
+  noteLineSounds(body.sound, body.show);
 }
 
 /** Back to calm: when speech switches between the kitchen's and the gym's (lib/deviceSpeech.ts), and in tests. */
 export function resetSpeechStyle(): void {
   style = "calm";
   cheerSets = [];
+  resetLineSounds();
 }

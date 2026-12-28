@@ -124,10 +124,11 @@ assert.equal(new Set(Object.values(STAGE_NAMES)).size, 4);
   for (const [file, pattern] of [["KioskDepartures", /z-\[45\]/], ["KioskExitPinPad", /data-kiosk-overlay className="fixed inset-0 z-50/]]) assert.match(source(`components/kiosk/${file}.tsx`), pattern);
   assert.match(view, /min-h-16 min-w-36/, "Stop is at least 56 px");
   const art = source("components/kiosk/kioskGameStageArt.tsx");
-  for (const [name, text] of [["view", view], ["art", art]]) {
+  const moves = source("components/kiosk/kioskGameStage.css");
+  for (const [name, text] of [["view", view], ["art", art], ["css", moves]]) {
     assert.ok(!/filter|blur|url\(|<image|<video|https?:/i.test(text.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "")), `${name}: no filters, pictures or videos`);
   }
-  for (const [, moves] of view.matchAll(/transition:([^};`]+)/g)) for (const part of moves.split(/,(?![^(]*\))/)) assert.match(part.trim(), /^(transform|opacity|none|up \?)/, `only transforms and opacity: ${part}`);
+  for (const [, moves] of `${view}\n${source("components/kiosk/kioskGameStage.css")}`.matchAll(/transition:([^};`]+)/g)) for (const part of moves.split(/,(?![^(]*\))/)) assert.match(part.trim(), /^(transform|opacity|none|up \?)/, `only transforms and opacity: ${part}`);
   // Its own download: nothing on Home imports the drawings outright.
   const place = source("components/kiosk/KioskGameStage.tsx");
   assert.match(place, /import type KioskGameStageView from/);

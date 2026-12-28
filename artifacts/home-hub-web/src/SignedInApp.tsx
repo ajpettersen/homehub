@@ -42,6 +42,8 @@ const Landing = lazyPage(() => import('@/pages/Landing'));
 // The gym screen's preview (Settings → Wall screen → Screens): full-window, outside the Shell.
 const GymPreview = lazyPage(() => import('@/pages/GymPreview'));
 const GymPreviewFrame = lazyPage(() => import('@/pages/GymPreviewFrame'));
+// A saved cartoon show (Kids → Shows): the whole window too.
+const ShowReplay = lazyPage(() => import('@/pages/ShowReplay'));
 
 let prefetched = false;
 /** After the first page has drawn and the browser is idle, fetch the other pages' code (errors ignored: they load on demand). */
@@ -137,8 +139,8 @@ function AppRoutes({ preview = false }: { preview?: boolean }) {
   );
 }
 
-/** The gym screen's preview and the tablet-sized page inside it: signed in, but no sidebar or tab bar. */
-function GymPreviewRoutes() {
+/** The gym screen's preview, the tablet-sized page inside it, and a saved show: signed in, but no sidebar or tab bar. */
+function WholeWindowRoutes() {
   const [location] = useLocation();
   return (
     <PageErrorBoundary location={location}>
@@ -146,6 +148,7 @@ function GymPreviewRoutes() {
       <Switch>
         <Route path="/gym-preview/frame" component={GymPreviewFrame} />
         <Route path="/gym-preview" component={GymPreview} />
+        <Route path="/shows/:id" component={ShowReplay} />
       </Switch>
     </Suspense>
     </PageErrorBoundary>
@@ -260,8 +263,8 @@ function AuthenticatedApp() {
     return <SignInRedirect />;
   }
 
-  if (location === "/gym-preview" || location.startsWith("/gym-preview/")) {
-    return <GymPreviewRoutes />;
+  if (location === "/gym-preview" || location.startsWith("/gym-preview/") || /^\/shows\/\d+$/.test(location)) {
+    return <WholeWindowRoutes />;
   }
 
   if (previewMode) {

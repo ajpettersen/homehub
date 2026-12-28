@@ -294,6 +294,22 @@ for (const [name, why] of Object.entries(NEWS_ITEM_ROUTES)) {
 assert.deepEqual([...routes].filter(name => / \/news-items/.test(name)).sort(), Object.keys(NEWS_ITEM_ROUTES).sort(), "every news item route is classified here");
 assert.ok(denied("GET", "/kiosk/news"), "the screen's own read stays the screen's");
 
+// Saved cartoon shows (routes/savedShows.ts, routes/sharedShow.ts): the key watches and tidies like the owner, but a
+// link that lets anyone hear the kids' names and plans is a parent's to make or end.
+const SAVED_SHOW_ROUTES: Record<string, string> = {
+  "GET /saved-shows": "list the shows kept for two weeks",
+  "GET /saved-shows/:id": "read one show's words and timing",
+  "GET /saved-shows/:id/sound": "read one show's sound",
+  "DELETE /saved-shows/:id": "delete one show",
+  "POST /shared-show": "no sign-in: needs a share link's token, and the key can't get one",
+  "POST /shared-show/sound": "the same",
+};
+const SAVED_SHOW_REFUSED = ["POST /saved-shows/:id/share", "DELETE /saved-shows/:id/share"];
+for (const [name, why] of Object.entries(SAVED_SHOW_ROUTES)) assert.ok(why && !denied(name.split(" ")[0], name.split(" ")[1].replace(/:[A-Za-z]+/g, "3")), `${name} should be open to the key (${why})`);
+for (const name of SAVED_SHOW_REFUSED) for (const path of ["/saved-shows/3/share", "/saved-shows/3/share/", "/SAVED-SHOWS/3/Share", "/saved-shows//3/share", "/saved-shows/3/%73hare"]) assert.ok(denied(name.split(" ")[0], path), `${name} as ${path}`);
+assert.deepEqual([...routes].filter(name => / \/(saved-shows|shared-show)/.test(name)).sort(), [...Object.keys(SAVED_SHOW_ROUTES), ...SAVED_SHOW_REFUSED].sort(), "every saved show route is classified here");
+assert.ok(denied("POST", "/kiosk/shows/played"), "the screen's own");
+
 // Every wall-screen route is refused, by name, and so is every sign-in route.
 for (const name of routes) {
   const [method, route] = name.split(" ");

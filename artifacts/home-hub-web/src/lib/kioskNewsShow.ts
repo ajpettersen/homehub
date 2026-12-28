@@ -353,6 +353,27 @@ export const SIGN_OFFS: readonly string[] = [
   "This is Bo Biscuit, waving with both hands! It's hard to eat a cookie like this!",
 ];
 
+/** The first line of every news show: the family's network (networkLine), or the kitchen's without a plain name. */
+export function newsOpening(familyName: string | undefined): string {
+  return `${networkLine(familyName, "News") ?? "Live from your very own kitchen!"} It's the family news!`;
+}
+
+/** An encore story's lead. */
+const MORE_TALE = "Walt, one more story before we go?";
+
+/**
+ * The show's own whole lines that say nothing about this household or its day,
+ * for lib/kioskShowFixedLines.ts. A list that isn't named here is never kept:
+ * leave out any with a gap, and any that says something about today even
+ * without one (CLEAR, SOME, UNKNOWN, MORE).
+ */
+export const NEWS_FIXED_LINES: readonly string[] = [
+  ...HELLOS, ...SLOW_HELLOS, ...PENNY_HELLOS,
+  ...SCHOOL_LEADS, ...AFTER_SCHOOL_LEADS, ...DAY_OFF_LEADS, ...TONIGHT_LEADS, ...SCHOOL_NEWS_LEADS, ...TOWN_LEADS, ...SHOUTOUT_LEADS, ...MORE_SHOUTOUTS,
+  ...JOKE_LEADS, ...TALE_LEADS, MORE_TALE, ...CHALLENGE_DONE,
+  ...GOODBYES, ...WALT_GOODBYES, ...SIGN_OFFS,
+];
+
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 function ordinal(n: number): string {
@@ -606,7 +627,7 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
     },
     tale: (i, need) => {
       const n = fine(TALES, from.tale + i);
-      return piece(need, ["host", i ? "Walt, one more story before we go?" : pick(27)(TALE_LEADS)], ...entry(TALES, n).map(text => ["cohost", text] as const)).uses("tale", n);
+      return piece(need, ["host", i ? MORE_TALE : pick(27)(TALE_LEADS)], ...entry(TALES, n).map(text => ["cohost", text] as const)).uses("tale", n);
     },
     challenge: (i, need) => {
       const n = fine(CHALLENGES, from.challenge + i);
@@ -636,7 +657,7 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
 
   return {
     hello: [piece(0,
-      [lead, `${networkLine(facts.familyName ?? undefined, "News") ?? "Live from your very own kitchen!"} It's the family news!`],
+      [lead, newsOpening(facts.familyName ?? undefined)],
       [lead, `Good morning! It's ${DAY_NAMES[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()]} ${ordinal(date.getUTCDate())}. I'm ${lead === "host" ? "Penny Playbook" : "Big Walt"}.`]),
       // The other one's hello is only for fun.
       { ...piece(NEED.silly - 0.1, [second, pick(1)(lead === "cohost" ? PENNY_HELLOS : facts.kind === "weekend" || facts.kind === "noSchool" ? SLOW_HELLOS : HELLOS)]), silly: true }],

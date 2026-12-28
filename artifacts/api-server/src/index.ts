@@ -10,6 +10,7 @@ import { startParentAlerts } from "./lib/parentAlerts";
 import { startCalendarSuggestions } from "./lib/calendarSuggestionsService";
 import { startWalletJob } from "./lib/walletBucketJob";
 import { startHomeCheckStillsTidy } from "./lib/homeCheckPlans";
+import { startSavedShowsTidy } from "./lib/savedShows";
 import { startGrabExpiry } from "./lib/choreGrabs";
 import { attachLiveTranscribe } from "./routes/kioskLiveTranscribe";
 import { startRingPushIfEnabled } from "./lib/ringPushStart";
@@ -58,6 +59,8 @@ const server = app.listen(port, async (err) => {
   startWalletJob({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Home check: stills from a walk-through nobody finished are deleted after a day. Counts only in the log.
   startHomeCheckStillsTidy({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
+  // Saved cartoon shows go after two weeks (lib/savedShows.ts). Counts only in the log.
+  startSavedShowsTidy({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Up-for-grabs copies not done 24 hours after they were grabbed go back up for grabs (lib/choreGrabs.ts). Counts only.
   startGrabExpiry({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
   // Ring's own push, so rings and motion arrive in seconds (lib/ringPushListener.ts). Reason codes and counts only.

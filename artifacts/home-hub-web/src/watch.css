@@ -1,0 +1,19 @@
+/* A shared show's page (watch.html): only what the stage and its buttons wear,
+   and nothing from another site (index.css asks Google for the app's fonts).
+   The lettering rules are index.css's own. */
+@import 'tailwindcss' source(none);
+@source './watch.tsx';
+@source './components/shows/ShowReplayView.tsx';
+@source './components/kiosk/KioskGameStageView.tsx';
+@source './components/kiosk/kioskGameStageArt.tsx';
+@source './components/kiosk/KioskFitText.tsx';
+
+body { margin: 0; font-family: system-ui, sans-serif; }
+[data-kiosk-lettering] { font-family: var(--kiosk-font, sans-serif); font-synthesis: none; }
+.kiosk-clock {
+  font-family: var(--kiosk-clock-font, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  font-weight: 400;
+  font-synthesis: none;
+}

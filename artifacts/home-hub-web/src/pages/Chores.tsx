@@ -23,13 +23,14 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered, MoreHorizontal, RotateCcw } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, MonitorPlay, Pencil, Users, Gift, ArrowRight, ListOrdered, MoreHorizontal, RotateCcw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { NativeSelect } from "@/components/ui/native-select";
 import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsMoney } from "@/components/kids/KidsMoney";
+import { SavedShows } from "@/components/shows/SavedShows";
 import { KidsPoints } from "@/components/kids/KidsPoints";
 import { HomeTodaySwitch } from "@/components/kids/HomeTodaySwitch";
 import { addDays, differenceInCalendarDays, isToday, parseISO } from "date-fns";
@@ -973,7 +974,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
 
   const [location, setLocation] = useLocation();
   const viewParam = new URLSearchParams(useSearch()).get("view");
-  const view: KidsView = !isEmbedded && (viewParam === "points" || viewParam === "wallet" || viewParam === "routines" || viewParam === "alarms") ? viewParam : "chores";
+  const view: KidsView = !isEmbedded && (viewParam === "points" || viewParam === "wallet" || viewParam === "routines" || viewParam === "alarms" || (viewParam === "shows" && isParent)) ? viewParam : "chores";
   const setView = (next: KidsView) => setLocation(next === "chores" ? location : `${location}?view=${next}`);
 
   const choresParams = { timezone: getResolvedTimeZone() };
@@ -1237,13 +1238,15 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       {!isEmbedded && <HomeTodaySwitch />}
 
       {/* Sections */}
-      {!isEmbedded && <div role="tablist" aria-label="Kids sections" className="grid grid-cols-5 gap-1 rounded-2xl bg-muted/60 p-1">
+      {!isEmbedded && <div role="tablist" aria-label="Kids sections" className={`grid gap-1 rounded-2xl bg-muted/60 p-1 ${isParent ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-5"}`}>
         {([
           { id: "chores", label: "Chores", Icon: ListChecks },
           { id: "points", label: "Stars", Icon: Star },
           { id: "wallet", label: "Wallet", Icon: Wallet },
           { id: "routines", label: "Routines", Icon: ListOrdered },
           { id: "alarms", label: "Alarms", Icon: AlarmClock },
+          // The kitchen screen's news and pregame shows, to watch again: parents only.
+          ...(isParent ? [{ id: "shows", label: "Shows", Icon: MonitorPlay } as const] : []),
         ] as const).map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -1252,7 +1255,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
             onClick={() => setView(id)}
             className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl px-2 sm:px-3 text-sm font-bold transition-colors ${view === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
           >
-            <Icon className="hidden sm:block h-4 w-4 shrink-0" aria-hidden="true" /> {label}
+            <Icon className="hidden sm:block md:hidden lg:block h-4 w-4 shrink-0" aria-hidden="true" /> {label}
           </button>
         ))}
       </div>}
@@ -1348,6 +1351,9 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
 
       {/* Alarms */}
       {view === "alarms" && <KidsAlarms />}
+
+      {/* Saved cartoon shows */}
+      {view === "shows" && <SavedShows />}
 
       {view === "chores" && (<>
       {isParent && !isLoading && !isChoresError && (chores ?? []).length < SHORT_LIST && <QuickSetupCard part="kids" />}
@@ -1621,7 +1627,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
   );
 }
 
-type KidsView = "chores" | "points" | "wallet" | "routines" | "alarms";
+type KidsView = "chores" | "points" | "wallet" | "routines" | "alarms" | "shows";
 
 export default function Chores() {
   return <ChoresView />;

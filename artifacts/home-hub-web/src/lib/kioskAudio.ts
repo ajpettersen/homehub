@@ -6,7 +6,8 @@ import { TIMER_ALARM_DEFAULTS, type TimerAlarmSound, type TimerAlarmVolume } fro
 import { noteSpeechVoice, rememberSpeech, rememberedSpeech, resetSpeechMemory } from "@/lib/kioskSpeechMemory";
 import { deviceVoiceAvailable, sayOnTablet, stopTablet, tabletVoiceInUse, tabletVoiceReady } from "@/lib/deviceSpeech";
 import { isOwnLine } from "@/lib/kioskOwnLines";
-import { onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
+import { keepLine, keptAs, keptLine, keptLineName, lineIsKept, noteLineSound, tidyLines } from "@/lib/kioskLineStore";
+import { KITCHEN_SPEECH, onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
 import type { ShowRole } from "@/lib/kioskGameChant";
 
 let context: AudioContext | null = null;
@@ -307,13 +308,35 @@ export function playClaps(): Promise<void> {
     const data = clapNoise.getChannelData(0);
     for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
   }
-  const start = ctx.currentTime + 0.03;
+  clapInto(ctx, clapNoise, ctx.currentTime + 0.03, source => {
+    source.addEventListener("ended", () => { clapNodes.delete(source); }, { once: true });
+    clapNodes.add(source);
+  });
+  const lengthMs = CLAPS_LONG_S * 1000;
+  soundFor(lengthMs + 300);
+  return new Promise(resolve => window.setTimeout(resolve, lengthMs));
+}
+
+/** How long one round of claps takes, to the last one's fade. */
+const CLAPS_LONG_S = CLAP_BEATS[CLAP_BEATS.length - 1] + 0.27;
+
+/** One round of claps as sound to place (a saved show's replay, lib/showReplayPlayer.ts). */
+export async function renderClaps(rate: number): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(1, Math.ceil(CLAPS_LONG_S * rate), rate);
+  const noise = ctx.createBuffer(1, Math.floor(rate * 0.25), rate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  clapInto(ctx, noise, 0, () => undefined);
+  return ctx.startRendering();
+}
+
+function clapInto(ctx: BaseAudioContext, noise: AudioBuffer, start: number, made: (source: AudioBufferSourceNode) => void): void {
   const out = ctx.createGain();
   out.gain.value = 0.55;
   out.connect(ctx.destination);
   CLAP_BEATS.forEach((beat, index) => {
     const source = ctx.createBufferSource();
-    source.buffer = clapNoise;
+    source.buffer = noise;
     const low = ctx.createBiquadFilter();
     low.type = "highpass";
     low.frequency.value = 700;
@@ -332,14 +355,10 @@ export function playClaps(): Promise<void> {
     gain.gain.setValueAtTime(0.7, at + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.03 + 0.16);
     source.connect(low).connect(band).connect(gain).connect(out);
-    source.addEventListener("ended", () => { clapNodes.delete(source); }, { once: true });
-    clapNodes.add(source);
+    made(source);
     source.start(at);
     source.stop(at + 0.24);
   });
-  const lengthMs = (CLAP_BEATS[CLAP_BEATS.length - 1] + 0.27) * 1000;
-  soundFor(lengthMs + 300);
-  return new Promise(resolve => window.setTimeout(resolve, lengthMs));
 }
 
 /** Stops any claps still to come (the chant's pop-up was closed). */
@@ -513,6 +532,8 @@ export function kioskKeptSpeechPlays(): number {
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
 type Line = {
+  /** Filled in with what the server calls each part. */
+  names?: Array<string | null>;
   text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void;
   /** Asked for when the line was queued (speak's `prefetch`), so it's ready the moment the line before it ends. */
   streams?: StreamedPart[];
@@ -527,6 +548,8 @@ type Line = {
    * screen, whose server route tells whose it is from the line). The server gives each its own voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
    */
   role?: ShowRole;
+  /** One of the shows' fixed lines (speak's `keep`): the tablet may have its sound from another day, and may keep it. */
+  keep?: boolean;
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -762,7 +785,7 @@ interface StreamedPart {
   wake: () => void;
 }
 
-function streamPart(text: string, line?: Line): StreamedPart {
+function streamPart(text: string, line?: Line, index = 0): StreamedPart {
   // Said before in this voice (lib/kioskSpeechMemory.ts): play it at once.
   const announcer = line?.role !== undefined;
   const kept = announcer ? null : rememberedSpeech(text);
@@ -770,6 +793,8 @@ function streamPart(text: string, line?: Line): StreamedPart {
     keptPlays++;
     return { pieces: [...kept], finished: true, ok: true, wake: () => undefined };
   }
+  // A fixed line of a show, on the kitchen's screen only: its sound may be on the tablet from another day.
+  const keep = line?.keep === true && speechRoutes() === KITCHEN_SPEECH;
   const part: StreamedPart = { pieces: [], finished: false, ok: true, wake: () => undefined };
   const controller = new AbortController();
   currentFetches.add(controller);
@@ -785,6 +810,12 @@ function streamPart(text: string, line?: Line): StreamedPart {
   const routes = speechRoutes();
   void (async () => {
     try {
+      const stored = keep ? await keptLine(text, line.role) : null;
+      if (stored && routes === speechRoutes()) {
+        part.pieces.push(stored);
+        if (line?.names) line.names[index] = keptLineName(text, line.role);
+        return done(true);
+      }
       const response = await fetch(routes.stream, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -798,6 +829,8 @@ function streamPart(text: string, line?: Line): StreamedPart {
       }
       const voice = response.headers.get("X-Speech-Voice");
       if (!announcer) noteSpeechVoice(voice);
+      if (line?.names) line.names[index] = response.headers.get("X-Show-Line");
+      if (keep) noteLineSound(line.role, voice);
       // Only a line the server sent whole (made and checked before) is kept: a
       // stream can stop early, and a cut-off line must never be replayed.
       const whole = response.headers.get("X-Speech-Whole") === "1";
@@ -826,12 +859,61 @@ function streamPart(text: string, line?: Line): StreamedPart {
         part.wake();
       }
       if (whole && !announcer && routes === speechRoutes()) rememberSpeech(text, voice, part.pieces.slice());
+      // Put away after the show (keepShowLines), never while it plays.
+      const under = keep && routes === speechRoutes() ? keptAs(voice) : null;
+      if (voice && under) linesToKeep.set(`${under}\n${text}`, { text, voice, under, role: line!.role, news: line!.news === true });
       done(true);
     } catch {
       done(false);
     }
   })();
   return part;
+}
+
+/** Fixed lines said since the last keepShowLines, to be asked for once more. */
+const linesToKeep = new Map<string, { text: string; voice: string; under: string; role: ShowRole | undefined; news: boolean }>();
+onSpeechRoutesChange(() => linesToKeep.clear());
+
+/**
+ * Once a show is over: keeps the sound of its fixed lines on the tablet
+ * (lib/kioskLineStore.ts). A line that was made while it played came in as a
+ * stream, which can't be told from one cut short, so each is asked for again
+ * from the server's own finished copy (`cached`: that copy or nothing, never
+ * made or paid for), which also tells the server the tablet has it now. One at a time, in the background, given up as soon as
+ * `stillQuiet` says no; every failure just means asking again another day.
+ */
+export async function keepShowLines(stillQuiet: () => boolean): Promise<void> {
+  const list = [...linesToKeep.values()];
+  linesToKeep.clear();
+  for (const line of list) {
+    if (!stillQuiet() || speechRoutes() !== KITCHEN_SPEECH) return;
+    if (await lineIsKept(line.text, line.under)) continue;
+    const copy = await finishedCopy(line);
+    if (copy) await keepLine(line.text, line.under, [copy.samples], Date.now(), copy.name);
+  }
+  if (stillQuiet()) await tidyLines();
+}
+
+async function finishedCopy(line: { text: string; voice: string; role: ShowRole | undefined; news: boolean }): Promise<{ samples: Float32Array; name: string | null } | null> {
+  try {
+    const response = await fetch(KITCHEN_SPEECH.stream, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: line.text, [line.news ? "news" : "hype"]: true, role: line.role, cached: true }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(SERVER_SPEECH_TIMEOUT_MS),
+    });
+    // Whole, and in the voice it was heard in; anything else (204: the server has no copy) isn't kept.
+    if (response.status !== 200 || response.headers.get("X-Speech-Whole") !== "1" || response.headers.get("X-Speech-Voice") !== line.voice) return null;
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength === 0 || bytes.byteLength % 2 === 1) return null;
+    const view = new DataView(bytes);
+    const samples = new Float32Array(bytes.byteLength / 2);
+    for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+    return { samples, name: response.headers.get("X-Show-Line") };
+  } catch {
+    return null;
+  }
 }
 
 /** Plays a streamed part piece by piece as it arrives; resolves when the last piece has played. */
@@ -926,7 +1008,7 @@ async function speakNow(line: Line): Promise<void> {
     }
     // Ask for every part at once (the server makes them side by side); play
     // each as it streams in, once the ones before it have been said.
-    const streams = line.streams ?? line.parts.map(part => streamPart(part, line));
+    const streams = line.streams ?? line.parts.map((part, i) => streamPart(part, line, i));
     for (let i = 0; i < line.parts.length; i++) {
       if (line.cancelled) return;
       const outcome = await playStreamed(line, streams[i], ctx);
@@ -953,19 +1035,22 @@ async function speakNow(line: Line): Promise<void> {
  * means don't say it after all. `role`: a line of a supplied pregame show,
  * asked for whole; it's the server's voice for that role even with "Tablet's
  * own voice" chosen (the tablet has only one), and the tablet says it only if
- * the server couldn't.
+ * the server couldn't. `keep`: one of the shows' fixed lines
+ * (lib/kioskShowFixedLines.ts), whose sound may be kept on the tablet.
+ * `names`: filled in with the server's name for each part (lib/kioskShowRecord.ts).
  */
 export function speak(
   text: string,
   owner: string | null = null,
   onFirstSound?: (at: number) => void,
-  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype" | "news"; role?: ShowRole } = {},
+  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype" | "news"; role?: ShowRole; keep?: boolean; names?: Array<string | null> } = {},
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
   const line: Line = {
     text: trimmed, parts: options.role ? [clipForSpeech(trimmed)] : speechParts(trimmed), owner, cancelled: false, onFirstSound,
     ...(options.role ? { role: options.role } : {}), ...(options.purpose ? { hype: true } : {}), ...(options.purpose === "news" ? { news: true } : {}),
+    ...(options.keep && options.purpose ? { keep: true } : {}), ...(options.names ? { names: options.names } : {}),
   };
   if (tabletVoiceInUse() && !line.role) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.
@@ -973,7 +1058,7 @@ export function speak(
   } else if (options.prefetch && audioContext()?.state === "running") {
     // The rest of an answer whose first sentence is being said: fetch it now, so it follows on without a gap.
     line.fetches = [];
-    line.streams = line.parts.map(part => streamPart(part, line));
+    line.streams = line.parts.map((part, i) => streamPart(part, line, i));
   }
   pending.add(line);
   const after = options.after;

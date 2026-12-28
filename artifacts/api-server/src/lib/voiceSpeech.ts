@@ -94,6 +94,16 @@ const BOOTH: Readonly<Record<ShowVoiceRole, SpeechSound>> = {
 export function showSound(role: ShowVoiceRole): SpeechSound {
   return BOOTH[role];
 }
+/**
+ * What the wall screen needs to know a line it kept for weeks is still how
+ * this server would say it: each announcer's sound (as X-Speech-Voice names
+ * it), and `made`, which changes with the model, the speed or the wording of
+ * any delivery.
+ */
+export function showSoundIds(): Record<ShowVoiceRole | "made", string> {
+  const made = createHash("sha256").update(JSON.stringify([SPEECH_MODEL, SPEECH_SPEED, ...SHOW_VOICE_ROLES.map(role => readAloudRules(BOOTH[role].style)), readAloudRules("calm"), readAloudRules("hype")])).digest("hex").slice(0, 12);
+  return { host: speechSoundId(BOOTH.host), cohost: speechSoundId(BOOTH.cohost), rookie: speechSoundId(BOOTH.rookie), made };
+}
 
 /** Longest line spoken in one go (the voice step's answers are capped at 420). */
 export const SPEECH_MAX_CHARS = 450;
