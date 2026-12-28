@@ -18,7 +18,7 @@ const { lineOk, newsEvent, newsFacts, sayable } = await import("../src/lib/kiosk
 const show = await import("../src/lib/kioskNewsShow.ts");
 const bits = await import("../src/lib/kioskNewsBits.ts");
 const { chantGame, chantKey } = await import("../src/lib/kioskGameChant.ts");
-const { closingMs, gamePill, hypeInterrupted, hypeShowLines, hypeSounds, hypeStepMs, openingMs, skolRounds } = await import("../src/lib/kioskGameHype.ts");
+const { closingMs, gamePill, holdLeftMs, hypeInterrupted, hypeShowLines, hypeSounds, hypeStepMs, openingMs, skolRounds } = await import("../src/lib/kioskGameHype.ts");
 const { popupOrder } = await import("../src/lib/kioskPopups.ts");
 const { listenedForWord } = await import("../src/lib/showWords.ts");
 const source = path => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -475,6 +475,37 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
     assert.ok(ms <= show.NEWS_NEEDS_MS, `${date}: ${ms}`);
   }
   console.log("the shortest show at most:", Math.round(most / 1000), "s by the slow estimate");
+}
+
+// ── A joke's punchline stays up long enough to read, and the show counts it ──
+{
+  const [short] = bits.JOKES.map(joke => joke[1]).sort((a, b) => a.length - b.length);
+  assert.ok((short.length * 1000) / 15 < 1_000, "said in under a second on its own");
+  assert.equal(show.PUNCHLINE_HOLD_MS, 1_500);
+  const held = { text: short, pauseMs: 900, holdMs: show.PUNCHLINE_HOLD_MS };
+  assert.equal(Math.round((show.newsSeconds([held]) - show.newsSeconds([])) * 1000), 2_400, "the pause and the whole hold");
+  assert.equal(hypeStepMs({ text: "Moo!", pauseMs: 900, holdMs: 1_500 }), 2_400, "and by the player's estimate");
+  const long = "x".repeat(60);
+  assert.equal(show.newsSeconds([{ text: long, holdMs: 1_500 }]), show.newsSeconds([{ text: long }]), "a long one isn't held any longer");
+  // The player: what's left of it when the next line's turn comes.
+  assert.deepEqual([holdLeftMs(held, 1_000, 1_700), holdLeftMs(held, 1_000, 2_500), holdLeftMs(held, 1_000, 9_000), holdLeftMs(held, null, 0), holdLeftMs({ text: "Hi." }, 1_000, 1_000)], [800, 0, 0, 0, 0]);
+  const player = source("../src/components/kiosk/kioskGameHypePlayer.ts");
+  assert.match(player, /const held = index > 0 && lines\[index - 1\]\.holdMs !== undefined;/);
+  assert.match(player, /if \(left > 0\) await Promise\.race\(\[sleep\(left\), halted\]\);/, "Stop never waits for it");
+  let jokes = 0;
+  for (const input of [busy, quiet, dayOff]) {
+    const facts = newsFacts(input);
+    for (let day = 0; day < 400; day++) {
+      const { lines } = show.newsShow({ ...facts, date: new Date(Date.UTC(2027, 0, 4 + day, 12)).toISOString().slice(0, 10) });
+      const punchlines = lines.filter(line => bits.JOKES.some(joke => joke[1] === line.text));
+      jokes += punchlines.length;
+      assert.ok(punchlines.length > 0 && punchlines.every(line => line.holdMs === 1_500));
+      assert.deepEqual(lines.filter(line => line.holdMs), punchlines, "only punchlines are held");
+      const limit = facts.kind === "school" ? 120 : 180;
+      assert.ok(show.newsSeconds(lines) <= limit, `day ${day}: ${show.newsSeconds(lines)} s of ${limit}`);
+    }
+  }
+  assert.ok(jokes >= 1_200, "every show has one");
 }
 
 // ── Some said, some not: where the rest is, never what ──

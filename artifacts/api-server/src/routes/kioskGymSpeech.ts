@@ -4,16 +4,18 @@ import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { getTickerSettings } from "../lib/kioskTickerSettings";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { hypeCheerSets } from "../lib/voiceCheerSeason";
-import { isCheerLine, mightBeCheer } from "../lib/voiceCheers";
+import { cheerName, isCheerLine, mightBeCheer } from "../lib/voiceCheers";
+import { characterSaying, mightBeCharacterLine, type GymCharacter } from "../lib/gymCharacterLines";
 import { SPEECH_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { gymSpeechFor, readGymVoice, type GymSpeech } from "../lib/gymVoice";
-import { SPEECH_SAMPLE_RATE, clipForSpeech, speechSoundId, wavToPcm } from "../lib/voiceSpeech";
+import { SPEECH_SAMPLE_RATE, clipForSpeech, showSound, speechSoundId, wavToPcm } from "../lib/voiceSpeech";
 import { childNames, speakLineShared } from "./kioskSpeech";
 
 // The gym screen's voice ("the little Homie"; AJ, 2026-12-24: "speak the
 // kids congratulations on the m8"). It says one kind of line: a kid's
 // congratulations when they finish their workout, in the exact cheer shapes
-// of lib/voiceCheers.ts ("Nice job, Holden! One star."), naming only this
+// of lib/voiceCheers.ts ("Nice job, Holden! One star."), or one of the
+// cartoon characters' fixed lines (lib/gymCharacterLines.ts), naming only this
 // household's children (or "everyone"). Anything else is refused before any
 // work, in every voice: these routes never moderate, never speak the
 // server's other wording and never anything a person or the AI wrote.
@@ -21,7 +23,9 @@ import { childNames, speakLineShared } from "./kioskSpeech";
 // Workout screens only (requireWorkoutScreen), and never behind the gym's
 // unlock PIN: kids use the screen on their own, and a cheer shows nothing.
 // The voice and style are the gym's own picks over the kitchen's
-// (lib/gymVoice.ts). Audio is made like the kitchen's (routes/kioskSpeech.ts:
+// (lib/gymVoice.ts); a character's line is in that character's own voice, from
+// the fixed table by role (showSound), and whose line it is comes from the line
+// itself, never from the request. Audio is made like the kitchen's (routes/kioskSpeech.ts:
 // Realtime, the transcript check, the cache, never retried) and counts
 // against the same SPEECH_LIMITS, per household and server-wide, plus the
 // gym's own caps below. With the
@@ -79,13 +83,17 @@ function lineFrom(req: Request): string | null {
 }
 
 /**
- * Whether this is a congratulations the gym may say: a cheer naming only
- * this household's children (or "everyone"). The children are read only for
- * a line that starts like a cheer.
+ * The congratulations this is, or null when the gym may not say it: a cheer
+ * naming only this household's children (or "everyone"), or a character's own
+ * line word for word with one of their first names (`character`: whose). The
+ * children are read only for a line that starts like one.
  */
-export async function isGymCheer(householdId: number, line: string): Promise<boolean> {
-  if (!mightBeCheer(line)) return false;
-  return isCheerLine(line, await childNames(householdId));
+export async function gymCheerOf(householdId: number, line: string): Promise<{ character: GymCharacter | null } | null> {
+  if (!mightBeCheer(line) && !mightBeCharacterLine(line)) return null;
+  const children = await childNames(householdId);
+  if (isCheerLine(line, children)) return { character: null };
+  const character = characterSaying(line, children.map(name => cheerName(name) ?? "").filter(Boolean));
+  return character && { character };
 }
 
 function gymScope(res: Response): (KioskScope & { screen: NonNullable<KioskScope["screen"]> }) | null {
@@ -156,7 +164,7 @@ router.post("/kiosk/gym/voice/speak-check", requireWorkoutScreen, async (req, re
       res.status(429).json({ ok: false });
       return;
     }
-    if (!(await isGymCheer(scope.householdId, line))) {
+    if (!(await gymCheerOf(scope.householdId, line))) {
       req.log.info({ reason: "not_a_cheer" }, "Gym screen speech check");
       res.status(422).json({ ok: false });
       return;
@@ -171,7 +179,7 @@ router.post("/kiosk/gym/voice/speak-check", requireWorkoutScreen, async (req, re
 /**
  * POST /api/kiosk/gym/voice/speak-stream {text} — a congratulations as raw
  * 24 kHz 16-bit mono PCM, streamed as it's made, in the gym's voice and
- * style: the kitchen's /kiosk/voice/speak-stream (same headers, cache,
+ * style (a character's line in theirs): the kitchen's /kiosk/voice/speak-stream (same headers, cache,
  * sharing, caps and transcript check), for cheers only. Anything else is 422
  * before any audio or slot is spent (the screen's own voice then doesn't say
  * it either). A stream that stops early just ends.
@@ -215,12 +223,13 @@ router.post("/kiosk/gym/voice/speak-stream", requireWorkoutScreen, async (req, r
       res.status(429).json({ error: "limit" });
       return;
     }
-    if (!(await isGymCheer(scope.householdId, line))) {
+    const cheer = await gymCheerOf(scope.householdId, line);
+    if (!cheer) {
       req.log.info({ ms: Date.now() - started, reason: "not_a_cheer", streamed: true }, "Gym screen speech");
       res.status(422).json({ error: "The gym screen only says congratulations." });
       return;
     }
-    const { sound } = await speechOf(scope);
+    const sound = cheer.character ? showSound(cheer.character) : (await speechOf(scope)).sound;
     voiceName = speechSoundId(sound);
     if (cancel.signal.aborted || res.destroyed) {
       req.log.info({ ms: Date.now() - started, reason: "gone", streamed: true }, "Gym screen speech");

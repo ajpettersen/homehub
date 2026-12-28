@@ -22,6 +22,7 @@
     "test:wall-app-speech": "node ./test/wall-app-speech.test.mjs",
     "test:kiosk-tablet-voice": "node ./test/kiosk-tablet-voice.test.mjs",
     "test:kiosk-gym-voice": "node ./test/kiosk-gym-voice.test.mjs",
+    "test:gym-characters": "node ./test/gym-characters.test.mjs",
     "test:wall-corner-spot": "node ./test/wall-corner-spot.test.mjs",
     "test:kiosk-night": "node ./test/kiosk-night.test.mjs",
     "test:kiosk-weather-effect": "node ./test/kiosk-weather-effect.test.mjs",

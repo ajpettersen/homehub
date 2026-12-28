@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { Component, Suspense, lazy, useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { Star } from "lucide-react";
 import { tabletWarm } from "@/lib/tabletWarm";
 import { celebrateStars, confettiCount, overlayUp, seeded, starsChipName } from "@/lib/kioskCelebrate";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
-import { CONGRATS_MS, CONGRATS_WAIT_MS, congratsLine, onKidBest, onKidFinished, starsLine, type KidBest, type KidFinished } from "@/lib/gymKids";
+import { CONGRATS_MS, CONGRATS_WAIT_MS, congratsLine, onKidBest, onKidFinished, starsLine, type GymKidWorkout, type KidBest, type KidFinished } from "@/lib/gymKids";
+import { APPEAR_MAX_MS, GYM_CHARACTERS_KEY, chooseAppearance, everyKidDone, finishKey, type Appearance } from "@/lib/gymCharacters";
+import { localDate } from "@/lib/gymScreen";
+import { FitText } from "./KioskFitText";
 import { KioskAvatar } from "./KioskAvatar";
+import type KioskGymCharacter from "./KioskGymCharacter";
 import { KioskStarBurst } from "./KioskStarBurst";
 
 // The gym screen's celebrations, mounted once (components/kiosk/KioskGymScreen.tsx): when a kid finishes
@@ -18,6 +22,11 @@ import { KioskStarBurst } from "./KioskStarBurst";
 //
 // A kid's new personal best (lib/gymKids.ts onKidBest, after a score beats their best) gets the same card, saying
 // "New best!" with the exercise and the score: no stars (scores never pay any) and no sound.
+//
+// Now and then a finish also brings Penny Playbook, Big Walt or Bo Biscuit, and once a day, when every kid is done,
+// all three (lib/gymCharacters.ts decides, KioskGymCharacter.tsx draws). The card then keeps to its own side, so they
+// never cover the name or the stars, and the next card waits until they've gone. Their drawings are fetched only when
+// one is first coming; if that fails, the congratulations are as ever.
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -29,16 +38,54 @@ function somethingUp(): boolean {
 }
 
 /** A finished workout (its stars fly), or a new best (nothing flies: scores pay no stars). */
-type Waiting = ({ kind: "finish" } & KidFinished | { kind: "best" } & KidBest) & { id: number; askedAt: number };
+type Waiting = ({ kind: "finish"; appearance: Appearance | null } & KidFinished | { kind: "best" } & KidBest) & { id: number; askedAt: number };
 
-export function KioskGymCelebrations() {
+const Nobody = ({ onGone }: ComponentProps<typeof KioskGymCharacter>): ReactNode => {
+  useEffect(onGone, [onGone]);
+  return null;
+};
+const loadCharacter = (): Promise<{ default: ComponentType<ComponentProps<typeof KioskGymCharacter>> }> => import("./KioskGymCharacter");
+const Character = lazy(() => loadCharacter().catch(() => ({ default: Nobody })));
+
+class CharacterBoundary extends Component<{ children: ReactNode; onBroken: () => void }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() { return { broken: true }; }
+  componentDidCatch() { this.props.onBroken(); }
+  render() { return this.state.broken ? null : this.props.children; }
+}
+
+/** What was decided, when this browser keeps nothing (private mode): this page only. */
+let keptHere: string | null = null;
+function decide(finish: KidFinished, day: string, everyoneDone: boolean): Appearance | null {
+  let raw = keptHere;
+  try { raw = window.localStorage.getItem(GYM_CHARACTERS_KEY) ?? keptHere; } catch { /* private mode */ }
+  const { appearance, memory } = chooseAppearance({ day, name: finish.name, workout: finish.workout, everyoneDone }, raw, Math.random);
+  // Kept before anything shows, so a reload can't bring them back.
+  keptHere = memory;
+  try { window.localStorage.setItem(GYM_CHARACTERS_KEY, memory); } catch { /* private mode */ }
+  return appearance;
+}
+
+export function KioskGymCelebrations({ kids }: { /** Today's kids' workouts, to know when every one is done. */ kids: GymKidWorkout[] }) {
   const [queue, setQueue] = useState<Waiting[]>([]);
   const [showing, setShowing] = useState<Waiting | null>(null);
+  /** Who's here with a card; they stay a little longer than it does. */
+  const [visitor, setVisitor] = useState<{ id: number; appearance: Appearance } | null>(null);
+  const [visitorGone] = useState(() => () => setVisitor(null));
   const nextId = useRef(1);
+  const today = useRef(kids);
+  today.current = kids;
+  /** Finishes heard today: the cards may show them a moment later. */
+  const heard = useRef({ day: "", keys: new Set<string>() });
 
   useEffect(() => onKidFinished(finish => {
     const id = nextId.current++;
-    setQueue(list => [...list.slice(-3), { kind: "finish" as const, ...finish, id, askedAt: Date.now() }]);
+    const day = localDate();
+    if (heard.current.day !== day) heard.current = { day, keys: new Set() };
+    heard.current.keys.add(finishKey(finish.name, finish.workout));
+    const appearance = decide(finish, day, everyKidDone(today.current, heard.current.keys));
+    if (appearance) void loadCharacter().catch(() => undefined);
+    setQueue(list => [...list.slice(-3), { kind: "finish" as const, ...finish, appearance, id, askedAt: Date.now() }]);
   }), []);
   useEffect(() => onKidBest(best => {
     const id = nextId.current++;
@@ -47,7 +94,7 @@ export function KioskGymCelebrations() {
 
   // The next one in line, once nothing important is up; a congratulations kept waiting too long is dropped.
   useEffect(() => {
-    if (showing || queue.length === 0) return;
+    if (showing || visitor || queue.length === 0) return;
     const tryShow = () => {
       const fresh = queue.filter(entry => Date.now() - entry.askedAt < CONGRATS_WAIT_MS);
       if (fresh.length !== queue.length) {
@@ -58,13 +105,14 @@ export function KioskGymCelebrations() {
       }
       if (somethingUp()) return false;
       setShowing(fresh[0]);
+      if (fresh[0].kind === "finish" && fresh[0].appearance) setVisitor({ id: fresh[0].id, appearance: fresh[0].appearance });
       setQueue(fresh.slice(1));
       return true;
     };
     if (tryShow()) return;
     const timer = window.setInterval(() => { if (tryShow()) window.clearInterval(timer); }, 300);
     return () => window.clearInterval(timer);
-  }, [queue, showing]);
+  }, [queue, showing, visitor]);
 
   useEffect(() => {
     if (!showing) return;
@@ -74,21 +122,40 @@ export function KioskGymCelebrations() {
     return () => { window.clearTimeout(timer); window.clearInterval(watch); };
   }, [showing]);
 
+  // They give way to a keypad or an overlay too, and a download that never comes can't hold up the next card.
+  useEffect(() => {
+    if (!visitor) return;
+    const timer = window.setTimeout(visitorGone, APPEAR_MAX_MS + 2_000);
+    const watch = window.setInterval(() => { if (somethingUp()) visitorGone(); }, 200);
+    return () => { window.clearTimeout(timer); window.clearInterval(watch); };
+  }, [visitor, visitorGone]);
+
   return (
     <>
       <KioskStarBurst />
       {showing && <CongratsView key={showing.id} finish={showing} onClose={() => setShowing(null)} />}
+      {/* A key of its own kind: these are siblings, and the same key as the card's would leave the card behind. */}
+      {visitor && (
+        <CharacterBoundary key={`visitor-${visitor.id}`} onBroken={visitorGone}>
+          <Suspense fallback={null}><Character appearance={visitor.appearance} onGone={visitorGone} /></Suspense>
+        </CharacterBoundary>
+      )}
     </>
   );
 }
 
+/** The side of the card a visitor has (KioskGymCharacter.tsx's own width): the right on a wide screen, else the bottom. */
+const roomFor = (who: Appearance["who"]) => who === "all" ? "landscape:pr-[52%] landscape:pl-4 portrait:px-8 portrait:pb-[62vh]" : "landscape:pr-[43%] landscape:pl-4 portrait:px-8 portrait:pb-[58vh]";
+
 function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [calm] = useState(() => ({ reduced: reducedMotion(), warm: tabletWarm() }));
+  const who = finish.kind === "finish" ? finish.appearance?.who ?? null : null;
   // Only stars fall here (no paper confetti), about half as many as "Everyone's ready!": it's one kid's moment.
   const [pieces] = useState(() => {
     const random = seeded(Date.now() & 0xffff);
-    return Array.from({ length: Math.round(confettiCount(calm) / 2) }, () => ({
+    // Everyone's done: twice the stars.
+    return Array.from({ length: Math.round(confettiCount(calm) / (who === "all" ? 1 : 2)) }, () => ({
       left: random() * 100, delay: Math.round(random() * 700), fall: 2_000 + Math.round(random() * 1_200),
       drift: Math.round((random() - 0.5) * 140), spin: Math.round((random() - 0.5) * 540), size: 18 + Math.round(random() * 18),
     }));
@@ -121,13 +188,15 @@ function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => voi
         ], { duration: 1_000, delay: 200, iterations: calm.warm ? 1 : 2, easing: "ease-in-out" }));
       }
       const title = element.querySelector<HTMLElement>("[data-congrats-title]");
-      if (title) animations.push(title.animate([{ transform: "scale(0.7)" }, { transform: "scale(1.08)", offset: 0.6 }, { transform: "scale(1)" }], { duration: 550, easing: "ease-out" }));
+      // Beside a visitor it rises instead: its words are measured to fit, and a scaled one would measure wrong.
+      if (title) animations.push(title.animate(who ? [{ transform: "translateY(24px)" }, { transform: "translateY(-6px)", offset: 0.6 }, { transform: "none" }]
+        : [{ transform: "scale(0.7)" }, { transform: "scale(1.08)", offset: 0.6 }, { transform: "scale(1)" }], { duration: 550, easing: "ease-out" }));
     }
     return () => animations.forEach(animation => animation.cancel());
-  }, [pieces, calm.reduced, calm.warm]);
+  }, [pieces, calm.reduced, calm.warm, who]);
 
   return (
-    <div ref={root} className="fixed inset-0 z-[44] flex cursor-pointer flex-col items-center justify-center gap-5 overflow-hidden bg-background/80 px-8 text-center opacity-0 backdrop-blur-md"
+    <div ref={root} className={`fixed inset-0 z-[44] flex cursor-pointer flex-col items-center justify-center gap-5 overflow-hidden bg-background/80 text-center opacity-0 backdrop-blur-md ${who ? roomFor(who) : "px-8"}`}
       role="status" aria-live="polite" onClick={onClose} data-testid="gym-congrats">
       {pieces.map((piece, index) => (
         <span key={index} data-congrats-star className="pointer-events-none absolute top-0" style={{ left: `${piece.left}%` }} aria-hidden="true">
@@ -138,8 +207,8 @@ function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => voi
         <KioskAvatar memberId={null} name={finish.name} initials={null} color={finish.kidColor} className="h-28 w-28 text-5xl font-bold shadow-lg" />
       </span>
       {/* First names are short; a long one wraps between words, never "…". */}
-      <p data-congrats-title className="relative max-w-full break-words text-6xl font-bold leading-tight tracking-tight text-foreground [text-shadow:0_2px_12px_hsl(var(--background))]">
-        {finish.kind === "best" ? "New best!" : congratsLine(finish.name)}
+      <p data-congrats-title className={`relative max-w-full break-words font-bold leading-tight tracking-tight text-foreground [text-shadow:0_2px_12px_hsl(var(--background))] ${who ? "text-5xl" : "text-6xl"}`}>
+        {finish.kind === "best" ? "New best!" : who ? <FitText min={0.8} wordMin={0.5}>{congratsLine(finish.name)}</FitText> : congratsLine(finish.name)}
       </p>
       {finish.kind === "finish" && finish.workout && <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground">{finish.workout} · all done</p>}
       {finish.kind === "best" && (

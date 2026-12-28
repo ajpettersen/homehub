@@ -60,7 +60,17 @@ export interface GymCheerDeps {
 }
 
 /** The gym's cheer queue: `add` a kid's finish (from the cheer bus); `stop` drops what's waiting. */
-export function gymCheers(deps: GymCheerDeps): { add(event: CheerEvent): void; stop(): void } {
+export function gymCheers(deps: GymCheerDeps): {
+  add(event: CheerEvent): void;
+  /**
+   * A character's line (lib/gymCharacters.ts) in place of the cheer still waiting for `kid` ("all": every cheer
+   * waiting): `say` is called at once and the line counts as one of the day's, with the same gap, quiet hours and
+   * locked sound. False, and nothing changes, when it can't be said right now or that cheer isn't waiting any more,
+   * so a finish is never said twice.
+   */
+  instead(kid: string | "all", say: () => void): boolean;
+  stop(): void;
+} {
   let batch: CheerEvent[] = [];
   let firstAt = 0;
   let timer: unknown = null;
@@ -100,6 +110,20 @@ export function gymCheers(deps: GymCheerDeps): { add(event: CheerEvent): void; s
       if (!batch.length) firstAt = deps.now();
       batch.push(event);
       if (timer === null) later(CHEER_BATCH_MS);
+    },
+    instead(kid, say) {
+      const rest = kid === "all" ? [] : batch.filter(event => event.name !== kid);
+      if (rest.length === batch.length || deps.muted() || deps.busy()) return false;
+      const now = deps.now();
+      const day = deps.today();
+      const log = readLog();
+      const due = gymCheerDueAt(log, day, now - CHEER_BATCH_MS);
+      if (due === null || due > now) return false;
+      batch = rest;
+      if (!batch.length && timer !== null) { deps.clearTimer(timer); timer = null; }
+      try { deps.writeLog(JSON.stringify(cheerSaid(log, day, now))); } catch { /* private mode */ }
+      say();
+      return true;
     },
     stop() {
       if (timer !== null) deps.clearTimer(timer);

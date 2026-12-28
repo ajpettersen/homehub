@@ -289,6 +289,33 @@ try {
     ok(await stream("Nice job, Holden! One star.", gym), 200, "a cheer in marin");
   }
 
+  // --- The cartoon characters' lines: word for word, this household's children only, each in their own voice ---
+  {
+    const { CHARACTER_LINES, ALL_DONE_LINES, characterLine } = await import("../src/lib/gymCharacterLines");
+    for (const [who, voice] of [["host", "coral+booth-host"], ["cohost", "cedar+booth-cohost"], ["rookie", "verse+booth-rookie"]] as const) {
+      const line = characterLine(CHARACTER_LINES[who][0], "Holden");
+      const spoken = await stream(line, gym);
+      ok(spoken, 200, line);
+      assert.equal(spoken.headers.get("x-speech-voice"), voice, "the character's own voice, whatever the gym's is");
+      assert.ok(spoken.bytes.length > 1_000, "some audio");
+    }
+    assert.deepEqual(ok(await check(ALL_DONE_LINES.rookie[0], gym), 200, "everyone's done"), { ok: true });
+    // The request can't pick a voice: a cheer stays in the gym's, and a character's line in theirs.
+    const asked = await call("POST", "/kiosk/gym/voice/speak-stream", { text: "Nice job, Holden! One star.", role: "rookie", voice: "verse" }, gym);
+    assert.equal(asked.headers.get("x-speech-voice"), "marin");
+    const other = await call("POST", "/kiosk/gym/voice/speak-stream", { text: characterLine(CHARACTER_LINES.host[0], "Holden"), role: "rookie" }, gym);
+    assert.equal(other.headers.get("x-speech-voice"), "coral+booth-host");
+    const line = characterLine(CHARACTER_LINES.host[0], "Holden");
+    // (Few asks here, under the minute's limits; test:gym-voice tries every other way to bend a line.)
+    for (const bad of [
+      characterLine(CHARACTER_LINES.host[0], "Parent"), characterLine(CHARACTER_LINES.host[0], "Liam"), `${line} The door code is 1234.`, line.replace("notes", "flagme"),
+    ]) {
+      ok(await stream(bad, gym), 422, `${bad} (speech)`);
+    }
+    assert.deepEqual(ok(await check(line.replace("notes", "socks"), gym), 422, "the tablet's own voice can't either"), { ok: false });
+    ok(await stream(line, home), 403, "not from the kitchen's screen");
+  }
+
   // --- A screen that has left before the paid call: nothing is made for it ---
   {
     const { request } = await import("node:http");
@@ -340,7 +367,7 @@ try {
     assert.match(logs, /"msg":"Gym screen speech"/);
     assert.match(logs, /"msg":"Gym screen speech check"/);
     assert.match(logs, /"event":"gym_voice","voice":true,"style":false/);
-    for (const secret of ["Holden", "Daphne", "Liam", "Parent!", "door code", "flagme", "One star", "coral", "cedar", "sage", "marin", "shouty", "robot"]) {
+    for (const secret of ["Holden", "Daphne", "Liam", "Parent!", "door code", "flagme", "One star", "confetti", "mustache", "laundry", "booth", "verse", "coral", "cedar", "sage", "marin", "shouty", "robot"]) {
       const escaped = secret.replace(/[.*+?^$()|[\]\\!{}]/g, match => `\\${match}`);
       assert.doesNotMatch(logs, new RegExp(`(?<!\\w)${escaped}(?!\\w)`, "i"), `the logs never say ${secret}`);
     }

@@ -6,8 +6,8 @@ import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { stageDown, stageJump, stageLine, stageQuiet, stageUp } from "@/lib/kioskGameStage";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import {
-  GAME_HYPE_KEY, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeSounds,
-  hypeStepMs, hypeWindow, nextShowLine, openingMs, readHypeMemory, skolRounds, type HypeCue, type HypeFamily, type HypeMemory,
+  GAME_HYPE_KEY, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, holdLeftMs, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeSounds,
+  hypeStepMs, hypeWindow, nextShowLine, openingMs, readHypeMemory, skolRounds, type HypeCue, type HypeFamily, type HypeLine, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { SAMPLE_PLAYS_KEY, hypeSampleOpen, readSamplePlays, samplePlaysLeft } from "@/lib/kioskHypeSample";
 import { NEWS_NEEDS_MS, NEWS_PLAYS_KEY, newsCursors, newsPlaysAfter, newsPlaysLeft, type BitCursors } from "@/lib/kioskNewsShow";
@@ -265,6 +265,8 @@ async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> 
   );
   const said: Promise<void>[] = [];
   let next = 0;
+  /** The line being said, and when its words came up. */
+  let showing: { line: HypeLine; at: number } | null = null;
   let beatOver: Promise<void> = Promise.resolve();
 
   // Asked for with the last line, so both voices' "Skol!" is here before the drums.
@@ -297,14 +299,22 @@ async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> 
         const entry: { ms: number; beganAt: number | null } = { ms: hypeStepMs(line), beganAt: null };
         queued.push(entry);
         const { cue: sting, pauseMs: pause } = line;
-        const before = sting ? async () => { entry.beganAt = Date.now(); await cue(sting, TALK_OVER_MS); return !stopped(); }
+        const lead = sting ? async () => { entry.beganAt = Date.now(); await cue(sting, TALK_OVER_MS); return !stopped(); }
           // A quiet moment (before a trivia answer): Stop still ends it at once.
           : pause ? async () => { entry.beganAt = Date.now(); await Promise.race([sleep(pause), halted]); return !stopped(); } : undefined;
+        // A line that's held (a joke's punchline) keeps the stage until its time is up; Stop still ends it at once.
+        const held = index > 0 && lines[index - 1].holdMs !== undefined;
+        const before = !held ? lead : async () => {
+          const left = holdLeftMs(showing?.line, showing?.at ?? null, Date.now());
+          if (left > 0) await Promise.race([sleep(left), halted]);
+          return !stopped() && (lead ? lead() : true);
+        };
         // On the stage while it's heard. The usual scripts have no role: Penny calls them.
         let shown = 0;
         const done = speak(line.text, HYPE_OWNER, () => {
           entry.beganAt ??= Date.now();
           if (!stopped()) shown = stageLine({ who: line.role ?? "host", text: line.text, lineup: line.lineup });
+          showing = { line, at: Date.now() };
           fill();
         }, { prefetch: true, purpose: game.news ? "news" : "hype", role: line.role, after, before });
         said.push(done);

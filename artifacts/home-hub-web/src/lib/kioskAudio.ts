@@ -523,8 +523,8 @@ type Line = {
   /** A line of the family news, handled like a hype line; the server counts it against the news's own cap instead. */
   news?: boolean;
   /**
-   * A line of a supplied pregame show (speak's `role`): the host's, the co-host's or the rookie's. The server gives each its own
-   * voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
+   * A line of a supplied pregame show (speak's `role`): the host's, the co-host's or the rookie's (or theirs on the gym
+   * screen, whose server route tells whose it is from the line). The server gives each its own voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
    */
   role?: ShowRole;
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
@@ -857,7 +857,7 @@ async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): 
       buffer.copyToChannel(samples, 0);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(line.hype ? hypeVoiceInto(ctx) : ctx.destination);
+      source.connect(line.hype || line.role ? hypeVoiceInto(ctx) : ctx.destination);
       // Late (or first): start a moment from now; otherwise right after the piece before.
       if (at < ctx.currentTime + 0.02) at = ctx.currentTime + STREAM_LEAD_S;
       if (line.hype && !last) {
@@ -965,7 +965,7 @@ export function speak(
   if (!trimmed) return Promise.resolve();
   const line: Line = {
     text: trimmed, parts: options.role ? [clipForSpeech(trimmed)] : speechParts(trimmed), owner, cancelled: false, onFirstSound,
-    ...(options.purpose ? { hype: true, role: options.role } : {}), ...(options.purpose === "news" ? { news: true } : {}),
+    ...(options.role ? { role: options.role } : {}), ...(options.purpose ? { hype: true } : {}), ...(options.purpose === "news" ? { news: true } : {}),
   };
   if (tabletVoiceInUse() && !line.role) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.
