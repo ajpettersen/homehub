@@ -19,7 +19,7 @@ const {
   GAME_HYPE_KEY, HYPE_LEAD_MS, HYPE_LINE_MAX, HYPE_PLAYS_PER_GAME, HYPE_POPUP_SHOW_MS, HYPE_QUIETS_CHANT_MS, HYPE_SCRIPTS,
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
-  hypedThisGame, readHypeMemory, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
+  hypedThisGame, readHypeMemory, LINEUP_CLOSERS, LINEUP_KIDS_MAX, LINEUP_OPENERS, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
   CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeShowLines, hypeSounds, hypeStepMs, nextShowLine, openingMs,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
@@ -151,9 +151,27 @@ for (const sport of SPORTS) {
   assert.match(hypeLineup({ kids: ["Holden"], parents: ["Emily"] }), /your coach, Emily!/);
   const many = hypeLineup(hypeFamily("ABCDEFGH".split("").map((c, i) => ({ id: String(i), name: `${c}lex` }))));
   for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(many), `the lineup never says ${what}`);
-  assert.ok(LINEUP_POSITIONS.every(position => many.includes(position)));
+  assert.equal(many.match(/At /g).length, LINEUP_KIDS_MAX);
+  for (const text of [...LINEUP_POSITIONS.map(position => `At ${position}, Holden!`), ...LINEUP_OPENERS, ...LINEUP_CLOSERS]) {
+    for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(text), `the lineup never says ${what}: ${text}`);
+    assert.ok(!/tonight|evening|morning|afternoon|today/i.test(text), `right at any time of day: ${text}`);
+  }
   assert.deepEqual(hypeFamily([{ id: "1", name: "<b>x</b>" }, { id: "2", name: "http://x.co" }, { id: "3", name: "" }]).kids, [], "only plain names");
   for (const line of hypeLines(show)) assert.ok(line.length <= HYPE_LINE_MAX);
+  // Mixed up on each play: everyone is still called once, each with their own position.
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const mixed = Array.from({ length: 400 }, () => hypeLineup(family, random));
+  for (const lineup of mixed) {
+    const called = [...lineup.matchAll(/At ([a-z ]+), (\w+)!/g)];
+    assert.deepEqual(called.map(call => call[2]).sort(), ["Brody", "Daphne", "Holden"]);
+    assert.equal(new Set(called.map(call => call[1])).size, 3);
+    assert.match(lineup, /your coaches, (AJ and Emily|Emily and AJ)!/);
+  }
+  for (const name of family.kids) assert.ok(mixed.some(lineup => new RegExp(`^[^,]*(,[^,]*)?At [a-z ]+, ${name}!`).test(lineup)), `${name} is called first sometimes`);
+  for (const text of [...LINEUP_OPENERS, ...LINEUP_CLOSERS, ...LINEUP_POSITIONS]) assert.ok(mixed.some(lineup => lineup.includes(text)), `heard sometimes: ${text}`);
+  assert.ok(new Set(mixed).size > 390, "hardly ever the same twice");
+  assert.deepEqual(family, { kids: ["Holden", "Brody", "Daphne"], parents: ["AJ", "Emily"] }, "the family itself isn't reordered");
   assert.ok(hypeLines(show).flatMap(line => speechParts(line)).length <= 20, "three fresh shows fit the hype's 60 parts a day");
 }
 

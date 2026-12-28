@@ -141,8 +141,28 @@ export function hypeScript(game: ChantGame): string {
 
 // ── The family's starting lineup (AJ, 2026-12-26) ───────────────────────────
 
-/** What each kid "plays", oldest first; a seventh kid is left out. Our own, and none of the words the wake listener acts on. */
-export const LINEUP_POSITIONS = ["left couch", "right couch", "popcorn patrol", "victory dance", "snack defense", "loudest cheer"] as const;
+/** Kids called by name; a seventh is left out. */
+export const LINEUP_KIDS_MAX = 6;
+/** What a kid can "play". Our own, and none of the words the wake listener acts on. */
+export const LINEUP_POSITIONS = [
+  "left couch", "right couch", "popcorn patrol", "victory dance", "snack defense", "loudest cheer",
+  "high fives", "pillow defense", "blanket fort", "silly dance", "foam finger", "nacho patrol",
+  "sock slide", "air guitar", "lucky socks", "happy dance", "cookie defense", "drum solo",
+] as const;
+/** How the lineup can begin and end: right at any time of day. */
+export const LINEUP_OPENERS = [
+  "Welcome to the family pregame show! It's time to meet your starting lineup!",
+  "Hello, sports fans! Let's meet the best family in the league!",
+  "Make some noise! Here comes your family starting lineup!",
+  "The crowd is ready! Let's meet the starters!",
+  "Ladies and gentlemen, boys and girls! Please welcome your starting lineup!",
+] as const;
+export const LINEUP_CLOSERS = [
+  "Give them all a great big cheer!",
+  "What a team! Let's hear it for them!",
+  "High fives all around!",
+  "That is one tough family to beat!",
+] as const;
 
 export interface HypeFamily { kids: string[]; parents: string[] }
 
@@ -161,17 +181,35 @@ function lineupNames(names: readonly string[], max: number): string[] {
 export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = []): HypeFamily {
   const kidIds = new Set(kids.map(kid => kid.id));
   return {
-    kids: lineupNames(kids.map(kid => kid.name), LINEUP_POSITIONS.length),
+    kids: lineupNames(kids.map(kid => kid.name), LINEUP_KIDS_MAX),
     parents: lineupNames(people.filter(person => !kidIds.has(person.id)).map(person => person.name), 2),
   };
 }
 
-/** "And now, your starting lineup! At left couch, Holden! … And your coaches, Emily and AJ!", or "" with no kids. */
-export function hypeLineup(family: HypeFamily): string {
+/** A new order for each call; `random` gives 0 up to 1, like Math.random. */
+function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/**
+ * "At popcorn patrol, Holden! … And your coaches, Emily and AJ!", or "" with
+ * no kids. With `random` it's mixed up (AJ, 2026-12-27: "mixed up each
+ * time"): who comes first, what each one plays, and the first and last
+ * words. Without it, always the same: oldest first.
+ */
+export function hypeLineup(family: HypeFamily, random?: () => number): string {
   if (family.kids.length === 0) return "";
-  const kids = family.kids.map((name, i) => `At ${LINEUP_POSITIONS[i]}, ${name}!`);
-  const coaches = family.parents.length === 0 ? [] : [`And your ${family.parents.length > 1 ? "coaches" : "coach"}, ${family.parents.join(" and ")}!`];
-  return ["Welcome to the family pregame show!", "It's time to meet your starting lineup!", ...kids, ...coaches, "Give them all a great big cheer!"].join(" ");
+  const mix = <T,>(items: readonly T[]): readonly T[] => random ? shuffled(items, random) : items;
+  const positions = mix(LINEUP_POSITIONS);
+  const kids = mix(family.kids.slice(0, LINEUP_KIDS_MAX)).map((name, i) => `At ${positions[i]}, ${name}!`);
+  const parents = mix(family.parents);
+  const coaches = parents.length === 0 ? [] : [`And your ${parents.length > 1 ? "coaches" : "coach"}, ${parents.join(" and ")}!`];
+  return [mix(LINEUP_OPENERS)[0], ...kids, ...coaches, mix(LINEUP_CLOSERS)[0]].join(" ");
 }
 
 /**
@@ -191,8 +229,8 @@ export function gameSpeech(game: ChantGame): string | null {
 }
 
 /** The whole show: the family's lineup, then the speech for this game, else the usual script. */
-export function hypeShow(game: ChantGame, family: HypeFamily): string {
-  return [hypeLineup(family), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
+export function hypeShow(game: ChantGame, family: HypeFamily, random?: () => number): string {
+  return [hypeLineup(family, random), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
 }
 
 // ── The sound of it (lib/kioskGameSounds.ts) ────────────────────────────────
@@ -224,9 +262,9 @@ export interface HypeLine { text: string; role?: "host" | "cohost"; cue?: HypeCu
  * once more past the middle, before the host picks it up again; a script gets
  * one halfway.
  */
-export function hypeShowLines(game: ChantGame, family: HypeFamily): HypeLine[] {
-  const lineup: HypeLine[] = game.show ? hypeLines(hypeLineup(family)).map(text => ({ text, role: "host" })) : [];
-  const rest: HypeLine[] = game.show ?? hypeLines(hypeShow(game, family)).map(text => ({ text }));
+export function hypeShowLines(game: ChantGame, family: HypeFamily, random?: () => number): HypeLine[] {
+  const lineup: HypeLine[] = game.show ? hypeLines(hypeLineup(family, random)).map(text => ({ text, role: "host" })) : [];
+  const rest: HypeLine[] = game.show ?? hypeLines(hypeShow(game, family, random)).map(text => ({ text }));
   const lines = [...lineup, ...rest];
   const sounds = hypeSounds(game);
   if (!sounds) return lines;

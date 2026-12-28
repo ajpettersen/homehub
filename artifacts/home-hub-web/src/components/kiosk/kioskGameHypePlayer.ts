@@ -194,7 +194,7 @@ const LINES_AHEAD = 2;
  * and leaves out what doesn't fit after it.
  */
 async function playHype(game: ChantGame, stopped: () => boolean): Promise<void> {
-  const lines = hypeShowLines(game, family);
+  const lines = hypeShowLines(game, family, Math.random);
   const sounds = hypeSounds(game);
   const skols = skolRounds(game);
   const closing = closingMs(game);
