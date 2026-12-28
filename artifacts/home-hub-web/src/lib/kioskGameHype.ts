@@ -278,7 +278,7 @@ export function hypeSounds(game: ChantGame): HypeSounds | null {
  * for whole); the scripts have no role (Homie's own voice). `cue`: played just
  * before it. `lineup`: part of the family's lineup (everyone on stage jumps).
  */
-export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup?: true; pauseMs?: number }
+export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup?: true; pauseMs?: number; holdMs?: number }
 
 /**
  * What the button plays, line by line: the lineup, then the show supplied for
@@ -317,9 +317,13 @@ export function hypeShowLines(game: ChantGame, family: HypeFamily, random?: () =
 export function hypeLineMs(text: string): number {
   return 700 + text.length * 75;
 }
-/** The same with the sting or the pause before it. */
+/** The same with the sting or the pause before it, and never less than it's held for. */
 export function hypeStepMs(line: HypeLine): number {
-  return hypeLineMs(line.text) + (line.pauseMs ?? 0) + (line.cue ? GAME_SOUND_MS[line.cue] : 0);
+  return Math.max(hypeLineMs(line.text), line.holdMs ?? 0) + (line.pauseMs ?? 0) + (line.cue ? GAME_SOUND_MS[line.cue] : 0);
+}
+/** How much longer the line shown at `shownAt` has to stay up before the next one may take its place (nothing for one never shown). */
+export function holdLeftMs(line: HypeLine | undefined, shownAt: number | null, now: number): number {
+  return shownAt === null ? 0 : Math.max(0, shownAt + (line?.holdMs ?? 0) - now);
 }
 /** The claps before the first line. */
 export const CLAPS_MS = 2_000;

@@ -37,8 +37,11 @@ export interface ChantGame {
 
 export type ShowRole = "host" | "cohost" | "rookie";
 const isShowRole = (value: unknown): value is ShowRole => value === "host" || value === "cohost" || value === "rookie";
-/** `pauseMs`: a quiet moment before it (the news's own jokes and trivia only; nothing supplied has one). */
-export interface ShowLine { role: ShowRole; text: string; pauseMs?: number }
+/**
+ * `pauseMs`: a quiet moment before it; `holdMs`: its words stay up at least this long before the next line, however
+ * short it is (the news's own jokes and trivia only; nothing supplied has either).
+ */
+export interface ShowLine { role: ShowRole; text: string; pauseMs?: number; holdMs?: number }
 
 /** The server's limits (lib/gameShowRules.ts), checked again: a show that isn't quite right is no show. */
 function showLines(value: unknown): ShowLine[] | null {

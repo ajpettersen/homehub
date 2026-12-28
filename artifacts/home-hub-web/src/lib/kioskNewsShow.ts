@@ -166,10 +166,10 @@ export const NEWS_SIZE = { school: { lines: 34, seconds: 120 }, dayOff: { lines:
 /** The opening and closing sounds. */
 const NEWS_SOUNDS_MS = 5_600;
 /** One line at the announcers' pace: about 15 characters a second, its pause and the gap after it. */
-const saidMs = (text: string, pauseMs = 0) => (text.length * 1000) / 15 + 150 + pauseMs;
+const saidMs = (text: string, pauseMs = 0, holdMs = 0) => Math.max(Math.ceil((text.length * 1000) / 15) + 150, holdMs) + pauseMs;
 /** About how long a show plays, its sounds included. */
-export function newsSeconds(lines: ReadonlyArray<{ text: string; pauseMs?: number }>): number {
-  return (NEWS_SOUNDS_MS + lines.reduce((sum, line) => sum + saidMs(line.text, line.pauseMs), 0)) / 1000;
+export function newsSeconds(lines: ReadonlyArray<{ text: string; pauseMs?: number; holdMs?: number }>): number {
+  return (NEWS_SOUNDS_MS + lines.reduce((sum, line) => sum + saidMs(line.text, line.pauseMs, line.holdMs), 0)) / 1000;
 }
 /** Bonus chores named in one show at most. */
 const GRABS_MAX = { school: 2, dayOff: 3 } as const;
@@ -213,10 +213,12 @@ export function newsFormat(kind: "school" | "dayOff", day: number): { lead: "hos
   return { lead, bits: [...three.slice(first), ...three.slice(0, first), day % 2 ? "trivia" : "joke"] };
 }
 
-/** Who says it, and a quiet moment before it. */
-type Say = readonly [ShowRole, string, number?];
+/** Who says it, a quiet moment before it, and how long it stays up at least. */
+type Say = readonly [ShowRole, string, number?, number?];
 /** Before a punchline, and before a trivia answer (long enough to shout one). */
 const PUNCHLINE_MS = 900;
+/** A short one ("It waves!") is said in under a second: it stays up this long before the groan, so it can be read and laughed at. */
+export const PUNCHLINE_HOLD_MS = 1_500;
 const ANSWER_MS = 4_000;
 /** While the kitchen does the challenge. */
 const CHALLENGE_MS = 7_000;
@@ -589,7 +591,7 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
       const n = fine(JOKES, from.joke + i, 62);
       const [setup, punchline] = entry(JOKES, n, 62);
       const opening: Say[] = i ? [["rookie", `${pick(22)(MORE_JOKES)} ${setup}`]] : [[lead, pick(22)(JOKE_LEADS)], ["rookie", setup]];
-      return piece(need, ...opening, ["rookie", punchline, PUNCHLINE_MS], pick(23 + i)(GROANS)).uses("joke", n);
+      return piece(need, ...opening, ["rookie", punchline, PUNCHLINE_MS, PUNCHLINE_HOLD_MS], pick(23 + i)(GROANS)).uses("joke", n);
     },
     trivia: (i, need) => {
       const n = fine(TRIVIA, from.trivia + i, Math.floor(TRIVIA.length / 2));
@@ -702,17 +704,17 @@ export function newsShow(facts: NewsFacts, roomMs = Infinity, from = startingCur
     });
   };
   const byNeed = [...pieces].sort((a, b) => a.need - b.need || a.order - b.order);
-  const whole = fit(byNeed, NEWS_SOUNDS_MS, size.seconds * 1000, line => saidMs(line[1], line[2]), size.lines);
+  const whole = fit(byNeed, NEWS_SOUNDS_MS, size.seconds * 1000, line => saidMs(line[1], line[2], line[3]), size.lines);
   // Then what there's time for, by the player's own slow estimate of each line, so it never has to skip. Only ever
   // less of the whole show, so a later, shorter play says nothing new.
-  const fits = fit(whole, NEWS_SPARE_MS, roomMs, line => hypeStepMs({ text: line[1], pauseMs: line[2] }), Infinity);
+  const fits = fit(whole, NEWS_SPARE_MS, roomMs, line => hypeStepMs({ text: line[1], pauseMs: line[2], holdMs: line[3] }), Infinity);
   // Anything real had to go: then nothing silly stays but the one joke.
   const chosen = pieces.every(piece => piece.silly || fits.includes(piece)) ? fits : fits.filter(piece => !piece.silly);
   // No room for all of today: the same show again, with a line that says where the rest is.
   if (!facts.moreToday && facts.today.length > chosen.filter(piece => piece.event).length) return newsShow({ ...facts, moreToday: true }, roomMs, from);
   const next = { ...from };
   for (const { used } of chosen) if (used) next[used[0]] = Math.max(next[used[0]], used[1] + 1);
-  return { lines: chosen.sort((a, b) => a.order - b.order).flatMap(piece => piece.lines.map(([role, text, pauseMs]) => ({ role, text, ...(pauseMs ? { pauseMs } : {}) }))), next };
+  return { lines: chosen.sort((a, b) => a.order - b.order).flatMap(piece => piece.lines.map(([role, text, pauseMs, holdMs]) => ({ role, text, ...(pauseMs ? { pauseMs } : {}), ...(holdMs ? { holdMs } : {}) }))), next };
 }
 
 // ── The show as the player and the stage know it ────────────────────────────
