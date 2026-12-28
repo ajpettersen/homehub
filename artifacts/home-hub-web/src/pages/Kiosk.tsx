@@ -619,7 +619,7 @@ export default function Kiosk() {
   // cooking or a PIN pad is up (and behind any overlay, a camera, quiet hours or locked sound).
   const gameChant = useKioskGameChant(readySummary?.game, !!readySummary, voice.phase.kind !== "idle" || ringing || !!cooking || pinUp);
   // The hype opens with the family's starting lineup.
-  useEffect(() => { publishHypeFamily(hypeFamily(readySummary?.kids, readySummary?.people, readySummary?.familyName)); }, [readySummary?.kids, readySummary?.people, readySummary?.familyName]);
+  useEffect(() => { publishHypeFamily(hypeFamily(readySummary?.kids, readySummary?.people)); }, [readySummary?.kids, readySummary?.people]);
   // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way,
   // a game about to start. Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
   const doorbell = useKioskDoorbell(!!readySummary);
@@ -803,7 +803,7 @@ export default function Kiosk() {
         </p>
       )}
       <ReminderAlerts reminders={dueReminders} onDone={completeReminder} short={pinnedTight} wide={shape.wide} />
-      <KioskPopups items={popupItems} now={now} short={pinnedTight} glass={GLASS} onOpen={openPopup} onClose={item => { if (item.kind === "game") gameChant.stop(); }} />
+      <KioskPopups items={popupItems} warnings={activeWeatherAlerts(summary.weatherAlerts, now).filter(alert => alert.level === "warning").map(alert => alert.id)} now={now} short={pinnedTight} glass={GLASS} onOpen={openPopup} onClose={item => { if (item.kind === "game") gameChant.stop(); }} />
       {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} onOpen={setOpenTimer} glass={GLASS} />}
       {/* A dismissed bus countdown's pill (Home has the now strip's line instead); the full screen is at the root. */}
       {tab !== "home" && <DeparturePill departures={summary.departures ?? []} today={summary.today} now={now} glass={GLASS} />}

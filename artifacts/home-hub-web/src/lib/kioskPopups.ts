@@ -48,6 +48,14 @@ export interface PopupItem {
   vacuumKey?: string;
 }
 
+/**
+ * Things someone must see now, which a full-screen show would hide: someone at
+ * the door (not motion), a thermostat alert, time to leave. Their keys.
+ */
+export function urgentPopupKeys(items: readonly PopupItem[]): string[] {
+  return items.filter(item => (item.kind === "doorbell" && !item.soft) || item.kind === "thermostat" || item.kind === "leave").map(item => item.key);
+}
+
 export interface HomePill {
   key: string;
   kind: "thermostat" | "routine" | "leave" | "game" | "vacuum";

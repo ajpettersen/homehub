@@ -85,6 +85,15 @@ export function hypeCardHidden(playing: string | null, shownKeys: readonly strin
 }
 
 /**
+ * Whether something urgent (urgentPopupKeys, a weather warning) came up since
+ * the hype began (`before`: what was already up then, which someone saw and
+ * tapped past). The cartoon stage covers pop-ups, so the hype stops for it.
+ */
+export function hypeInterrupted(before: ReadonlySet<string> | null, urgent: readonly string[]): boolean {
+  return before !== null && urgent.some(key => !before.has(key));
+}
+
+/**
  * Whether something now covers a playing hype's Stop, so it stops at once: a
  * full-screen overlay (`data-kiosk-overlay`: a ringing timer, the bus
  * countdown, a PIN pad; never the show's own stage, see overlayOverShow), a camera view, or the night clock, which takes the
@@ -167,17 +176,7 @@ export const LINEUP_CLOSERS = [
   "That is one tough family to beat!",
 ] as const;
 
-export interface HypeFamily { kids: string[]; parents: string[]; /** The family's name (summary.familyName), for "From the … Sports Network". */ name?: string }
-
-/**
- * One more way to begin, with the name on the stage's desk (lib/kioskGameStage.ts
- * networkName): said like any lineup line, moderated. Null without a plain
- * family name, or with one the wake listener might act on.
- */
-function networkOpener(name: string | undefined): string | null {
-  if (!name || !/^\p{L}[\p{L}'’-]{1,30}$/u.test(name) || /stop|spot|top|drop|shop|stomp|turn|hom/i.test(name)) return null;
-  return `From the ${name} Sports Network, this is the pregame show!`;
-}
+export interface HypeFamily { kids: string[]; parents: string[]; }
 
 /** First names only, plain letters, each once ("AJ" and "AJ Pettersen" are one), at most `max`. */
 function lineupNames(names: readonly string[], max: number): string[] {
@@ -191,12 +190,11 @@ function lineupNames(names: readonly string[], max: number): string[] {
 }
 
 /** The household's kids and parents from the summary's `kids` and `people` (parents and kids, never pets). */
-export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = [], name?: string | null): HypeFamily {
+export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = []): HypeFamily {
   const kidIds = new Set(kids.map(kid => kid.id));
   return {
     kids: lineupNames(kids.map(kid => kid.name), LINEUP_KIDS_MAX),
     parents: lineupNames(people.filter(person => !kidIds.has(person.id)).map(person => person.name), 2),
-    ...(name?.trim() ? { name: name.trim() } : {}),
   };
 }
 
@@ -223,8 +221,7 @@ export function hypeLineup(family: HypeFamily, random?: () => number): string {
   const kids = mix(family.kids.slice(0, LINEUP_KIDS_MAX)).map((name, i) => `At ${positions[i]}, ${name}!`);
   const parents = mix(family.parents);
   const coaches = parents.length === 0 ? [] : [`And your ${parents.length > 1 ? "coaches" : "coach"}, ${parents.join(" and ")}!`];
-  const network = networkOpener(family.name);
-  return [mix(network ? [...LINEUP_OPENERS, network] : LINEUP_OPENERS)[0], ...kids, ...coaches, mix(LINEUP_CLOSERS)[0]].join(" ");
+  return [mix(LINEUP_OPENERS)[0], ...kids, ...coaches, mix(LINEUP_CLOSERS)[0]].join(" ");
 }
 
 /**

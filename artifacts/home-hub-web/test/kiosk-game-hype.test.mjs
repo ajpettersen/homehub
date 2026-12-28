@@ -158,13 +158,6 @@ for (const sport of SPORTS) {
     for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(text), `the lineup never says ${what}: ${text}`);
     assert.ok(!/tonight|evening|morning|afternoon|today/i.test(text), `right at any time of day: ${text}`);
   }
-    // "From the … Sports Network": one more way to begin, from the summary's family name, never written here.
-  const openers = name => new Set(Array.from({ length: 300 }, () => hypeLineup({ ...family, ...(name ? { name } : {}) }, Math.random).split(/(?<=[.!]) /)[0]));
-  assert.ok(openers("Example").has("From the Example Sports Network, this is the pregame show!"));
-  assert.equal(openers("Example").size, LINEUP_OPENERS.length + 1 - (LINEUP_OPENERS.length - new Set(LINEUP_OPENERS.map(text => text.split(/(?<=[.!]) /)[0])).size));
-  for (const bad of [undefined, "Stopford", "Homer", "<b>", "Two Words", "http://x.co"]) assert.ok(![...openers(bad)].some(text => text.includes("Network")), String(bad));
-  assert.equal(hypeFamily(kids, people, " Example ").name, "Example");
-  assert.ok(!("name" in hypeFamily(kids, people, null)));
   for (const like of [/\bsocks?\b/i, /\bfoam\b/i]) assert.ok(!LINEUP_POSITIONS.some(position => like.test(position)), "nor what sounds like stop or Homie");
   assert.deepEqual(hypeFamily([{ id: "1", name: "<b>x</b>" }, { id: "2", name: "http://x.co" }, { id: "3", name: "" }]).kids, [], "only plain names");
   for (const line of hypeLines(show)) assert.ok(line.length <= HYPE_LINE_MAX);

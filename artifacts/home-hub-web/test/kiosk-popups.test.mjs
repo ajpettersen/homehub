@@ -173,6 +173,18 @@ assert.deepEqual(doorbellPopups({ events: [] }), []);
   assert.equal(hypeCardHidden(game.key, shownKeys([...twoMotions, game])), false, "a busy driveway doesn't stop the hype");
   assert.equal(hypeCardHidden(game.key, shownKeys([...ring, ...twoMotions, game])), false, "nor does someone at the door alone");
   assert.equal(hypeCardHidden(game.key, shownKeys([...ring, thermo[0], game])), true, "someone at the door with a thermostat alert does");
+  // The cartoon stage covers pop-ups: a new ring, alert or "leave by" alone ends the show; motion, rain and what was up before don't.
+  const { hypeInterrupted } = await import("../src/lib/kioskGameHype.ts");
+  const { urgentPopupKeys } = await import("../src/lib/kioskPopups.ts");
+  const none = new Set();
+  assert.equal(hypeInterrupted(none, urgentPopupKeys([...ring, game])), true, "someone at the door alone");
+  assert.equal(hypeInterrupted(none, urgentPopupKeys([thermo[0], game])), true, "a thermostat alert alone");
+  assert.equal(hypeInterrupted(none, urgentPopupKeys([{ key: "leave:x", kind: "leave" }, game])), true, "time to leave");
+  assert.equal(hypeInterrupted(none, urgentPopupKeys([...twoMotions, { key: "rain:x", kind: "rain" }, { key: "routine:x", kind: "routine" }, game])), false, "nothing urgent");
+  assert.equal(hypeInterrupted(new Set([thermo[0].key]), urgentPopupKeys([thermo[0], game])), false, "it was up already when they tapped");
+  assert.equal(hypeInterrupted(new Set([thermo[0].key]), urgentPopupKeys([...ring, thermo[0], game])), true, "but a ring after that isn't");
+  assert.equal(hypeInterrupted(none, ["weather:w1"]), true, "a weather warning");
+  assert.equal(hypeInterrupted(null, ["weather:w1"]), false, "nothing playing");
   assert.deepEqual(shownKeys([...twoMotions, thermo[0]]), [thermo[0].key, "motion:m7"], "two motions and an alert: the alert, then the first motion");
 }
 

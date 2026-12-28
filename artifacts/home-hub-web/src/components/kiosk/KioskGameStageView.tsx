@@ -16,7 +16,7 @@ import { PennyArm, PennyBody, RookieArm, RookieBody, StageDesk, StageSet, WaltAr
 // under the bus countdown, a ringing timer, the PIN pad and a camera, which
 // all end the show. It is a `data-kiosk-overlay`, so celebrations and cheers
 // hold back, and a dialog, so the resting clock and the picture frame stay
-// away; pop-ups wait behind it.
+// away; calm pop-ups wait behind it, and an urgent one ends the show (KioskPopups).
 //
 // Light on the tablet: each character is a flat picture that is only moved
 // (transforms and opacity, no filters), and a mouth changes at most twelve
