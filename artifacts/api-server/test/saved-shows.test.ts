@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SHOW_CUES, createLimit, encodeAdpcm, newShareToken, parsePlayedShow, shareTokenHash, shareUntil, showLineId, trimQuiet } from "../src/lib/savedShowRules";
-import { WATCH_HEADERS } from "../src/lib/watchPage";
+import { WATCH_HEADERS, setWatchHeaders } from "../src/lib/watchPage";
 import { cutClips, decodeAdpcm } from "../../home-hub-web/src/lib/showReplay.ts";
 import { GAME_SOUND_MS } from "../../home-hub-web/src/lib/kioskGameSounds.ts";
 
@@ -79,6 +79,12 @@ const limit = createLimit(2, 1000);
 assert.deepEqual([limit("a", 0), limit("a", 1), limit("a", 2), limit("b", 2), limit("a", 1001)], [true, true, false, true, true]);
 
 // The page a link opens.
+{
+  const set: Record<string, string> = {};
+  setWatchHeaders({ setHeader: (name: string, value: string) => { set[name] = value; } } as never);
+  assert.deepEqual(set, WATCH_HEADERS);
+  assert.match(readFileSync("src/app.ts", "utf8"), /watch\.html`\)\) \{\s+setWatchHeaders\(res\);/, "the static files send them too, for an odd spelling of the address");
+}
 const policy = WATCH_HEADERS["Content-Security-Policy"];
 assert.match(policy, /default-src 'none'/);
 assert.match(policy, /frame-ancestors 'none'/);

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
+import { householdZones } from "../lib/householdClock";
 import { resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { SavedShowsNeedMigration, saveShow } from "../lib/savedShows";
 import { createLimit, parsePlayedShow } from "../lib/savedShowRules";
@@ -27,7 +28,9 @@ router.post("/kiosk/shows/played", requireKioskPairing, async (req, res) => {
       res.status(400).end();
       return;
     }
-    const outcome = await saveShow(householdId, played, timeZone);
+    // The household's own zone when it's known, so a screen can't name another day's show; "UTC" there means not known.
+    const stored = (await householdZones([householdId])).get(householdId);
+    const outcome = await saveShow(householdId, played, stored && stored !== "UTC" ? stored : timeZone);
     // Counts only: never a line, a name or a team.
     req.log.info({ event: "show_played", kind: played.kind, outcome: outcome.saved, lines: played.lines.length, missing: outcome.missing.length }, "Saved shows");
     res.json({ forget: outcome.missing });

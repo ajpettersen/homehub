@@ -196,6 +196,10 @@ try {
     const statuses = [];
     for (let i = 0; i < 31; i++) statuses.push((await shared(token)).status);
     assert.deepEqual([statuses.slice(0, 30).every(status => status === 404), statuses[30]], [true, 429]);
+    // Made-up links by the hundred don't use up anybody else's.
+    const flood = await Promise.all(Array.from({ length: 400 }, (_, i) => shared(i % 2 ? "junk" : crypto.randomBytes(32).toString("base64url"))));
+    assert.ok(flood.every(each => each.status === 404), "each says only that it doesn't work");
+    assert.equal((await shared(crypto.randomBytes(32).toString("base64url"))).status, 404, "and the next link still gets its answer");
   }
 
   // ── How much is kept ──

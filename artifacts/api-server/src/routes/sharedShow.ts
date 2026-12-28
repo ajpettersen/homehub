@@ -7,11 +7,12 @@ import { createLimit, shareTokenHash } from "../lib/savedShowRules";
 // never the address, so it's in no log. A wrong, ended, turned-off or
 // malformed link, and saving not switched on, all get the same answer.
 //
-// The limits are by link and for the whole server, never by visitor address
-// (see CLAUDE.md on why addresses can't be trusted here).
+// The limit is by link, never by visitor address (see CLAUDE.md on why
+// addresses can't be trusted here), and there's none for the whole server:
+// anyone could use that up with made-up links and lock relatives out. A
+// made-up link costs one look in a unique index, like a made-up session cookie.
 const router = Router();
 
-const everyone = createLimit(300, 60_000);
 const oneLink = createLimit(30, 60_000);
 
 function notHere(res: Response): void {
@@ -23,10 +24,6 @@ async function answer(req: Request, res: Response, send: (hash: string) => Promi
   res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  if (!everyone()) {
-    res.status(429).json({ error: "Too many people are watching. Try again in a minute." });
-    return;
-  }
   const hash = shareTokenHash((req.body as { token?: unknown } | undefined)?.token);
   try {
     if (!hash) return notHere(res);

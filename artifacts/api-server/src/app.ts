@@ -10,7 +10,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { serializeRequestForLog } from "./lib/requestLogging";
 import { CLIENT_ERROR_BODY_LIMIT } from "./lib/kioskClientErrors";
-import { serveWatchPage } from "./lib/watchPage";
+import { serveWatchPage, setWatchHeaders } from "./lib/watchPage";
 
 const app: Express = express();
 
@@ -124,6 +124,8 @@ if (process.env.NODE_ENV === "production") {
         if (filePath.endsWith(`${path.sep}index.html`)) {
           // "/" itself is served from here: re-checked every time, like the fallback below.
           res.setHeader("Cache-Control", "no-cache");
+        } else if (filePath.endsWith(`${path.sep}watch.html`)) {
+          setWatchHeaders(res);
         } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
         } else if (filePath.includes(`${path.sep}kiosk-wake${path.sep}`)) {

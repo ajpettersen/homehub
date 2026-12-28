@@ -20,10 +20,15 @@ export const WATCH_HEADERS: Readonly<Record<string, string>> = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 
-/** Before the static files, so /watch.html can't be had without the headers. */
+/** The headers above, on this answer. */
+export function setWatchHeaders(res: Response): void {
+  for (const [name, value] of Object.entries(WATCH_HEADERS)) res.setHeader(name, value);
+}
+
+/** Before the static files. An odd spelling of the address (/%77atch.html) reaches those instead, which set the same headers (app.ts). */
 export function serveWatchPage(app: Express, staticDir: string): void {
   const send = (res: Response) => {
-    for (const [name, value] of Object.entries(WATCH_HEADERS)) res.setHeader(name, value);
+    setWatchHeaders(res);
     // sendFile would otherwise set its own Cache-Control.
     res.sendFile("watch.html", { root: staticDir, cacheControl: false, etag: false, lastModified: false });
   };
