@@ -71,7 +71,7 @@ export function privateReason(title: string): string | null {
 // ── Only what it knows ──────────────────────────────────────────────────────
 //
 // The words above can't list every medicine, or every way to write that the
-// parents are away. So an event, a reminder or a countdown is said only when
+// parents are away. So an event, a reminder, a meal, a departure or a countdown is said only when
 // every word in it is on its list below (kids' first names aside), and is left
 // out otherwise. Add a word only when it's harmless next to every other one.
 
@@ -79,8 +79,10 @@ const LITTLE = "a an and at by for from in is it my of on our the this to with y
 const SPORTS = "basketball hockey soccer football baseball softball volleyball lacrosse wrestling gymnastics tennis track swim swimming skating skate karate taekwondo dance ballet piano violin guitar drum choir band robotics chess art theater cheer".split(" ");
 const EVENT_WORDS = new Set([...LITTLE, ...SPORTS, ..."practice game games match meet tournament tryouts scrimmage recital lesson lessons class concert rehearsal club team performance play show camp cub boy girl scout scouts pack troop den meeting council school field trip picture day days library book books fair science spirit week pajama gym crazy hair tell sport court rink pool field family kids cousins friends movie night birthday party playdate sleepover zoo museum park sledding ice bowling church sunday youth group bike beach".split(" ")]);
 const REMINDER_WORDS = new Set([...LITTLE, ...SPORTS, ..."bring pack wear grab get take return put practice read feed charge finish remember don't forget library book books backpack bag gym shoes sneakers boots snow pants mittens gloves hat scarf coat jacket water bottle lunch box lunchbox homework folder planner project permission slip show tell instrument trumpet flute clarinet recorder music swimsuit goggles towel cleats skates helmet stick ball jersey uniform shin guards racket door sweatshirt pajama day picture spelling math reading science fish dog cat hamster ipad tablet chromebook".split(" ")]);
+const DEPARTURE_WORDS = new Set([...LITTLE, ...SPORTS, ..."school bus carpool car pool drop drop-off dropoff leave leaving walk bike practice morning elementary middle high preschool kindergarten daycare".split(" ")]);
 const COUNTDOWN_WORDS = new Set([...LITTLE, ..."beach lake cabin ski camping family trip vacation birthday party christmas eve new year years day halloween thanksgiving easter valentine's hanukkah fourth july summer winter spring fall break first last school camp zoo water park disney disneyland disneyworld field season opener opening sledding snow".split(" ")]);
-const LISTS = { event: EVENT_WORDS, reminder: REMINDER_WORDS, countdown: COUNTDOWN_WORDS } as const;
+const MEAL_WORDS = new Set([..."a and with of the on in or style homemade".split(" "), ..."taco tacos bowl bowls pizza pizzas pasta spaghetti meatball meatballs lasagna ravioli tortellini alfredo mac cheese cheesy macaroni noodle noodles ramen soup stew chili chicken turkey beef steak pork ham bacon sausage sausages brat brats hot dog dogs burger burgers cheeseburger cheeseburgers sloppy joe joes meatloaf roast ribs wings nuggets tenders strips fish salmon shrimp tuna cod tilapia sticks rice beans bean corn potato potatoes mashed baked fries tots salad caesar vegetables veggies veggie broccoli carrots green peas peppers pepper onion onions mushroom mushrooms tomato tomatoes spinach zucchini squash cauliflower asparagus cucumber avocado guacamole salsa quesadilla quesadillas burrito burritos enchilada enchiladas fajita fajitas nachos wrap wraps sandwich sandwiches grilled blt sub subs panini bread garlic toast biscuit biscuits rolls roll bun buns stir fry fried teriyaki orange curry lo mein dumplings egg eggs scrambled omelet omelets quiche casserole hotdish tater pot pie shepherd's kabobs skewers barbecue bbq pulled sheet pan slow cooker crockpot instant grill smoked honey lemon herb ranch buffalo parmesan parm italian mexican greek asian white red black brown sweet sour sauce gravy pesto marinara butter pancake pancakes waffle waffles french oatmeal cereal granola yogurt parfait parfaits fruit berries blueberry strawberry banana apple apples cinnamon chocolate chip muffin muffins bagel bagels hash browns smoothie smoothies milk cream crispy loaded stuffed mini make-your-own diy breakfast leftovers cake cookies cornbread crackers applesauce syrup".split(" ")]);
+const LISTS = { event: EVENT_WORDS, reminder: REMINDER_WORDS, countdown: COUNTDOWN_WORDS, meal: MEAL_WORDS, departure: DEPARTURE_WORDS } as const;
 
 const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[‘’]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
 const nameWords = (names: readonly string[]) => new Set(names.flatMap(name => { const first = wordsOf(name)[0]; return first ? [first, `${first}'s`] : []; }));
@@ -95,12 +97,13 @@ export function onlyKnownWords(text: string, list: keyof typeof LISTS, kids: rea
 /** A kid's sport with who or where it's against ("Basketball vs Eagles", "Hockey game at Lincoln"): just the sport, or null. */
 export function sportOnly(title: string): string | null {
   const match = new RegExp(`^((?:${SPORTS.join("|")})(?: (?:practice|game|match|meet|tournament|scrimmage))?)\\s*(?:vs?\\.?|@|at|against)\\s+(.+)$`, "iu").exec(title.trim());
-  return match && !/cancel|postpone|moved|maybe|tbd|\bno\b|\boff\b|\bnot\b|\bif\b/iu.test(match[2]!) ? match[1]! : null;
+  return match ? match[1]! : null;
 }
 
-const NOT_A_MEAL = /(?<!\p{L})(?:mom|mommy|mama|dad|daddy|papa|parents?|grand\p{L}*|nana|gran|aunt\p{L}*|uncle|kids?|kid's|we|we're|us|out|away|gone|alone|leaving|travel\p{L}*|flight|airport|fly\p{L}*|hotel|at|stomach|tummy|bug|puke|fever|nausea|chemo|bland|fast(?:ing)?|party|funeral|date|friends?)(?!\p{L})/iu;
-/** Whether a planned meal is only food as far as the words show: nobody's plans, nobody's health, no parent's name. */
-export function mealIsFood(meal: string, parents: readonly string[]): boolean {
-  const names = nameWords(parents);
-  return !privateReason(meal) && !NOT_A_MEAL.test(meal) && !wordsOf(meal).some(part => names.has(part));
+/** Whether a planned meal or a school breakfast is only food: every word on the list, no names, no numbers. */
+export function mealIsFood(meal: string): boolean {
+  return !privateReason(meal) && !/\d/.test(meal) && onlyKnownWords(meal.replace(/make-your-own/gi, "diy"), "meal", []);
 }
+
+/** A title that says it isn't on, or not as written ("Hockey practice (cancelled)"). Judged on the whole title, brackets too. */
+export const NOT_ON = /cancel|postpone|resched|rained out|snowed out|called off|\b(?:moved|maybe|tentative|tbd|tba|skip|skipping|no|not|off|if|instead|won't|can't)\b/iu;

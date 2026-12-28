@@ -4,7 +4,7 @@ import { alertUntil, activeWeatherAlerts } from "../components/kiosk/weatherAler
 import { clockText } from "../components/kiosk/departureTimes.ts";
 import { NO_SCHOOL, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
 import { isOwnLine } from "./kioskOwnLines.ts";
-import { mealIsFood, onlyKnownWords, privateReason, sportOnly } from "./kioskNewsPrivacy.ts";
+import { NOT_ON, mealIsFood, onlyKnownWords, privateReason, sportOnly } from "./kioskNewsPrivacy.ts";
 import { LINKISH, listenedForWord, plainText, tidyText } from "./showWords.ts";
 
 // ── What the family news knows (lib/kioskNewsShow.ts says it) ───────────────
@@ -104,7 +104,7 @@ export interface NewsFacts {
 }
 
 export interface NewsInput {
-  summary: Pick<KioskSummary, "today" | "familyName" | "calendar" | "weather" | "weatherAlerts" | "school" | "schoolMorning" | "kids" | "people" | "meals" | "countdowns" | "occasions" | "game" | "routineDay"> & { departures?: ReadonlyArray<{ name: string; time: string }>; reminders?: ReadonlyArray<{ title: string; personName: string | null; doneToday: boolean }> };
+  summary: Pick<KioskSummary, "today" | "familyName" | "calendar" | "weather" | "weatherAlerts" | "school" | "schoolMorning" | "kids" | "meals" | "countdowns" | "occasions" | "game" | "routineDay"> & { departures?: ReadonlyArray<{ name: string; time: string }>; reminders?: ReadonlyArray<{ title: string; personName: string | null; doneToday: boolean }> };
   now: Date;
   /** This screen's isSchoolDay for today. */
   schoolDay: boolean;
@@ -138,7 +138,7 @@ type Person = { id: string; name: string };
 /** The event as the news may say it, null when it's left out. */
 export function newsEvent(event: KioskEvent, kids: readonly Person[], day: string): NewsEvent | null {
   // Only what the server sorted as the family's; one it didn't sort is left out too.
-  if (event.kind !== "family") return null;
+  if (event.kind !== "family" || NOT_ON.test(event.title)) return null;
   const names = kids.map(kid => kid.name.trim().split(/\s+/)[0]).filter(Boolean);
   const named = names.length ? new RegExp(`(?<!\\p{L})(?:${names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:['’]s)?(?!\\p{L})`, "giu") : null;
   // A kid called Will or Bill isn't a private word; everything else is judged as written, brackets and all.
@@ -257,7 +257,7 @@ function schoolFact(input: NewsInput): NewsFacts["school"] {
   const menu = schoolMorning?.breakfasts?.[0]?.items ?? school?.menuWeek?.flatMap(week => week.days).find(entry => entry.date === today)?.items ?? [];
   // One school's menu only: with several, it isn't everyone's breakfast.
   const oneMenu = (schoolMorning?.breakfasts?.length ?? 0) <= 1 && (school?.menuWeek?.length ?? 0) <= 1;
-  const breakfast = oneMenu ? menu.map(item => (mealIsFood(item, []) ? sayable(item, 40) : null)).find(item => item !== null) ?? null : null;
+  const breakfast = oneMenu ? menu.map(item => (mealIsFood(item) ? sayable(item, 40) : null)).find(item => item !== null) ?? null : null;
   const kind = day?.kind === "late" || day?.kind === "early" ? day.kind : "day";
   return {
     kind, rotationDay, breakfast,
@@ -267,7 +267,7 @@ function schoolFact(input: NewsInput): NewsFacts["school"] {
 }
 
 /** A headline that isn't for breakfast with kids: the private words (money, courts, injuries), and these. */
-const GROWN_UP_NEWS = /(?<!\p{L})(?:suspen\p{L}*|ban|banned|bets?|odds|parlay|gambl\p{L}*|kill\p{L}*|shoot(?:ing)?|shot dead|gun|crash\p{L}*|assault\p{L}*|abus\p{L}*|charg\p{L}*|accus\p{L}*|alleg\p{L}*|scandal|drugs?|steroid\p{L}*|weed|alcohol|drunk|surger\p{L}*|torn|acl|out for|season-ending|fined?|feud|slams?|rips?|blasts?|hell|damn|sex\p{L}*|domestic|war|bomb\p{L}*|terror\p{L}*|mourn\p{L}*|tragic|tragedy)(?!\p{L})/iu;
+const GROWN_UP_NEWS = /(?<!\p{L})(?:suspen\p{L}*|ban|banned|dies?|dead|deadly|dying|coma|stroke|fatal\p{L}*|hospital\p{L}*|falls?|collaps\p{L}*|passes away|passed|late|memory|heart|ill|illness|bets?|odds|parlay|gambl\p{L}*|kill\p{L}*|shoot(?:ing)?|shot dead|gun|crash\p{L}*|assault\p{L}*|abus\p{L}*|charg\p{L}*|accus\p{L}*|alleg\p{L}*|scandal|drugs?|steroid\p{L}*|weed|alcohol|drunk|surger\p{L}*|torn|acl|out for|season-ending|fined?|feud|slams?|rips?|blasts?|hell|damn|sex\p{L}*|domestic|war|bomb\p{L}*|terror\p{L}*|mourn\p{L}*|tragic|tragedy)(?!\p{L})/iu;
 
 /** …and it must be the kind a child follows: somebody played, won, scored or set a record. Contracts, coaches and trades are skipped. */
 const KID_NEWS = /(?<!\p{L})(?:wins?|won|beats?|beating|victory|scor(?:e|es|ed|ing)|goals?|touchdowns?|dunks?|home runs?|hat trick|shutout|overtime|comeback|streak|record|playoffs?|championship|champions?|title|gold|medals?|all-stars?|buzzer-beater|undefeated)(?!\p{L})/iu;
@@ -294,10 +294,9 @@ export function newsFacts(input: NewsInput): NewsFacts {
     .map(text => sayable(text, 100)).filter((text): text is string => text !== null).slice(0, 2);
   const school = schoolFact(input);
   const kind = dow === 0 || dow === 6 ? "weekend" : school?.kind === "off" ? "noSchool" : school ? "school" : "plain";
-  const parents = (summary.people ?? []).filter(person => !(summary.kids ?? []).some(kid => kid.id === person.id)).map(person => person.name);
   const meal = (type: string) => {
     const planned = summary.meals.find(entry => entry.dayOfWeek === dow && entry.mealType === type)?.meal;
-    return planned && mealIsFood(planned, parents) ? sayable(planned) : null;
+    return planned && mealIsFood(planned) ? sayable(planned) : null;
   };
   const minutesNow = now.getHours() * 60 + now.getMinutes();
   const kids = (summary.kids ?? []).map(kid => firstName(kid.name));
@@ -317,10 +316,10 @@ export function newsFacts(input: NewsInput): NewsFacts {
     school,
     leaving: (summary.departures ?? []).map(entry => ({ entry, minutes: Number(entry.time.slice(0, 2)) * 60 + Number(entry.time.slice(3, 5)) }))
       .filter(({ minutes }) => minutes > minutesNow && minutes < 12 * 60).sort((a, b) => a.minutes - b.minutes)
-      .flatMap(({ entry }) => { const name = privateReason(entry.name) ? null : sayable(entry.name, 40); const time = clockWords(entry.time); return name && time ? [{ name, time }] : []; }).slice(0, 2),
+      .flatMap(({ entry }) => { const name = privateReason(entry.name) || !onlyKnownWords(entry.name, "departure", (summary.kids ?? []).map(kid => kid.name)) ? null : sayable(entry.name, 40); const time = clockWords(entry.time); return name && time ? [{ name, time }] : []; }).slice(0, 2),
     reminders: (summary.reminders ?? []).flatMap(reminder => {
       const who = reminder.personName ? firstName(reminder.personName) : null;
-      const title = reminder.doneToday || !who || !kids.includes(who) || privateReason(reminder.title) || !onlyKnownWords(reminder.title.replace(EMOJI, " "), "reminder", (summary.kids ?? []).map(kid => kid.name)) ? null : sayable(reminder.title);
+      const title = reminder.doneToday || !who || !kids.includes(who) || privateReason(reminder.title) || /\d/.test(reminder.title) || !onlyKnownWords(reminder.title.replace(EMOJI, " "), "reminder", (summary.kids ?? []).map(kid => kid.name)) ? null : sayable(reminder.title);
       return who && title ? [{ who, title }] : [];
     }).slice(0, 6),
     occasions: (summary.occasions ?? []).filter(entry => entry.daysAway === 0 || entry.daysAway === 1)

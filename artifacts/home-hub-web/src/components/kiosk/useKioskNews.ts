@@ -12,6 +12,12 @@ function newsOn(now: number): boolean {
 }
 
 /**
+ * No headlines for now (security review, 2026-12-27): a word list can't promise that one about a death or an injury
+ * never reaches the kids. The teams' own games are still said.
+ */
+const NEWS_HEADLINES = false as boolean;
+
+/**
  * The family news while it's on offer (lib/kioskNewsShow.ts), else null: the
  * same shape as a game with a supplied show, so the game pop-up, the button,
  * the player and the stage take it as they are (useKioskGameChant). The words
@@ -36,7 +42,7 @@ export function useKioskNews(input: {
   const [headlines, setHeadlines] = useState<{ day: string; items: Array<{ headline: string }> } | null>(null);
   const asked = useRef("");
   useEffect(() => {
-    if (!open || asked.current === day) return;
+    if (!NEWS_HEADLINES || !open || asked.current === day) return;
     asked.current = day;
     void fetch("/api/kiosk/sports-news", { cache: "no-store" })
       .then(response => (response.ok ? response.json() as Promise<{ available?: unknown; items?: unknown }> : null))

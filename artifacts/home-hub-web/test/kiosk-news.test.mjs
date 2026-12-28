@@ -386,13 +386,19 @@ if (process.env.NEWS_SAMPLES) {
   for (const name of ["Vegas", "Mom and Dad to Cancun", "Baby arrives", "Knee replacement", "Pat's last day"]) assert.deepEqual(newsFacts(alter(quiet, { countdowns: [{ id: "c", name, date: "", daysLeft: 8, emoji: null, source: "countdown" }] })).countdowns, [], name);
   const countdown = source => newsFacts(alter(quiet, { countdowns: [{ id: "c", name: "Beach trip", date: "", daysLeft: 8, emoji: null, source }] })).countdowns.length;
   assert.deepEqual([countdown("countdown"), countdown("calendar")], [1, 0], "one from the calendar doesn't say whose it is");
+  const dinner = meal => newsFacts(alter(quiet, { meals: [{ id: "m", dayOfWeek: 6, mealType: "dinner", meal }] })).dinner;
+  for (const meal of ["Soft foods for Leo", "Popsicles and broth, Leo tonsils", "Liquids only", "Gluten free pizza, celiac", "Murray's for two", "D & P Murray's", "Em in Vegas, frozen pizza", "Pizza, Olsons watching Mia and Leo", "Just Mia and Leo tonight", "Neighbors bring dinner, new baby", "Pizza at 6"]) assert.equal(dinner(meal), null, meal);
+  for (const meal of ["Taco bowls", "Sheet pan chicken fajitas with peppers", "Make-your-own pizza", "Spaghetti and meatballs", "Tater tot hotdish".replace("tot ", "")]) assert.ok(dinner(meal), meal);
+  for (const title of ["Take 2 with water", "Take 1 at lunch"]) assert.deepEqual(newsFacts(alter(quiet, { reminders: [{ title, personName: "Mia", doneToday: false }] })).reminders, [], title);
+  assert.deepEqual(newsFacts(alter(busy, { departures: ["Dana airport", "Leo PT", "School bus"].map((name, i) => ({ id: `${i}`, name, time: "07:55", windowMinutes: 10, announce: true })) })).leaving.map(e => e.name), ["School bus"]);
+  for (const headline of ["Hall of Famer, three-time champion, dies", "Former Olympic champion dies at 45", "Two-time champion found dead", "Champion racer in coma after win", "Champion retires after stroke"]) assert.deepEqual(newsFacts(alter(quiet, {}, { headlines: [{ headline }] })).headlines, [], headline);
   const today = (title, people) => newsFacts(alter(quiet, { people: PEOPLE, calendar: calendar([event(title, `${quietDay}T18:00:00`, people)]) })).today.map(e => e.title);
   for (const people of [["3"], ["3", "4"], ["0"], []]) {
     for (const title of ["Dana out of town", "Dana & Pat at concert, kids with Grandma", "Grandma watching kids", "Grandma staying overnight", "Mom gone", "Pat travel", "Dana girls dinner", "Mia PT", "Ear tubes", "Pulmonology", "Stitches out", "Sleep study", "Mole removal", "Ritalin pickup", "Principal", "Suspension", "Swim, house empty", "Men's hockey game", "Vikings game Dana and Pat", "School board"]) assert.deepEqual(today(title, people), [], `${title} ${people}`);
   }
   assert.deepEqual(today("Basketball vs Eagles", ["5"]), ["Basketball"], "a kid's sport without who it's against");
   assert.deepEqual(today("Will hockey game at Lincoln", ["5"]), ["Hockey game"]);
-  for (const title of ["Basketball vs Eagles cancelled", "Hockey at Lincoln - moved"]) assert.deepEqual(today(title, ["5"]), [], title);
+  for (const title of ["Hockey practice (cancelled)", "Hockey at Lincoln rained out", "Hockey at Lincoln rescheduled", "No hockey practice", "Basketball vs Eagles cancelled", "Hockey at Lincoln - moved"]) assert.deepEqual(today(title, ["5"]), [], title);
   assert.deepEqual(today("Basketball vs Eagles", []), [], "whose isn't known");
 }
 
