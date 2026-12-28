@@ -64,7 +64,7 @@
 // "quiet" clears the calendar for it, "off" makes today a day off school. Offered from the fake morning routines' start
 // (8:00 on a day off without one, an hour before the bus on a school day) until 11 on a day off and 5 minutes before
 // the bus countdown on a school day: set __kioskFakeDay, __kioskFakeTime and __kioskFakeLeave. The shoutouts read the
-// fake stars, routines and Invest and Give (Emma's Spend is below zero, so she gets no star or money line), and the
+// fake stars (and a made-up past week of them), routines and Invest and Give (Emma's Spend is below zero, so she gets no star or money line), and the
 // bonus chores are the fake "up for grabs" ones.
 // __kioskFakeNewsItems = true: news sent in for the day (/api/kiosk/news).
 // Four plays a day: clear homehub.kiosk.newsShow (and homehub.kiosk.popups) in localStorage to see it again.
@@ -349,7 +349,7 @@
         { kind: "score", text: ["Noah's team won 32 to 28 on Saturday.", "Noah scored 8 points!"], kid: "Noah", outcome: "win" },
         { kind: "school", text: ["Friday is pajama day at the elementary school."] },
         { kind: "local", text: ["The new ice rink opens on Saturday."] },
-      ] : [] });
+      ] : [], stars: [{ memberId: "k0", earned: 85 }, { memberId: "k1", earned: 30 }] });
     }
     if (fakeMode && path === "/api/kiosk/sports-news") {
       if (window.__kioskFakeSports === "off") return fakeJson({ available: false, items: [] });

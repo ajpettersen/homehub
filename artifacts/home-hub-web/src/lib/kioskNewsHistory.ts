@@ -4,8 +4,9 @@
 // space, exploring, sports, animals, books. No deaths, wars, disasters, crime,
 // religion or party politics. A fixed list: no model, nothing fetched. Each
 // date was checked against the source beside it on 2026-12-28 (web search
-// results quoting it; where sources disagreed about the day itself, the day
-// was given another event). A day that isn't here has no history that
+// results quoting it, and all of them searched again that day; the pages
+// themselves couldn't be opened. Where most sources disagreed about the day
+// itself, it was given another event). A day that isn't here has no history that
 // morning: never add one from memory.
 //
 // Pure: test/kiosk-news.test.mjs checks the dates and the words.
@@ -32,7 +33,7 @@ export const HISTORY: Readonly<Record<string, HistoryEntry>> = {
   "01-14": { year: 2005, text: "a space probe named Huygens landed on Titan, a moon of Saturn!", source: "https://www.jpl.nasa.gov/news/nasa-and-esa-celebrate-10-years-since-titan-landing/" },
   "01-15": { year: 1967, text: "the very first Super Bowl was played, and the Green Bay Packers won it!", source: "https://www.pro-football-reference.com/super-bowl/i.htm" },
   "01-16": { year: 1978, text: "NASA announced its first astronaut class with women in it, and Sally Ride was one of them!", source: "https://www.nasa.gov/history/sally-ride-first-american-woman-in-space/" },
-  "01-17": { year: 1706, text: "Benjamin Franklin was born, and he grew up to invent the lightning rod!", source: "https://www.loc.gov/item/today-in-history/january-17" },
+  "01-17": { year: 1706, text: "Benjamin Franklin was born, and he had a bright idea: a metal rod that keeps buildings safe from lightning!", source: "https://fi.edu/en/science-and-education/benjamin-franklin/inventions" },
   "01-18": { year: 1882, text: "A. A. Milne was born, and he grew up to write Winnie the Pooh!", source: "https://www.cbc.ca/books/90-weird-and-wonderful-facts-about-winnie-the-pooh-1.4089859" },
   "01-19": { year: 2006, text: "a spacecraft named New Horizons blasted off on its way to Pluto!", source: "https://www.nasa.gov/image-article/january-19-2006-new-horizons-launches-pluto/" },
   "01-20": { year: 1930, text: "Buzz Aldrin was born, and he became the second person ever to walk on the moon!", source: "https://www.space.com/16280-buzz-aldrin.html" },

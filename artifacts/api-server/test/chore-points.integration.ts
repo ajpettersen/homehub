@@ -20,6 +20,7 @@ import {
   parseRewardWalletCents,
   redeemReward,
   requestReward,
+  starsEarnedLately,
   takeBackChorePoints,
   updateReward,
 } from "../src/lib/chorePoints";
@@ -209,6 +210,15 @@ try {
     const paidDone = await completeChore(paid.id, new Date("2026-12-04T10:00:00Z"));
     assert.equal(await awardChorePoints(tx, { householdId: H, chore: paidDone, createdBy: by }), 40);
     assert.equal(await awardChorePoints(tx, { householdId: H, chore: paidDone, createdBy: by }), 0);
+    assert.equal(await balanceOf(tx, H, SAM), 50);
+
+    // ── The past week's stars, for the family news: what was taken back, spent, given or is older isn't in it ──
+    const lately = () => starsEarnedLately(tx, H).then(kids => kids.filter(kid => kid.memberId === String(SAM)));
+    assert.deepEqual(await lately(), [{ memberId: String(SAM), earned: 50 }]);
+    await tx.execute(sql`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by, created_at) VALUES
+      (1, ${SAM}, 70, 'chore', 'Old one', 'p', now() - interval '8 days'), (1, ${SAM}, -70, 'adjustment', 'Evened out', 'p', now())`);
+    assert.deepEqual(await lately(), [{ memberId: String(SAM), earned: 50 }]);
+    assert.ok((await starsEarnedLately(tx, H)).every(kid => kid.earned > 0 && kid.memberId !== "3"), "nobody from another household, nobody with nothing");
     assert.equal(await balanceOf(tx, H, SAM), 50);
 
     // ── Rewards: a request can never take the balance below zero ─────────

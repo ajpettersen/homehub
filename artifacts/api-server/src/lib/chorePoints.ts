@@ -171,6 +171,26 @@ export async function childPointSummaries(ex: Executor, householdId: number) {
 }
 
 /**
+ * What each kid earned in the last seven days from chores and routines, for
+ * the wall screen's family news: only kids with something. A completion taken
+ * back isn't in it, and nothing spent, lost or adjusted is.
+ */
+export async function starsEarnedLately(ex: Executor, householdId: number): Promise<Array<{ memberId: string; earned: number }>> {
+  const rows = await ex.select({
+    memberId: pointTransactionsTable.memberId,
+    total: sql<string>`sum(${pointTransactionsTable.points})`,
+  }).from(pointTransactionsTable).innerJoin(familyMembersTable, eq(familyMembersTable.id, pointTransactionsTable.memberId)).where(and(
+    eq(pointTransactionsTable.householdId, householdId),
+    eq(familyMembersTable.householdId, householdId),
+    eq(familyMembersTable.role, "child"),
+    inArray(pointTransactionsTable.type, ["chore", "routine"]),
+    sql`${pointTransactionsTable.createdAt} > now() - interval '7 days'`,
+    sql`NOT EXISTS (SELECT 1 FROM point_transactions undo WHERE undo.reverses_id = ${pointTransactionsTable.id})`,
+  )).groupBy(pointTransactionsTable.memberId);
+  return rows.map(row => ({ memberId: String(row.memberId), earned: Number(row.total) }));
+}
+
+/**
  * Credits a completed chore's points to its assignee, if the assignee is a
  * child of this household and the chore is worth anything. Safe to call
  * again for the same completion: it then credits nothing. Returns the points

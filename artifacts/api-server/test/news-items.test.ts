@@ -36,7 +36,7 @@ assert.equal(itemsForScreen(Array.from({ length: 20 }, () => stored)).length, 8)
 const route = readFileSync("src/routes/kioskNews.ts", "utf8");
 assert.match(route, /router\.get\("\/kiosk\/news", requireKioskPairing/);
 assert.equal(route.match(/res\.json\(/g)?.length, 1);
-assert.match(route, /res\.json\(\{ items: itemsForScreen\(/, "the words sent in, and nothing else (never the gym's workouts)");
+assert.match(route, /res\.json\(\{ items: itemsForScreen\(items\), stars \}\);/, "the words sent in and the week's stars, and nothing else (never the gym's workouts)");
 assert.ok(!/gym/i.test(route));
 assert.ok(!/log\.|console/.test(route));
 

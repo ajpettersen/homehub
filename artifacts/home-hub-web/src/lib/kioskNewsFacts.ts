@@ -74,11 +74,12 @@ export type CalendarWord = "events" | "clear" | "some" | "unknown";
 export type Sky = "sun" | "partly" | "cloud" | "fog" | "rain" | "snow" | "storm";
 
 /**
- * One true thing to cheer a kid for: a goal reached, stars still to go, enough
+ * One true thing to cheer a kid for: stars earned in the last week, a goal reached, stars still to go, enough
  * for a reward, a routine done today, a routine finished several times in a
  * row, Invest money that has grown, money in the Give jar. Never a balance.
  */
 export type Shout =
+  | { kind: "earned"; stars: number }
   | { kind: "goal"; title: string | null } | { kind: "toGo"; stars: number; title: string | null } | { kind: "enough" }
   | { kind: "done"; morning: boolean } | { kind: "streak"; times: number; morning: boolean }
   | { kind: "grew"; cents: number } | { kind: "give" };
@@ -150,6 +151,8 @@ export interface NewsInput {
   items?: readonly unknown[];
   /** Kids' routines today, as Kids → Routines has them (GET /api/kiosk/routines). */
   routines?: ReadonlyArray<{ kidName: string; startsAt: string; streak: number; finished: boolean }>;
+  /** Stars each kid earned in the last seven days (GET /api/kiosk/news). */
+  stars?: readonly unknown[];
   /** The kids of GET /api/kiosk/money. */
   money?: readonly unknown[];
   wakeName?: string | null;
@@ -388,8 +391,9 @@ function householdTitle(title: unknown, list: "chore" | "reward"): string | null
 /**
  * What there is to cheer each kid for, from what the wall screen already
  * shows: stars and goals (summary.points), routines, and Invest and Give (Kids
- * → Money). Each kid's own only, never next to another's. A kid who owes
- * anything has no star or money facts, and nothing says so.
+ * → Money), and the stars earned this past week. Each kid's own only, never
+ * next to another's. A kid who owes anything has no goal, reward or money
+ * facts, and nothing says so; stars earned are true either way.
  */
 function shoutoutsFact(input: NewsInput): NewsFacts["shoutouts"] {
   const { points } = input.summary;
@@ -403,6 +407,8 @@ function shoutoutsFact(input: NewsInput): NewsFacts["shoutouts"] {
     const money = (input.money ?? []).find(entry => (entry as { memberId?: unknown } | null)?.memberId === kid.id) as { toSplit?: unknown; spend?: unknown; give?: unknown; invest?: { growth?: unknown } } | undefined;
     const owes = [stars?.balance, money?.toSplit, money?.spend, money?.give].some(amount => typeof amount === "number" && amount < 0);
     const facts: Shout[] = [];
+    const earned = ((input.stars ?? []).find(entry => (entry as { memberId?: unknown } | null)?.memberId === kid.id) as { earned?: unknown } | undefined)?.earned;
+    if (whole(earned) && earned > 0) facts.push({ kind: "earned", stars: earned });
     // A waiting request holds its stars: neither "you did it" nor "to go" would be quite true.
     if (!owes && stars && !stars.waiting && whole(stars.available) && stars.available > 0) {
       if (stars.goal && whole(stars.goal.cost) && stars.goal.cost > 0) {

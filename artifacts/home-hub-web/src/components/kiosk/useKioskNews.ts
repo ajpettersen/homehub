@@ -45,8 +45,8 @@ export function useKioskNews(input: {
   const shown = newsOn(now.getTime()) ? summary : null;
   const day = shown?.today ?? "";
 
-  // What a parent or the assistant sent in for today (GET /api/kiosk/news): every two minutes, only in the morning.
-  const [sent, setSent] = useState<{ day: string; items: readonly unknown[] } | null>(null);
+  // What a parent or the assistant sent in for today, and the stars earned this past week (GET /api/kiosk/news): every two minutes, only in the morning.
+  const [sent, setSent] = useState<{ day: string; items: readonly unknown[]; stars: readonly unknown[] } | null>(null);
   const morning = shown !== null && now.getHours() >= 6 && now.getHours() < 11;
   useEffect(() => {
     if (!morning) return;
@@ -54,8 +54,8 @@ export function useKioskNews(input: {
     const ask = () => {
       if (document.visibilityState === "hidden") return;
       void fetch(`/api/kiosk/news?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, { cache: "no-store" })
-        .then(response => (response.ok ? response.json() as Promise<{ items?: unknown }> : null))
-        .then(body => { if (!gone && body) setSent({ day, items: Array.isArray(body.items) ? body.items : [] }); })
+        .then(response => (response.ok ? response.json() as Promise<{ items?: unknown; stars?: unknown }> : null))
+        .then(body => { if (!gone && body) setSent({ day, items: Array.isArray(body.items) ? body.items : [], stars: Array.isArray(body.stars) ? body.stars : [] }); })
         // The news plays without them.
         .catch(() => undefined);
     };
@@ -103,13 +103,14 @@ export function useKioskNews(input: {
   const wakeName = useSyncExternalStore(onListenedName, listenedName);
   const minute = Math.floor(now.getTime() / 60_000);
   const items = today?.items;
+  const stars = today?.stars;
   const fresh = useMemo(() => {
     if (!shown || until === null) return null;
     // The screen's own day only: at midnight the last summary is still yesterday's.
     if (shown.today !== now.toLocaleDateString("en-CA")) return null;
-    const facts = newsFacts({ summary: { ...shown, departures: [...departures] }, now, schoolDay, everyoneHome, items, routines, money: shown.money && money?.day === shown.today ? money.kids : [], wakeName, headlines: headlines?.day === shown.today ? headlines.items : [] });
+    const facts = newsFacts({ summary: { ...shown, departures: [...departures] }, now, schoolDay, everyoneHome, items, stars, routines, money: shown.money && money?.day === shown.today ? money.kids : [], wakeName, headlines: headlines?.day === shown.today ? headlines.items : [] });
     return newsGame(facts, until, now.getTime(), newsCursorsNow(shown.today));
-  }, [shown, until, minute, schoolDay, everyoneHome, headlines, items, departures, routines, money, wakeName]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, until, minute, schoolDay, everyoneHome, headlines, items, stars, departures, routines, money, wakeName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A show under way stays as it began, with its Stop, through a missed refresh; the player ends it by the window's end.
   const { playing } = useGameHype();
