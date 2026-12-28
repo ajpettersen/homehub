@@ -159,7 +159,8 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
   const per = Math.floor(SHOW_TOTAL_CHARS / SHOW_LINES_MAX);
   const longest = parse(body({ lines: Array.from({ length: SHOW_LINES_MAX }, (_, i) => ({ role: i % 2 ? "cohost" : "host", text: `${String.fromCharCode(65 + i)}${"a ".repeat(per)}`.slice(0, per - 1) + "." })) }));
   assert.ok(longest.ok);
-  const lineup = hypeLines(hypeLineup(family)).length;
+  // The lineup is mixed up on each play: the longest of many.
+  const lineup = Math.max(...Array.from({ length: 5_000 }, () => hypeLines(hypeLineup(family, Math.random)).length));
   const parts = lineup + SHOW_LINES_MAX + 2; // and "Skol!" by each of the two
   assert.ok(parts <= 33, `${parts} parts at most, as lib/voiceLimits.ts says`);
   const game = chantGame({ teamShort: "Vikings", sport: "football", startsAt: START, skol: true, show: longest.value.lines })!;
@@ -167,7 +168,7 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
   let now = NOW.getTime();
   let refused = 0;
   for (let show = 0; show < 3; show++, now += 3 * 60 * MINUTE) {
-    for (const line of hypeShowLines(game, family)) {
+    for (const line of hypeShowLines(game, family, Math.random)) {
       for (let part = 0; part < (line.role ? 1 : speechParts(line.text).length); part++) if (!takeVoiceSlot(HYPE_SPEECH_RULES, 77_001, now)) refused++;
       now += hypeLineMs(line.text) / 2; // even at twice the usual pace
     }

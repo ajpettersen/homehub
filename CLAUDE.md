@@ -687,8 +687,11 @@ swallowed for
     "vikings"`. Tests: `test:kiosk-game-hype` (web), `test:game-hype-speech`
     (api-server).
   - **Family starting lineup** (AJ, 2026-12-26: "a pre game show"): the hype
-    opens with "At left couch, Holden!…" for each kid, oldest first
-    (`LINEUP_POSITIONS`), then the parents as coaches (`hypeLineup` /
+    opens with "At left couch, Holden!…" for each kid, then the parents as
+    coaches, mixed up on every play (AJ, 2026-12-27): the order, who plays
+    what (`LINEUP_POSITIONS`) and the first and last words
+    (`LINEUP_OPENERS` / `LINEUP_CLOSERS`, right at any time of day), so its
+    audio is made afresh each play (`hypeLineup` /
     `hypeShow`; first names from the summary's `kids` and `people`, plain
     letters only; no kids = just the script). About 85 seconds with a script.
     `GAME_SPEECHES` (AJ, same day) holds a fixed speech for one real game by
