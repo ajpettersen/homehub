@@ -49,6 +49,6 @@ assert.match(source("src/components/shows/ShowReplayView.tsx"), /from "@\/compon
 assert.match(source("src/components/kiosk/KioskGameStage.tsx"), /<StageView stage=\{stage\} familyName=\{familyName\} onStop=\{stopGameHype\} leaveMs=\{STAGE_LEAVE_MS\} \/>/);
 // Sharing says what it gives away before there's a link.
 const list = source("src/components/shows/SavedShows.tsx");
-assert.match(list, /Anyone with the link can watch without signing in, and hear the kids' names and the family's plans/);
+assert.match(list, /Anyone with the link can watch without signing in, and see and hear the kids' names and the family's plans/);
 assert.doesNotMatch(source("src/pages/Kiosk.tsx") + source("src/components/kiosk/KioskGameStage.tsx"), /saved-shows|SavedShows/, "nothing new on the wall screen");
 console.log("show replay tests passed");

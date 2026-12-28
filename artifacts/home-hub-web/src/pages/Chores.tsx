@@ -1255,7 +1255,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
             onClick={() => setView(id)}
             className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl px-2 sm:px-3 text-sm font-bold transition-colors ${view === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
           >
-            <Icon className="hidden sm:block h-4 w-4 shrink-0" aria-hidden="true" /> {label}
+            <Icon className="hidden sm:block md:hidden lg:block h-4 w-4 shrink-0" aria-hidden="true" /> {label}
           </button>
         ))}
       </div>}

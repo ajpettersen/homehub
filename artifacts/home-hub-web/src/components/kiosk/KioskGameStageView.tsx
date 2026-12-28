@@ -34,6 +34,7 @@ const BLINK_MS = 1_300;
 
 /** With this much wall above the picture (a screen on its end) the camera stays put: faces are big already, and a close-up would push the desk's name off the side. */
 const TALL_LIFT = 150;
+// A replay whose stage is narrower than the picture keeps it still too (`cropped`), so nobody is cut in half. The wall screen never does.
 
 function useCalm(): { calm: boolean; warm: boolean } {
   const [warm, setWarm] = useState(tabletWarm);
@@ -80,16 +81,16 @@ function setMouth(face: Element, shape: MouthShape): void {
 }
 
 /** The picture's box in the scene: as tall as the scene, or as wide on a tall screen, always standing on the bottom edge. */
-function useBox(scene: React.RefObject<HTMLDivElement | null>): { width: number; height: number; lift: number } {
-  const [box, setBox] = useState({ width: 0, height: 0, lift: 0 });
+function useBox(scene: React.RefObject<HTMLDivElement | null>): { width: number; height: number; lift: number; cropped: boolean } {
+  const [box, setBox] = useState({ width: 0, height: 0, lift: 0, cropped: false });
   useLayoutEffect(() => {
     const element = scene.current;
     if (!element) return;
     const measure = () => {
       const scale = Math.min(element.clientHeight / STAGE_H, element.clientWidth / 800);
       if (!(scale > 0)) return;
-      const next = { width: Math.round(STAGE_W * scale), height: Math.round(STAGE_H * scale), lift: Math.max(0, Math.round(element.clientHeight / scale - STAGE_H)) };
-      setBox(old => old.width === next.width && old.height === next.height && old.lift === next.lift ? old : next);
+      const next = { width: Math.round(STAGE_W * scale), height: Math.round(STAGE_H * scale), lift: Math.max(0, Math.round(element.clientHeight / scale - STAGE_H)), cropped: STAGE_W * scale > element.clientWidth + 1 };
+      setBox(old => old.width === next.width && old.height === next.height && old.lift === next.lift && old.cropped === next.cropped ? old : next);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -179,7 +180,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs,
     >
       <div ref={scene} className="relative min-h-0 min-w-0 flex-1 overflow-hidden" aria-hidden>
         {box.width > 0 && (
-          <div data-stage-cam className="absolute bottom-0" style={{ width: box.width, height: box.height, left: `calc(50% - ${box.width / 2}px)`, transform: stageCamera(line, calm || box.lift > TALL_LIFT) }}>
+          <div data-stage-cam className="absolute bottom-0" style={{ width: box.width, height: box.height, left: `calc(50% - ${box.width / 2}px)`, transform: stageCamera(line, calm || box.lift > TALL_LIFT || (!!controls && box.cropped)) }}>
             <StageSet c={c} sport={stage.sport} lift={box.lift} news={stage.news} />
             <Character who="rookie" talking={isTalking("rookie")} raised={raised} calm={calm} rookieIn={rookieIn}
               body={<RookieBody c={c} sport={stage.sport} />} arm={<RookieArm c={c} />} />
@@ -192,7 +193,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs,
       {/* The words being said, whole (they get smaller to fit), and Stop, always in this corner. */}
       {/* A replay's buttons go under the words; on a phone held sideways both go beside the stage. */}
       <div className={controls
-        ? "flex h-[clamp(15rem,34%,22rem)] shrink-0 flex-col gap-3 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 text-white sm:px-8 [@media(max-height:500px)]:h-auto [@media(max-height:500px)]:w-[48%] [@media(max-height:500px)]:px-4"
+        ? "flex h-[clamp(15rem,34%,22rem)] shrink-0 flex-col gap-3 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 text-white sm:px-8 [@media(max-height:500px)]:h-auto [@media(max-height:500px)]:w-[48%] [@media(max-height:500px)]:pl-4 [@media(max-height:500px)]:pr-[max(1rem,env(safe-area-inset-right))]"
         : "flex h-[clamp(11rem,25%,21rem)] shrink-0 items-stretch gap-6 px-8 py-5 text-white"}
         style={{ background: c.deep }}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">

@@ -10,6 +10,7 @@ export const SAVED_SHOWS_KEY = ["saved-shows"] as const;
 
 async function ask(path: string, method = "GET"): Promise<Response> {
   const response = await fetch(`/api/saved-shows${path}`, { method, credentials: "include" });
+  if (response.status >= 500 && response.status !== 503) throw new Error("Something went wrong. Try again.");
   if (!response.ok) throw new Error(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? "Something went wrong. Try again.");
   return response;
 }
