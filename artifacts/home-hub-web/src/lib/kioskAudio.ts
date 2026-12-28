@@ -7,6 +7,7 @@ import { noteSpeechVoice, rememberSpeech, rememberedSpeech, resetSpeechMemory } 
 import { deviceVoiceAvailable, sayOnTablet, stopTablet, tabletVoiceInUse, tabletVoiceReady } from "@/lib/deviceSpeech";
 import { isOwnLine } from "@/lib/kioskOwnLines";
 import { onSpeechRoutesChange, speechRoutes } from "@/lib/kioskSpeechRoutes";
+import type { ShowRole } from "@/lib/kioskGameChant";
 
 let context: AudioContext | null = null;
 
@@ -40,6 +41,31 @@ export function gameHypeMix(ctx: AudioContext): AudioNode {
   limiter.connect(ctx.destination);
   mixes = { ctx, into: limiter };
   return limiter;
+}
+
+let voiceTap: { ctx: AudioContext; into: AnalyserNode; samples: Float32Array<ArrayBuffer> } | null = null;
+/** The hype's voices on their way to the mix, through a meter, so the cartoon stage can move the mouth with the real sound (never the drums or the crowd). */
+function hypeVoiceInto(ctx: AudioContext): AudioNode {
+  if (voiceTap?.ctx === ctx) return voiceTap.into;
+  if (typeof ctx.createAnalyser !== "function") return gameHypeMix(ctx);
+  const meter = ctx.createAnalyser();
+  meter.fftSize = 1024;
+  meter.connect(gameHypeMix(ctx));
+  voiceTap = { ctx, into: meter, samples: new Float32Array(meter.fftSize) };
+  return meter;
+}
+
+/**
+ * How loud the hype's voice is right now (0 to about 0.4, from the sound
+ * itself), or null when there's nothing to measure: the tablet's or the
+ * browser's own voice is saying the line, or the browser has no meter.
+ */
+export function hypeVoiceLevel(): number | null {
+  if (!voiceTap || current?.onDevice) return null;
+  voiceTap.into.getFloatTimeDomainData(voiceTap.samples);
+  let sum = 0;
+  for (const sample of voiceTap.samples) sum += sample * sample;
+  return Math.sqrt(sum / voiceTap.samples.length);
 }
 
 /** True when the browser is still holding sound back until someone taps. */
@@ -495,10 +521,10 @@ type Line = {
   /** A part of the game hype (speak's `purpose`): the server also counts it against the hype's own cap. */
   hype?: boolean;
   /**
-   * A line of a supplied pregame show (speak's `role`): the host's or the co-host's. The server gives each its own
+   * A line of a supplied pregame show (speak's `role`): the host's, the co-host's or the rookie's. The server gives each its own
    * voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
    */
-  role?: "host" | "cohost";
+  role?: ShowRole;
   /** Whether the server cleared it for a voice it didn't make (clearedForDevice), asked at most once. */
   cleared?: Promise<boolean>;
   /** A device-only line: the screen's own fixed words (the alarm preview), said without asking the server. */
@@ -507,6 +533,8 @@ type Line = {
   pieceChecks?: Promise<boolean>[];
   /** Being said by the wall screen app's voice (so stopping it tells the app). */
   onTablet?: boolean;
+  /** Being said by the device's own voice, the app's or the browser's (nothing for hypeVoiceLevel to measure). */
+  onDevice?: boolean;
 };
 
 /** Tells whoever asked when the line's first sound plays (performance.now() time), once. */
@@ -649,6 +677,15 @@ async function askServerToClear(text: string): Promise<boolean> {
 /** Says it in the device's own voice: the wall screen app's, else the browser's. */
 async function sayOnDevice(line: Line, text: string, rate: number): Promise<"said" | "stopped" | "failed"> {
   if (line.cancelled) return "stopped";
+  line.onDevice = true;
+  try {
+    return await sayItOnDevice(line, text, rate);
+  } finally {
+    line.onDevice = false;
+  }
+}
+
+async function sayItOnDevice(line: Line, text: string, rate: number): Promise<"said" | "stopped" | "failed"> {
   if (tabletVoiceReady()) {
     line.onTablet = true;
     const outcome = await sayOnTablet(text, rate, () => firstSound(line, performance.now()));
@@ -818,7 +855,7 @@ async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): 
       buffer.copyToChannel(samples, 0);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(line.hype ? gameHypeMix(ctx) : ctx.destination);
+      source.connect(line.hype ? hypeVoiceInto(ctx) : ctx.destination);
       // Late (or first): start a moment from now; otherwise right after the piece before.
       if (at < ctx.currentTime + 0.02) at = ctx.currentTime + STREAM_LEAD_S;
       if (line.hype && !last) {
@@ -920,7 +957,7 @@ export function speak(
   text: string,
   owner: string | null = null,
   onFirstSound?: (at: number) => void,
-  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype"; role?: "host" | "cohost" } = {},
+  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype"; role?: ShowRole } = {},
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();

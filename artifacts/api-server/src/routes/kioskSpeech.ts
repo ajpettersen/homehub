@@ -427,7 +427,7 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     // A part of the game hype (the "Hype us up!" button): checked like any line, and made fresh
     // it also counts against the hype's own cap (HYPE_SPEECH_LIMITS).
     const hype = req.body?.hype === true;
-    // A line of a supplied pregame show (lib/gameShows.ts): the host's or the co-host's. Only a role,
+    // A line of a supplied pregame show (lib/gameShows.ts): the host's, the co-host's or the rookie's. Only a role,
     // never a voice (showSound picks it); and always moderated, whatever its words look like, since they
     // came from outside.
     const role = hype && isShowVoiceRole(req.body?.role) ? req.body.role : null;

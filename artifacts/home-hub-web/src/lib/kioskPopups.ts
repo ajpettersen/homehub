@@ -42,8 +42,18 @@ export interface PopupItem {
   silent?: boolean;
   /** How long it stays up by itself; POPUP_SHOW_MS unless set (the game's stays until the start). */
   showMs?: number;
+  /** After every other pop-up, so it never keeps one that matters off the screen (the sample show's card, until it plays). */
+  last?: boolean;
   /** The vacuum's opaque key (an HMAC, never Roborock's id): its card's buttons act on that vacuum. */
   vacuumKey?: string;
+}
+
+/**
+ * Things someone must see now, which a full-screen show would hide: someone at
+ * the door (not motion), a thermostat alert, time to leave. Their keys.
+ */
+export function urgentPopupKeys(items: readonly PopupItem[]): string[] {
+  return items.filter(item => (item.kind === "doorbell" && !item.soft) || item.kind === "thermostat" || item.kind === "leave").map(item => item.key);
 }
 
 export interface HomePill {
@@ -70,7 +80,7 @@ export interface HomePill {
  */
 export function popupOrder(items: PopupItem[]): PopupItem[] {
   const rank = (item: PopupItem) =>
-    item.kind === "doorbell" ? (item.soft ? 3 : 0)
+    item.last ? 5 : item.kind === "doorbell" ? (item.soft ? 3 : 0)
       : item.kind === "thermostat" ? 1
         : item.kind === "leave" || item.kind === "game" ? 2
           : 4;

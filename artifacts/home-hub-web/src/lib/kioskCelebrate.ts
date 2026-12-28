@@ -77,6 +77,11 @@ export function overlayUp(doc: { querySelector: (selector: string) => unknown } 
   return !!doc?.querySelector("[data-kiosk-overlay]");
 }
 
+/** The same for the pregame show itself: its own cartoon stage is an overlay to everything else, and must not end the show. */
+export function overlayOverShow(doc: { querySelector: (selector: string) => unknown } | null = typeof document === "undefined" ? null : document): boolean {
+  return !!doc?.querySelector("[data-kiosk-overlay]:not([data-kiosk-stage])");
+}
+
 // ── the burst's event bus ────────────────────────────────────────────────────
 
 export interface BurstRequest {

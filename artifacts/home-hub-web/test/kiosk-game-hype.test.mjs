@@ -19,14 +19,16 @@ const {
   GAME_HYPE_KEY, HYPE_LEAD_MS, HYPE_LINE_MAX, HYPE_PLAYS_PER_GAME, HYPE_POPUP_SHOW_MS, HYPE_QUIETS_CHANT_MS, HYPE_SCRIPTS,
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
-  hypedThisGame, readHypeMemory, LINEUP_CLOSERS, LINEUP_KIDS_MAX, LINEUP_OPENERS, LINEUP_POSITIONS, hypeFamily, hypeLineup, hypeShow, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
-  CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeShowLines, hypeSounds, hypeStepMs, nextShowLine, openingMs,
+  hypedThisGame, readHypeMemory, LINEUP_CLOSERS, LINEUP_KIDS_MAX, LINEUP_OPENERS, LINEUP_POSITIONS, hypeFamily, hypeLineup, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
+  CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeShowLines, networkLine, hypeSounds, hypeStepMs, nextShowLine, openingMs,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
 const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
 const { GAME_SOUND_MS, SKOL_CLAP_AT_MS } = await import("../src/lib/kioskGameSounds.ts");
 const { speechParts } = await import("../src/lib/kioskAudio.ts");
 
+/** All the words of a show without supplied lines. */
+const hypeShow = (game, family) => [hypeLineup(family), gameSpeech(game) ?? hypeScript(game)].filter(Boolean).join(" ");
 const min = 60_000;
 const hour = 60 * min;
 const local = (dd, hh, mm = 0) => new Date(2026, 11, dd, hh, mm, 0, 0);
@@ -156,6 +158,17 @@ for (const sport of SPORTS) {
     for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(text), `the lineup never says ${what}: ${text}`);
     assert.ok(!/tonight|evening|morning|afternoon|today/i.test(text), `right at any time of day: ${text}`);
   }
+  // Every show begins with the network's name, from the summary, never written here; without a safe one it's left out.
+  for (const game of [vikings, wolves]) {
+    const first = hypeShowLines(game, { ...family, name: "Example" });
+    assert.equal(first[0].text, "Live from the Example Sports Network!");
+    assert.deepEqual(first.slice(1).map(line => line.text), hypeShowLines(game, family).map(line => line.text));
+    for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(first[0].text), `never says ${what}`);
+  }
+  for (const bad of [undefined, "", "Stopford", "Homer", "<b>", "Two Words", "http://x.co"]) assert.equal(networkLine(bad), null, String(bad));
+  assert.equal(hypeFamily(kids, people, " Example ").name, "Example");
+  assert.ok(!("name" in hypeFamily(kids, people, null)));
+  for (const like of [/\bsocks?\b/i, /\bfoam\b/i]) assert.ok(!LINEUP_POSITIONS.some(position => like.test(position)), "nor what sounds like stop or Homie");
   assert.deepEqual(hypeFamily([{ id: "1", name: "<b>x</b>" }, { id: "2", name: "http://x.co" }, { id: "3", name: "" }]).kids, [], "only plain names");
   for (const line of hypeLines(show)) assert.ok(line.length <= HYPE_LINE_MAX);
   // Mixed up on each play: everyone is still called once, each with their own position.
@@ -210,10 +223,16 @@ for (const sport of SPORTS) {
   const family = { kids: ["Holden", "Daphne"], parents: ["Emily", "AJ"] };
   const lines = hypeShowLines(vikings, family);
   const lineup = hypeLines(hypeLineup(family));
-  const words = all => all.map(({ cue, ...line }) => line);
+  const words = all => all.map(({ cue, lineup: _, ...line }) => line);
   assert.deepEqual(words(lines.slice(0, lineup.length)), lineup.map(text => ({ text, role: "host" })), "the lineup first, called by the show's host");
   assert.deepEqual(words(lines.slice(lineup.length)), show, "then the show, every line as it was written");
-  assert.deepEqual(words(hypeShowLines(wolves, family)), hypeLines(hypeShow(wolves, family)).map(text => ({ text })), "no show: today's usual script");
+  assert.deepEqual(lines.map(line => line.lineup === true), lines.map((_, i) => i < lineup.length), "only the lineup is marked as one (everybody jumps)");
+  assert.deepEqual(words(hypeShowLines(wolves, family)), [...lineup, ...hypeLines(hypeScript(wolves))].map(text => ({ text })), "no show: today's usual script, in no announcer's voice");
+  // Mixed up on each play, only the lineup's lines change: everything after it is asked for word for word again, so it comes from the cache.
+  for (const game of [vikings, wolves, gameOn("Vikings", "football", local(26, 19), { skol: true })]) {
+    const after = new Set(Array.from({ length: 200 }, () => JSON.stringify(words(hypeShowLines(game, family, Math.random).filter(line => !line.lineup)))));
+    assert.equal(after.size, 1, "a replay pays for the lineup only");
+  }
 
   // The sounds: an arena for basketball, horn and drums only where the server allows "Skol!", claps for the rest.
   const wolvesShow = gameOn("Wolves", "basketball", local(27, 19), { show });
@@ -244,6 +263,9 @@ for (const sport of SPORTS) {
   assert.equal(closingMs(vikings), SKOL_ROUNDS * GAME_SOUND_MS["viking-skol-beat"] + GAME_SOUND_MS["viking-close"]);
   assert.ok(SKOL_SAY_AT_MS > 0 && SKOL_SAY_AT_MS < SKOL_CLAP_AT_MS && SKOL_CLAP_AT_MS - SKOL_SAY_AT_MS < 400, "said just before the clap, so its vowel lands on it");
   assert.ok(TALK_OVER_MS < Math.min(...Object.values(GAME_SOUND_MS)));
+  // The rookie: a third voice in the same show.
+  const interview = [show[0], { role: "rookie", text: "I brought a cookie!" }, show[1]];
+  assert.deepEqual(gameOn("Wolves", "basketball", local(23, 19), { show: interview }).show, interview);
   // Anything not quite right is no show at all, and the script plays.
   for (const bad of [
     "text", [], [show[0]], Array.from({ length: 25 }, () => show[0]), [show[0], { role: "marin", text: "Hi." }], [show[0], { text: "Hi." }],
@@ -514,39 +536,40 @@ for (const sport of SPORTS) {
   // in the tap; the play counted before any sound; the screen counts as making sound until it ends.
   const start = body(player, "export async function startGameHype");
   const order = [
-    "state.busy", 'hypeWindow(game, Date.now()) !== "open"', "isQuietHour(new Date())", "hypePlaysLeft(readHypeMemoryNow(), game) <= 0",
-    "await kioskAudioReady()", "writeHypeMemory(memory)", 'stopSpeaking("chant")', "release = holdKioskSound()", "await playHype(",
+    "state.busy", 'hypeSampleOpen(Date.now()) : hypeWindow(game, Date.now()) === "open"', "isQuietHour(new Date())", "hypePlaysLeftNow(game) <= 0",
+    "await kioskAudioReady()", "countPlay(game)", 'stopSpeaking("chant")', "release = holdKioskSound()", "await playHype(",
   ].map(text => start.indexOf(text));
   assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `start order: ${order}`);
-  assert.match(start, /const memory = hypeMemoryAfterPlay\(readHypeMemoryNow\(\), game, Date\.now\(\)\);/);
+  assert.match(player, /if \(!game\.sample\) return writeHypeMemory\(hypeMemoryAfterPlay\(readHypeMemoryNow\(\), game, Date\.now\(\)\)\);/, "a real game's play is counted; the sample's never among them");
+  assert.match(player, /game\.sample \? samplePlaysLeft\(readSamplePlaysNow\(\)\) : hypePlaysLeft\(readHypeMemoryNow\(\), game\)/);
   // A camera view, any data-kiosk-overlay (the bus countdown, a ringing timer's overlay) or the night clock (10 PM)
   // stops it, looked at every half second while it plays.
-  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(Date\.now\(\) >= game\.at \|\| hypeCovered\(new Date\(\), overlayUp\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
+  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(Date\.now\(\) >= game\.at \|\| hypeCovered\(new Date\(\), overlayOverShow\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
   assert.match(player, /const WATCH_MS = 500;/);
   // Talk starting stops every line at once: that ends the hype too.
   assert.match(start, /const stopped = \(\) => run !== token \|\| kioskSpeechStoppedAll\(\) !== allStops;/);
   assert.match(start, /onKioskSpeechStoppedAll\(\(\) => \{ if \(run === token\) stopGameHype\(\); \}\)/, "at once, drums and crowd too");
-  assert.match(player, /speak\(line\.text, HYPE_OWNER, \(\) => \{ entry\.beganAt \?\?= Date\.now\(\); fill\(\); \}, \{ prefetch: true, purpose: "hype", role: line\.role, after, before \}\)/, "each line asked for ahead, marked as hype");
+  assert.match(player, /speak\(line\.text, HYPE_OWNER, \(\) => \{\s*entry\.beganAt \?\?= Date\.now\(\);\s*if \(!stopped\(\)\) shown = stageLine\([^\n]*\);\s*fill\(\);\s*\}, \{ prefetch: true, purpose: "hype", role: line\.role, after, before \}\)/, "each line asked for ahead, marked as hype");
   // Nothing the hype waits for can hold it (or the speech queue) up: a cue gives way to Stop and to a longest time.
   assert.match(player, /Promise\.race\(\[played, halted, sleep\(GAME_SOUND_MS\[name\] \+ 3_000\)\]\)/);
   const stop = body(player, "export function stopGameHype");
-  for (const text of ["run++", "halt()", "stopSpeaking(HYPE_OWNER)", "stopClaps()", "stopGameSounds()", "release?.()", "set({ playing: null })"]) assert.ok(stop.includes(text), `Stop does ${text}`);
+  for (const text of ["run++", "halt()", "stopSpeaking(HYPE_OWNER)", "stopClaps()", "stopGameSounds()", "release?.()", "stageDown()", "set({ playing: null })"]) assert.ok(stop.includes(text), `Stop does ${text}`);
 
   // The hook: the X (onClose), Talk, a ringing timer, cooking or a PIN pad (busy) stop the hype with the chant.
   const stopFn = hook.slice(hook.indexOf("const stop = useCallback("), hook.indexOf("}, []);", hook.indexOf("const stop = useCallback(")));
   assert.ok(stopFn.includes("stopGameHype()"), "stop() stops the hype");
   assert.match(hook, /useEffect\(\(\) => \{ if \(busy\) stop\(\); \}, \[busy, stop\]\);/);
-  assert.match(hook, /useEffect\(\(\) => \{ publishGameHype\(shown, busy\); \}, \[shown, busy\]\);/);
+  assert.match(hook, /useEffect\(\(\) => \{ publishGameHype\(offered, busy\); \}, \[offered, busy\]\);/);
   assert.match(hook, /gameHypePlaying\(\)\)\s*\n?\s*\.finally/, "a hype started meanwhile stops the chant");
   assert.match(hook, /useEffect\(\(\) => \(\) => \{ stop\(\); publishGameHype\(null, false\); \}, \[stop\]\);/, "leaving the wall screen stops it");
   // Its game leaving the summary (started, moved, Sports off, no summary) stops it, from the same item the pop-up is.
   assert.match(
     hook,
-    /useEffect\(\(\) => \{ if \(hypeLostItsGame\(hype\.playing, item\?\.key \?\? null, enabled\)\) stopGameHype\(\); \}, \[hype\.playing, item\?\.key, enabled\]\);/,
+    /useEffect\(\(\) => \{ if \(hypeLostItsGame\(hype\.playing, playingFor, enabled\)\) stopGameHype\(\); \}, \[hype\.playing, playingFor, enabled\]\);/,
     "its game leaving the summary stops it",
   );
   assert.match(hook, /const item = useMemo\(\(\) => \(parsed \? hypePopup\(parsed\) : null\), \[parsed\]\);/);
-  assert.match(hook, /return \{ popup: upNow \? item : null, stop \};/);
+  assert.match(hook, /return \{ popup: upNow \? item : sampleItem, stop \};/);
   // Its card pushed out of the two pop-ups shown stops it, from the same `shown` the cards are drawn from.
   assert.match(popups, /const shown = open\.slice\(0, 2\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*const hype = useGameHype\(\);\s*const hypeHidden = hypeCardHidden\(hype\.playing, shown\.map\(item => item\.key\)\);\s*useEffect\(\(\) => \{ if \(hypeHidden\) stopGameHype\(\); \}, \[hypeHidden\]\);/);
   assert.ok(popups.indexOf("const hypeHidden") < popups.indexOf("if (open.length === 0) return null;"), "above the early return");

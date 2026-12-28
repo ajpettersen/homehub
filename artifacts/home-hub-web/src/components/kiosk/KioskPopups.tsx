@@ -1,10 +1,10 @@
 import { FitPillText, FitText, usePillWidths } from "./KioskFitText";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, Disc3, ListChecks, Megaphone, Printer, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
 import { START_WORD } from "@/lib/kioskGameChant";
-import { hypeCardHidden } from "@/lib/kioskGameHype";
-import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupOrder, popupShowing, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
+import { hypeCardHidden, hypeInterrupted } from "@/lib/kioskGameHype";
+import { isQuietHour, popupMemoryAfter, popupMemoryReopened, popupOrder, popupShowing, urgentPopupKeys, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskGameHypeButton } from "./KioskGameHype";
 import { stopGameHype, useGameHype } from "./kioskGameHypePlayer";
 import { KioskRadarButton } from "./KioskRadar";
@@ -140,10 +140,12 @@ function gameTitle(title: string): React.ReactNode {
  * just misses the button mustn't). A hype whose card isn't among the ones
  * shown stops (hypeCardHidden).
  */
-export function KioskPopups({ items, now, short = false, glass, onOpen, onClose }: {
+export function KioskPopups({ items, now, short = false, glass, onOpen, onClose, warnings = [] }: {
   items: PopupItem[]; now: Date; short?: boolean; glass: string;
   onOpen: (item: PopupItem) => void;
   onClose?: (item: PopupItem) => void;
+  /** Weather warnings up now (their ids): a new one ends a show too. */
+  warnings?: readonly string[];
 }) {
   const open = useOpenPopups(items, now);
   const shape = useScreenShape();
@@ -154,6 +156,16 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose 
   const hype = useGameHype();
   const hypeHidden = hypeCardHidden(hype.playing, shown.map(item => item.key));
   useEffect(() => { if (hypeHidden) stopGameHype(); }, [hypeHidden]);
+  // The show fills the screen, over these pop-ups: a new ring, thermostat alert, "leave by" or weather warning ends
+  // it, before that one's chime and line below. What was already up when it began doesn't.
+  const urgent = [...urgentPopupKeys(open), ...warnings.map(id => `weather:${id}`)].join("|");
+  const before = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    const keys = urgent ? urgent.split("|") : [];
+    if (!hype.playing) before.current = null;
+    else if (!before.current) before.current = new Set(keys);
+    else if (hypeInterrupted(before.current, keys)) stopGameHype();
+  }, [hype.playing, urgent]);
 
   // Chime and say each one once, together, outside quiet hours.
   const unsaid = open.filter(item => !memory[item.key]?.said).map(item => item.key).join("|");

@@ -9,8 +9,9 @@ import {
 import {
   HYPE_LEAD_MS, arrivedLately, hypeArrived, hypeLostItsGame, hypeMemoryAfterArrival, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame,
 } from "@/lib/kioskGameHype";
+import { HYPE_SAMPLE, hypeSampleOpen, samplePopup } from "@/lib/kioskHypeSample";
 import { kioskCameraOpen } from "./KioskCameraView";
-import { gameHypePlaying, publishGameHype, readHypeMemoryNow, stopGameHype, useGameHype, writeHypeMemory } from "./kioskGameHypePlayer";
+import { gameHypePlaying, hypePlaysLeftNow, publishGameHype, readHypeMemoryNow, stopGameHype, useGameHype, writeHypeMemory } from "./kioskGameHypePlayer";
 
 /** Who the chant's line belongs to in the speech queue, so closing the pop-up stops only it. */
 const OWNER = "chant";
@@ -84,10 +85,17 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
   const upNow = !!(enabled && parsed && item && arrived === item.key && (Date.now() < parsed.at || playingHere));
   const shown = upNow && Date.now() < parsed!.at ? parsed : null;
   // The button and Home's pill read the game from here (kioskGameHypePlayer.ts).
-  useEffect(() => { publishGameHype(shown, busy); }, [shown, busy]);
+  // The one-day sample (lib/kioskHypeSample.ts) stands in only while no real game's pop-up is up or due.
+  const sampleKey = chantKey(HYPE_SAMPLE);
+  const samplePlaying = hype.playing === sampleKey;
+  const sample = enabled && !upNow && !(parsed && hypeWindow(parsed, Date.now()) === "open") && hypeSampleOpen(Date.now())
+    && (samplePlaying || hypePlaysLeftNow(HYPE_SAMPLE) > 0) ? HYPE_SAMPLE : null;
+  const offered = shown ?? sample;
+  useEffect(() => { publishGameHype(offered, busy); }, [offered, busy]);
   // Its game gone from the summary (started: the server sends only games ahead, read every minute; moved; the Sports
   // switch off) takes the pop-up, its Stop and Home's pill with it, so the hype stops too (security review of #301).
-  useEffect(() => { if (hypeLostItsGame(hype.playing, item?.key ?? null, enabled)) stopGameHype(); }, [hype.playing, item?.key, enabled]);
+  const playingFor = samplePlaying ? (sample ? sampleKey : null) : item?.key ?? null;
+  useEffect(() => { if (hypeLostItsGame(hype.playing, playingFor, enabled)) stopGameHype(); }, [hype.playing, playingFor, enabled]);
   // Leaving the wall screen: nothing keeps playing, and no button is left behind.
   useEffect(() => () => { stop(); publishGameHype(null, false); }, [stop]);
 
@@ -141,7 +149,8 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
     return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer); };
   }, [enabled, parsed, stop]);
 
-  return { popup: upNow ? item : null, stop };
+  const sampleItem = useMemo(() => (sample ? samplePopup(sampleKey, samplePlaying) : null), [sample, sampleKey, samplePlaying]);
+  return { popup: upNow ? item : sampleItem, stop };
 }
 
 /** Claps, the line (asked for while the claps play), claps again unless it was stopped. */
