@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { HYPE_SPEECH_LIMITS, HYPE_SPEECH_RULES, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "../src/lib/voiceLimits";
+import { HYPE_SPEECH_LIMITS, HYPE_SPEECH_RULES, NEWS_SPEECH_LIMITS, NEWS_SPEECH_RULES, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "../src/lib/voiceLimits";
 import { SPEECH_MAX_CHARS, speechParts } from "../src/lib/voiceSpeech";
 import { isOwnLine } from "../src/lib/voiceOwnLines";
 import { isCheerLine } from "../src/lib/voiceCheers";
@@ -46,15 +46,17 @@ assert.ok(mostParts <= 14, `${mostParts} parts at most in a script`);
 for (const rule of SPEECH_LIMITS) assert.ok(HYPE_SPEECH_RULES.includes(rule), "every usual speech cap still applies to hype");
 for (const rule of HYPE_SPEECH_LIMITS) assert.ok(HYPE_SPEECH_RULES.includes(rule));
 assert.equal(HYPE_SPEECH_RULES.length, SPEECH_LIMITS.length + HYPE_SPEECH_LIMITS.length);
+// The family news the same way, with none of the hype's own caps.
+assert.deepEqual(NEWS_SPEECH_RULES, [...SPEECH_LIMITS, ...NEWS_SPEECH_LIMITS]);
 // Both sets are always checked, so a hype cap only takes effect below the usual cap with the same reach and window
 // (security review of #301: a server-wide 90 a minute, over the usual 80, never did).
 {
   const size = (rule: LimitRule) => rule.limiter as unknown as { limit: number; windowMs: number };
-  for (const rule of HYPE_SPEECH_LIMITS) {
+  for (const rule of [...HYPE_SPEECH_LIMITS, ...NEWS_SPEECH_LIMITS]) {
     const { limit, windowMs } = size(rule);
     const usual = SPEECH_LIMITS.find(other => other.perHousehold === rule.perHousehold && size(other).windowMs === windowMs);
     assert.ok(usual, `a usual speech cap over the same ${windowMs} ms (${rule.perHousehold ? "per household" : "server-wide"})`);
-    assert.ok(limit < size(usual).limit, `hype's ${limit} sits under the usual ${size(usual).limit} (${rule.perHousehold ? "per household" : "server-wide"}, ${windowMs} ms)`);
+    assert.ok(limit < size(usual).limit, `${limit} sits under the usual ${size(usual).limit} (${rule.perHousehold ? "per household" : "server-wide"}, ${windowMs} ms)`);
   }
 }
 // Room for what the screen allows: the pop-up comes for at most three games a day, each game's three plays say
@@ -114,6 +116,18 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   assert.equal(takeVoiceSlot(HYPE_SPEECH_RULES, 30_009, start + 2 * MINUTE), true, "a minute later, more");
 }
 
+{
+  // The news stops at its own 75 a day, and leaves the hype's hundred alone.
+  const household = 9_100;
+  let now = Date.UTC(2027, 0, 11, 13, 0, 0);
+  let taken = 0;
+  for (let i = 0; i < 90; i++, now += 5_000) if (takeVoiceSlot(NEWS_SPEECH_RULES, household, now)) taken++;
+  assert.equal(taken, 75, "seventy-five fresh news lines a day per household");
+  let hype = 0;
+  for (let i = 0; i < 120; i++, now += 5_000) if (takeVoiceSlot(HYPE_SPEECH_RULES, household, now)) hype++;
+  assert.equal(hype, 100, "and the hype still has all of its own");
+}
+
 // ---------------------------------------------------------------------------
 // The route: only a plain `hype: true` picks the hype cap; checked like any line; logs no words.
 {
@@ -123,16 +137,18 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
   const next = route.indexOf("\nrouter.", from + 1);
   const handler = route.slice(from, next > 0 ? next : undefined);
   assert.match(handler, /const hype = req\.body\?\.hype === true;/, "only a plain true counts");
-  assert.match(handler, /limits: hype \? HYPE_SPEECH_RULES : SPEECH_LIMITS,/);
+  assert.match(handler, /limits: hype \? HYPE_SPEECH_RULES : news \? NEWS_SPEECH_RULES : SPEECH_LIMITS,/);
+  assert.match(handler, /const news = !hype && req\.body\?\.news === true;/, "only a plain true, and never both");
   assert.match(handler, /checked: role \? false : await alreadyChecked\(scope\.householdId, text\),/, "moderated unless the server wrote the words; a supplied show's line always");
   // The screen may ask for a role, never a voice or how it's said; the server has one fixed sound per role.
-  assert.match(handler, /const role = hype && isShowVoiceRole\(req\.body\?\.role\) \? req\.body\.role : null;/, "only the two roles, only for the hype");
+  assert.match(handler, /const role = \(hype \|\| news\) && isShowVoiceRole\(req\.body\?\.role\) \? req\.body\.role : null;/, "only the fixed roles, only for the hype and the news");
   assert.match(handler, /const sound = role \? showSound\(role\) : speechSoundOf\(/);
   assert.ok(!/req\.body\??\.(voice|style|sound|delivery|instructions)/.test(route), "the screen never names a voice");
   // The log call, without its comments.
   const log = handler.slice(handler.indexOf("req.log.info("), handler.indexOf('"Wall screen speech"')).replace(/\/\/[^\n]*/g, "");
   assert.ok(log.length > 0 && !/\btext\b|teamShort|script|line\b/.test(log), "the log has numbers only, never the words");
   assert.equal((log.match(/\.\.\.\(hype \? \{ hype: true \} : \{\}\)/g) ?? []).length, 2, "and whether it was hype");
+  assert.equal((log.match(/\.\.\.\(news \? \{ news: true \} : \{\}\)/g) ?? []).length, 2, "or the news");
 
   // Nothing else uses the hype cap, and nothing else reads the flag.
   const src = path.resolve("src");
@@ -144,7 +160,7 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
     }
   };
   walk(src);
-  const users = files.filter(file => /HYPE_SPEECH_RULES|HYPE_SPEECH_LIMITS/.test(readFileSync(file, "utf8"))).map(file => path.relative(src, file)).sort();
+  const users = files.filter(file => /(HYPE|NEWS)_SPEECH_(RULES|LIMITS)/.test(readFileSync(file, "utf8"))).map(file => path.relative(src, file)).sort();
   assert.deepEqual(users, ["lib/voiceLimits.ts", "routes/kioskSpeech.ts"]);
 }
 

@@ -6,10 +6,11 @@ import {
   SHOW_LINES_MAX, SHOW_LINE_CHARS, SHOW_SEND_MS, SHOW_TOTAL_CHARS, checkShowText, cleanShowId, gameWithShow, listenedForWord, parseGameShow, sameShow,
 } from "../src/lib/gameShowRules";
 import { DEFAULT_TEAMS } from "../src/lib/kioskTicker";
-import { HYPE_SPEECH_RULES, takeVoiceSlot } from "../src/lib/voiceLimits";
+import { HYPE_SPEECH_RULES, NEWS_SPEECH_RULES, takeVoiceSlot } from "../src/lib/voiceLimits";
 import { SPEECH_STYLES, SPEECH_VOICES, isShowVoiceRole, isSpeechStyle, readAloudRules, showSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
 import { chantGame } from "../../home-hub-web/src/lib/kioskGameChant.ts";
 import { SAMPLE_SHOW } from "../../home-hub-web/src/lib/kioskHypeSample.ts";
+import { NEWS_SIZE } from "../../home-hub-web/src/lib/kioskNewsShow.ts";
 import { HYPE_LEAD_MS, hypeFamily, hypeLineMs, hypeLineup, hypeLines, hypeShowLines, networkLine } from "../../home-hub-web/src/lib/kioskGameHype.ts";
 
 const MINUTE = 60_000;
@@ -182,6 +183,11 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
   // is made afresh each time.
   let now = NOW.getTime();
   let refused = 0;
+  // The same morning's family news first, on its worst day: as long as it can be, then lines whose facts changed, up to
+  // its own cap, a line every few seconds.
+  const news = 75;
+  assert.ok(NEWS_SIZE.dayOff.lines + 15 <= news && NEWS_SIZE.school.lines <= NEWS_SIZE.dayOff.lines, "a whole show and some changes fit the cap");
+  for (let line = 0; line < news; line++, now += 2_500) if (!takeVoiceSlot(NEWS_SPEECH_RULES, 77_001, now)) refused++;
   let fresh = 0;
   const cache = new Set<string>();
   const ask = (key: string) => {
@@ -203,7 +209,8 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
       ask("cohost:Skol!");
     }
   }
-  assert.equal(refused, 0, "three plays of each of three full shows a day are never cut by a cap");
+  assert.equal(refused, 0, "the news and three plays of each of three full shows a day are never cut by a cap");
+  assert.ok(news + fresh <= 200 - 30, `${news + fresh} of the household's 200 a day leaves Homie at least 30`);
   assert.ok(fresh <= 3 * (SHOW_LINES_MAX + 3 * lineup) + 3 && fresh <= 100, `${fresh} fresh parts`);
   assert.ok(lineup <= 2, `the lineup is ${lineup} parts at most, as lib/voiceLimits.ts says`);
   console.log(`longest show: ${lineup} lineup parts, ${parts} in all, ${fresh} made for nine plays, about ${Math.round(hypeShowLines(game, family).reduce((sum, line) => sum + line.text.length, 0) / 15)} s of talk`);

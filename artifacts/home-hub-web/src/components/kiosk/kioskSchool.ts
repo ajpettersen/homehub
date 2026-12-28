@@ -20,7 +20,7 @@ export interface KioskSchool {
 export interface KioskMenuWeek { label: string; kind: "breakfast"; days: Array<{ date: string; items: string[] }> }
 
 /** Calendar events that mean "no school" (all-day ones only). */
-const NO_SCHOOL = /no school|school (is )?closed|\b(winter|spring|christmas|holiday|thanksgiving|fall|mid-?winter|summer) break\b|teacher (work|prep|in-?service)|staff development|non[- ]?school day|snow day|e-?learning day|distance learning day/i;
+export const NO_SCHOOL = /no school|school (is )?closed|\b(winter|spring|christmas|holiday|thanksgiving|fall|mid-?winter|summer) break\b|teacher (work|prep|in-?service)|staff development|non[- ]?school day|snow day|e-?learning day|distance learning day/i;
 
 interface DayEvent { title: string; start: string; end: string | null; allDay: boolean }
 

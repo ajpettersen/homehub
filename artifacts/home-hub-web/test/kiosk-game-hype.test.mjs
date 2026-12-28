@@ -536,12 +536,14 @@ for (const sport of SPORTS) {
   // in the tap; the play counted before any sound; the screen counts as making sound until it ends.
   const start = body(player, "export async function startGameHype");
   const order = [
-    "state.busy", 'hypeSampleOpen(Date.now()) : hypeWindow(game, Date.now()) === "open"', "isQuietHour(new Date())", "hypePlaysLeftNow(game) <= 0",
+    "state.busy", 'other ? other.open(Date.now()) : hypeWindow(game, Date.now()) === "open"', "isQuietHour(new Date())", "hypePlaysLeftNow(game) <= 0",
     "await kioskAudioReady()", "countPlay(game)", 'stopSpeaking("chant")', "release = holdKioskSound()", "await playHype(",
   ].map(text => start.indexOf(text));
   assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `start order: ${order}`);
-  assert.match(player, /if \(!game\.sample\) return writeHypeMemory\(hypeMemoryAfterPlay\(readHypeMemoryNow\(\), game, Date\.now\(\)\)\);/, "a real game's play is counted; the sample's never among them");
-  assert.match(player, /game\.sample \? samplePlaysLeft\(readSamplePlaysNow\(\)\) : hypePlaysLeft\(readHypeMemoryNow\(\), game\)/);
+  assert.match(player, /const other = otherShow\(game\);\s*if \(!other\) return writeHypeMemory\(hypeMemoryAfterPlay\(readHypeMemoryNow\(\), game, Date\.now\(\)\)\);/, "a real game's play is counted; the sample's and the news's never among them");
+  assert.match(player, /return other \? other\.left\(stored\(other\.key\)\) : hypePlaysLeft\(readHypeMemoryNow\(\), game\);/);
+  assert.match(player, /if \(game\.sample\) \{\s*return \{ key: SAMPLE_PLAYS_KEY, open: hypeSampleOpen, left: raw => samplePlaysLeft\(readSamplePlays\(raw\)\)/);
+  assert.match(player, /if \(day\) return \{ key: NEWS_PLAYS_KEY, open: now => now < game\.at - NEWS_NEEDS_MS, left: raw => newsPlaysLeft\(raw, day\)/);
   // A camera view, any data-kiosk-overlay (the bus countdown, a ringing timer's overlay) or the night clock (10 PM)
   // stops it, looked at every half second while it plays.
   assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(Date\.now\(\) >= game\.at \|\| hypeCovered\(new Date\(\), overlayOverShow\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
@@ -549,7 +551,7 @@ for (const sport of SPORTS) {
   // Talk starting stops every line at once: that ends the hype too.
   assert.match(start, /const stopped = \(\) => run !== token \|\| kioskSpeechStoppedAll\(\) !== allStops;/);
   assert.match(start, /onKioskSpeechStoppedAll\(\(\) => \{ if \(run === token\) stopGameHype\(\); \}\)/, "at once, drums and crowd too");
-  assert.match(player, /speak\(line\.text, HYPE_OWNER, \(\) => \{\s*entry\.beganAt \?\?= Date\.now\(\);\s*if \(!stopped\(\)\) shown = stageLine\([^\n]*\);\s*fill\(\);\s*\}, \{ prefetch: true, purpose: "hype", role: line\.role, after, before \}\)/, "each line asked for ahead, marked as hype");
+  assert.match(player, /speak\(line\.text, HYPE_OWNER, \(\) => \{\s*entry\.beganAt \?\?= Date\.now\(\);\s*if \(!stopped\(\)\) shown = stageLine\([^\n]*\);\s*fill\(\);\s*\}, \{ prefetch: true, purpose: game\.news \? "news" : "hype", role: line\.role, after, before \}\)/, "each line asked for ahead, marked as hype or news");
   // Nothing the hype waits for can hold it (or the speech queue) up: a cue gives way to Stop and to a longest time.
   assert.match(player, /Promise\.race\(\[played, halted, sleep\(GAME_SOUND_MS\[name\] \+ 3_000\)\]\)/);
   const stop = body(player, "export function stopGameHype");
@@ -559,7 +561,7 @@ for (const sport of SPORTS) {
   const stopFn = hook.slice(hook.indexOf("const stop = useCallback("), hook.indexOf("}, []);", hook.indexOf("const stop = useCallback(")));
   assert.ok(stopFn.includes("stopGameHype()"), "stop() stops the hype");
   assert.match(hook, /useEffect\(\(\) => \{ if \(busy\) stop\(\); \}, \[busy, stop\]\);/);
-  assert.match(hook, /useEffect\(\(\) => \{ publishGameHype\(offered, busy\); \}, \[offered, busy\]\);/);
+  assert.match(hook, /useEffect\(\(\) => \{ publishGameHype\(offered, busy, also\); \}, \[offered, busy, also\]\);/);
   assert.match(hook, /gameHypePlaying\(\)\)\s*\n?\s*\.finally/, "a hype started meanwhile stops the chant");
   assert.match(hook, /useEffect\(\(\) => \(\) => \{ stop\(\); publishGameHype\(null, false\); \}, \[stop\]\);/, "leaving the wall screen stops it");
   // Its game leaving the summary (started, moved, Sports off, no summary) stops it, from the same item the pop-up is.
@@ -569,7 +571,7 @@ for (const sport of SPORTS) {
     "its game leaving the summary stops it",
   );
   assert.match(hook, /const item = useMemo\(\(\) => \(parsed \? hypePopup\(parsed\) : null\), \[parsed\]\);/);
-  assert.match(hook, /return \{ popup: upNow \? item : sampleItem, stop \};/);
+  assert.match(hook, /const popups = useMemo\(\(\) => \(upNow && item \? \[item\] : \[/);
   // Its card pushed out of the two pop-ups shown stops it, from the same `shown` the cards are drawn from.
   assert.match(popups, /const shown = open\.slice\(0, 2\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*const hype = useGameHype\(\);\s*const hypeHidden = hypeCardHidden\(hype\.playing, shown\.map\(item => item\.key\)\);\s*useEffect\(\(\) => \{ if \(hypeHidden\) stopGameHype\(\); \}, \[hypeHidden\]\);/);
   assert.ok(popups.indexOf("const hypeHidden") < popups.indexOf("if (open.length === 0) return null;"), "above the early return");
@@ -588,7 +590,7 @@ for (const sport of SPORTS) {
 
   // The pop-up: only the X closes the game's (its button sits in it); the X stops the hype (onClose).
   assert.match(popups, /item\.kind === "game" \? \(/);
-  assert.match(popups, /<KioskGameHypeButton popupKey=\{item\.key\} now=\{now\} \/>/);
+  assert.match(popups, /<KioskGameHypeButton popupKey=\{item\.key\} now=\{now\} news=\{item\.news\} \/>/);
   assert.match(popups, /game: Megaphone/, "the pill has its picture");
   assert.match(popups, /export function reopenPopup\(key: string\)/);
   assert.match(home, /gamePillItem && !gameUp && <HomePillButton key="game" pill=\{gamePillItem\}[^\n]*reopenPopup\(gamePillItem\.popupKey!\)/);
@@ -599,7 +601,7 @@ for (const sport of SPORTS) {
   assert.equal((button.match(/break-words/g) ?? []).length, 2, "both labels wrap between words");
   assert.ok((button.match(/col-start-1 row-start-1/g) ?? []).length >= 4, "both labels (and icons) share one spot");
   assert.match(button, /isQuietHour\(now\)/, "no button 10 PM–6 AM");
-  assert.match(button, /hype\.playsLeft <= 0/, "none once the plays are used");
+  assert.match(button, /\(hypeOffered\(hype, popupKey\)\?\.left \?\? 0\) <= 0/, "none once the plays are used");
 
   // The screen's own sound while it plays (no cheer, chant or follow-up listen starts in a gap), but the wake
   // listener keeps hearing the room (only chimes and alarms pause it), so "stop" and the name still work.
@@ -607,7 +609,7 @@ for (const sport of SPORTS) {
   assert.ok(!/soundHolds/.test(body(audio, "export function kioskChiming")), "the listener isn't paused by it");
   assert.ok(!/soundHolds/.test(body(audio, "export function kioskRingingOrChiming")));
   // Its parts are marked for the server's hype cap.
-  assert.match(audio, /JSON\.stringify\(line\?\.hype \? \{ text, hype: true, role: line\.role \} : \{ text \}\)/);
+  assert.match(audio, /JSON\.stringify\(line\?\.hype \? \{ text, \[line\.news \? "news" : "hype"\]: true, role: line\.role \} : \{ text \}\)/);
   // Both announcers have their own voices: never kept, looked up, or allowed to drop the household's kept lines.
   assert.match(audio, /const announcer = line\?\.role !== undefined;\s*const kept = announcer \? null : rememberedSpeech\(text\);/);
   assert.match(audio, /if \(!announcer\) noteSpeechVoice\(voice\);/);

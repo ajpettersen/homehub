@@ -198,8 +198,8 @@ assert.equal(popup.speak, undefined, "no line of its own: the chant says it");
   assert.match(hook, /useEffect\(\(\) => \{ if \(busy\) stop\(\); \}, \[busy, stop\]\);/);
   assert.ok(!/isOwnLine/.test(hook), "never added to the screen's own fixed lines");
   const kiosk = readFileSync(new URL("../src/pages/Kiosk.tsx", import.meta.url), "utf8");
-  assert.match(kiosk, /useKioskGameChant\(readySummary\?\.game, !!readySummary, voice\.phase\.kind !== "idle" \|\| ringing \|\| !!cooking \|\| pinUp\)/);
-  assert.match(kiosk, /gameChant\.stop\(\)/);
+  assert.match(kiosk, /useKioskGameChant\(readySummary\?\.game, !!readySummary, voice\.phase\.kind !== "idle" \|\| ringing \|\| !!cooking \|\| pinUp, news\)/);
+  assert.match(kiosk, /gameChant\.stop\(item\.key\)/);
   const popups = readFileSync(new URL("../src/components/kiosk/KioskPopups.tsx", import.meta.url), "utf8");
   assert.match(popups, /const loud = toSay\.filter\(item => !item\.silent\)/, "a silent pop-up never chimes or speaks");
 }

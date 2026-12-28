@@ -27,7 +27,7 @@ const source = path => readFileSync(new URL(`../src/${path}`, import.meta.url), 
   assert.equal(stageLine({ who: "host", text: "Hi." }), 0, "nothing is shown with no show on");
   assert.equal(gameStage().line, null);
   stageUp({ teamShort: "Vikings", sport: "football" });
-  assert.deepEqual(gameStage(), { up: true, teamShort: "Vikings", sport: "football", line: null, talking: false, rookieIn: false, jumps: 0 });
+  assert.deepEqual(gameStage(), { up: true, teamShort: "Vikings", sport: "football", news: false, line: null, talking: false, rookieIn: false, jumps: 0 });
   const first = stageLine({ who: "host", text: "Welcome!", lineup: true });
   assert.ok(first > 0 && gameStage().talking);
   const second = stageLine({ who: "cohost", text: "Hello." });
@@ -177,8 +177,11 @@ assert.equal(new Set(Object.values(STAGE_NAMES)).size, 4);
   assert.deepEqual(popupOrder([samplePopup(key, true), rain]).map(item => item.key), [key, "rain"], "while it plays, in a game's place");
   assert.equal(gamePill(HYPE_SAMPLE).popupKey, key);
   const hook = source("components/kiosk/useKioskGameChant.ts");
-  assert.match(hook, /const sample = enabled && !upNow && !\(parsed && hypeWindow\(parsed, Date\.now\(\)\) === "open"\) && hypeSampleOpen\(Date\.now\(\)\)/, "a real game's card always comes first");
-  assert.match(hook, /const offered = shown \?\? sample;/);
+  assert.match(hook, /const gameDue = upNow \|\| !!\(parsed && hypeWindow\(parsed, Date\.now\(\)\) === "open"\);/, "a real game's card always comes first");
+  assert.match(hook, /hype\.playing === chantKey\(show\) \? !upNow : !gameDue && hypePlaysLeftNow\(show\) > 0/, "but a show under way finishes");
+  assert.match(hook, /const offered = shown \?\? newsNow \?\? sampleNow;\n\s*const also = !shown && newsNow \? sampleNow : null;/, "the news first, and the sample beside it");
+  assert.match(hook, /if \(popupKey && playingNow\.current !== null && playingNow\.current !== popupKey\) return;/, "the other card's X doesn't end the show");
+  assert.match(source("components/kiosk/kioskGameHypePlayer.ts"), /if \(state\.playing !== null\) stopGameHype\(\);\n\s*const token = \+\+run;/, "starting one ends the other");
 }
 
 console.log("kiosk game stage: ok");

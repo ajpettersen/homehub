@@ -233,6 +233,25 @@ export const GAME_SHOW_WRITE_LIMITS: LimitRule[] = [
 /** What a hype part made fresh is counted against: the usual speech limits and the hype's own. */
 export const HYPE_SPEECH_RULES: LimitRule[] = [...SPEECH_LIMITS, ...HYPE_SPEECH_LIMITS];
 
+// The family news (home-hub-web lib/kioskNewsShow.ts): one show a day of at
+// most 56 lines and 4,100 characters (about 2 minutes on a school day, 4 on a
+// day off), one part each, made by a tap
+// and asked for like a pregame show's (`news: true` instead of `hype`). Its own
+// cap, on top of the unchanged SPEECH_LIMITS, so it can't use up a game day's
+// 100 hype parts; later plays that day come from the cache, but for a line
+// whose fact changed. The news at its cap, 75, and the busiest game day's 93
+// come to 168 of a household's 200, leaving Homie 32 (test:game-shows plays
+// both in one day); at both caps, 25. After a deploy the cache is gone, but so
+// are these counts. About 12 cents a show, 17 for the longest. Each rule sits below SPEECH_LIMITS' matching one, as above.
+export const NEWS_SPEECH_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(75, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];
+/** What a line of the family news made fresh is counted against. */
+export const NEWS_SPEECH_RULES: LimitRule[] = [...SPEECH_LIMITS, ...NEWS_SPEECH_LIMITS];
+
 // "Tablet's own voice" (Settings → Voice): the tablet speaks, and a line the
 // server didn't write is only moderated first (/kiosk/voice/speak-check). A
 // moderation call is free, so these only stop a paired screen from hammering

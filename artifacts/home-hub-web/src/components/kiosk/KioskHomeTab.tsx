@@ -196,18 +196,21 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   // The game pop-up, closed before the start: its pill brings it (and the hype button) back.
   const gameHype = useGameHype();
   const gamePillItem = gameHype.game && now.getTime() < gameHype.game.at ? gamePill(gameHype.game) : null;
+  // Two on the same morning (the news, then the one-day sample): each has its way back.
+  const alsoPillItem = gameHype.also && now.getTime() < gameHype.also.at ? gamePill(gameHype.also) : null;
   // The vacuum while it's going (GET /api/kiosk/vacuum): a tap brings its pop-up (and its buttons) back.
   const vacuumPillItem = vacuumPill(useKioskVacuums());
   // At most two, most urgent first (a cold cabin, the bus, leaving, a routine): the clock stays the main thing,
   // and a short hero beside the clock has room for two rows at most, one of them shared with the Radar button.
   const departureShowing = useDeparturePillShowing(summary.departures ?? [], today, now);
-  const [leaveUp, routineUp, thermostatUp, gameUp, vacuumUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey, gamePillItem?.popupKey, vacuumPillItem?.popupKey], now);
+  const [leaveUp, routineUp, thermostatUp, gameUp, alsoUp, vacuumUp] = usePopupsShowing([leavePillItem?.popupKey, routinePillItem?.popupKey, thermostatPillItem?.popupKey, gamePillItem?.popupKey, alsoPillItem?.popupKey, vacuumPillItem?.popupKey], now);
   const pillList = [
     thermostatPillItem && !thermostatUp && <HomePillButton key="thermostat" pill={thermostatPillItem} now={now} glass={GLASS} tall={compact} onTap={() => setSheet("thermostats")} />,
     departureShowing && <DeparturePill key="departure" inline compact={compact} departures={summary.departures ?? []} today={today} now={now} glass={GLASS} />,
     leavePillItem && !leaveUp && <HomePillButton key="leave" pill={leavePillItem} now={now} glass={GLASS} tall={compact} onTap={() => onOpenTarget("calendar")} />,
     // Ahead of a routine's: it's there at most fifteen minutes, and it's the only way back to the hype button.
     gamePillItem && !gameUp && <HomePillButton key="game" pill={gamePillItem} now={now} glass={GLASS} tall={compact} onTap={() => reopenPopup(gamePillItem.popupKey!)} />,
+    alsoPillItem && !alsoUp && <HomePillButton key="also" pill={alsoPillItem} now={now} glass={GLASS} tall={compact} onTap={() => reopenPopup(alsoPillItem.popupKey!)} />,
     routinePillItem && !routineUp && <HomePillButton key="routine" pill={routinePillItem} now={now} glass={GLASS} tall={compact} onTap={() => onOpenTarget("kids/routines")} />,
     // Last: a vacuum can go for an hour or more, so it only takes a place none of the time-bound ones wants.
     vacuumPillItem && !vacuumUp && <HomePillButton key="vacuum" pill={vacuumPillItem} now={now} glass={GLASS} tall={compact} onTap={() => reopenPopup(vacuumPillItem.popupKey!)} />,

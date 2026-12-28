@@ -1,6 +1,6 @@
 import { FitPillText, FitText, usePillWidths } from "./KioskFitText";
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, Disc3, ListChecks, Megaphone, Printer, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BellRing, Bus, Car, Cctv, CloudRain, Disc3, ListChecks, Megaphone, Newspaper, Printer, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime, playSoftNote } from "@/lib/kioskAudio";
 import { START_WORD } from "@/lib/kioskGameChant";
 import { hypeCardHidden, hypeInterrupted } from "@/lib/kioskGameHype";
@@ -112,7 +112,7 @@ function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "routine") return ListChecks;
   if (item.kind === "leave") return Car;
   if (item.kind === "doorbell") return item.soft ? Cctv : BellRing;
-  if (item.kind === "game") return Megaphone;
+  if (item.kind === "game") return item.news ? Newspaper : Megaphone;
   if (item.kind === "vacuum") return item.tone === "amber" ? AlertTriangle : Disc3;
   if (item.kind === "printer") return Printer;
   return CloudRain;
@@ -210,7 +210,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen, onClose,
                     {item.detail && <FitText className="text-base text-muted-foreground" min={0.9}>{item.detail}</FitText>}
                   </span>
                 </div>
-                <KioskGameHypeButton popupKey={item.key} now={now} />
+                <KioskGameHypeButton popupKey={item.key} now={now} news={item.news} />
               </div>
             ) : (
               /* As tall as the card, so a tap anywhere on it counts, not just near the words. */
@@ -247,7 +247,7 @@ export function HomePillButton({ pill, now, glass, onTap, tall = false }: {
   const waiting = usePopupShowing(pill.popupKey, now);
   const widths = usePillWidths(pill.text);
   if (waiting) return null;
-  const Icon = PILL_ICON[pill.kind];
+  const Icon = pill.news ? Newspaper : PILL_ICON[pill.kind];
   const tone = pill.tone === "red" ? "bg-red-600 text-white border-transparent" : pill.tone === "amber" ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`;
   return (
     <button type="button" onClick={onTap} aria-label={pill.label} style={tall ? widths : undefined} className={`flex min-h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-left text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>

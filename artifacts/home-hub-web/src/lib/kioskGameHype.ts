@@ -1,6 +1,7 @@
 import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport, type ShowRole } from "./kioskGameChant.ts";
 import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, type GameSoundCue } from "./kioskGameSounds.ts";
 import { samplePill } from "./kioskHypeSample.ts";
+import { newsPill } from "./kioskNewsShow.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The game hype (AJ, 2026-12-23) ──────────────────────────────────────────
@@ -183,9 +184,9 @@ export interface HypeFamily { kids: string[]; parents: string[]; /** The family'
  * like any lineup line, moderated. Null without a plain family name, or with
  * one the wake listener might act on.
  */
-export function networkLine(name: string | undefined): string | null {
+export function networkLine(name: string | undefined, show: "Sports" | "News" = "Sports"): string | null {
   if (!name || !/^\p{L}[\p{L}'’-]{1,30}$/u.test(name) || /stop|spot|top|drop|shop|stomp|turn|hom/i.test(name)) return null;
-  return `Live from the ${name} Sports Network!`;
+  return `Live from the ${name} ${show} Network!`;
 }
 
 /** First names only, plain letters, each once ("AJ" and "AJ Pettersen" are one), at most `max`. */
@@ -263,10 +264,13 @@ export const TALK_OVER_MS = 700;
 /** Into the drum beat, when the spoken "Skol!" starts: a little early, so its vowel (not its "sk") lands on the clap. */
 export const SKOL_SAY_AT_MS = SKOL_CLAP_AT_MS - 230;
 
-export interface HypeSounds { set: "basketball" | "viking"; open: HypeCue; sting: HypeCue; close: HypeCue }
+/** `crowd`: a quiet crowd under the talk. */
+export interface HypeSounds { set: "basketball" | "viking" | "news"; open: HypeCue; sting?: HypeCue; close: HypeCue; crowd?: true }
 export function hypeSounds(game: ChantGame): HypeSounds | null {
-  if (skolRounds(game) > 0) return { set: "viking", open: "viking-open", sting: "viking-skol-beat", close: "viking-close" };
-  return game.sport === "basketball" ? { set: "basketball", open: "basketball-open", sting: "basketball-sting", close: "basketball-close" } : null;
+  // The news: a short, soft jingle at each end, and no crowd.
+  if (game.news) return { set: "news", open: "news-open", close: "news-close" };
+  if (skolRounds(game) > 0) return { set: "viking", open: "viking-open", sting: "viking-skol-beat", close: "viking-close", crowd: true };
+  return game.sport === "basketball" ? { set: "basketball", open: "basketball-open", sting: "basketball-sting", close: "basketball-close", crowd: true } : null;
 }
 
 /**
@@ -274,7 +278,7 @@ export function hypeSounds(game: ChantGame): HypeSounds | null {
  * for whole); the scripts have no role (Homie's own voice). `cue`: played just
  * before it. `lineup`: part of the family's lineup (everyone on stage jumps).
  */
-export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup?: true }
+export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup?: true; pauseMs?: number }
 
 /**
  * What the button plays, line by line: the lineup, then the show supplied for
@@ -287,6 +291,8 @@ export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup
  * too, so a replay would pay for all of it again instead of the lineup alone.
  */
 export function hypeShowLines(game: ChantGame, family: HypeFamily, random?: () => number): HypeLine[] {
+  // The news has its own opening and no lineup, stings or shuffling: the same show all day, so a second play is free.
+  if (game.news) return game.show ?? [];
   // A line of its own, the same on each play, so only the first one is paid for.
   const network = networkLine(family.name);
   const lineup: HypeLine[] = [...(network ? [network] : []), ...hypeLines(hypeLineup(family, random))].map(text => ({ text, ...(game.show ? { role: "host" as const } : {}), lineup: true as const }));
@@ -311,9 +317,9 @@ export function hypeShowLines(game: ChantGame, family: HypeFamily, random?: () =
 export function hypeLineMs(text: string): number {
   return 700 + text.length * 75;
 }
-/** The same with the sting before it. */
+/** The same with the sting or the pause before it. */
 export function hypeStepMs(line: HypeLine): number {
-  return hypeLineMs(line.text) + (line.cue ? GAME_SOUND_MS[line.cue] : 0);
+  return hypeLineMs(line.text) + (line.pauseMs ?? 0) + (line.cue ? GAME_SOUND_MS[line.cue] : 0);
 }
 /** The claps before the first line. */
 export const CLAPS_MS = 2_000;
@@ -389,6 +395,7 @@ export function hypePopup(game: ChantGame): PopupItem {
 /** Home's pill once the pop-up was closed: "Wolves 7:00"; a tap brings the pop-up back. */
 export function gamePill(game: ChantGame): HomePill {
   if (game.sample) return samplePill(chantKey(game));
+  if (game.news) return newsPill(game.news);
   const clock = startClock(game);
   return {
     key: "game",

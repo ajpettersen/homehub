@@ -31,6 +31,8 @@ export interface GameStage {
   up: boolean;
   teamShort: string;
   sport: ChantSport;
+  /** The family news (lib/kioskNewsShow.ts): the same people and desk on a news set. */
+  news: boolean;
   /** The line being said, kept until the next one begins (null: the opener is playing). */
   line: StageLine | null;
   /** Its words are being heard now. */
@@ -41,7 +43,7 @@ export interface GameStage {
   jumps: number;
 }
 
-const DOWN: GameStage = { up: false, teamShort: "", sport: "other", line: null, talking: false, rookieIn: false, jumps: 0 };
+const DOWN: GameStage = { up: false, teamShort: "", sport: "other", news: false, line: null, talking: false, rookieIn: false, jumps: 0 };
 let state: GameStage = DOWN;
 /** The line now on stage; a line that ended late never quiets the one after it. */
 let lineId = 0;
@@ -66,9 +68,9 @@ export function useGameStage(): GameStage {
 }
 
 /** A hype began: the set, with nobody talking yet. */
-export function stageUp(game: { teamShort: string; sport: ChantSport }): void {
+export function stageUp(game: { teamShort: string; sport: ChantSport; news?: string }): void {
   lineId++;
-  set({ ...DOWN, up: true, teamShort: game.teamShort, sport: game.sport });
+  set({ ...DOWN, up: true, teamShort: game.teamShort, sport: game.sport, news: !!game.news });
 }
 
 /** A line began (`talking`), or is about to (the drums before a "Skol!"). Returns its id for stageQuiet; nothing when the stage is down. */
@@ -136,9 +138,9 @@ export function stageCamera(line: StageLine | null, calm: boolean): string {
 // ── The desk's sign ─────────────────────────────────────────────────────────
 
 /** "… Sports Network" (AJ): the family's name the greeting already uses, never written here. */
-export function networkName(familyName: string | null | undefined): string {
+export function networkName(familyName: string | null | undefined, news = false): string {
   const name = typeof familyName === "string" ? familyName.replace(/\s+/g, " ").trim() : "";
-  return `${name || "Family"} Sports Network`;
+  return `${name || "Family"} ${news ? "News" : "Sports"} Network`;
 }
 
 // ── Colours ─────────────────────────────────────────────────────────────────

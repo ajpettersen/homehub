@@ -60,6 +60,11 @@
 // or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
 // (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
 // Until SAMPLE_ENDS_AT (lib/kioskHypeSample.ts), no game means the one-day sample card shows instead.
+// window.__kioskFakeNews = true: the family news (lib/kioskNewsShow.ts, off in the real app) for the made-up Sample family, a
+// local dev build only; "quiet" clears the calendar for it, "off" makes today a day off school. Offered 8 to 11 on a day off (__kioskFakeDay a Saturday,
+// __kioskFakeTime "08:05", __kioskFakeLeave "off") and from an hour before the bus on a school day. On 2026-12-28 the
+// one-day pregame sample's card shows beside it.
+// Four plays a day: clear homehub.kiosk.newsShow (and homehub.kiosk.popups) in localStorage to see it again.
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now), "motion"
 // (motion at the driveway camera, set to pop up on motion), "both" (the ring and the motion), "long" (motion at a
 // camera with a long name, plus the ring) or "other" (a doorbell not allowed: the server sends nothing) answers
@@ -719,6 +724,13 @@
       : [{ id: "birthday:emma", kind: "birthday", text: "Emma turns 8 tomorrow!", daysAway: 1, names: ["Emma"] }];
     // The household's people (parents, then the kids, oldest first), for dot letters and photos by name.
     const peopleList = [{ id: "p1", name: "Emily", color: "#e11d48", initials: "E" }, { id: "p2", name: "AJ", color: "#0f766e", initials: "A" }, ...kids];
+    if (window.__kioskFakeNews) {
+      s.familyName = "Sample";
+      school.days = window.__kioskFakeNews === "off" ? [{ date: s.today, kind: "off", time: null, delayMinutes: null }] : [];
+      if (window.__kioskFakeNews === "quiet") events.length = 0;
+      // The real server's ids: an event's people are the household's members.
+      for (const e of events) e.people = e.people?.map(p => (p.id === "family" ? { ...p, id: "0" } : { ...p, id: kids.find(k => k.name === p.name)?.id ?? p.id }));
+    }
     const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
     const gameMode = window.__kioskFakeGame;
     if (!gameMode || gameMode === "off") window.__fakeGame = null;

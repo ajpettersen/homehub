@@ -450,8 +450,9 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, s
 // once. Keyed on both (speechSoundId), so a calm recording is never played in
 // hype and the other way round.
 
-const CACHE_MAX_ENTRIES = 80;
-const CACHE_MAX_BYTES = 24 * 1024 * 1024;
+// Room for a morning's news (about 55 lines, 4 minutes, 12 MB) beside a pregame show, so playing either again is free.
+const CACHE_MAX_ENTRIES = 160;
+const CACHE_MAX_BYTES = 48 * 1024 * 1024;
 const cache = new Map<string, Buffer>();
 let cacheBytes = 0;
 

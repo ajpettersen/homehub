@@ -4,12 +4,13 @@ import { overlayUp } from "@/lib/kioskCelebrate";
 import { isQuietHour, type PopupItem } from "@/lib/kioskPopups";
 import {
   CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, chantedLately,
-  readChantMemory, type ChantMemory,
+  readChantMemory, type ChantGame, type ChantMemory,
 } from "@/lib/kioskGameChant";
 import {
   HYPE_LEAD_MS, arrivedLately, hypeArrived, hypeLostItsGame, hypeMemoryAfterArrival, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame,
 } from "@/lib/kioskGameHype";
 import { HYPE_SAMPLE, hypeSampleOpen, samplePopup } from "@/lib/kioskHypeSample";
+import { newsPopup } from "@/lib/kioskNewsShow";
 import { kioskCameraOpen } from "./KioskCameraView";
 import { gameHypePlaying, hypePlaysLeftNow, publishGameHype, readHypeMemoryNow, stopGameHype, useGameHype, writeHypeMemory } from "./kioskGameHypePlayer";
 
@@ -47,11 +48,16 @@ function writeMemory(memory: ChantMemory): void {
  * game (the server sends only games still ahead), which stops the hype too;
  * closed, Home's pill brings it back. Five minutes before the start the chant
  * plays once (only when sound works), unless a hype played for this game or
- * in the last ten minutes. Returns the pop-up to show and `stop` (the pop-up's
+ * in the last ten minutes. Returns the pop-ups to show and `stop` (a pop-up's
  * X, and anything that makes the screen busy): it stops the chant and the
  * hype.
+ *
+ * `news` is the family news while it's on offer (useKioskNews.ts), else null.
+ * It takes the card and the player only while no real game's pop-up is up or
+ * due, like the one-day sample; with both, there are two cards, the news
+ * first, and starting one ends the other.
  */
-export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean): { popup: PopupItem | null; stop: () => void } {
+export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean, news: ChantGame | null = null): { popups: readonly PopupItem[]; stop: (popupKey?: string) => void } {
   const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown; show?: unknown } | null | undefined;
   // The lines as one string: each minute's summary brings a new array of the same show.
   const show = raw?.show ? JSON.stringify(raw.show) : "";
@@ -68,8 +74,12 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
   /** Bumped to stop a chant under way (closed, or something else started). */
   const run = useRef(0);
   const hype = useGameHype();
+  const playingNow = useRef(hype.playing);
+  playingNow.current = hype.playing;
 
-  const stop = useCallback(() => {
+  const stop = useCallback((popupKey?: string) => {
+    // The other card's X doesn't end the show that's playing.
+    if (popupKey && playingNow.current !== null && playingNow.current !== popupKey) return;
     run.current++;
     stopClaps();
     stopSpeaking(OWNER);
@@ -85,16 +95,18 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
   const upNow = !!(enabled && parsed && item && arrived === item.key && (Date.now() < parsed.at || playingHere));
   const shown = upNow && Date.now() < parsed!.at ? parsed : null;
   // The button and Home's pill read the game from here (kioskGameHypePlayer.ts).
-  // The one-day sample (lib/kioskHypeSample.ts) stands in only while no real game's pop-up is up or due.
-  const sampleKey = chantKey(HYPE_SAMPLE);
-  const samplePlaying = hype.playing === sampleKey;
-  const sample = enabled && !upNow && !(parsed && hypeWindow(parsed, Date.now()) === "open") && hypeSampleOpen(Date.now())
-    && (samplePlaying || hypePlaysLeftNow(HYPE_SAMPLE) > 0) ? HYPE_SAMPLE : null;
-  const offered = shown ?? sample;
-  useEffect(() => { publishGameHype(offered, busy); }, [offered, busy]);
+  // The family news and the one-day sample (lib/kioskHypeSample.ts) stand in only while no real game's pop-up is up or
+  // due; one that's playing finishes first (the game's pop-up waits for it, somethingElse below).
+  const gameDue = upNow || !!(parsed && hypeWindow(parsed, Date.now()) === "open");
+  const standsIn = (show: ChantGame | null) => (enabled && show && (hype.playing === chantKey(show) ? !upNow : !gameDue && hypePlaysLeftNow(show) > 0) ? show : null);
+  const newsNow = standsIn(news);
+  const sampleNow = standsIn(hypeSampleOpen(Date.now()) ? HYPE_SAMPLE : null);
+  const offered = shown ?? newsNow ?? sampleNow;
+  const also = !shown && newsNow ? sampleNow : null;
+  useEffect(() => { publishGameHype(offered, busy, also); }, [offered, busy, also]);
   // Its game gone from the summary (started: the server sends only games ahead, read every minute; moved; the Sports
   // switch off) takes the pop-up, its Stop and Home's pill with it, so the hype stops too (security review of #301).
-  const playingFor = samplePlaying ? (sample ? sampleKey : null) : item?.key ?? null;
+  const playingFor = [newsNow, sampleNow].map(show => show && chantKey(show)).find(key => key !== null && key === hype.playing) ?? item?.key ?? null;
   useEffect(() => { if (hypeLostItsGame(hype.playing, playingFor, enabled)) stopGameHype(); }, [hype.playing, playingFor, enabled]);
   // Leaving the wall screen: nothing keeps playing, and no button is left behind.
   useEffect(() => () => { stop(); publishGameHype(null, false); }, [stop]);
@@ -149,8 +161,13 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
     return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer); };
   }, [enabled, parsed, stop]);
 
-  const sampleItem = useMemo(() => (sample ? samplePopup(sampleKey, samplePlaying) : null), [sample, sampleKey, samplePlaying]);
-  return { popup: upNow ? item : sampleItem, stop };
+  const newsDay = newsNow?.news;
+  const newsPlaying = !!newsNow && hype.playing === chantKey(newsNow);
+  const sampleKey = sampleNow && chantKey(sampleNow);
+  const samplePlaying = sampleKey !== null && hype.playing === sampleKey;
+  const popups = useMemo(() => (upNow && item ? [item] : [...(newsDay ? [newsPopup(newsDay, newsPlaying)] : []), ...(sampleKey ? [samplePopup(sampleKey, samplePlaying)] : [])]),
+    [upNow, item, newsDay, newsPlaying, sampleKey, samplePlaying]);
+  return { popups, stop };
 }
 
 /** Claps, the line (asked for while the claps play), claps again unless it was stopped. */
