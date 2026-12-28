@@ -29,6 +29,8 @@
     "test:voice-turn": "node ./test/voice-turn.test.mjs",
     "test:kiosk-live-transcribe": "node ./test/kiosk-live-transcribe.test.mjs",
     "test:kiosk-turn-listener": "node ./test/kiosk-turn-listener.test.mjs",
+    "test:kiosk-show-record": "node ./test/kiosk-show-record.test.mjs",
+    "test:show-replay": "node ./test/show-replay.test.mjs",
     "test:kiosk-line-store": "node ./test/kiosk-line-store.test.mjs",
     "test:kiosk-speech-memory": "node ./test/kiosk-speech-memory.test.mjs",
     "test:kiosk-opus": "node ./test/kiosk-opus.test.mjs",

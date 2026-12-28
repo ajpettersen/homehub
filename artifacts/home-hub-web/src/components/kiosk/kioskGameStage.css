@@ -1,0 +1,10 @@
+/* How the cartoon stage moves (KioskGameStageView.tsx). A file, not a <style>
+   in the page: a shared show's page allows no inline styles. */
+[data-stage-cam]{transform-origin:50% 100%;transition:transform .9s cubic-bezier(.3,.8,.3,1)}
+[data-stage-arm]{transition:transform .35s ease-out}
+[data-stage-who][data-talking] [data-stage-body]{animation:stage-sway .7s ease-in-out infinite alternate}
+@keyframes stage-sway{from{transform:translateY(0)}to{transform:translateY(-1.4%)}}
+[data-stage-rookie]{transform:translateY(90%);opacity:0;transition:transform .75s cubic-bezier(.3,1.5,.5,1),opacity .1s}
+[data-stage-rookie][data-in]{transform:none;opacity:1}
+[data-stage-calm] [data-stage-cam],[data-stage-calm] [data-stage-arm],[data-stage-calm] [data-stage-rookie]{transition:none}
+[data-stage-calm] [data-stage-body]{animation:none!important}

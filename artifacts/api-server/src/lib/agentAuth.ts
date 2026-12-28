@@ -110,6 +110,8 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   { path: "/thermostats/change", why: "owner: Harper must not change thermostats (2026-12-15)" },
   // Owner (2026-12-24): Harper may read both parents' logged weights, never add, change or delete one.
   { path: "/workout-sessions", prefix: true, suffix: "/weights", methods: WRITES, why: "owner: Harper reads the parents' weights but never writes them (2026-12-24)" },
+  // A share link lets anyone hear the kids' names and plans: a parent decides that, never the key (2026-12-28).
+  { path: "/saved-shows", prefix: true, suffix: "/share", methods: WRITES, why: "making or ending a link anyone can open to a saved show" },
 ];
 
 /** True when this rule covers the (normalized) path and method. */

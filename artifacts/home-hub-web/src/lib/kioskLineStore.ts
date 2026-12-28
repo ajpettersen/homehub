@@ -30,7 +30,11 @@ const REST_MS = 60_000;
 const CLOCK_SLIP_MS = 24 * 60 * 60_000;
 
 /** 16-bit mono 24 kHz samples, as the server sends them. */
-export interface KeptLine { key: string; bytes: number; savedAt: number; usedAt: number }
+export interface KeptLine {
+  key: string; bytes: number; savedAt: number; usedAt: number;
+  /** What the server calls the line, to say when a show played (lib/kioskShowRecord.ts); none while it doesn't save shows. */
+  id?: string;
+}
 /** Where lines are kept: the browser's database, or a stand-in in the test. */
 export interface LineBackend {
   list(): Promise<KeptLine[]>;
@@ -109,6 +113,8 @@ type Speaker = ShowRole | "homie";
 let sounds: Partial<Record<Speaker, string>> = {};
 /** How the server makes speech now (its model, speed and delivery wording, as a short mark): older sound never plays. */
 let made: string | null = null;
+/** The server saves shows for parents, and needs every line's name: one kept without isn't used, so it's asked for (and named) once more. */
+let named = false;
 const SOUND = /^[a-z]{1,20}(\+[a-z-]{1,20})?$/;
 
 /** What the server says it speaks in now: Homie's `sound`, and each announcer's (GET /api/kiosk/voice/speech `show`). */
@@ -119,6 +125,7 @@ export function noteLineSounds(homie: unknown, show: unknown): void {
     if (typeof sound === "string" && SOUND.test(sound)) next[who] = sound;
   }
   sounds = next;
+  named = roles.saves === true;
   made = typeof roles.made === "string" && /^[0-9a-f]{12}$/.test(roles.made) ? roles.made : null;
 }
 
@@ -136,6 +143,7 @@ export function noteLineSound(role: ShowRole | undefined, sound: string | null):
 export function resetLineSounds(): void {
   sounds = {};
   made = null;
+  named = false;
 }
 
 /** The voice this speaker has now, or null while the server hasn't said: then nothing kept is played. */
@@ -165,7 +173,7 @@ export async function keptLine(text: string, role: ShowRole | undefined, now = D
     const pcm = await Promise.race([
       (async () => {
         const line = (await lines(from)).get(key);
-        if (!line || now - line.savedAt > LINE_KEEP_MS || line.savedAt > now + CLOCK_SLIP_MS) return null;
+        if (!line || (named && !line.id) || now - line.savedAt > LINE_KEEP_MS || line.savedAt > now + CLOCK_SLIP_MS) return null;
         const found = await from.read(key);
         return found && found.byteLength === line.bytes ? found : null;
       })(),
@@ -185,20 +193,41 @@ export async function keptLine(text: string, role: ShowRole | undefined, now = D
   }
 }
 
+/** The server's name for a line keptLine() just gave. */
+export function keptLineName(text: string, role: ShowRole | undefined): string | null {
+  const sound = lineSound(role);
+  return (sound && index?.get(lineKey(sound, text))?.id) || null;
+}
+
+/** The server has no copy of these any more, so a saved show would lack them: dropped, and asked for again the next time. */
+export async function forgetLines(ids: readonly string[]): Promise<void> {
+  const from = store();
+  if (!from || ids.length === 0) return;
+  try {
+    const all = await lines(from);
+    const gone = [...all.values()].filter(line => line.id !== undefined && ids.includes(line.id)).map(line => line.key);
+    if (gone.length === 0) return;
+    for (const key of gone) all.delete(key);
+    await from.remove(gone);
+  } catch {
+    restUntil = Date.now() + REST_MS;
+  }
+}
+
 /** Whether this line is kept already in this voice. */
 export async function lineIsKept(text: string, sound: string, now = Date.now()): Promise<boolean> {
   const from = store();
   if (!from) return true;
   try {
     const line = (await lines(from)).get(lineKey(sound, text));
-    return line !== undefined && now - line.savedAt <= LINE_KEEP_MS;
+    return line !== undefined && (!named || line.id !== undefined) && now - line.savedAt <= LINE_KEEP_MS;
   } catch {
     return true;
   }
 }
 
 /** Keeps a line the server sent whole; `sound` is keptAs() of the voice it came in. */
-export async function keepLine(text: string, sound: string | null, pieces: readonly Float32Array[], now = Date.now()): Promise<void> {
+export async function keepLine(text: string, sound: string | null, pieces: readonly Float32Array[], now = Date.now(), id: string | null = null): Promise<void> {
   const from = store();
   const samples = pieces.reduce((sum, piece) => sum + piece.length, 0);
   if (!from || !sound || samples === 0 || samples * 2 > ONE_LINE_BYTES_MAX || now < restUntil) return;
@@ -208,7 +237,7 @@ export async function keepLine(text: string, sound: string | null, pieces: reado
     let at = 0;
     for (const piece of pieces) for (const sample of piece) { view.setInt16(at, Math.max(-32768, Math.min(32767, Math.round(sample * 32768))), true); at += 2; }
     const all = await lines(from);
-    const line: KeptLine = { key: lineKey(sound, text), bytes: pcm.byteLength, savedAt: now, usedAt: now };
+    const line: KeptLine = { key: lineKey(sound, text), bytes: pcm.byteLength, savedAt: now, usedAt: now, ...(id ? { id } : {}) };
     await makeRoom(from, all, now, line);
     await from.write(line, pcm);
     all.set(line.key, line);

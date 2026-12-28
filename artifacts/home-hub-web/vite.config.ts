@@ -58,6 +58,16 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    // Production serves watch.html at /watch (api-server lib/watchPage.ts); so does local dev.
+    {
+      name: 'homehub-watch-page',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === `${basePath}watch`) req.url = `${basePath}watch.html`;
+          next();
+        });
+      },
+    },
   ],
   resolve: {
     alias: {
@@ -75,6 +85,13 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
+    rollupOptions: {
+      // A shared show is a page of its own (src/watch.tsx), never the app.
+      input: {
+        main: path.resolve(import.meta.dirname, 'index.html'),
+        watch: path.resolve(import.meta.dirname, 'watch.html'),
+      },
+    },
   },
   server: {
     port,

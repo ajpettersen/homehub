@@ -10,6 +10,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { serializeRequestForLog } from "./lib/requestLogging";
 import { CLIENT_ERROR_BODY_LIMIT } from "./lib/kioskClientErrors";
+import { serveWatchPage } from "./lib/watchPage";
 
 const app: Express = express();
 
@@ -66,6 +67,9 @@ app.use(cors({
 app.use("/api/kiosk/client-error", express.json({ limit: CLIENT_ERROR_BODY_LIMIT }));
 // The tablet's battery report is three numbers: 1 KB is plenty.
 app.use("/api/kiosk/tablet-battery", express.json({ limit: "1kb" }));
+// What played in a show is names and numbers (routes/kioskShows.ts); a shared show is opened with one token.
+app.use("/api/kiosk/shows", express.json({ limit: "32kb" }));
+app.use("/api/shared-show", express.json({ limit: "1kb" }));
 // A member's photo is one 256 px crop (at most 200 KB, base64 in JSON), so it
 // never gets the 15 MB below (routes/memberAvatars.ts checks it again).
 const AVATAR_UPLOAD = /^\/api\/family-members\/[^/]+\/avatar\/?$/i;
@@ -79,7 +83,7 @@ const HOME_CHECK_STILL = /^\/api\/home-check-plans\/[^/]+\/frames\/?$/i;
 app.post(HOME_CHECK_STILL, express.json({ limit: "1mb" }));
 // Too big for that limit: a bare 413, matched the same way as the parser
 // (any case, trailing slash), so nothing reaches Express's default handler.
-app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery", AVATAR_UPLOAD, HOME_CHECK_PHOTO, HOME_CHECK_STILL], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery", "/api/kiosk/shows", "/api/shared-show", AVATAR_UPLOAD, HOME_CHECK_PHOTO, HOME_CHECK_STILL], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if ((err as { type?: string } | null)?.type === "entity.too.large") {
     res.status(413).end();
     return;
@@ -112,6 +116,7 @@ app.use("/api", router);
 if (process.env.NODE_ENV === "production") {
   const staticDir = path.resolve(import.meta.dirname, "../../home-hub-web/dist/public");
   if (fs.existsSync(staticDir)) {
+    serveWatchPage(app, staticDir);
     app.use(express.static(staticDir, {
       setHeaders(res, filePath) {
         // Vite's hashed bundles never change under the same name: keep them a year,

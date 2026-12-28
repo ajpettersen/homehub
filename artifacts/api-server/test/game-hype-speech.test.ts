@@ -157,8 +157,14 @@ assert.equal(HYPE_PLAYS_PER_GAME, 3);
 
   // After a show the screen asks for the finished copy of its fixed lines, to keep on the tablet: from the cache or not at all.
   const cached = handler.slice(handler.indexOf("if (req.body?.cached === true) {"), handler.indexOf("const cancel = new AbortController();"));
-  assert.match(cached, /const copy = cachedSpeech\(clipForSpeech\(text\), sound\);\s*if \(!copy\) \{\s*res\.status\(204\)\.end\(\);\s*return;/);
+  assert.match(cached, /const copy = cachedSpeech\(words, sound\);\s*if \(!copy\) \{\s*res\.status\(204\)\.end\(\);\s*return;/);
   assert.ok(!/speakLine|takeVoiceSlot|synthesize|moderation|req\.log/.test(cached) && /return;\s*\}\s*$/.test(cached), "never made, counted or logged, and it ends there");
+  // The server's own copy for a saved show (lib/savedShows.ts): only of what it made and sent, once it has all been sent;
+  // and a show's line only.
+  assert.match(handler, /const words = clipForSpeech\(text\);\s*if \(\(hype \|\| news\) && savingShows\(\)\) lineName = showLineName\(scope\.householdId, voiceName, words\);/);
+  assert.match(handler, /res\.end\(\);\s*\/\/[^\n]*\s*if \(lineName && outcome\.ok\) rememberShowLine\(scope\.householdId, lineName, words, wavToPcm\(outcome\.audio\), false\);/);
+  assert.ok(!/await rememberShowLine|await showLinesKept/.test(route), "nothing ever waits for it");
+
   // What tells the screen a kept line is out of date.
   const now = showSoundIds();
   assert.deepEqual([now.host, now.cohost, now.rookie], ["coral+booth-host", "cedar+booth-cohost", "verse+booth-rookie"]);

@@ -156,6 +156,28 @@ export function applyClockFont(id?: unknown): void {
   fontsChanged();
 }
 
+const loadedFaces = new Set<ClockFontId>();
+/**
+ * The variables for one box on a page (a saved show's replay) instead of the
+ * whole of it, and its two files. Loaded without a <style>, which a shared
+ * show's page doesn't allow.
+ */
+export function fontForBox(id: unknown): Record<string, string> {
+  const font = clockFont(id);
+  if (typeof FontFace !== "undefined" && !loadedFaces.has(font.id)) {
+    loadedFaces.add(font.id);
+    const [light, heavy] = font.text.weights;
+    for (const face of [
+      new FontFace(font.family, `url("${font.url}") format("woff2")`, { weight: "100 900" }),
+      new FontFace(font.text.family, `url("${font.text.url}") format("woff2")`, { weight: `${light} ${heavy}` }),
+    ]) {
+      document.fonts.add(face);
+      void face.load().then(fontsChanged, () => undefined);
+    }
+  }
+  return { "--kiosk-clock-font": clockFontStack(font.id), "--kiosk-clock-width": String(font.width), "--kiosk-font": textFontStack(font.id) };
+}
+
 /** The text face's stack once a family is on the page (what canvases measure with), else null. */
 export function appliedTextFontStack(): string | null {
   return applied ? textFontStack(applied) : null;

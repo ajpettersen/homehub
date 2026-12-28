@@ -101,3 +101,4 @@ export * from "./kidHomeToday";
 export * from "./voiceLearnedPhrases";
 export * from "./printers";
 export * from "./newsItems";
+export * from "./savedShows";

@@ -10,6 +10,7 @@ import { HYPE_SPEECH_RULES, NEWS_SPEECH_RULES, SPEECH_CHECK_LIMITS, SPEECH_LIMIT
 import { createSpeechChecker } from "../lib/voiceSpeechCheck";
 import { isOwnLine } from "../lib/voiceOwnLines";
 import { isCheerLine, mightBeCheer } from "../lib/voiceCheers";
+import { checkSavingShows, rememberShowLine, savingShows, showLineName } from "../lib/savedShows";
 import { and, eq } from "drizzle-orm";
 import { db, familyMembersTable } from "@workspace/db";
 import {
@@ -338,11 +339,13 @@ router.get("/kiosk/voice/speech", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
     const settings = await getVoiceSettings(scope.householdId);
-    const answer: { tablet: boolean; style: string; sound: string; show: Record<string, string>; cheers?: string[] } = {
+    // Whether shows are saved for parents (lib/savedShows.ts): then the lines it keeps must have a name to say.
+    const saves = await checkSavingShows();
+    const answer: { tablet: boolean; style: string; sound: string; show: Record<string, string | boolean>; cheers?: string[] } = {
       tablet: settings.speechChoice === TABLET_VOICE,
       style: settings.speechStyle,
       sound: speechSoundId(speechSoundOf(settings)),
-      show: showSoundIds(),
+      show: { ...showSoundIds(), ...(saves ? { saves: true } : {}) },
     };
     const timeZone = req.query.timezone === undefined ? null : resolveMaintenanceTimeZone(req.query.timezone);
     if (settings.speechStyle === "hype" && timeZone) {
@@ -402,6 +405,8 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
   let voiceName: string | null = null;
   // The whole line in one go (made and checked already): the screen may keep a copy.
   let whole = false;
+  // What the screen may call this line when it says a show played (lib/savedShows.ts).
+  let lineName: string | null = null;
   let firstAudioMs: number | null = null;
   const begin = () => {
     if (res.headersSent) return;
@@ -411,6 +416,7 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     // Which voice and style, so the screen's own copies of lines never play in an old one.
     if (voiceName) res.setHeader("X-Speech-Voice", voiceName);
     if (whole) res.setHeader("X-Speech-Whole", "1");
+    if (lineName) res.setHeader("X-Show-Line", lineName);
     res.setHeader("Cache-Control", "no-store");
     res.flushHeaders();
   };
@@ -439,10 +445,12 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     const sound = role ? showSound(role) : speechSoundOf(await getVoiceSettings(scope.householdId));
     // Voice and style ("marin", "marin+hype"): the screen keeps lines only for the sound they were said in.
     voiceName = speechSoundId(sound);
+    const words = clipForSpeech(text);
+    if ((hype || news) && savingShows()) lineName = showLineName(scope.householdId, voiceName, words);
     if (req.body?.cached === true) {
       // After a show the screen asks for the finished copy of its fixed lines, to keep on the tablet (home-hub-web
       // lib/kioskLineStore.ts): what's in the cache, checked on both sides, or nothing. Never made, moderated or counted.
-      const copy = cachedSpeech(clipForSpeech(text), sound);
+      const copy = cachedSpeech(words, sound);
       if (!copy) {
         res.status(204).end();
         return;
@@ -450,6 +458,8 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
       whole = true;
       send(wavToPcm(copy));
       res.end();
+      // The tablet plays this one itself from now on, so the server's copy for saved shows stays as long.
+      if (lineName) rememberShowLine(scope.householdId, lineName, words, wavToPcm(copy), true);
       return;
     }
     const cancel = new AbortController();
@@ -478,6 +488,8 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
       send(wavToPcm(outcome.audio));
     }
     res.end();
+    // After it has all been sent, in the background: the server's own copy, should this show be saved.
+    if (lineName && outcome.ok) rememberShowLine(scope.householdId, lineName, words, wavToPcm(outcome.audio), false);
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to speak on the wall screen");
     if (!res.headersSent) res.status(500).json({ error: "Internal server error" });

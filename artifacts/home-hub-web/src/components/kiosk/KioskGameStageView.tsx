@@ -8,6 +8,7 @@ import {
 import type { ShowRole } from "@/lib/kioskGameChant";
 import { onTabletWarmChange, tabletWarm } from "@/lib/tabletWarm";
 import { FitBlock } from "./KioskFitText";
+import "./kioskGameStage.css";
 import { PennyArm, PennyBody, RookieArm, RookieBody, StageDesk, StageSet, WaltArm, WaltBody } from "./kioskGameStageArt";
 
 // The pregame show's cartoon stage, on the whole screen while a hype plays
@@ -20,7 +21,9 @@ import { PennyArm, PennyBody, RookieArm, RookieBody, StageDesk, StageSet, WaltAr
 //
 // Light on the tablet: each character is a flat picture that is only moved
 // (transforms and opacity, no filters), and a mouth changes at most twelve
-// times a second. Calm (prefers-reduced-motion, or a warm tablet): no camera,
+// times a second. A saved show's replay (components/shows/ShowReplayView.tsx)
+// draws this same stage, with its own sound to follow (`level`) and its own
+// buttons under the words (`controls`) instead of Stop. Calm (prefers-reduced-motion, or a warm tablet): no camera,
 // jumps, sway or waving; mouths and blinks stay.
 
 /** Everyone's little jumps during the lineup come this often. */
@@ -31,17 +34,6 @@ const BLINK_MS = 1_300;
 
 /** With this much wall above the picture (a screen on its end) the camera stays put: faces are big already, and a close-up would push the desk's name off the side. */
 const TALL_LIFT = 150;
-
-const CSS = `
-[data-stage-cam]{transform-origin:50% 100%;transition:transform .9s cubic-bezier(.3,.8,.3,1)}
-[data-stage-arm]{transition:transform .35s ease-out}
-[data-stage-who][data-talking] [data-stage-body]{animation:stage-sway .7s ease-in-out infinite alternate}
-@keyframes stage-sway{from{transform:translateY(0)}to{transform:translateY(-1.4%)}}
-[data-stage-rookie]{transform:translateY(90%);opacity:0;transition:transform .75s cubic-bezier(.3,1.5,.5,1),opacity .1s}
-[data-stage-rookie][data-in]{transform:none;opacity:1}
-[data-stage-calm] [data-stage-cam],[data-stage-calm] [data-stage-arm],[data-stage-calm] [data-stage-rookie]{transition:none}
-[data-stage-calm] [data-stage-body]{animation:none!important}
-`;
 
 function useCalm(): { calm: boolean; warm: boolean } {
   const [warm, setWarm] = useState(tabletWarm);
@@ -107,8 +99,11 @@ function useBox(scene: React.RefObject<HTMLDivElement | null>): { width: number;
   return box;
 }
 
-export default function KioskGameStageView({ stage, familyName, onStop, leaveMs }: {
+export default function KioskGameStageView({ stage, familyName, onStop, leaveMs, level = hypeVoiceLevel, controls }: {
   stage: GameStage; familyName: string | null | undefined; onStop: () => void; leaveMs: number;
+  /** How loud the voice is now (null: can't tell). Keep it the same function from one drawing to the next. */
+  level?: () => number | null;
+  controls?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const scene = useRef<HTMLDivElement>(null);
@@ -129,10 +124,10 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
     let tick = 0;
     let shown: MouthShape | null = null;
     const timer = window.setInterval(() => {
-      const level = hypeVoiceLevel();
+      const loud = level();
       let shape: MouthShape;
-      if (level === null) shape = mouthPattern(tick);
-      else ({ shape, peak } = mouthFor(level, peak));
+      if (loud === null) shape = mouthPattern(tick);
+      else ({ shape, peak } = mouthFor(loud, peak));
       if (shape !== shown) for (const face of faces) setMouth(face, shape);
       shown = shape;
       tick++;
@@ -142,7 +137,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
       window.clearInterval(timer);
       for (const face of faces) setMouth(face, 0);
     };
-  }, [talking, who, warm]);
+  }, [talking, who, warm, level]);
 
   // Blinks, one of them at a time.
   useEffect(() => {
@@ -179,11 +174,10 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
       aria-label={`${network}: ${stage.news ? "the family news" : "the pregame show"}`}
       data-stage-calm={calm ? "" : undefined}
       data-testid="kiosk-game-stage"
-      className="fixed inset-0 z-[43] flex flex-col overflow-hidden"
+      className={`fixed inset-0 z-[43] flex flex-col overflow-hidden ${controls ? "[@media(max-height:500px)]:flex-row" : ""}`}
       style={{ background: c.wall, opacity: up ? 1 : 0, transition: up ? undefined : `opacity ${leaveMs}ms ease-in` }}
     >
-      <style>{CSS}</style>
-      <div ref={scene} className="relative min-h-0 flex-1 overflow-hidden" aria-hidden>
+      <div ref={scene} className="relative min-h-0 min-w-0 flex-1 overflow-hidden" aria-hidden>
         {box.width > 0 && (
           <div data-stage-cam className="absolute bottom-0" style={{ width: box.width, height: box.height, left: `calc(50% - ${box.width / 2}px)`, transform: stageCamera(line, calm || box.lift > TALL_LIFT) }}>
             <StageSet c={c} sport={stage.sport} lift={box.lift} news={stage.news} />
@@ -196,19 +190,25 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
         )}
       </div>
       {/* The words being said, whole (they get smaller to fit), and Stop, always in this corner. */}
-      <div className="flex shrink-0 items-stretch gap-6 px-8 py-5 text-white" style={{ background: c.deep, height: "clamp(11rem, 25%, 21rem)" }}>
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
+      {/* A replay's buttons go under the words; on a phone held sideways both go beside the stage. */}
+      <div className={controls
+        ? "flex h-[clamp(15rem,34%,22rem)] shrink-0 flex-col gap-3 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 text-white sm:px-8 [@media(max-height:500px)]:h-auto [@media(max-height:500px)]:w-[48%] [@media(max-height:500px)]:px-4"
+        : "flex h-[clamp(11rem,25%,21rem)] shrink-0 items-stretch gap-6 px-8 py-5 text-white"}
+        style={{ background: c.deep }}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           <p className="kiosk-clock w-fit max-w-full shrink-0 break-words rounded-lg px-4 py-1.5 text-xl leading-tight" style={{ background: c.accent, color: c.ink }} data-testid="kiosk-game-stage-name">
             {who ? STAGE_NAMES[who] : stage.news ? "The family news" : `${stage.teamShort} pregame show`}
           </p>
-          <FitBlock className="min-h-0 flex-1 font-semibold" max={who === "all" ? 64 : 36} min={16} lineHeight={1.25} contentKey={text}>
+          <FitBlock className="min-h-0 flex-1 font-semibold" max={who === "all" ? 64 : controls ? 30 : 36} min={controls ? 14 : 16} lineHeight={1.25} contentKey={text}>
             <span data-testid="kiosk-game-stage-words">{text}</span>
           </FitBlock>
         </div>
-        <button type="button" onClick={onStop} aria-label="Stop the show"
-          className="flex min-h-16 min-w-36 shrink-0 items-center justify-center gap-3 self-end rounded-full bg-white px-8 text-2xl font-semibold text-black active:opacity-80">
-          <Square className="h-6 w-6 fill-current" aria-hidden /> Stop
-        </button>
+        {controls ?? (
+          <button type="button" onClick={onStop} aria-label="Stop the show"
+            className="flex min-h-16 min-w-36 shrink-0 items-center justify-center gap-3 self-end rounded-full bg-white px-8 text-2xl font-semibold text-black active:opacity-80">
+            <Square className="h-6 w-6 fill-current" aria-hidden /> Stop
+          </button>
+        )}
       </div>
     </div>
   );

@@ -168,7 +168,8 @@ const DAY = 86_400_000;
 
 // ── In the speech path ──────────────────────────────────────────────────────
 const asked = [];
-const server = { copies: new Map(), voice: "coral+booth-host", whole: false };
+const nameOf = text => Buffer.from(text).toString("hex").slice(0, 32);
+const server = { named: false, copies: new Map(), voice: "coral+booth-host", whole: false };
 globalThis.fetch = async (url, init = {}) => {
   const body = init.body ? JSON.parse(init.body) : null;
   if (init.signal?.aborted) throw new Error("aborted");
@@ -178,10 +179,10 @@ globalThis.fetch = async (url, init = {}) => {
   const pcm = Int16Array.from({ length: 4800 }, (_, i) => Math.round(Math.sin(i / 9) * 9000));
   if (body.cached) {
     if (!server.copies.has(body.text)) return new Response(null, { status: 204 });
-    return new Response(pcm.buffer, { status: 200, headers: { "X-Speech-Voice": server.voice, "X-Speech-Whole": "1" } });
+    return new Response(pcm.buffer, { status: 200, headers: { "X-Speech-Voice": server.voice, "X-Speech-Whole": "1", ...(server.named ? { "X-Show-Line": nameOf(body.text) } : {}) } });
   }
   server.copies.set(body.text, true);
-  return new Response(pcm.buffer, { status: 200, headers: { "X-Speech-Voice": server.voice, ...(server.whole ? { "X-Speech-Whole": "1" } : {}) } });
+  return new Response(pcm.buffer, { status: 200, headers: { "X-Speech-Voice": server.voice, ...(server.whole ? { "X-Speech-Whole": "1" } : {}), ...(server.named ? { "X-Show-Line": nameOf(body.text) } : {}) } });
 };
 const played = [];
 globalThis.AudioContext = class {
@@ -251,12 +252,12 @@ const say = (text, options = {}) => audio.speak(text, "hype", undefined, { prefe
   await say(OTHER); asked.length = 0;
   await audio.keepShowLines(() => false);
   assert.deepEqual(asked, []);
-  // Sent whole the first time: kept without another ask.
+  // Sent whole the first time: still asked for once more, which tells the server the tablet has it.
   server.whole = true;
   await say(OTHER); asked.length = 0;
   await audio.keepShowLines(() => true);
-  assert.deepEqual([asked.length, back.sound.size], [0, 2]);
-  server.whole = false;
+  assert.deepEqual([asked.length, back.sound.size], [1, 2]);
+  server.whole = false; asked.length = 0;
 
   // Broken, then hanging storage: the line is asked for like before, soon.
   back.fail = true;
@@ -277,6 +278,29 @@ const say = (text, options = {}) => audio.speak(text, "hype", undefined, { prefe
   await audio.keepShowLines(() => true);
   assert.equal(asked.splice(0).filter(ask => !ask.cached).length, 1, "no storage at all");
 
+  // Once the server saves shows for parents (lib/kioskShowRecord.ts) every line needs its name: one kept without is
+  // asked for once more, and one whose name the server no longer knows is dropped.
+  store.setLineBackend(back);
+  server.named = true;
+  store.noteLineSounds("marin", { ...sounds, saves: true });
+  let names = [];
+  await say(HELLO, { names });
+  assert.equal(asked.splice(0).length, 1, "kept without a name: asked for");
+  assert.deepEqual(names, [nameOf(HELLO)]);
+  await audio.keepShowLines(() => true);
+  assert.deepEqual(asked.splice(0).map(ask => ask.cached), [true]);
+  names = [];
+  await say(HELLO, { names });
+  assert.deepEqual([asked.length, names], [0, [nameOf(HELLO)]], "from the tablet, with its name");
+  await store.forgetLines(["f".repeat(32)]);
+  await say(HELLO);
+  assert.equal(asked.length, 0);
+  await store.forgetLines([nameOf(HELLO)]);
+  await say(HELLO);
+  assert.equal(asked.splice(0).length, 1);
+  await audio.keepShowLines(() => true);
+  asked.length = 0;
+
   // The gym's screen never keeps or plays one.
   store.setLineBackend(back);
   routes.setSpeechRoutes(routes.GYM_SPEECH);
@@ -289,7 +313,7 @@ const say = (text, options = {}) => audio.speak(text, "hype", undefined, { prefe
 // The player marks lines by the list only, and puts them away once nothing plays.
 {
   const player = readFileSync(new URL("../src/components/kiosk/kioskGameHypePlayer.ts", import.meta.url), "utf8");
-  assert.deepEqual([...player.matchAll(/keep: ([^}]+?) \}/g)].map(match => match[1]), ["true", "isShowFixedLine(line.text, family.name)"], "the closing Skol!, and what the list says");
+  assert.deepEqual([...player.matchAll(/keep: ([^}]+?)(?:, names)? \}/g)].map(match => match[1]), ["true", "isShowFixedLine(line.text, family.name)"], "the closing Skol!, and what the list says");
 }
 
 // ── Thirty days ─────────────────────────────────────────────────────────────
