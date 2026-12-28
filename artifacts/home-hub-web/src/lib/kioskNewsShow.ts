@@ -2,6 +2,7 @@ import type { ChantGame, ShowLine, ShowRole } from "./kioskGameChant.ts";
 import { hypeStepMs, networkLine } from "./kioskGameHype.ts";
 import { CHALLENGES, CORRECTIONS, GROANS, INTERVIEWS, JOKES, PREDICTIONS, TALES, THINKING, TRIVIA } from "./kioskNewsBits.ts";
 import { joinWords, lineOk, type NewsEvent, type NewsFacts, type NewsItem, type Sky } from "./kioskNewsFacts.ts";
+import { saysName } from "./kioskWakeName.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The family news (the owner, 2026-12-27: "Could we run with this news thing with cartoons?") ──
@@ -172,12 +173,14 @@ export const RUNDOWN: Readonly<Record<"school" | "dayOff", readonly Segment[]>> 
   school: ["hello", "alert", "results", "school", "leaving", "occasions", "today", "afterSchool", "tonight", "schoolNews", "reminders", "weather", "breakfast", "dinner", "bit1", "sports", "bit2", "townNews", "countdown", "tomorrow", "goodbye"],
   dayOff: ["hello", "alert", "results", "school", "occasions", "today", "tonight", "schoolNews", "weather", "breakfast", "bit1", "dinner", "sports", "bit2", "reminders", "bit3", "townNews", "countdown", "bit4", "tomorrow", "encores", "goodbye"],
 };
-const BITS: Readonly<Record<"school" | "dayOff", readonly Bit[]>> = { school: ["joke", "trivia", "challenge"], dayOff: ["joke", "trivia", "challenge", "interview", "tale"] };
-/** The day's shape: who opens and closes, and the bits: all but one of the kinds, a different one left out each day, in a different order. */
+/** Besides the joke, which every show has (the owner, 2026-12-28: "Always fit a joke"). */
+const BITS: Readonly<Record<"school" | "dayOff", readonly Bit[]>> = { school: ["trivia", "challenge"], dayOff: ["trivia", "challenge", "interview", "tale"] };
+/** The day's shape: who opens and closes, and the bits: the joke and all but one of the other kinds, a different one left out each time, in a different order. */
 export function newsFormat(kind: "school" | "dayOff", day: number): { lead: "host" | "cohost"; bits: readonly Bit[] } {
   const all = BITS[kind];
-  const kept = all.filter((_, i) => i !== day % all.length);
-  const first = day % kept.length;
+  // In pairs of days, out of step with who leads.
+  const kept: Bit[] = ["joke", ...all.filter((_, i) => i !== Math.floor(day / 2) % all.length)];
+  const first = (day + Math.floor(day / (2 * all.length))) % kept.length;
   return { lead: day % 2 ? "cohost" : "host", bits: [...kept.slice(first), ...kept.slice(0, first)] };
 }
 
@@ -259,6 +262,9 @@ const SOME: readonly string[] = ["No family headlines from this desk today. The 
 /** The calendar isn't loaded, connected or whole: never "nothing on". */
 const UNKNOWN: readonly string[] = ["Our calendar desk is still sorting its papers, so check the Calendar page for today's plans."];
 
+/** Some are said and some aren't: never which, or how many. */
+const MORE: readonly string[] = ["That's not everything! The Calendar page has the full list.", "And there's more! The Calendar page has the full list.", "For the rest of today's plans, check the Calendar page!"];
+
 const DINNER: readonly string[] = ["Food news! On the dinner menu tonight: {meal}. I already have my fork!", "This just in to my tummy: {meal} for dinner!", "Dinner report: {meal}! I'll be early. Very early.", "Breaking food news! For dinner tonight: {meal}!"];
 const BREAKFAST: readonly string[] = ["Breakfast bulletin: {meal}! Save me a plate!", "I smell a story! On the breakfast menu: {meal}!"];
 const COUNTDOWN: readonly string[] = ["Countdown clock! {name}: {days} to go!", "Get your calendars out! {name}: only {days} to go!", "And on the big countdown: {name}, {days} to go!"];
@@ -323,7 +329,7 @@ function fill(template: string, words: Record<string, string>): string {
 }
 
 /** One piece of a segment. `need` is how soon it's given a place when there isn't room or time for everything (0 always). */
-interface Piece { need: number; lines: readonly Say[]; /** The bit it uses up: the list, and how far along. */ used?: readonly [BitList, number] }
+interface Piece { need: number; lines: readonly Say[]; /** The bit it uses up: the list, and how far along. */ used?: readonly [BitList, number]; /** One of today's events. */ event?: boolean }
 
 const NAMED_SKY: Readonly<Record<Sky, string>> = { sun: "sunshine", partly: "sun and clouds", cloud: "clouds", fog: "fog", rain: "rain", snow: "snow", storm: "thunderstorms" };
 const degrees = (n: number) => (n < 0 ? `${-n} below zero` : `${n}`);
@@ -386,7 +392,10 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
   const flip = lead === "host" ? 0 : 1;
   const date = new Date(`${facts.date}T12:00:00Z`);
   /** By the date, each list out of step with the others; the same all day. */
-  const pick = (salt: number) => <T,>(list: readonly T[]): T => list[(day + salt * 7) % list.length];
+  const pick = (salt: number) => <T,>(list: readonly T[]): T => {
+    const fine = facts.wakeName ? list.filter(entry => !saysName(JSON.stringify(entry), facts.wakeName)) : list;
+    return (fine.length ? fine : list)[(day + salt * 7) % (fine.length || list.length)];
+  };
   const piece = (need: number, ...lines: Say[]): Piece & { uses: (list: BitList, n: number) => Piece } => ({ need, lines, uses: (list, n) => ({ need, lines, used: [list, n] }) });
   const school = facts.kind === "school";
   const { weather, schoolHours, alert } = facts;
@@ -424,19 +433,24 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
   const events = facts.today.slice(0, TODAY_MAX);
   const block = (list: NewsEvent[], leads: readonly string[], salt: number): Piece[] => list.map((event, i) => {
     const line: Say = [(i + salt + flip) % 2 ? "host" : "cohost", eventLine(event, pick(salt + i))];
-    return i === 0 ? piece(2, [lead, pick(salt)(leads)], line) : piece(2, line);
+    return { ...(i === 0 ? piece(2, [lead, pick(salt)(leads)], line) : piece(2, line)), event: true };
   });
   const at = (event: NewsEvent) => event.minutes ?? 0;
   const today = block(events.filter(event => at(event) < (school ? AFTER_SCHOOL_MIN : TONIGHT_MIN)), school ? SCHOOL_LEADS : DAY_OFF_LEADS, 6);
   const afterSchool = school ? block(events.filter(event => at(event) >= AFTER_SCHOOL_MIN && at(event) < TONIGHT_MIN), AFTER_SCHOOL_LEADS, 10) : [];
   const tonight = block(events.filter(event => at(event) >= TONIGHT_MIN), TONIGHT_LEADS, 14);
-  if (facts.today.length > TODAY_MAX) tonight.push(piece(4, ["host", "And there's more! The Calendar page has the full list."]));
+  if (facts.today.length > TODAY_MAX || facts.moreToday) tonight.push(piece(1, ["host", pick(38)(MORE)]));
   else if (events.length >= 4) tonight.push(piece(5, ["cohost", pick(15)(BUSY)]));
   if (events.length === 0) {
     today.push(facts.calendar === "clear" ? piece(2, ["host", pick(6)(CLEAR)], ["cohost", pick(7)(CLEAR_REPLY)]) : piece(3, ["host", pick(6)(facts.calendar === "some" ? SOME : UNKNOWN)]));
   }
 
   const entry = <T,>(list: readonly T[], n: number, stride = 1): T => list[(n * stride) % list.length];
+  /** The next one from `n` that doesn't have the wake name in it. */
+  const fine = <T,>(list: readonly T[], n: number, stride = 1): number => {
+    for (let i = n; facts.wakeName && i < n + list.length; i++) if (!saysName(JSON.stringify(entry(list, i, stride)), facts.wakeName)) return i;
+    return n;
+  };
   // `i` is 1 for an encore: the list's next entry.
   // Never the one asking, and the encore's question gets another one.
   const thinking = (i: number): Say => {
@@ -446,23 +460,32 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
   const bit: Record<Bit, (i: number, need: number) => Piece> = {
     joke: (i, need) => {
       // Neighbours in the list are often about the same animal: walk it in long steps.
-      const n = from.joke + i;
+      const n = fine(JOKES, from.joke + i, 62);
       const [setup, punchline] = entry(JOKES, n, 62);
       const opening: Say[] = i ? [["rookie", `${pick(22)(MORE_JOKES)} ${setup}`]] : [[lead, pick(22)(JOKE_LEADS)], ["rookie", setup]];
       return piece(need, ...opening, ["rookie", punchline, PUNCHLINE_MS], pick(23 + i)(GROANS)).uses("joke", n);
     },
     trivia: (i, need) => {
-      const n = from.trivia + i;
+      const n = fine(TRIVIA, from.trivia + i, Math.floor(TRIVIA.length / 2));
       // Half a list on each time: one show's two questions are never on the same subject.
       const [question, answer] = entry(TRIVIA, n, Math.floor(TRIVIA.length / 2));
       const asks = i ? second : lead;
       return piece(need, [asks, `${pick(24)(i ? MORE_TRIVIA : TRIVIA_LEADS)} ${question}`], thinking(i), [asks, `The answer? ${answer}`, ANSWER_MS]).uses("trivia", n);
     },
-    interview: (i, need) => piece(need, ...entry(INTERVIEWS, from.interview + i)).uses("interview", from.interview + i),
-    tale: (i, need) => piece(need, ["host", i ? "Walt, one more story before we go?" : pick(27)(TALE_LEADS)], ...entry(TALES, from.tale + i).map(text => ["cohost", text] as const)).uses("tale", from.tale + i),
-    challenge: (i, need) => piece(need, [second, `${pick(28)(CHALLENGE_LEADS)} ${entry(CHALLENGES, from.challenge + i)}`], ["rookie", pick(29)(CHALLENGE_DONE), CHALLENGE_MS]).uses("challenge", from.challenge + i),
+    interview: (i, need) => {
+      const n = fine(INTERVIEWS, from.interview + i);
+      return piece(need, ...entry(INTERVIEWS, n)).uses("interview", n);
+    },
+    tale: (i, need) => {
+      const n = fine(TALES, from.tale + i);
+      return piece(need, ["host", i ? "Walt, one more story before we go?" : pick(27)(TALE_LEADS)], ...entry(TALES, n).map(text => ["cohost", text] as const)).uses("tale", n);
+    },
+    challenge: (i, need) => {
+      const n = fine(CHALLENGES, from.challenge + i);
+      return piece(need, [second, `${pick(28)(CHALLENGE_LEADS)} ${entry(CHALLENGES, n)}`], ["rookie", pick(29)(CHALLENGE_DONE), CHALLENGE_MS]).uses("challenge", n);
+    },
   };
-  const slot = (i: number): Piece[] => (bits[i] ? [bit[bits[i]](0, school ? 5 : 4 + (i > 1 ? 1 : 0))] : []);
+  const slot = (i: number): Piece[] => (bits[i] ? [bit[bits[i]](0, bits[i] === "joke" ? 0 : school ? 5 : 4 + (i > 1 ? 1 : 0))] : []);
 
   // What a parent or the assistant sent in (NewsFacts.items), each sentence a line of its own.
   const items = (kind: NewsItem["kind"], kid = false) => facts.items.filter(item => item.kind === kind && !!item.kid === kid);
@@ -520,7 +543,8 @@ const NEWS_SPARE_MS = 60_000 + 5_600;
 /**
  * The day's show, in its rundown's order. When it would be too long, or
  * wouldn't be over in `roomMs`, what's needed least goes first (Piece.need);
- * hello and goodbye always stay. `next` is where the lists of bits are up to
+ * hello, one joke and goodbye always stay (there's time for them whenever the
+ * show is on offer: NEWS_NEEDS_MS). `next` is where the lists of bits are up to
  * after it.
  */
 export function newsShow(facts: NewsFacts, roomMs = Infinity, from = startingCursors(facts.date)): { lines: ShowLine[]; next: BitCursors } {
@@ -529,7 +553,9 @@ export function newsShow(facts: NewsFacts, roomMs = Infinity, from = startingCur
   const kind = facts.kind === "school" ? "school" : "dayOff";
   const size = NEWS_SIZE[kind];
   const pieces = RUNDOWN[kind].flatMap(segment => said[segment])
-    .map((piece, order) => ({ order, need: piece.need, used: piece.used, lines: piece.lines.filter(line => lineOk(line[1])) }));
+    .map((piece, order) => ({ order, need: piece.need, used: piece.used, event: piece.event, lines: piece.lines.filter(line => lineOk(line[1]) && !saysName(line[1], facts.wakeName)), all: piece.lines.length }))
+    // Never half a piece (a riddle without its answer, a lead with no news): only the hello and the goodbye can lose a line.
+    .filter(piece => piece.lines.length === piece.all || (piece.need === 0 && !piece.used));
   let lines = 0;
   let chars = 0;
   const whole = [...pieces].sort((a, b) => a.need - b.need || a.order - b.order).filter(piece => {
@@ -547,6 +573,8 @@ export function newsShow(facts: NewsFacts, roomMs = Infinity, from = startingCur
     ms += more;
     return true;
   });
+  // No room for all of today: the same show again, with a line that says where the rest is.
+  if (!facts.moreToday && facts.today.length > chosen.filter(piece => piece.event).length) return newsShow({ ...facts, moreToday: true }, roomMs, from);
   const next = { ...from };
   for (const { used } of chosen) if (used) next[used[0]] = Math.max(next[used[0]], used[1] + 1);
   return { lines: chosen.sort((a, b) => a.order - b.order).flatMap(piece => piece.lines.map(([role, text, pauseMs]) => ({ role, text, ...(pauseMs ? { pauseMs } : {}) }))), next };

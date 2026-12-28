@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
 import { newsFacts } from "@/lib/kioskNewsFacts";
 import { newsGame, newsOpen, newsSchoolDay, newsSwitchedOn, newsWindow } from "@/lib/kioskNewsShow";
+import { listenedName, onListenedName } from "@/lib/kioskWakeName";
 import type { KioskDeparture } from "./departureTimes";
 import { newsCursorsNow, useGameHype } from "./kioskGameHypePlayer";
 import type { KioskSummary } from "./kioskTypes";
@@ -13,6 +14,12 @@ const ITEMS_EVERY_MS = 2 * 60_000;
 function newsOn(now: number): boolean {
   return newsSwitchedOn(now) || (import.meta.env.DEV && !!(window as unknown as { __kioskFakeNews?: unknown }).__kioskFakeNews);
 }
+
+/**
+ * No headlines for now (security review, 2026-12-27): a word list can't promise that one about a death or an injury
+ * never reaches the kids. The teams' own games are still said.
+ */
+const NEWS_HEADLINES = false as boolean;
 
 /**
  * The family news while it's on offer (lib/kioskNewsShow.ts), else null: the
@@ -62,7 +69,7 @@ export function useKioskNews(input: {
   const [headlines, setHeadlines] = useState<{ day: string; items: Array<{ headline: string }> } | null>(null);
   const asked = useRef("");
   useEffect(() => {
-    if (!open || asked.current === day) return;
+    if (!NEWS_HEADLINES || !open || asked.current === day) return;
     asked.current = day;
     void fetch("/api/kiosk/sports-news", { cache: "no-store" })
       .then(response => (response.ok ? response.json() as Promise<{ available?: unknown; items?: unknown }> : null))
@@ -75,15 +82,16 @@ export function useKioskNews(input: {
       .catch(() => undefined);
   }, [open, day]);
 
+  const wakeName = useSyncExternalStore(onListenedName, listenedName);
   const minute = Math.floor(now.getTime() / 60_000);
   const items = today?.items;
   const fresh = useMemo(() => {
     if (!shown || until === null) return null;
     // The screen's own day only: at midnight the last summary is still yesterday's.
     if (shown.today !== now.toLocaleDateString("en-CA")) return null;
-    const facts = newsFacts({ summary: { ...shown, departures: [...departures] }, now, schoolDay, everyoneHome, items, headlines: headlines?.day === shown.today ? headlines.items : [] });
+    const facts = newsFacts({ summary: { ...shown, departures: [...departures] }, now, schoolDay, everyoneHome, items, wakeName, headlines: headlines?.day === shown.today ? headlines.items : [] });
     return newsGame(facts, until, now.getTime(), newsCursorsNow(shown.today));
-  }, [shown, until, minute, schoolDay, everyoneHome, headlines, items, departures]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, until, minute, schoolDay, everyoneHome, headlines, items, departures, wakeName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A show under way stays as it began, with its Stop, through a missed refresh; the player ends it by the window's end.
   const { playing } = useGameHype();
