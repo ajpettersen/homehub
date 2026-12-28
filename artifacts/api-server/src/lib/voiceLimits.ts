@@ -230,19 +230,25 @@ export const GAME_SHOW_WRITE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];
 
+// Saving an item for the family news (routes/newsItems.ts), the same way.
+export const NEWS_ITEM_WRITE_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(60, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];
+
 /** What a hype part made fresh is counted against: the usual speech limits and the hype's own. */
 export const HYPE_SPEECH_RULES: LimitRule[] = [...SPEECH_LIMITS, ...HYPE_SPEECH_LIMITS];
 
 // The family news (home-hub-web lib/kioskNewsShow.ts): one show a day of at
-// most 56 lines and 4,100 characters (about 2 minutes on a school day, 4 on a
-// day off), one part each, made by a tap
+// most 50 lines (about 2 minutes at most on a school day, 3 on a day off), one
+// part each, made by a tap
 // and asked for like a pregame show's (`news: true` instead of `hype`). Its own
 // cap, on top of the unchanged SPEECH_LIMITS, so it can't use up a game day's
 // 100 hype parts; later plays that day come from the cache, but for a line
 // whose fact changed. The news at its cap, 75, and the busiest game day's 93
 // come to 168 of a household's 200, leaving Homie 32 (test:game-shows plays
 // both in one day); at both caps, 25. After a deploy the cache is gone, but so
-// are these counts. About 12 cents a show, 17 for the longest. Each rule sits below SPEECH_LIMITS' matching one, as above.
+// are these counts. A few cents a show, 12 at the most. Each rule sits below SPEECH_LIMITS' matching one, as above.
 export const NEWS_SPEECH_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: true },
   // 18 hours, not a day: the news plays between 6 and 11 AM, so it's still 75 a morning, and yesterday's show can't

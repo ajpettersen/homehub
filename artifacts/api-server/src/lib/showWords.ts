@@ -21,7 +21,7 @@ export const LINKISH = /www\.|[\p{L}\p{N}]\.[a-z]{2,}\b/iu;
  * opens Talk. The hype's own scripts keep to the same list
  * (home-hub-web test/kiosk-game-hype.test.mjs).
  */
-const LISTENED_FOR = /(?<![\p{L}\p{N}])(?:[\p{L}\p{N}]*stop(?!her)\p{L}*|spot\p{L}*|tops?|drop\p{L}*|shop\p{L}*|stomp\p{L}*|turn\p{L}*|home(?!r)\p{L}*|hom(?:ie|ies|ey|y))(?![\p{L}\p{N}])/iu;
+const LISTENED_FOR = /(?<![\p{L}\p{N}])(?:[\p{L}\p{N}]*stop(?!her)\p{L}*|spot\p{L}*|tops?|drop\p{L}*|shop\p{L}*|stomp\p{L}*|turn\p{L}*|home(?!r)\p{L}*|homm?(?:ie|ies|ey|y))(?![\p{L}\p{N}])/iu;
 
 /**
  * Letters a line may have: A to Z, those with accents (é, ñ, ū: A to Z once the marks are off), and the few

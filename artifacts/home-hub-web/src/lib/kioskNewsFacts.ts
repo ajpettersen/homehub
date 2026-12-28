@@ -2,9 +2,10 @@ import type { KioskSummary } from "../components/kiosk/kioskTypes.ts";
 import type { KioskEvent } from "../components/kiosk/KioskCalendar.tsx";
 import { alertUntil, activeWeatherAlerts } from "../components/kiosk/weatherAlerts.ts";
 import { clockText } from "../components/kiosk/departureTimes.ts";
-import { NO_SCHOOL, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
+import { NO_SCHOOL, isSchoolDay, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
+import { historyLine } from "./kioskNewsHistory.ts";
 import { isOwnLine } from "./kioskOwnLines.ts";
-import { NOT_ON, mealIsFood, onlyKnownWords, privateReason, sportOnly } from "./kioskNewsPrivacy.ts";
+import { NOT_ON, mealIsFood, onlyKnownWords, privateReason, sentencePrivateReason, sportOnly } from "./kioskNewsPrivacy.ts";
 import { LINKISH, listenedForWord, plainText, tidyText } from "./showWords.ts";
 
 // ── What the family news knows (lib/kioskNewsShow.ts says it) ───────────────
@@ -72,6 +73,21 @@ export type CalendarWord = "events" | "clear" | "some" | "unknown";
 
 export type Sky = "sun" | "partly" | "cloud" | "fog" | "rain" | "snow" | "storm";
 
+/**
+ * One true thing to cheer a kid for: stars earned in the last week, a goal reached, stars still to go, enough
+ * for a reward, a routine done today, a routine finished several times in a
+ * row, Invest money that has grown, money in the Give jar. Never a balance.
+ */
+export type Shout =
+  | { kind: "earned"; stars: number }
+  | { kind: "goal"; title: string | null } | { kind: "toGo"; stars: number; title: string | null } | { kind: "enough" }
+  | { kind: "done"; morning: boolean } | { kind: "streak"; times: number; morning: boolean }
+  | { kind: "grew"; cents: number } | { kind: "give" };
+
+/** One thing a parent or the assistant sent in for today (api-server lib/newsItems.ts): its own sentences, and whose result it is. */
+export interface NewsItem { kind: "score" | "school" | "local" | "team"; text: string[]; kid: string | null; outcome: "win" | "loss" | "tie" | null }
+const ITEM_KINDS: readonly NewsItem["kind"][] = ["score", "school", "local", "team"];
+
 export interface NewsFacts {
   /** The screen's day, "2027-01-11". */
   date: string;
@@ -80,6 +96,8 @@ export interface NewsFacts {
   familyName: string | null;
   today: NewsEvent[];
   tomorrow: NewsEvent[];
+  /** Some of today's family events are said and at least one isn't: the show points to the Calendar page. */
+  moreToday: boolean;
   /** Today: "clear" only when every calendar loaded and nothing at all is left on it; "some" when there's something the news leaves out. */
   calendar: CalendarWord;
   alert: { event: string; until: string } | null;
@@ -88,7 +106,7 @@ export interface NewsFacts {
   schoolHours: { high: number; low: number; feels: number; wet: { sky: Sky; from: string } | null; snowOnGround: boolean } | null;
   school: { kind: "day" | "off" | "late" | "early"; delay: string | null; time: string | null; rotationDay: number | null; breakfast: string | null } | null;
   /** Birthdays, the anniversary and holidays, today then tomorrow, as the server worded them. */
-  occasions: Array<{ text: string; daysAway: number }>;
+  occasions: Array<{ text: string; daysAway: number; birthday: string | null }>;
   /** The morning's departures still ahead, soonest first (at most 2). */
   leaving: Array<{ name: string; time: string }>;
   /** Kids' own reminders for today, not done yet. */
@@ -99,18 +117,45 @@ export interface NewsFacts {
   countdowns: Array<{ name: string; days: number }>;
   game: { team: string; time: string } | null;
   headlines: string[];
-  tomorrowSchool: "off" | "late" | null;
+  /** Checked when saved, when sent to this screen and again here; one that isn't quite right is left out whole. */
+  items: NewsItem[];
+  /** School days: each recess time still ahead of an early release, soonest first (at most 2). `who` is null for everyone. */
+  recess: Array<{ time: string; who: string[] | null; temp: number; feels: number; sky: Sky }>;
+  /** Days without school hours: when rain or snow that's really expected begins, still ahead; and snow lying outside. */
+  wetFrom: { sky: Sky; from: string } | null;
+  snowOutside: boolean;
+  /** From the school calendar, within its two weeks: the next day off, late start and early release after tomorrow, soonest first (at most 2). */
+  schoolAhead: Array<{ kind: "off" | "late" | "early"; day: string }>;
+  /** A day off or a weekend: when school is back ("tomorrow", "on Monday"). */
+  schoolBack: string | null;
+  /** Every kid, oldest first, with what there is to cheer for ([] = nothing: a warm line that claims nothing). Never says why it's empty. */
+  shoutouts: Array<{ who: string; facts: Shout[] }>;
+  /** Bonus chores with a spot left; `title` null when it isn't plain chore words. Never who took one, or money. */
+  grabs: Array<{ title: string | null; stars: number }>;
+  /** Today in history (lib/kioskNewsHistory.ts), a whole line. */
+  history: string | null;
+  tomorrowSchool: "off" | "late" | "early" | null;
   tomorrowWeather: { sky: Sky; maybe: boolean; high: number } | null;
+  /** The name this screen listens for: no line may say it (lib/kioskWakeName.ts). */
+  wakeName: string | null;
 }
 
 export interface NewsInput {
-  summary: Pick<KioskSummary, "today" | "familyName" | "calendar" | "weather" | "weatherAlerts" | "school" | "schoolMorning" | "kids" | "meals" | "countdowns" | "occasions" | "game" | "routineDay"> & { departures?: ReadonlyArray<{ name: string; time: string }>; reminders?: ReadonlyArray<{ title: string; personName: string | null; doneToday: boolean }> };
+  summary: Pick<KioskSummary, "today" | "familyName" | "calendar" | "weather" | "weatherAlerts" | "school" | "schoolMorning" | "kids" | "meals" | "countdowns" | "occasions" | "game" | "routineDay" | "points" | "upForGrabs" | "homeToday"> & { departures?: ReadonlyArray<{ name: string; time: string }>; reminders?: ReadonlyArray<{ title: string; personName: string | null; doneToday: boolean }> };
   now: Date;
   /** This screen's isSchoolDay for today. */
   schoolDay: boolean;
   /** Every school kid is staying home today: nothing about school (and never why). */
   everyoneHome?: boolean;
   headlines?: ReadonlyArray<{ headline: string }>;
+  items?: readonly unknown[];
+  /** Kids' routines today, as Kids → Routines has them (GET /api/kiosk/routines). */
+  routines?: ReadonlyArray<{ kidName: string; startsAt: string; streak: number; finished: boolean }>;
+  /** Stars each kid earned in the last seven days (GET /api/kiosk/news). */
+  stars?: readonly unknown[];
+  /** The kids of GET /api/kiosk/money. */
+  money?: readonly unknown[];
+  wakeName?: string | null;
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -187,7 +232,7 @@ function onDay(event: KioskEvent, day: string, now: Date): boolean {
   return localDate(start) === day && start.getTime() > now.getTime();
 }
 
-function dayEvents(input: NewsInput, day: string): { events: NewsEvent[]; leftOut: number } {
+function dayEvents(input: NewsInput, day: string): { events: NewsEvent[]; leftOut: number; unsaid: number } {
   const kids = input.summary.kids ?? [];
   const game = input.summary.game?.teamShort;
   // Said by the sports desk, or already under way: not listed here, but the day isn't empty either.
@@ -200,15 +245,17 @@ function dayEvents(input: NewsInput, day: string): { events: NewsEvent[]; leftOu
     .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start));
   const events: NewsEvent[] = [];
   let leftOut = input.summary.calendar.events.filter(event => (onDay(event, day, input.now) && teams(event)) || underWay(event)).length;
+  // The family's own that the news doesn't say (a work event isn't missing from the family's news).
+  let unsaid = 0;
   for (const raw of listed) {
     const event = newsEvent(raw, kids, day);
-    if (!event) { leftOut++; continue; }
+    if (!event) { leftOut++; if (raw.kind !== "work") unsaid++; continue; }
     // The same thing at the same time for another kid: said once, with everyone's names.
     const same = events.find(other => other.title.toLowerCase() === event.title.toLowerCase() && other.time === event.time);
     if (same) { same.family ||= event.family; same.who = same.family ? [] : [...new Set([...same.who, ...event.who])]; }
     else events.push(event);
   }
-  return { events, leftOut };
+  return { events, leftOut, unsaid };
 }
 
 /** The server's own words ("Mia turns 8 tomorrow!"), without "turns", which the wake listener acts on. */
@@ -269,6 +316,124 @@ function schoolFact(input: NewsInput): NewsFacts["school"] {
   };
 }
 
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** "on Friday" within the week, else "on Friday, January 15". */
+function onDate(date: string, today: string): string {
+  const at = new Date(`${date}T12:00:00Z`);
+  const near = date <= addDay(today, 6);
+  return `on ${DAYS[at.getUTCDay()]}${near ? "" : `, ${MONTH_NAMES[at.getUTCMonth()]} ${at.getUTCDate()}`}`;
+}
+/** Only as far as the server's school calendar reaches. */
+const SCHOOL_DAYS_AHEAD = 13;
+/** In summer an empty school calendar looks like school every day. */
+const inSchoolYear = (date: string) => date.slice(5) >= "09-08" || date.slice(5) <= "05-20";
+
+function schoolAheadFact(input: NewsInput, kind: NewsFacts["kind"]): Pick<NewsFacts, "schoolAhead" | "schoolBack"> {
+  const { school, today, calendar } = input.summary;
+  if (!school?.days || input.everyoneHome || kind === "plain" || !inSchoolYear(today)) return { schoolAhead: [], schoolBack: null };
+  const weekday = (date: string) => ![0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay());
+  const on = (date: string) => isSchoolDay(date, calendar.events, school);
+  const ahead = Array.from({ length: SCHOOL_DAYS_AHEAD }, (_, i) => addDay(today, i + 1)).filter(date => weekday(date) && inSchoolYear(date));
+  if (kind !== "school") {
+    const back = ahead.find(on);
+    return { schoolAhead: [], schoolBack: back ? (back === addDay(today) ? "tomorrow" : onDate(back, today)) : null };
+  }
+  // Tomorrow has its own line.
+  const later = ahead.filter(date => date > addDay(today));
+  const off = weekday(addDay(today)) && !on(addDay(today)) ? undefined : later.find(date => !on(date));
+  const changed = later.find(date => on(date) && school.days!.some(day => day.date === date && day.kind !== "off"));
+  return {
+    schoolAhead: [...(off ? [{ kind: "off" as const, date: off }] : []), ...(changed ? [{ kind: school.days.find(day => day.date === changed)!.kind, date: changed }] : [])]
+      .sort((a, b) => a.date.localeCompare(b.date)).map(entry => ({ kind: entry.kind, day: onDate(entry.date, today) })),
+    schoolBack: null,
+  };
+}
+
+/** The forecast for each recess, by the nearest hour (the School today card's rule). */
+function recessFact(input: NewsInput): NewsFacts["recess"] {
+  const { school, weather, today, homeToday } = input.summary;
+  const release = school?.days?.find(day => day.date === today && day.kind === "early")?.time ?? null;
+  const going = (input.summary.kids ?? []).filter(kid => !homeToday?.includes(kid.id)).map(kid => firstName(kid.name));
+  const times = new Map<string, string[] | null>();
+  const mine = (school?.kidRecesses ?? []).filter(kid => going.includes(firstName(kid.name)));
+  for (const kid of mine) for (const time of kid.times) times.set(time, [...(times.get(time) ?? []), firstName(kid.name)!]);
+  if ((school?.kidRecesses ?? []).length === 0 && school?.recess) times.set(school.recess.time, null);
+  return [...times].filter(([time]) => clockWords(time) && (!release || time < release)).sort(([a], [b]) => a.localeCompare(b)).flatMap(([time, who]) => {
+    const hour = Math.min(23, Number(time.slice(0, 2)) + (Number(time.slice(3)) >= 30 ? 1 : 0));
+    const found = weather?.hourly?.find(entry => entry.time === `${today}T${two(hour)}:00`);
+    const sky = found ? skyOf(found.code) : null;
+    if (!found || !sky || ![found.tempF, found.feelsLikeF].every(Number.isFinite)) return [];
+    return [{ time: clockWords(time)!.replace(/ [AP]M$/, ""), who: who && who.length < going.length ? who : null, temp: Math.round(found.tempF), feels: Math.round(found.feelsLikeF), sky }];
+  }).slice(0, 2);
+}
+
+function outsideFact(input: NewsInput, weather: NewsFacts["weather"]): Pick<NewsFacts, "wetFrom" | "snowOutside"> {
+  const { today } = input.summary;
+  const hours = (input.summary.weather?.hourly ?? []).filter(hour => hour.time.slice(0, 10) === today);
+  const now = input.now.getHours();
+  const at = (hour: { time: string }) => Number(hour.time.slice(11, 13));
+  const wet = hours.find(hour => at(hour) >= now && isWet(skyOf(hour.code)));
+  return {
+    // Only on a day that's really expected to be wet, and only while it's still ahead.
+    wetFrom: weather && isWet(weather.sky) && !weather.maybe && wet && at(wet) > now ? { sky: skyOf(wet.code)!, from: clockWords(wet.time.slice(11, 16))! } : null,
+    snowOutside: hours.some(hour => at(hour) >= 8 && at(hour) <= 15 && (hour.snowDepthIn ?? 0) >= 1),
+  };
+}
+
+const whole = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);
+/** What a parent typed as a chore, a reward or a goal, only when every word is on its list; no names, no numbers. */
+function householdTitle(title: unknown, list: "chore" | "reward"): string | null {
+  if (typeof title !== "string" || privateReason(title) || /\d/.test(title) || !onlyKnownWords(title.replace(EMOJI, " "), list, [])) return null;
+  return sayable(title, 50);
+}
+
+/**
+ * What there is to cheer each kid for, from what the wall screen already
+ * shows: stars and goals (summary.points), routines, and Invest and Give (Kids
+ * → Money), and the stars earned this past week. Each kid's own only, never
+ * next to another's. A kid who owes anything has no goal, reward or money
+ * facts, and nothing says so; stars earned are true either way.
+ */
+function shoutoutsFact(input: NewsInput): NewsFacts["shoutouts"] {
+  const { points } = input.summary;
+  const cheapest = (points?.rewards ?? []).map(reward => reward.cost).filter(cost => whole(cost) && cost > 0).sort((a, b) => a - b)[0];
+  const seen = new Set<string>();
+  return (input.summary.kids ?? []).flatMap(kid => {
+    const who = firstName(kid.name);
+    if (!who || seen.has(who)) return [];
+    seen.add(who);
+    const stars = points?.kids.find(entry => entry.memberId === kid.id);
+    const money = (input.money ?? []).find(entry => (entry as { memberId?: unknown } | null)?.memberId === kid.id) as { toSplit?: unknown; spend?: unknown; give?: unknown; invest?: { growth?: unknown } } | undefined;
+    const owes = [stars?.balance, money?.toSplit, money?.spend, money?.give].some(amount => typeof amount === "number" && amount < 0);
+    const facts: Shout[] = [];
+    const earned = ((input.stars ?? []).find(entry => (entry as { memberId?: unknown } | null)?.memberId === kid.id) as { earned?: unknown } | undefined)?.earned;
+    if (whole(earned) && earned > 0) facts.push({ kind: "earned", stars: earned });
+    // A waiting request holds its stars: neither "you did it" nor "to go" would be quite true.
+    if (!owes && stars && !stars.waiting && whole(stars.available) && stars.available > 0) {
+      if (stars.goal && whole(stars.goal.cost) && stars.goal.cost > 0) {
+        const title = householdTitle(stars.goal.title, "reward");
+        facts.push(stars.available >= stars.goal.cost ? { kind: "goal", title } : { kind: "toGo", stars: stars.goal.cost - stars.available, title });
+      } else if (cheapest !== undefined && stars.available >= cheapest) facts.push({ kind: "enough" });
+    }
+    const routines = (input.routines ?? []).filter(routine => firstName(routine.kidName) === who);
+    const finished = routines.find(routine => routine.finished === true);
+    if (finished) facts.push({ kind: "done", morning: finished.startsAt < "12:00" });
+    const streak = routines.filter(routine => whole(routine.streak) && routine.streak >= 2).sort((a, b) => b.streak - a.streak)[0];
+    if (streak) facts.push({ kind: "streak", times: streak.streak, morning: streak.startsAt < "12:00" });
+    if (!owes && whole(money?.invest?.growth) && money!.invest!.growth as number > 0) facts.push({ kind: "grew", cents: money!.invest!.growth as number });
+    if (!owes && whole(money?.give) && (money!.give as number) > 0) facts.push({ kind: "give" });
+    return [{ who, facts }];
+  });
+}
+
+function grabsFact(input: NewsInput): NewsFacts["grabs"] {
+  const kids = input.summary.kids ?? [];
+  const open = (input.summary.upForGrabs ?? []).filter(chore => chore.spotsLeft > 0 && kids.some(kid => !chore.takenBy.includes(kid.id)))
+    .map(chore => ({ title: householdTitle(chore.title, "chore"), stars: whole(chore.points) && chore.points > 0 ? chore.points : 0 }));
+  return open.filter((chore, i) => chore.title === null || open.findIndex(other => other.title?.toLowerCase() === chore.title!.toLowerCase()) === i);
+}
+
 /** A headline that isn't for breakfast with kids: the private words (money, courts, injuries), and these. */
 const GROWN_UP_NEWS = /(?<!\p{L})(?:suspen\p{L}*|ban|banned|dies?|dead|deadly|dying|coma|stroke|fatal\p{L}*|hospital\p{L}*|falls?|collaps\p{L}*|passes away|passed|late|memory|heart|ill|illness|bets?|odds|parlay|gambl\p{L}*|kill\p{L}*|shoot(?:ing)?|shot dead|gun|crash\p{L}*|assault\p{L}*|abus\p{L}*|charg\p{L}*|accus\p{L}*|alleg\p{L}*|scandal|drugs?|steroid\p{L}*|weed|alcohol|drunk|surger\p{L}*|torn|acl|out for|season-ending|fined?|feud|slams?|rips?|blasts?|hell|damn|sex\p{L}*|domestic|war|bomb\p{L}*|terror\p{L}*|mourn\p{L}*|tragic|tragedy)(?!\p{L})/iu;
 
@@ -276,7 +441,38 @@ const GROWN_UP_NEWS = /(?<!\p{L})(?:suspen\p{L}*|ban|banned|dies?|dead|deadly|dy
 const KID_NEWS = /(?<!\p{L})(?:wins?|won|beats?|beating|victory|scor(?:e|es|ed|ing)|goals?|touchdowns?|dunks?|home runs?|hat trick|shutout|overtime|comeback|streak|record|playoffs?|championship|champions?|title|gold|medals?|all-stars?|buzzer-beater|undefeated)(?!\p{L})/iu;
 const PUZZLING = /(?<!\p{L})(?:contract|extension|trad(?:e|es|ed)|sign(?:s|ed)|waive[sd]?|agent|agency|draft|coordinator|coach(?:es|ing)?|front office|owner(?:ship)?|expansion|sources?|reports?|analysis|power rankings?|takeaways|preview|fantasy|seed(?:ing)?|roster|cap|vs|mock|prospects?|portal|recruit\p{L}*|roe|cta|rbi|era)(?!\p{L})|[?:;$]/iu;
 
+/** Whose birthday a title is about, in lower case ("" when it doesn't say), or null when it isn't about one. */
+function birthdayOf(title: string, who: readonly string[]): string | null {
+  if (!/(?<!\p{L})birthday(?!\p{L})/iu.test(title)) return null;
+  return (/([\p{L}'’-]+?)['’]s\s+(?:\d+\p{L}*\s+)?birthday/iu.exec(title)?.[1] ?? (who.length === 1 ? who[0]! : "")).toLowerCase();
+}
+/**
+ * One birthday is announced twice at most, wherever it comes from. The
+ * bulletin goes first; a calendar entry or a countdown that only repeats it
+ * ("Mia's birthday") is left out, and a party with a time may still be said.
+ */
+function birthdaysOnce(facts: NewsFacts): NewsFacts {
+  const said = new Map<string, number>();
+  const allow = (whose: string | null, only: boolean) => {
+    if (whose === null) return true;
+    const times = said.get(whose) ?? 0;
+    if (times >= (only ? 1 : 2)) return false;
+    said.set(whose, times + 1);
+    return true;
+  };
+  const only = (title: string) => /birthday\W*$/iu.test(title);
+  const occasions = facts.occasions.filter(entry => allow(entry.birthday?.toLowerCase() ?? null, true));
+  const today = facts.today.filter(event => allow(birthdayOf(event.title, event.who), only(event.title)));
+  const tomorrow = facts.tomorrow.filter(event => allow(birthdayOf(event.title, event.who), only(event.title)));
+  const countdowns = facts.countdowns.filter(entry => allow(birthdayOf(entry.name, []), true));
+  return { ...facts, occasions, today, tomorrow, countdowns };
+}
+
 export function newsFacts(input: NewsInput): NewsFacts {
+  return birthdaysOnce(allFacts(input));
+}
+
+function allFacts(input: NewsInput): NewsFacts {
   const { summary, now } = input;
   const { today, calendar } = summary;
   const here = dayEvents(input, today);
@@ -307,14 +503,22 @@ export function newsFacts(input: NewsInput): NewsFacts {
   const nextDow = new Date(`${nextDay}T12:00:00Z`).getUTCDay();
   const nextSchool = nextDow === 0 || nextDow === 6 ? undefined : summary.school?.days?.find(entry => entry.date === nextDay)?.kind;
   const nextWeather = weatherFact(summary.weather, nextDay);
+  const weather = weatherFact(summary.weather, today);
   return {
     date: today, kind,
     familyName: summary.familyName ?? null,
     today: here.events,
     tomorrow: next.events,
+    moreToday: here.events.length > 0 && here.unsaid > 0,
     calendar: here.events.length > 0 ? "events" : !loaded ? "unknown" : here.leftOut > 0 ? "some" : "clear",
     alert: alertName ? { event: alertName, until: alertUntil(alert, now) } : null,
-    weather: weatherFact(summary.weather, today),
+    weather,
+    ...outsideFact(input, weather),
+    ...schoolAheadFact(input, kind),
+    recess: kind === "school" ? recessFact(input) : [],
+    shoutouts: shoutoutsFact(input),
+    grabs: grabsFact(input),
+    history: historyLine(today),
     schoolHours: kind === "school" ? schoolHoursFact(summary.weather, today) : null,
     school,
     leaving: (summary.departures ?? []).map(entry => ({ entry, minutes: Number(entry.time.slice(0, 2)) * 60 + Number(entry.time.slice(3, 5)) }))
@@ -326,14 +530,22 @@ export function newsFacts(input: NewsInput): NewsFacts {
       return who && title ? [{ who, title }] : [];
     }).slice(0, 6),
     occasions: (summary.occasions ?? []).filter(entry => entry.daysAway === 0 || entry.daysAway === 1)
-      .map(entry => ({ text: occasionWords(entry.text, entry.daysAway), daysAway: entry.daysAway })).filter(entry => lineOk(entry.text))
+      .map(entry => ({ text: occasionWords(entry.text, entry.daysAway), daysAway: entry.daysAway, birthday: entry.kind === "birthday" ? firstName(entry.names?.[0] ?? "") : null })).filter(entry => lineOk(entry.text))
       .sort((a, b) => a.daysAway - b.daysAway),
     breakfast: kind === "school" ? null : meal("breakfast"),
     dinner: meal("dinner"),
     countdowns,
     game: team && gameAt && Number.isFinite(gameAt.getTime()) && localDate(gameAt) === today && gameAt > now ? { team, time: timeWords(gameAt) } : null,
     headlines,
-    tomorrowSchool: nextSchool === "off" || nextSchool === "late" ? nextSchool : null,
+    items: (input.items ?? []).slice(0, 8).flatMap(value => {
+      const item = (value ?? {}) as { kind?: unknown; text?: unknown; kid?: unknown; outcome?: unknown };
+      const text = Array.isArray(item.text) ? item.text : [];
+      const kid = item.kid == null ? null : kids.find(name => name === item.kid);
+      if (!ITEM_KINDS.includes(item.kind as NewsItem["kind"]) || kid === undefined || text.length < 1 || text.length > 2 || !text.every(line => typeof line === "string" && lineOk(line) && !sentencePrivateReason(line))) return [];
+      return [{ kind: item.kind as NewsItem["kind"], text: text as string[], kid, outcome: item.outcome === "win" || item.outcome === "loss" || item.outcome === "tie" ? item.outcome : null }];
+    }),
+    tomorrowSchool: nextSchool ?? null,
     tomorrowWeather: nextWeather && { sky: nextWeather.sky, maybe: nextWeather.maybe, high: nextWeather.high },
+    wakeName: input.wakeName ?? null,
   };
 }

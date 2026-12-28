@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { kioskChiming, kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
+import { setListenedName } from "@/lib/kioskWakeName";
 import { wakeNote } from "@/lib/kioskWakeNote";
 import { VOICE_WAKES_OFF_MS, keepWakePause, onFalseWake, pauseLeftMs, voicesOffDue, wakeHeard, wakePauseDue, wakePausedUntil } from "@/lib/kioskWakeBurst";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
@@ -206,6 +207,10 @@ export function useWakeWord({ busy, onWake, paired = true, ringing = false, onSt
     void load();
     return () => { stopped = true; if (timer !== null) window.clearTimeout(timer); };
   }, [paired]);
+
+  // Shows played over the speakers leave this name out (lib/kioskWakeName.ts).
+  const heardName = config?.enabled ? config.name : null;
+  useEffect(() => { setListenedName(heardName); return () => setListenedName(null); }, [heardName]);
 
   useEffect(() => {
     const update = () => setVisible(document.visibilityState === "visible");

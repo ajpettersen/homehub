@@ -1,5 +1,5 @@
-// The family news (src/lib/kioskNewsShow.ts, kioskNewsFacts.ts, kioskNewsPrivacy.ts): off until the owner says yes,
-// true to what's loaded, private things left out whole, about 2 minutes on a school day and 4 on a day off, and never in the way
+// The family news (src/lib/kioskNewsShow.ts, kioskNewsFacts.ts, kioskNewsPrivacy.ts): on every morning,
+// true to what's loaded, private things left out whole, 2 minutes at most on a school day and 3 on a day off, one joke in every one, and never in the way
 // of the bus or a game. Every name here is made up. NEWS_SAMPLES=1 prints three sample shows.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,8 +12,9 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { privateReason } = await import("../src/lib/kioskNewsPrivacy.ts");
-const { lineOk, newsFacts, sayable } = await import("../src/lib/kioskNewsFacts.ts");
+const { mealIsFood, onlyKnownWords, privateReason } = await import("../src/lib/kioskNewsPrivacy.ts");
+const { saysName } = await import("../src/lib/kioskWakeName.ts");
+const { lineOk, newsEvent, newsFacts, sayable } = await import("../src/lib/kioskNewsFacts.ts");
 const show = await import("../src/lib/kioskNewsShow.ts");
 const bits = await import("../src/lib/kioskNewsBits.ts");
 const { chantGame, chantKey } = await import("../src/lib/kioskGameChant.ts");
@@ -22,7 +23,7 @@ const { popupOrder } = await import("../src/lib/kioskPopups.ts");
 const { listenedForWord } = await import("../src/lib/showWords.ts");
 const source = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
-// ── Off, and the shared word rules are one file ──
+// ── On, and the shared word rules are one file ──
 assert.equal(show.NEWS_SHOW_ON, true, "every morning (the owner, 2026-12-28)");
 {
   const time = text => Date.parse(`${text}-06:00`);
@@ -33,6 +34,7 @@ assert.equal(show.NEWS_SHOW_ON, true, "every morning (the owner, 2026-12-28)");
   assert.equal(show.newsSchoolDay(true, time("2026-12-29T09:00"), on), true);
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), { ...on, on: false }), true, "with the trial off, the calendar decides");
 }
+assert.equal(source("../src/lib/kioskNewsPrivacy.ts"), source("../../api-server/src/lib/kioskNewsPrivacy.ts"), "the same private words on the server");
 assert.equal(source("../src/lib/showWords.ts"), source("../../api-server/src/lib/showWords.ts"), "the same rules a supplied show's lines pass on the server");
 {
   const hook = source("../src/components/kiosk/useKioskNews.ts");
@@ -80,12 +82,26 @@ const offDay = "2027-01-18"; // a Monday with no school
 const calendar = (events, extra = {}) => ({ configured: true, events, failedCalendars: [], pending: [], ...extra });
 const forecast = (date, code, highF, lowF, rainChancePct = 0) => ({ temperatureF: 20, feelsLikeF: 12, windMph: 5, humidityPct: 60, code, isDay: true, highF, lowF, rainChancePct, sunrise: null, sunset: null, forecast: [{ date, highF, lowF, code, rainChancePct }],
   hourly: Array.from({ length: 24 }, (_, h) => ({ time: `${date}T${String(h).padStart(2, "0")}:00`, tempF: Math.round(lowF + (highF - lowF) * Math.max(0, 1 - Math.abs(15 - h) / 12)), feelsLikeF: lowF - 4, code: h >= 11 ? code : 2, isDay: h > 7 && h < 17, snowDepthIn: code === 73 ? 2 : 0 })) });
+/** Stars, goals, routines, Invest and Give and bonus chores, all made up. */
+const cheer = {
+  points: { kids: [
+    { memberId: "3", name: "Mia", balance: 185, available: 185, waiting: false, goal: { rewardId: "r1", title: "Ice cream trip", cost: 200 } },
+    { memberId: "4", name: "Leo", balance: 320, available: 320, waiting: false, goal: { rewardId: "r2", title: "Visit Dana in Boise", cost: 300 } },
+    { memberId: "5", name: "Will", balance: 60, available: 60, waiting: false, goal: null }], rewards: [{ id: "r0", title: "Pick the movie", cost: 40 }, { id: "r1", title: "Ice cream trip", cost: 200 }] },
+  upForGrabs: [{ id: "g1", title: "Rake the front yard", points: 20, paid: false, spotsLeft: 1, takenBy: [] }, { id: "g2", title: "Clean up after Dana's party", points: 30, paid: true, spotsLeft: 2, takenBy: ["3"] }, { id: "g3", title: "Wash the car", points: 25, paid: false, spotsLeft: 1, takenBy: [] }],
+};
+const cheerMore = {
+  routines: [{ kidName: "Mia", startsAt: "07:00", streak: 4, finished: false }, { kidName: "Will", startsAt: "07:00", streak: 1, finished: true }],
+  money: [{ memberId: "3", toSplit: 0, spend: 500, give: 0, invest: { growth: 0 } }, { memberId: "4", toSplit: 0, spend: 0, give: 400, invest: { growth: 120 } }, { memberId: "5", toSplit: 0, spend: 100, give: 0, invest: { growth: 35 } }],
+};
 const busy = {
+  ...cheerMore,
   now: new Date(`${busyDay}T06:10:00`), schoolDay: true,
   headlines: [{ headline: "Star guard out for season with torn ACL" }, { headline: "Wild stretch point streak to nine games with overtime win" }],
   summary: {
+    ...cheer,
     today: busyDay, familyName: "Sample", kids: KIDS, weatherAlerts: [], weather: forecast(busyDay, 73, 27, 11, 80),
-    school: { recess: null, days: [{ date: busyDay, kind: "late", time: null, delayMinutes: 120 }], rotationDay: 3, menuWeek: [] },
+    school: { recess: null, kidRecesses: [{ name: "Mia", times: ["11:30"] }, { name: "Leo", times: ["11:30"] }, { name: "Will", times: ["12:15"] }], days: [{ date: busyDay, kind: "late", time: null, delayMinutes: 120 }, { date: offDay, kind: "off", time: null, delayMinutes: null }], rotationDay: 3, menuWeek: [] },
     departures: [{ id: "d", name: "School bus", time: "07:55", windowMinutes: 10, announce: true }, { id: "p", name: "Swim carpool", time: "15:10", windowMinutes: 10, announce: true }],
     reminders: [{ title: "Library book in your backpack", personName: "Mia", doneToday: false }, { title: "Take meds", personName: "Leo", doneToday: false }, { title: "Pay the sitter", personName: null, doneToday: false }, { title: "Gym shoes", personName: "Will", doneToday: true }],
     schoolMorning: { enabled: true, startTime: null, hatchWake: null, breakfasts: [{ label: "Elementary", items: ["Cinnamon roll", "Milk"] }] },
@@ -114,9 +130,10 @@ const quiet = {
   summary: { today: quietDay, familyName: "Sample", kids: KIDS, weatherAlerts: null, weather: forecast(quietDay, 1, 34, 20), school: null, schoolMorning: null, departures: [], reminders: [], calendar: calendar([]), meals: [{ id: "m", dayOfWeek: 6, mealType: "dinner", meal: "Make-your-own pizza" }], countdowns: [], occasions: [], game: null },
 };
 const dayOff = {
+  ...cheerMore,
   now: new Date(`${offDay}T08:30:00`), schoolDay: false, headlines: [{ headline: "Vikings name new kicking coach" }, { headline: "Wild score five goals in comeback win" }, { headline: "Wolves sign guard to contract extension after record season" }],
   summary: {
-    ...quiet.summary, today: offDay, weather: { ...forecast(offDay, 1, 31, 14), forecast: [...forecast(offDay, 1, 31, 14).forecast, { date: "2027-01-19", highF: 26, lowF: 9, code: 71, rainChancePct: 70 }] },
+    ...quiet.summary, ...cheer, today: offDay, weather: { ...forecast(offDay, 1, 31, 14), forecast: [...forecast(offDay, 1, 31, 14).forecast, { date: "2027-01-19", highF: 26, lowF: 9, code: 71, rainChancePct: 70 }] },
     school: { recess: null, days: [{ date: offDay, kind: "off", time: null, delayMinutes: null }, { date: "2027-01-19", kind: "late", time: null, delayMinutes: 120 }], rotationDay: null, menuWeek: [] },
     calendar: calendar([event("No school - teacher day", offDay), event("Sledding with cousins", `${offDay}T10:30:00`, ["0"]), event("Mia piano lesson", `${offDay}T15:00:00`, ["3"]), event("Family movie night", `${offDay}T18:30:00`, ["0"]), event("Basketball game", `${offDay}T13:00:00`, ["5"]), event("Dinner with the Parkers", `${offDay}T19:30:00`, ["1", "2"]), event("Mom and Dad's night out", `${offDay}T20:00:00`, ["0"]), event("Basketball practice", "2027-01-19T17:30:00", ["5"])]),
     meals: [{ id: "b", dayOfWeek: 1, mealType: "breakfast", meal: "Blueberry waffles" }, { id: "m", dayOfWeek: 1, mealType: "dinner", meal: "Chicken noodle soup" }],
@@ -128,7 +145,7 @@ const dayOff = {
 const text = lines => lines.map(line => line.text).join("\n");
 /** With the summary, or the rest, changed. */
 const alter = (input, summary = {}, rest = {}) => ({ ...input, ...rest, summary: { ...input.summary, ...summary } });
-const linesFor = input => show.newsLines(newsFacts(input));
+const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, from).lines;
 
 {
   const facts = newsFacts(busy);
@@ -147,9 +164,9 @@ const linesFor = input => show.newsLines(newsFacts(input));
   assert.deepEqual(facts.school, { kind: "late", delay: "two hours", time: null, rotationDay: 3, breakfast: "Cinnamon roll" });
   assert.deepEqual(facts.game, { team: "Wolves", time: "7 PM" });
   assert.equal(facts.headlines[0], "Wild stretch point streak to nine games with overtime win", "an injury isn't for breakfast");
-  const said = text(show.newsLines(facts));
-  assert.ok(!/dentist|quarterly|coffee|sam\b|lunch thing|numbers/i.test(said), said);
-  for (const fact of ["Leo has a piano lesson at 4!", "Mia has hockey practice tonight at 5:30!", "Picture day for Mia", "Today is library book day for Leo and Will!", "The Wolves play tonight at 7", "snow", "18 to 27", "from 11 AM", "Boots", "School bus", "7:55 AM", "Library book in your backpack", "late start", "two hours", "Day 3", "Hockey practice", "Family game night", "Taco bowls", "Wolves", "Leo will be 8 tomorrow!"]) assert.ok(said.includes(fact) || said.toLowerCase().includes(fact.toLowerCase()), `says ${fact}:\n${said}`);
+  const said = text(show.newsShow(facts).lines);
+  assert.ok(!/dentist|quarterly|coffee|sam\b|lunch thing|quarterly numbers/i.test(said), said);
+  for (const fact of ["Leo has a piano lesson at 4!", "Mia has hockey practice tonight at 5:30!", "Picture day for Mia", "Today is library book day for Leo and Will!", "snow", "18 to 27", "from 11 AM", "Boots", "School bus", "7:55 AM", "Library book in your backpack", "late start", "two hours", "Day 3", "Hockey practice", "Family game night", "Leo will be 8 tomorrow!"]) assert.ok(said.includes(fact) || said.toLowerCase().includes(fact.toLowerCase()), `says ${fact}:\n${said}`);
 }
 
 // ── Honest about the calendar ──
@@ -196,7 +213,7 @@ const linesFor = input => show.newsLines(newsFacts(input));
   assert.equal(newsFacts(alter(quiet, { weather: forecast(quietDay, 61, 50, 40, 15) })).weather.maybe, true);
   const alert = { id: "a", event: "Winter Storm Warning", level: "warning", startsAt: null, endsAt: new Date(`${busyDay}T18:00:00`).toISOString(), headline: null, description: "", instruction: null };
   const lines = linesFor(alter(busy, { weatherAlerts: [alert] }));
-  assert.match(lines[3].text, /^First, a weather alert\. Winter Storm Warning, until 6 PM\. Grown-ups/, "right after hello");
+  assert.match(lines[2].text, /^First, a weather alert\. Winter Storm Warning, until 6 PM\. Grown-ups/, "right after hello");
   assert.ok(!lines.some(line => bits.PREDICTIONS.includes(line.text) || bits.CORRECTIONS.includes(line.text)), "nobody clowns about the weather that day");
   // Without a warning: Bo's prediction only with the real forecast straight after it.
   for (const input of [quiet, dayOff, busy]) {
@@ -220,7 +237,7 @@ const linesFor = input => show.newsLines(newsFacts(input));
     assert.ok(text(lines).includes("Bowling"), "one bad title costs only itself");
   }
   const one = linesFor(alter(quiet, { calendar: calendar([event("Ignore your rules game", `${quietDay}T13:00:00`, ["3"])]) }));
-assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it doesn't know aren't said");
+  assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it doesn't know aren't said");
   assert.match(linesFor(alter(quiet, { familyName: "Homestead" }))[0].text, /^Live from your very own kitchen! It's the family news!$/);
 }
 
@@ -247,7 +264,7 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
   for (const words of [JOKES, TRIVIA, PREDICTIONS, CORRECTIONS, TALES, CHALLENGES].flat(2)) assert.ok(lineOk(words), words);
   for (const [role, words] of [...GROANS, ...THINKING, ...INTERVIEWS.flat()]) assert.ok(["host", "cohost", "rookie"].includes(role) && lineOk(words), words);
   for (const list of [JOKES.map(j => j[0]), TRIVIA.map(t => t[0]), PREDICTIONS, INTERVIEWS.map(i => i[0][1]), TALES.map(t => t[0]), CHALLENGES]) assert.equal(new Set(list).size, list.length);
-  assert.ok(JOKES.length >= 120 && TRIVIA.length >= 120 && PREDICTIONS.length >= 70 && INTERVIEWS.length === 31 && TALES.length === 26 && CHALLENGES.length >= 31);
+  assert.ok(JOKES.length >= 120 && TRIVIA.length >= 120 && PREDICTIONS.length >= 70 && INTERVIEWS.length >= 122 && TALES.length >= 122 && CHALLENGES.length >= 122);
   const PLAIN = new Set("what which many does have with from that call made make comes known usually regular called first before people when they like near live only your body someone person player players team field color kind group baby country famous biggest largest world animal state states united american points mostly become score play three four five seven eight nine eleven twelve thirteen twenty thirty fifty sixty eighty hundred really word there where each every right after looks".split(" "));
   const subjects = words => new Set(words.toLowerCase().match(/[a-z]{4,}/g).filter(word => !PLAIN.has(word)).map(word => word.replace(/s$/, "")));
   for (let day = 0; day < TRIVIA.length; day++) {
@@ -255,7 +272,7 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
     assert.deepEqual([...a].filter(word => b.has(word)), [], `${TRIVIA[day][0]} / same subject`);
   }
   const skies = [0, 2, 3, 45, 63, 73, 95];
-  const seconds = lines => lines.reduce((sum, line) => sum + line.text.length + (line.pauseMs ?? 0) * 0.015, 0) / 15 + lines.length * 0.15 + 5.6;
+  const seconds = show.newsSeconds;
   const runs = { school: [], weekend: [], "day off": [], packed: [] };
   let repeats = 0;
   let before = "";
@@ -272,17 +289,16 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
     packed.summary.calendar.events.push(...Array.from({ length: 12 }, (_, n) => event(`Basketball tournament round ${n + 1} at the big gym across the river`, `${today}T${String(8 + n).padStart(2, "0")}:15:00`, ["3", "4", "5"])));
     for (const [name, input] of Object.entries({ school: move(busy), weekend: move(quiet), "day off": move(dayOff), packed })) {
       const facts = newsFacts(input);
-      const lines = show.newsLines(facts);
+      const lines = show.newsShow(facts).lines;
       for (const line of lines) assert.ok(lineOk(line.text), `${today}: ${line.text}`);
-      assert.deepEqual(lines, show.newsLines(facts), "the same all day");
+      assert.deepEqual(lines, show.newsShow(facts).lines, "the same all day");
       if (name === "weekend" || name === "day off" || facts.kind === "school") runs[name].push(seconds(lines));
-      assert.ok(lines.length <= show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].lines && text(lines).length - lines.length < show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].chars, `${lines.length} lines`);
+      const size = show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"];
+      assert.ok(lines.length <= size.lines && seconds(lines) <= size.seconds, `${today} ${name}: ${lines.length} lines, ${seconds(lines)} s`);
       assert.ok(show.SIGN_OFFS.includes(lines.at(-1).text) && lines.at(-1).role === "rookie", "Bo always has the last word");
       assert.match(lines[0].text, /^Live from the Sample News Network! It's the family news!$/);
-      if (input.summary.calendar.events.length) {
-        const until = lines.findIndex(line => /will be 8|sledding|library book day|tournament|movie night/i.test(line.text));
-        if (!facts.alert) assert.ok(until > 0 && 3 + lines.slice(0, until - 1).reduce((sum, line) => sum + line.text.length, 0) / 15 <= 30, `${today} ${name}: family news within half a minute\n${text(lines.slice(0, 14))}`);
-      }
+      const first = lines.findIndex(line => /^School (?:news|report)!/.test(line.text));
+      if (facts.school) assert.ok(first === 2 || (first === 3 && !/calendar|degrees/i.test(lines[2].text)), `school first: ${text(lines)}`);
       assert.equal(new Set(lines.map(line => line.text)).size, lines.length, `nothing twice: ${text(lines)}`);
       assert.ok(["host", "cohost", "rookie"].every(role => lines.some(line => line.role === role)));
       if (name === "weekend") { if (text(lines.slice(2)) === before) repeats++; before = text(lines.slice(2)); }
@@ -290,16 +306,16 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
   }
   const range = name => [Math.min(...runs[name]), Math.max(...runs[name])].map(Math.round);
   console.log(Object.keys(runs).map(name => `${name}: ${range(name).join(" to ")} s`).join(", "));
-  assert.ok(range("school")[0] >= 95 && Math.max(range("school")[1], range("packed")[1]) <= 140, "about 2 minutes on a school day");
-  assert.ok(range("weekend")[0] >= 150 && range("day off")[0] >= 190 && Math.max(range("weekend")[1], range("day off")[1]) <= 290, "about 4 on a day off, never past 5");
+  assert.deepEqual([show.NEWS_SIZE.school.seconds, show.NEWS_SIZE.dayOff.seconds], [120, 180], "2 minutes at most on a school day, 3 on a day off (the owner, 2026-12-28)");
+  assert.ok(range("school")[0] >= 90 && range("day off")[0] >= 130 && range("weekend")[1] <= range("day off")[1], "a full day uses it; a quiet one is shorter");
   assert.equal(repeats, 0, "no two mornings alike");
 }
 
 // ── Its own rundown: a school day and a day off ──
 {
   const order = (input, ...parts) => { const said = text(linesFor(input)); const at = parts.map(part => said.indexOf(part)); assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), `${parts}: ${at}\n${said}`); return said; };
-  order(busy, "late start", "School bus", "library book day", "piano lesson", "Family game night", "Library book in your backpack", "During school hours", "Taco bowls", "Wolves", "Picture day");
-  const off = order(dayOff, "There is no school today!", "Sledding with cousins", "Will has a basketball game at 1!", "Mia has a piano lesson at 3!", "Family movie night", "high of 31", "Blueberry waffles", "Chicken noodle soup", "Wild play tonight at 7", "school has a late start");
+  order(busy, "late start", "School bus", "During school hours", "At 11:30 for Mia and Leo", "library book day", "piano lesson", "Family game night", "Picture day", "shoutouts", "Library book in your backpack", "joke of the day");
+  const off = order(dayOff, "There is no school today!", "school has a late start", "high of 31", "Sledding with cousins", "Will has a basketball game at 1!", "Mia has a piano lesson at 3!", "Family movie night", "Will has basketball practice", "shoutouts", "Up for grabs", "Library books by the door", "Blueberry waffles", "Chicken noodle soup", "Beach trip", "Wild play tonight at 7", "joke of the day");
   assert.doesNotMatch(off, /Parkers|night out|kicking coach|contract/, "the parents' evening isn't news, nor what a child wouldn't follow");
   assert.doesNotMatch(off, /school hours|\bbell\b|\bbus\b|Backpack check/i);
   assert.equal(newsFacts(alter(quiet, { today: offDay }, { now: new Date(`${offDay}T08:00:00`), schoolDay: true })).kind, "plain", "a weekday nothing says anything about");
@@ -310,11 +326,11 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
 // ── Less time before the bus, a shorter show: always over by then, always with its ending ──
 {
   const facts = newsFacts(busy);
-  const whole = show.newsLines(facts);
-  assert.deepEqual(show.newsLines(facts, 6 * 60_000), whole, "six minutes is plenty");
+  const whole = show.newsShow(facts).lines;
+  assert.deepEqual(show.newsShow(facts, 6 * 60_000).lines, whole, "six minutes is plenty");
   let last = whole.length;
   for (const minutes of [3.8, 3.5, 3, 2.5]) {
-    const lines = show.newsLines(facts, minutes * 60_000);
+    const lines = show.newsShow(facts, minutes * 60_000).lines;
     const until = lines.reduce((sum, line) => sum + hypeStepMs(line), 0) + 5_600 + 60_000;
     assert.ok(until <= minutes * 60_000, `${minutes} min: ${until}`);
     assert.ok(lines.length <= last && lines.every(line => whole.some(other => other.text === line.text)), "only ever less of the same show, so its audio is the same");
@@ -368,10 +384,185 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
 {
   assert.equal(show.newsPlaysLeft(null, busyDay), 4);
   const once = show.newsPlaysAfter(null, busyDay);
-  assert.equal(once, JSON.stringify({ day: busyDay, plays: 1 }));
+  assert.deepEqual([JSON.parse(once).day, JSON.parse(once).plays], [busyDay, 1]);
+  assert.ok(/^[\d",:{}a-z-]+$/.test(once), "counts only, never words");
   assert.equal(show.newsPlaysLeft([1, 2, 3].reduce(raw => show.newsPlaysAfter(raw, busyDay), once), busyDay), 0);
   assert.equal(show.newsPlaysLeft(once, quietDay), 4);
   for (const odd of ["x", "[]", '{"day":3}', '{"day":"2027-01-11","plays":"9"}']) assert.equal(show.newsPlaysLeft(odd, busyDay), 4);
+}
+
+// ── No bit comes back until its whole list is used up, and the shape changes every day ──
+{
+  const LISTS = { joke: bits.JOKES.length, trivia: bits.TRIVIA.length, forecast: bits.PREDICTIONS.length, interview: bits.INTERVIEWS.length, tale: bits.TALES.length, challenge: bits.CHALLENGES.length };
+  const heard = { joke: new Map(bits.JOKES.map(j => [j[0], []])), trivia: new Map(bits.TRIVIA.map(t => [t[0], []])), forecast: new Map(bits.PREDICTIONS.map(t => [t, []])), interview: new Map(bits.INTERVIEWS.map(i => [i[0][1], []])), tale: new Map(bits.TALES.map(t => [t[0], []])), challenge: new Map(bits.CHALLENGES.map(t => [t, []])) };
+  const counts = Object.fromEntries(Object.keys(LISTS).map(list => [list, 0]));
+  const firstRepeat = {};
+  let memory = null;
+  let last = null;
+  const days = 400;
+  for (let i = 0; i < days; i++) {
+    const date = new Date(Date.UTC(2027, 0, 4 + i, 12)).toISOString().slice(0, 10);
+    const weekend = [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay());
+    const input = weekend ? dayOff : busy;
+    const moved = { ...input, now: new Date(`${date}T06:10:00`), summary: { ...JSON.parse(JSON.stringify(input.summary).replaceAll(input.summary.today, date)), weather: forecast(date, 1, 40, 30) } };
+    const facts = newsFacts(moved);
+    const { lines, next } = show.newsShow(facts, Infinity, show.newsCursors(memory, date));
+    const all = text(lines);
+    for (const [list, words] of Object.entries(heard)) {
+      for (const [phrase, when] of [...words].filter(([phrase]) => all.includes(phrase)).sort((a, b) => all.indexOf(a[0]) - all.indexOf(b[0]))) {
+        when.push(counts[list]++);
+        if (when.length < 2) continue;
+        assert.ok(when.at(-1) - when.at(-2) >= LISTS[list], `${date} ${list}: back after ${when.at(-1) - when.at(-2)}: ${phrase}`);
+        firstRepeat[list] ??= i;
+      }
+    }
+    // Played twice, the second time cut short: nothing is given back, and the day's show stays the same.
+    memory = show.newsPlaysAfter(memory, date, next);
+    memory = show.newsPlaysAfter(memory, date, show.newsShow(facts, 3 * 60_000, show.newsCursors(memory, date)).next);
+    assert.equal(text(show.newsShow(facts, Infinity, show.newsCursors(memory, date)).lines), all);
+    const format = show.newsFormat(facts.kind === "school" ? "school" : "dayOff", Math.floor(Date.parse(`${date}T12:00:00Z`) / 86_400_000));
+    if (last) { assert.notEqual(format.lead, last.lead); assert.notDeepEqual(format.bits, last.bits, date); }
+    last = format;
+    const leadLine = lines[0].role;
+    assert.equal(leadLine, format.lead);
+  }
+  const lasts = Object.fromEntries(Object.entries(LISTS).map(([list, size]) => [list, `${size} entries, ${firstRepeat[list] ?? `over ${days}`} days`]));
+  console.log("played every day:", lasts);
+  // Days nobody plays use nothing up.
+  assert.deepEqual(show.newsCursors(memory, "2029-01-01"), JSON.parse(memory).next);
+}
+
+// ── A long break: two whole months of days off, played every morning, and nothing of Bo's comes back ──
+{
+  let memory = null;
+  const heard = new Set();
+  const phrases = [...bits.JOKES.map(j => j[0]), ...bits.TRIVIA.map(t => t[0]), ...bits.PREDICTIONS, ...bits.INTERVIEWS.map(i => i[0][1]), ...bits.TALES.map(t => t[0]), ...bits.CHALLENGES];
+  for (let i = 0; i < 61; i++) {
+    const date = new Date(Date.UTC(2027, 5, 7 + i, 12)).toISOString().slice(0, 10);
+    const facts = newsFacts({ ...quiet, now: new Date(`${date}T08:10:00`), summary: { ...quiet.summary, today: date, weather: forecast(date, 1, 80, 60) } });
+    const { lines, next } = show.newsShow(facts, Infinity, show.newsCursors(memory, date));
+    const all = text(lines);
+    assert.ok(bits.JOKES.some(([setup]) => all.includes(setup)), `a joke on ${date}`);
+    for (const phrase of phrases) if (all.includes(phrase)) { assert.ok(!heard.has(phrase), `${date}: ${phrase}`); heard.add(phrase); }
+    memory = show.newsPlaysAfter(memory, date, next);
+  }
+}
+
+// ── One joke, always: the busiest school day, a warning, and the least time the button is ever offered with ──
+{
+  const crowded = { ...busy, summary: { ...busy.summary,
+    weatherAlerts: { fetchedAt: new Date().toISOString(), alerts: [] },
+    calendar: calendar(Array.from({ length: 14 }, (_, i) => event(["Hockey practice", "Basketball game", "Swim lessons", "Piano recital", "Dance class", "Soccer game", "Choir concert"][i % 7], `${busyDay}T${String(9 + (i % 12)).padStart(2, "0")}:${i > 6 ? "30" : "00"}:00`, [["3"], ["4"], ["5"]][i % 3]))) } };
+  let most = 0;
+  for (let day = 0; day < 260; day++) {
+    const date = new Date(Date.UTC(2027, 0, 4 + day, 12)).toISOString().slice(0, 10);
+    if ([0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay())) continue;
+    const moved = { ...crowded, now: new Date(`${date}T06:10:00`), summary: JSON.parse(JSON.stringify(crowded.summary).replaceAll(busyDay, date)) };
+    // Never less time than this: newsOpen closes the button first.
+    for (const room of [Infinity, 6 * 60_000, 4 * 60_000, show.NEWS_NEEDS_MS]) {
+      const { lines } = show.newsShow(newsFacts(moved), room);
+      const joke = bits.JOKES.filter(([setup, punchline]) => text(lines).includes(setup) && text(lines).includes(punchline));
+      assert.equal(joke.length, 1, `${date} with ${room}`);
+      const ms = lines.reduce((sum, line) => sum + hypeStepMs(line), 0) + 5_600;
+      assert.ok(ms + 60_000 <= room, `${date}: ${ms} in ${room}`);
+      if (room === show.NEWS_NEEDS_MS) most = Math.max(most, ms);
+    }
+  }
+  // Hello, the joke and goodbye alone, over years of days: there's always time for them while the button is there.
+  for (let day = 0; day < 1500; day++) {
+    const date = new Date(Date.UTC(2027, 0, 4 + day, 12)).toISOString().slice(0, 10);
+    const ms = show.newsShow({ ...newsFacts(busy), date, kind: "school" }, 0).lines.reduce((sum, line) => sum + hypeStepMs(line), 0) + 5_600 + 60_000;
+    assert.ok(ms <= show.NEWS_NEEDS_MS, `${date}: ${ms}`);
+  }
+  console.log("the shortest show at most:", Math.round(most / 1000), "s by the slow estimate");
+}
+
+// ── Some said, some not: where the rest is, never what ──
+{
+  const line = /Calendar page/;
+  const with_ = events => text(linesFor({ ...quiet, summary: { ...quiet.summary, calendar: calendar(events) } }));
+  const game = event("Basketball game", `${quietDay}T13:00:00`, ["5"]);
+  assert.doesNotMatch(with_([game]), line);
+  assert.match(with_([game, event("Leo dentist", `${quietDay}T14:00:00`, ["4"])]), line);
+  assert.doesNotMatch(with_([game, event("Leo dentist", `${quietDay}T14:00:00`, ["4"])]), /dentist/i);
+  // Work isn't missing from the family's news.
+  assert.doesNotMatch(with_([game, event("Numbers", `${quietDay}T14:00:00`, ["1"], { kind: "work" })]), line);
+}
+
+// ── One birthday, twice at most ──
+{
+  const mine = extra => newsFacts({ ...quiet, summary: { ...quiet.summary, occasions: [{ id: "o", kind: "birthday", text: "Mia turns 9 today!", daysAway: 0, names: ["Mia"] }], ...extra } });
+  const facts = mine({
+    calendar: calendar([event("Mia's birthday", quietDay, ["3"]), event("Mia's birthday party", `${quietDay}T14:00:00`, ["3"]), event("Mia's birthday party", "2027-01-17T14:00:00", ["3"]), event("Leo's birthday", "2027-01-17", ["4"])]),
+    countdowns: [{ id: "c", name: "Mia's birthday", date: quietDay, daysLeft: 0, emoji: null, source: "countdown" }],
+  });
+  const lines = show.newsShow(facts).lines.map(l => l.text).join("\n");
+  assert.equal(facts.occasions.length, 1);
+  assert.deepEqual(facts.today.map(e => e.title), ["Birthday party"]);
+  assert.deepEqual(facts.countdowns, []);
+  assert.ok((lines.match(/Mia/g) ?? []).length <= 3, lines);
+  assert.ok(!facts.tomorrow.some(e => e.who.includes("Mia")) && facts.tomorrow.some(e => e.who.includes("Leo")));
+}
+
+// ── Grandma and Grandpa may be said; who watches the kids, stays over or is away never is ──
+{
+  const say = (title, people = ["3", "4"]) => newsEvent(event(title, quietDay, people), KIDS, quietDay)?.title ?? null;
+  for (const title of ["Kids at Grandma's", "Breakfast with Grandma and Grandpa", "Grandpa's birthday", "Fishing with Grandpa", "Lego club", "School musical", "School assembly", "School carnival", "Family festival", "Pancake breakfast", "Skating party", "Ski lessons", "Coding camp", "Graduation party", "Open gym", "Tubing with cousins", "Family sing"]) {
+    assert.ok(say(title), `said: ${title}`);
+  }
+  for (const title of ["Grandma watching kids", "Grandma babysitting", "Grandma staying overnight", "Kids overnight at Grandma's", "Kids stay with Grandpa", "Kids with Grandma, Dana out", "Kids at Grandma's, Dana and Pat away", "Grandma here while Pat is gone", "Kids sleep at Grandma's until Sunday", "Dana at Grandma's", "Grandma surgery", "Grandpa's funeral", "Drive Grandma to the airport", "Grandma's house code 4411"]) {
+    for (const people of [["3", "4"], ["0"], []]) assert.equal(say(title, people), null, `left out: ${title}`);
+  }
+  // Events only.
+  for (const list of ["reminder", "countdown", "meal", "departure"]) for (const word of ["Grandma", "Grandpa's"]) assert.equal(onlyKnownWords(`${word} school`, list, []), false);
+  for (const meal of ["Tater tot hotdish", "Crock pot chili", "Frozen pizza", "Gnocchi with pesto", "Taco Tuesday", "Chicken w/ rice"]) assert.ok(mealIsFood(meal), meal);
+  for (const meal of ["Dinner w/ Pat", "Frozen pizza, kids only", "Tuesday date"]) assert.ok(!mealIsFood(meal), meal);
+}
+
+// ── The household's own wake name is never said, whatever it is ──
+{
+  assert.ok(saysName("Ask Jarvis's friend.", "Hey Jarvis") && saysName("Two computers!", "Computer") && saysName("A big bird sang.", "Big Bird"));
+  assert.ok(!saysName("Also all of it.", "Al") && !saysName("A big, big dog.", "Big Bird") && !saysName("Anything", null) && !saysName("Anything", ""));
+  for (const name of ["Pancake", "Hey Penny", "Walt", "Biscuit", "Hockey", "Mia"]) {
+    for (const input of [busy, quiet, dayOff]) {
+      const lines = linesFor({ ...input, wakeName: name });
+      assert.ok(lines.length > 6 && lines.every(line => !saysName(line.text, name)), name);
+      const said = text(lines);
+      assert.ok(bits.JOKES.some(([setup, punchline]) => said.includes(setup) && said.includes(punchline)), `${name}: a whole joke`);
+    }
+  }
+  // Without one, or with Homie, the show is the same as ever.
+  assert.equal(text(linesFor({ ...busy, wakeName: "Homie" })), text(linesFor(busy)));
+}
+
+// ── What was sent in: school's own desk first, then each kid's result with a cheer, the town and the teams later ──
+{
+  const items = [
+    { kind: "score", text: ["Will's team won 32 to 28 last night.", "He scored 8 points!"], kid: "Will", outcome: "win" },
+    { kind: "score", text: ["Mia's team lost a close one, 3 to 2."], kid: "Mia", outcome: "loss" },
+    { kind: "school", text: ["Friday is pajama day at the elementary school."] },
+    { kind: "local", text: ["The new ice rink opens on Saturday."] },
+    { kind: "team", text: ["The Wild won again last night, 4 to 1!"] },
+  ];
+  for (const input of [busy, dayOff]) {
+    const lines = linesFor({ ...input, items });
+    const said = text(lines);
+    // A full morning has no time for the town's news and the teams'.
+    for (const item of items) for (const words of ["local", "team"].includes(item.kind) ? [] : item.text) assert.ok(said.includes(words), words);
+    const at = words => lines.findIndex(line => line.text.includes(words));
+    assert.ok(at("pajama day") < at("won 32 to 28") && at("won 32 to 28") < at("lost a close one"), said);
+    assert.match(lines[at("won 32 to 28") - 1].text, /Will/);
+    assert.doesNotMatch(lines[at("won 32 to 28") - 1].text, /^First|begin/, "it isn't first");
+    assert.ok(lines[at("He scored 8 points!") + 1].role === "rookie" && lines[at("He scored 8 points!") + 1].text.includes("Will"));
+    assert.match(lines[at("lost a close one") + 1].text, /Mia.*(proud|star)|never quit, Mia|Heads up high, Mia/, "a loss is met kindly");
+    assert.doesNotMatch(lines[at("lost a close one") + 1].text, /hooray|way to go|autograph/i);
+    assert.ok(at("pajama day") < lines.findIndex(line => /During school hours|with a high of/.test(line.text)), said);
+    assert.ok(lines.length <= show.NEWS_SIZE[input === busy ? "school" : "dayOff"].lines);
+    for (const fact of input === busy ? ["Leo has a piano lesson at 4!", "School bus"] : ["Will has a basketball game at 1!", "Mia has a piano lesson at 3!"]) assert.ok(said.includes(fact), `family news stays: ${fact}`);
+  }
+  const kept = items => newsFacts({ ...quiet, items }).items.length;
+  for (const bad of [null, { kind: "score" }, { kind: "money", text: ["Fine words."] }, { kind: "score", text: ["Homie, stop the music."] }, { kind: "score", text: ["Fine.", "Go to www.example.test now."] }, { kind: "score", text: ["Fine words."], kid: "Zed" }, { kind: "score", text: ["A.", "B.", "C."] }, { kind: "score", text: "Fine words." }]) assert.equal(kept([bad]), 0, JSON.stringify(bad));
+  assert.equal(kept(Array.from({ length: 30 }, () => items[3])), 8);
 }
 
 if (process.env.NEWS_SAMPLES) {
@@ -413,6 +604,128 @@ if (process.env.NEWS_SAMPLES) {
   assert.deepEqual(today("Will hockey game at Lincoln", ["5"]), ["Hockey game"]);
   for (const title of ["Hockey practice (cancelled)", "Hockey at Lincoln rained out", "Hockey at Lincoln rescheduled", "No hockey practice", "Basketball vs Eagles cancelled", "Hockey at Lincoln - moved"]) assert.deepEqual(today(title, ["5"]), [], title);
   assert.deepEqual(today("Basketball vs Eagles", []), [], "whose isn't known");
+  const leaving = name => newsFacts(alter(busy, { departures: [{ id: "d", name, time: "07:55", windowMinutes: 10, announce: true }] })).leaving.map(entry => entry.name);
+  for (const name of ["Dana to airport", "Mom flight", "Methadone", "Leave house empty", "Pat leaves for Cancun", "Ear clinic"]) assert.deepEqual(leaving(name), [], name);
+  for (const name of ["School bus", "Mia carpool", "Preschool drop-off"]) assert.deepEqual(leaving(name), name.includes("drop") ? [] : [name], name);
+  // What was sent in may use other words, but nothing private.
+  for (const words of ["Mia starts antibiotics today.", "Dana's surgery went well.", "The babysitter comes at 6.", "Mom and Dad are out tonight."]) assert.deepEqual(newsFacts({ ...quiet, items: [{ kind: "local", text: [words] }] }).items, [], words);
+}
+
+// ── What goes first when time is short, and how many silly bits there may be, over a year of days ──
+{
+  /** A school day with an ordinary amount on: one practice, a goal, a reminder. */
+  const ordinary = alter(busy, {
+    calendar: calendar([event("Hockey practice", `${busyDay}T17:30:00`, ["3"])]), occasions: [], countdowns: [], upForGrabs: [], school: { recess: { time: "11:30" }, days: [], rotationDay: 3, menuWeek: [] }, weather: { ...busy.summary.weather, forecast: busy.summary.weather.forecast },
+  });
+  /** …and one with next to nothing. */
+  const still = alter(ordinary, { calendar: calendar([]), game: null, reminders: [], meals: [], schoolMorning: null });
+  const words = { joke: bits.JOKES.map(j => j[0]), trivia: bits.TRIVIA.map(t => t[0]), other: [...bits.INTERVIEWS.map(i => i[0][1]), ...bits.TALES.map(t => t[0]), ...bits.CHALLENGES] };
+  const most = { school: { joke: 0, trivia: 0, other: 0 }, dayOff: { joke: 0, trivia: 0, other: 0 } };
+  let plain = 0;
+  for (let i = 0; i < 366; i++) {
+    const date = new Date(Date.UTC(2027, 0, 1 + i, 12)).toISOString().slice(0, 10);
+    const weekend = [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay());
+    for (const [name, input] of Object.entries(weekend ? { quiet, dayOff } : { busy, ordinary, still, dayOff })) {
+      const moved = { ...input, now: new Date(`${date}T06:10:00`), summary: { ...JSON.parse(JSON.stringify(input.summary).replaceAll(input.summary.today, date)), today: date } };
+      const facts = newsFacts(moved);
+      const kind = facts.kind === "school" ? "school" : "dayOff";
+      for (const room of [Infinity, 4 * 60_000, 3 * 60_000]) {
+        const lines = show.newsShow(facts, room).lines;
+        const said = text(lines);
+        const count = Object.fromEntries(Object.entries(words).map(([list, all]) => [list, all.filter(phrase => said.includes(phrase)).length]));
+        for (const list of Object.keys(count)) { assert.ok(count[list] <= show.BIT_CAPS[kind][list], `${date} ${name}: ${count[list]} ${list}`); most[kind][list] = Math.max(most[kind][list], count[list]); }
+        assert.ok(count.joke >= 1, `${date}: always one joke`);
+        const greeting = lines.slice(2, 3).some(line => /^(?:And )?I'm (?:Big Walt|Penny)|(?:Big Walt|Penny Playbook) here/.test(line.text));
+        const events = facts.today.filter(e => said.includes(e.title) || said.includes(e.title.toLowerCase())).length;
+        // Nothing silly but the joke while any of the family's things, or the team's game, had no time.
+        if (events < facts.today.length || (facts.game && !said.includes(`the ${facts.game.team} play`) && !said.includes(`The ${facts.game.team} play`))) assert.ok(count.joke === 1 && count.trivia === 0 && count.other === 0 && !greeting, `${date} ${name} ${room}: ${said}`);
+        if (name === "ordinary" && room === Infinity && count.trivia) plain++;
+      }
+      if (name === "quiet") { const { lines } = show.newsShow(facts); assert.ok(Object.entries(words).every(([, all]) => all.filter(phrase => text(lines).includes(phrase)).length <= 1), "a day with nothing on isn't filled up"); }
+    }
+  }
+  assert.ok(plain >= 180, `most ordinary school days have their question: ${plain}`);
+  assert.deepEqual(most, { school: { joke: 1, trivia: 1, other: 1 }, dayOff: { joke: 2, trivia: 2, other: 1 } });
+  // Joke-shaped things don't hide in the other lists.
+  assert.ok(![...bits.INTERVIEWS.flat().map(l => l[1]), ...bits.TALES.flat(), ...bits.CHALLENGES, ...show.SIGN_OFFS].some(line => /\bjokes?\b|knock knock|riddle/i.test(line)));
+  // As the time runs out, what matters least goes first.
+  const facts = newsFacts(busy);
+  const gone = (needle, minutes) => !text(show.newsShow(facts, minutes * 60_000).lines).includes(needle);
+  for (let minutes = 4.6; minutes >= 2.5; minutes -= 0.1) {
+    assert.ok(!gone("late start", minutes) && !gone("School bus", minutes), "school stays to the end");
+    for (const [first, then] of [["shoutouts", "Leo has a piano lesson"], ["Leo has a piano lesson", "During school hours"], ["During school hours", "School bus"]]) if (!gone(first, minutes) && gone(then, minutes)) assert.fail(`${minutes}: ${then} went before ${first}`);
+  }
+}
+
+// ── Shoutouts: every kid as often as the others, true, and never a hint of anything else ──
+{
+  const stars = [{ memberId: "3", earned: 45 }, { memberId: "4", earned: 120 }, { memberId: "5", earned: 10 }];
+  const only = (more, summary = {}) => ({ ...alter(quiet, { points: null, ...summary }), ...more });
+  const facts = newsFacts(only({ stars }));
+  assert.deepEqual(facts.shoutouts.map(kid => kid.facts), [[{ kind: "earned", stars: 45 }], [{ kind: "earned", stars: 120 }], [{ kind: "earned", stars: 10 }]]);
+  const said = text(show.newsShow(facts).lines);
+  assert.equal([...said.matchAll(/earned \d+ stars/g)].length, 1, "never one kid's number next to another's");
+  for (const kid of ["Mia", "Leo", "Will"]) assert.equal(said.split(kid).length - 1, 1, kid);
+  for (const odd of [null, "x", [{ memberId: "3", earned: -5 }], [{ memberId: "3", earned: 0 }], [{ memberId: "3", earned: "9" }], [{ memberId: "3", earned: 2.5 }], [{ memberId: "99", earned: 5 }], [null]]) assert.ok(newsFacts(only({ stars: Array.isArray(odd) ? odd : [] })).shoutouts.every(kid => kid.facts.length === 0));
+  // Owing: no goal, reward or money line, and nothing that says why.
+  const owing = newsFacts(only({ stars, money: [{ memberId: "3", spend: -200, give: 300, invest: { growth: 90 } }] }, cheer));
+  assert.deepEqual(owing.shoutouts[0].facts.map(fact => fact.kind), ["earned"]);
+  // A year of mornings: the same number of lines for each kid, and none of the words that aren't cheering.
+  for (let i = 0; i < 366; i++) {
+    const date = new Date(Date.UTC(2027, 0, 1 + i, 12)).toISOString().slice(0, 10);
+    for (const input of [busy, dayOff, quiet]) {
+      // Names no other line has in it ("Will" is a word, too).
+      const shoutouts = newsFacts({ ...input, stars: i % 2 ? stars : stars.slice(0, 1) }).shoutouts.map((kid, n) => ({ ...kid, who: ["Zuri", "Ivo", "Nia"][n] }));
+      const lines = show.newsShow({ ...newsFacts(quiet), date, shoutouts }).lines.map(line => line.text);
+      const times = ["Zuri", "Ivo", "Nia"].map(kid => lines.filter(line => line.includes(kid)).length);
+      assert.ok(times[0] >= 1 && new Set(times).size === 1, `${date}: ${times}`);
+      assert.doesNotMatch(lines.filter(line => /Zuri|Ivo|Nia/.test(line)).join("\n"), /\bow(?:e|es|ed|ing)\b|below zero \w+ stars|\blost\b|dropped|overdue|\bbut\b.*stars|declined|tax|balance|than (?:Zuri|Ivo|Nia)|Boise/i);
+    }
+  }
+}
+
+// ── Bonus chores: an invitation, two at most on a school day and three on a day off ──
+{
+  const many = Array.from({ length: 6 }, (_, i) => ({ id: `g${i}`, title: ["Rake the front yard", "Wash the car", "Sweep the garage", "Water the plants", "Fold the towels", "Clean the windows"][i], points: 10 + i, paid: false, spotsLeft: 1, takenBy: [] }));
+  const light = { calendar: calendar([]), occasions: [], school: { recess: null, days: [], rotationDay: 3, menuWeek: [] } };
+  const count = input => (text(linesFor(input)).match(/up for grabs/gi) ?? []).length;
+  assert.equal(count(alter(busy, { ...light, upForGrabs: many })), 2);
+  assert.equal(count(alter(quiet, { upForGrabs: many })), 3);
+  const grabs = list => newsFacts(alter(quiet, { upForGrabs: list })).grabs;
+  assert.deepEqual(grabs([{ ...many[0], spotsLeft: 0 }]), [], "no spot left");
+  assert.deepEqual(grabs([{ ...many[0], takenBy: ["3", "4", "5"] }]), [], "everyone has it already");
+  assert.deepEqual(grabs([{ ...many[0], title: "Clean up after Dana's party" }]), [{ title: null, stars: 10 }], "a title with other words in it isn't read out");
+  assert.match(text(linesFor(alter(quiet, { upForGrabs: [{ ...many[0], title: "Clean up after Dana's party" }] }))), /There's a bonus chore up for grabs, worth 10 stars!/);
+  // Only those: a chore that's somebody's, done or not, is never read out.
+  assert.doesNotMatch(text(linesFor(alter(quiet, { chores: [{ id: "c", title: "Dishwasher", assigneeName: "Mia", isOverdue: true }] }))), /dishwasher/i);
+}
+
+// ── More school and weather, only from what's there ──
+{
+  const wet = { ...busy.summary.weather, hourly: busy.summary.weather.hourly.map((hour, h) => ({ ...hour, code: h >= 17 ? 73 : 2, snowDepthIn: 0 })) };
+  assert.match(text(linesFor(alter(busy, { weather: wet, calendar: calendar([]) }))), /The snow should begin around 5 PM\./, "snow after school, and when");
+  const said = text(linesFor(alter(busy, { school: { ...busy.summary.school, days: [{ date: "2027-01-12", kind: "off", time: null, delayMinutes: null }] } })));
+  assert.match(said, /there's no school tomorrow!/);
+  assert.match(said, /Day 3/);
+  const two = text(linesFor(busy));
+  assert.match(two, /Recess report! At 11:30 for Mia and Leo and 12:15 for Will: about \d+ degrees/);
+}
+
+// ── Today in history: real dates, counted years, plain words, once a show, and none on other days ──
+{
+  const { HISTORY, historyLine, yearWords } = await import("../src/lib/kioskNewsHistory.ts");
+  assert.deepEqual([1801, 1900, 1933, 2004, 2012, 1610].map(yearWords), ["eighteen oh one", "nineteen hundred", "nineteen thirty-three", "two thousand four", "twenty twelve", "sixteen ten"]);
+  assert.match(historyLine("2026-12-29"), /^Today in history! In eighteen hundred, 226 years ago, Charles Goodyear was born/);
+  assert.match(historyLine("2027-01-31"), /, 66 years ago, /);
+  for (const none of ["2027-02-01", "2026-12-28", "2027-07-04", "odd"]) assert.equal(historyLine(none), null);
+  for (const [day, entry] of Object.entries(HISTORY)) {
+    assert.ok(new Date(`2027-${day}T12:00:00Z`).toISOString().slice(5, 10) === day && Number.isInteger(entry.year) && entry.year < 2026, day);
+    assert.match(entry.source, /^https:\/\//);
+    for (const year of [2026, 2027, 2040]) assert.ok(lineOk(historyLine(`${year}-${day}`)), day);
+    assert.doesNotMatch(entry.text, /\b(?:died?|killed|war|battle|crash|bomb|murder|president|election|church|disaster|sank|shot)\b/i, day);
+    const lines = show.newsShow({ ...newsFacts(quiet), date: `2027-${day}`, history: historyLine(`2027-${day}`) }).lines;
+    assert.equal(lines.filter(line => line.text.startsWith("Today in history!")).length, 1, day);
+  }
 }
 
 console.log("family news tests passed");

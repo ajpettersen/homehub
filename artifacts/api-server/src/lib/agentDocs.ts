@@ -4,6 +4,7 @@
  * checks every entry against the routes in src/routes, so an endpoint that
  * moves or disappears fails the test instead of leaving the docs wrong.
  */
+import { NEWS_ITEMS_AHEAD_DAYS, NEWS_ITEMS_A_DAY, NEWS_SENTENCES_MAX, NEWS_SENTENCE_CHARS } from "./newsItemRules";
 import { SHOW_AHEAD_DAYS, SHOW_ID_RULE, SHOW_LINES_MAX, SHOW_LINES_MIN, SHOW_LINE_CHARS, SHOW_TOTAL_CHARS } from "./gameShowRules";
 import { ROUTINE_ICONS } from "./routineIconList";
 
@@ -108,6 +109,11 @@ const GAME_SHOW = {
     { role: "cohost", text: "Then I'm ready. Everybody up, and let's hear it for the Vikings!" },
   ],
   seconds: 29, updatedAt: "2027-01-03T15:00:00.000Z",
+};
+
+const NEWS_ITEM = {
+  id: "2027-01-11-boys-basketball", date: "2027-01-11", kind: "score", text: ["Sam's team won 32 to 28 on Saturday.", "Sam scored 8 points!"], kid: "Sam", outcome: "win",
+  sourceName: "School athletics page", sourceUrl: "https://example.org/scores", updatedAt: "2027-01-11T11:00:00.000Z",
 };
 
 const GYM_KID_WORKOUT = {
@@ -390,6 +396,24 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         { method: "GET", path: "/api/game-shows/:id", summary: "One show.", response: GAME_SHOW },
         { method: "PUT", path: "/api/game-shows/:id", summary: `Create or replace a game's show. ${SHOW_ID_RULE} 201 when new, 200 otherwise; 400 says what to fix; 409 if the game already has a show under another id; 503 before the database update.`, body: { team: GAME_SHOW.team, startsAt: "2027-01-03T12:00:00-06:00", lines: GAME_SHOW.lines }, response: { changed: true, ...GAME_SHOW } },
         { method: "DELETE", path: "/api/game-shows/:id", summary: "Delete a show. 204. The game goes back to its usual script; without a calendar's copy, it's no longer a game." },
+      ],
+    },
+    {
+      area: "News items (the wall screen's family news)",
+      notes: [
+        "Scores, school news and local news for the morning's cartoon family news on the kitchen screen. HomeHub writes the show and already has the calendar, weather, dinner and the household teams' games; send only what it can't know. It plays well with nothing sent, so send nothing you aren't sure of.",
+        `The format: date (the morning it's read, today up to ${NEWS_ITEMS_AHEAD_DAYS} days ahead; last night's result goes on today's date), kind, and text: 1 to ${NEWS_SENTENCES_MAX} whole sentences of up to ${NEWS_SENTENCE_CHARS} characters each. Up to ${NEWS_ITEMS_A_DAY} a day. A short school-day show may leave out local and team items when it's full.`,
+        "kind score with a kid is that kid's own result, read near the start with a cheer: add kid (their first name as in HomeHub) and outcome (win, loss or tie; the cheer after a loss is a kind one). score without a kid is a school team's result; team is one of the family's teams; school is the kids' schools; local is around town. Only a score may have kid or outcome.",
+        "Only facts you found today in a source you can name, about this family's own schools, teams and town. Check the date, the level (varsity, seventh grade) and that it's the right school before sending. Never guess a score or who played. Put the source in sourceName and sourceUrl: parents can read them back here; the screen never gets or says them.",
+        "It's said out loud in a kitchen anyone can walk into: no other child's name, no address, phone number or time the house is empty, nothing medical, legal, about money, work or a parent's own plans. A 400 says which sentence and why. No crime, accidents, politics or sad news: it's breakfast with young kids.",
+        "The screen listens for the word stop and Homie's name, so no sentence can have stop, spot, top, drop, shop, stomp, turn or home, or longer words made from them (hometown, homecoming). Plain words only, no links or emoji. Say baskets, not shots.",
+        "Best sent before 6 AM; one sent later still makes the show if it hasn't started (the screen looks every two minutes). PUT is safe to repeat: the same item again answers changed: false. An item is read on its day only and deleted a week later.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/news-items", summary: "Every item, by day (the last week's included).", response: [NEWS_ITEM] },
+        { method: "GET", path: "/api/news-items/:id", summary: "One item.", response: NEWS_ITEM },
+        { method: "PUT", path: "/api/news-items/:id", summary: `Create or replace an item. ${SHOW_ID_RULE.replace("game-2027-01-03", "2027-01-11-boys-basketball")} 201 when new, 200 otherwise; 400 says what to fix; 409 when that day is full; 422 names sentences the word check refuses; 503 before the database update.`, body: { ...NEWS_ITEM, id: undefined, updatedAt: undefined }, response: { changed: true, ...NEWS_ITEM } },
+        { method: "DELETE", path: "/api/news-items/:id", summary: "Delete an item. 204." },
       ],
     },
     {

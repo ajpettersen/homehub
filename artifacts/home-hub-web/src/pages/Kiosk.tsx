@@ -621,7 +621,7 @@ export default function Kiosk() {
   // The family news (lib/kioskNewsShow.ts, every morning from the kids' routine time): from this load's own summary only, never the saved or offline one.
   const news = useKioskNews({
     summary: !offline && readySummary && loadedDay.current === readySummary.today ? readySummary : null, now, schoolDay: schoolToday, everyoneHome: home.everyone,
-    departures: schoolDepartures ?? [],
+    departures: schoolDepartures ?? [], routines: routines.routines,
   });
   const gameChant = useKioskGameChant(readySummary?.game, !!readySummary, voice.phase.kind !== "idle" || ringing || !!cooking || pinUp, news);
   // The hype opens with the family's starting lineup.
