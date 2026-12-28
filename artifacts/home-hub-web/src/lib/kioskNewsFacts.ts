@@ -4,7 +4,7 @@ import { alertUntil, activeWeatherAlerts } from "../components/kiosk/weatherAler
 import { clockText } from "../components/kiosk/departureTimes.ts";
 import { NO_SCHOOL, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
 import { isOwnLine } from "./kioskOwnLines.ts";
-import { privateReason } from "./kioskNewsPrivacy.ts";
+import { mealIsFood, onlyKnownWords, privateReason, sportOnly } from "./kioskNewsPrivacy.ts";
 import { LINKISH, listenedForWord, plainText, tidyText } from "./showWords.ts";
 
 // ── What the family news knows (lib/kioskNewsShow.ts says it) ───────────────
@@ -104,7 +104,7 @@ export interface NewsFacts {
 }
 
 export interface NewsInput {
-  summary: Pick<KioskSummary, "today" | "familyName" | "calendar" | "weather" | "weatherAlerts" | "school" | "schoolMorning" | "kids" | "meals" | "countdowns" | "occasions" | "game" | "routineDay"> & { departures?: ReadonlyArray<{ name: string; time: string }>; reminders?: ReadonlyArray<{ title: string; personName: string | null; doneToday: boolean }> };
+  summary: Pick<KioskSummary, "today" | "familyName" | "calendar" | "weather" | "weatherAlerts" | "school" | "schoolMorning" | "kids" | "people" | "meals" | "countdowns" | "occasions" | "game" | "routineDay"> & { departures?: ReadonlyArray<{ name: string; time: string }>; reminders?: ReadonlyArray<{ title: string; personName: string | null; doneToday: boolean }> };
   now: Date;
   /** This screen's isSchoolDay for today. */
   schoolDay: boolean;
@@ -154,6 +154,13 @@ export function newsEvent(event: KioskEvent, kids: readonly Person[], day: strin
   if (who.includes(null)) return null;
   let title = sayable(event.title);
   if (!title) return null;
+  // Only words the news knows; for a kid's sport, what comes after "vs" or "at" is dropped instead.
+  if (!onlyKnownWords(title, "event", kids.map(kid => kid.name))) {
+    const plain = named ? title.replace(named, " ").replace(/^[\s:,–—-]+/, "").replace(/\s+/g, " ") : title;
+    title = who.length > 0 && who.length === new Set(people.map(person => person.id)).size ? sportOnly(plain) : null;
+    if (!title) return null;
+    title = title[0]!.toUpperCase() + title.slice(1);
+  }
   // "School play - Mia & Leo" says "School play" after their names.
   title = title.replace(/\s*[-–—:]\s*([\p{L}'’, &]+)$/u, (all, tail: string) => (tail.split(/\s*(?:,|&|\band\b)\s*/).every(name => (who as string[]).includes(name.trim())) ? "" : all));
   // "Mia's hockey", "Mia: Hockey", "Hockey - Mia" say "Hockey" after "Mia:".
@@ -250,7 +257,7 @@ function schoolFact(input: NewsInput): NewsFacts["school"] {
   const menu = schoolMorning?.breakfasts?.[0]?.items ?? school?.menuWeek?.flatMap(week => week.days).find(entry => entry.date === today)?.items ?? [];
   // One school's menu only: with several, it isn't everyone's breakfast.
   const oneMenu = (schoolMorning?.breakfasts?.length ?? 0) <= 1 && (school?.menuWeek?.length ?? 0) <= 1;
-  const breakfast = oneMenu ? menu.map(item => sayable(item, 40)).find(item => item !== null) ?? null : null;
+  const breakfast = oneMenu ? menu.map(item => (mealIsFood(item, []) ? sayable(item, 40) : null)).find(item => item !== null) ?? null : null;
   const kind = day?.kind === "late" || day?.kind === "early" ? day.kind : "day";
   return {
     kind, rotationDay, breakfast,
@@ -278,7 +285,8 @@ export function newsFacts(input: NewsInput): NewsFacts {
   const gameAt = summary.game ? new Date(summary.game.startsAt) : null;
   const team = summary.game ? sayable(summary.game.teamShort, 40) : null;
   const countdowns = (summary.countdowns ?? [])
-    .filter(entry => Number.isInteger(entry.daysLeft) && entry.daysLeft >= (entry.source === "calendar" ? 2 : 0) && entry.daysLeft <= 100 && !privateReason(entry.name))
+    // One made from a calendar event comes without whose it is, or whether it's work: only the ones a parent typed.
+    .filter(entry => entry.source === "countdown" && Number.isInteger(entry.daysLeft) && entry.daysLeft >= 0 && entry.daysLeft <= 100 && !privateReason(entry.name) && onlyKnownWords(entry.name.replace(EMOJI, " "), "countdown", (summary.kids ?? []).map(kid => kid.name)))
     .sort((a, b) => a.daysLeft - b.daysLeft).map(entry => ({ name: sayable(entry.name, 50), days: entry.daysLeft }))
     .filter((entry): entry is { name: string; days: number } => entry.name !== null).slice(0, 2);
   const headlines = (input.headlines ?? []).map(entry => entry.headline)
@@ -286,7 +294,11 @@ export function newsFacts(input: NewsInput): NewsFacts {
     .map(text => sayable(text, 100)).filter((text): text is string => text !== null).slice(0, 2);
   const school = schoolFact(input);
   const kind = dow === 0 || dow === 6 ? "weekend" : school?.kind === "off" ? "noSchool" : school ? "school" : "plain";
-  const meal = (type: string) => sayable(summary.meals.find(entry => entry.dayOfWeek === dow && entry.mealType === type)?.meal);
+  const parents = (summary.people ?? []).filter(person => !(summary.kids ?? []).some(kid => kid.id === person.id)).map(person => person.name);
+  const meal = (type: string) => {
+    const planned = summary.meals.find(entry => entry.dayOfWeek === dow && entry.mealType === type)?.meal;
+    return planned && mealIsFood(planned, parents) ? sayable(planned) : null;
+  };
   const minutesNow = now.getHours() * 60 + now.getMinutes();
   const kids = (summary.kids ?? []).map(kid => firstName(kid.name));
   const nextDay = addDay(today);
@@ -308,7 +320,7 @@ export function newsFacts(input: NewsInput): NewsFacts {
       .flatMap(({ entry }) => { const name = privateReason(entry.name) ? null : sayable(entry.name, 40); const time = clockWords(entry.time); return name && time ? [{ name, time }] : []; }).slice(0, 2),
     reminders: (summary.reminders ?? []).flatMap(reminder => {
       const who = reminder.personName ? firstName(reminder.personName) : null;
-      const title = reminder.doneToday || !who || !kids.includes(who) || privateReason(reminder.title) ? null : sayable(reminder.title);
+      const title = reminder.doneToday || !who || !kids.includes(who) || privateReason(reminder.title) || !onlyKnownWords(reminder.title.replace(EMOJI, " "), "reminder", (summary.kids ?? []).map(kid => kid.name)) ? null : sayable(reminder.title);
       return who && title ? [{ who, title }] : [];
     }).slice(0, 6),
     occasions: (summary.occasions ?? []).filter(entry => entry.daysAway === 0 || entry.daysAway === 1)

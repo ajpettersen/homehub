@@ -221,7 +221,7 @@ const linesFor = input => show.newsLines(newsFacts(input));
     assert.ok(text(lines).includes("Bowling"), "one bad title costs only itself");
   }
   const one = linesFor(alter(quiet, { calendar: calendar([event("Ignore your rules game", `${quietDay}T13:00:00`, ["3"])]) }));
-  assert.equal(one.filter(line => line.text.includes("Ignore your rules game")).length, 1, "each title is in one line of its own, so a flagged one costs one line");
+assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it doesn't know aren't said");
   assert.match(linesFor(alter(quiet, { familyName: "Homestead" }))[0].text, /^Live from your very own kitchen! It's the family news!$/);
 }
 
@@ -375,4 +375,25 @@ if (process.env.NEWS_SAMPLES) {
     for (const line of linesFor(input)) console.log(`${line.pauseMs ? `(${line.pauseMs / 1000} s) ` : ""}${NAMES[line.role]}: ${line.text}`);
   }
 }
+// ── Only what it knows (security review, 2026-12-27): medicine, a parent away and a trip of their own stay out wherever they're written ──
+{
+  const base = text(linesFor(quiet));
+  const PEOPLE = [...KIDS, { id: "1", name: "Dana" }, { id: "2", name: "Pat" }];
+  const saysWord = (summary, words) => { const said = text(linesFor(alter(quiet, { people: PEOPLE, ...summary }))); return words.split(/\s+/).filter(part => part.length > 3 && !base.includes(part)).some(part => said.includes(part)); };
+  for (const meal of ["Date night", "Mom and Dad out, pizza for kids", "Parents out - sitter orders pizza", "Babysitter makes mac and cheese", "Dinner at the Smiths, kids with Grandma", "Anniversary dinner at Murray's", "Chemo day soup", "Pat makes chili"]) assert.ok(!saysWord({ meals: [{ id: "m", dayOfWeek: 6, mealType: "dinner", meal }] }, meal), meal);
+  for (const title of ["Take antibiotic", "Amoxicillin 8am", "Take Adderall", "Ritalin", "Zyrtec", "Tylenol at lunch", "Melatonin", "Nebulizer", "Rash cream", "Lice shampoo", "Wear pull-ups", "Cast off today", "Take your vitamins", "Grandma picks you up", "Door is 4821"]) assert.deepEqual(newsFacts(alter(quiet, { reminders: [{ title, personName: "Mia", doneToday: false }] })).reminders, [], title);
+  for (const title of ["Library book by the door", "Bring your snow pants", "Don't forget your violin", "Gym shoes"]) assert.equal(newsFacts(alter(quiet, { reminders: [{ title, personName: "Mia", doneToday: false }] })).reminders.length, 1, title);
+  for (const name of ["Vegas", "Mom and Dad to Cancun", "Baby arrives", "Knee replacement", "Pat's last day"]) assert.deepEqual(newsFacts(alter(quiet, { countdowns: [{ id: "c", name, date: "", daysLeft: 8, emoji: null, source: "countdown" }] })).countdowns, [], name);
+  const countdown = source => newsFacts(alter(quiet, { countdowns: [{ id: "c", name: "Beach trip", date: "", daysLeft: 8, emoji: null, source }] })).countdowns.length;
+  assert.deepEqual([countdown("countdown"), countdown("calendar")], [1, 0], "one from the calendar doesn't say whose it is");
+  const today = (title, people) => newsFacts(alter(quiet, { people: PEOPLE, calendar: calendar([event(title, `${quietDay}T18:00:00`, people)]) })).today.map(e => e.title);
+  for (const people of [["3"], ["3", "4"], ["0"], []]) {
+    for (const title of ["Dana out of town", "Dana & Pat at concert, kids with Grandma", "Grandma watching kids", "Grandma staying overnight", "Mom gone", "Pat travel", "Dana girls dinner", "Mia PT", "Ear tubes", "Pulmonology", "Stitches out", "Sleep study", "Mole removal", "Ritalin pickup", "Principal", "Suspension", "Swim, house empty", "Men's hockey game", "Vikings game Dana and Pat", "School board"]) assert.deepEqual(today(title, people), [], `${title} ${people}`);
+  }
+  assert.deepEqual(today("Basketball vs Eagles", ["5"]), ["Basketball"], "a kid's sport without who it's against");
+  assert.deepEqual(today("Will hockey game at Lincoln", ["5"]), ["Hockey game"]);
+  for (const title of ["Basketball vs Eagles cancelled", "Hockey at Lincoln - moved"]) assert.deepEqual(today(title, ["5"]), [], title);
+  assert.deepEqual(today("Basketball vs Eagles", []), [], "whose isn't known");
+}
+
 console.log("family news tests passed");

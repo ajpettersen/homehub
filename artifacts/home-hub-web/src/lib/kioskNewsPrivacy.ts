@@ -18,7 +18,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
     "surger\\p{L}*", "surgical", "surgeons?", "operation", "procedures?", "post-?op", "pre-?op", "therap\\p{L}*", "counsel\\p{L}*", "psych\\p{L}*", "psychiatr\\p{L}*", "shrink", "mental", "pa?ediatr\\p{L}*", "peds?",
     "derm\\p{L}*", "gyn\\p{L}*", "obgyn", "prenatal", "postpartum", "pregnan\\p{L}*", "midwife", "doula", "ultrasounds?", "due date", "fertility", "ivf", "iui", "miscarr\\p{L}*", "vasectom\\p{L}*", "period", "birth control",
     "cardi\\p{L}*", "neuro\\p{L}*", "uro\\p{L}*", "onco\\p{L}*", "gastro\\p{L}*", "endo\\p{L}*", "allerg\\p{L}*", "asthma", "podiat\\p{L}*", "chiro\\p{L}*", "acupunct\\p{L}*", "optom\\p{L}*", "ophthal\\p{L}*", "optical", "eye exam", "eye", "vision", "glasses", "contacts", "hearing", "audiolog\\p{L}*", "ent",
-    "vaccin\\p{L}*", "immuni[sz]\\p{L}*", "shots?", "boosters?", "flu", "covid", "strep", "sick", "ill", "illness", "infection", "injur\\p{L}*", "concussion", "x-?\\s?rays?", "mri", "ct", "scans?", "mammo\\p{L}*", "colonosc\\p{L}*", "endosc\\p{L}*", "biops\\p{L}*", "labs?", "blood\\p{L}*", "bloodwork", "urine", "test", "tests", "testing", "results?", "screening",
+    "vaccin\\p{L}*", "immuni[sz]\\p{L}*", "shots?", "boosters?", "flu", "covid", "strep", "sick", "ill", "illness", "infection", "injur\\p{L}*", "concussion", "acl", "x-?\\s?rays?", "mri", "ct", "scans?", "mammo\\p{L}*", "colonosc\\p{L}*", "endosc\\p{L}*", "biops\\p{L}*", "labs?", "blood\\p{L}*", "bloodwork", "urine", "test", "tests", "testing", "results?", "screening",
     "cancer", "chemo\\p{L}*", "radiation", "dialysis", "infusion", "diagnos\\p{L}*", "treatments?", "specialist", "consult\\p{L}*", "nurse", "urgent care", "emergency", "ambulance", "pharmac\\p{L}*", "prescri\\p{L}*", "rx", "refills?", "meds?", "medic\\p{L}*", "pills?", "dos(?:e|es|age)", "inhaler", "epi-?pen", "insulin", "diabet\\p{L}*",
     "rehab\\p{L}*", "detox", "sober", "sobriety", "recovery", "support group", "hospice", "disab\\p{L}*", "adhd", "autis\\p{L}*", "anxiety", "depress\\p{L}*", "evaluations?", "eval", "assessments?", "iep", "504", "speech", "occupational", "weigh-?\\s?in", "vet", "veterin\\p{L}*", "spay\\p{L}*", "neuter\\p{L}*",
     "m[eé]dic\\p{L}*", "cita", "dentista", "hospitaliz\\p{L}*",
@@ -66,4 +66,41 @@ export function privateReason(title: string): string | null {
   if (LAW_COURT.test(text)) return "legal";
   const rest = text.replace(FINE, " ");
   return PRIVATE.find(rule => rule.test.test(rest))?.group ?? null;
+}
+
+// ── Only what it knows ──────────────────────────────────────────────────────
+//
+// The words above can't list every medicine, or every way to write that the
+// parents are away. So an event, a reminder or a countdown is said only when
+// every word in it is on its list below (kids' first names aside), and is left
+// out otherwise. Add a word only when it's harmless next to every other one.
+
+const LITTLE = "a an and at by for from in is it my of on our the this to with your".split(" ");
+const SPORTS = "basketball hockey soccer football baseball softball volleyball lacrosse wrestling gymnastics tennis track swim swimming skating skate karate taekwondo dance ballet piano violin guitar drum choir band robotics chess art theater cheer".split(" ");
+const EVENT_WORDS = new Set([...LITTLE, ...SPORTS, ..."practice game games match meet tournament tryouts scrimmage recital lesson lessons class concert rehearsal club team performance play show camp cub boy girl scout scouts pack troop den meeting council school field trip picture day days library book books fair science spirit week pajama gym crazy hair tell sport court rink pool field family kids cousins friends movie night birthday party playdate sleepover zoo museum park sledding ice bowling church sunday youth group bike beach".split(" ")]);
+const REMINDER_WORDS = new Set([...LITTLE, ...SPORTS, ..."bring pack wear grab get take return put practice read feed charge finish remember don't forget library book books backpack bag gym shoes sneakers boots snow pants mittens gloves hat scarf coat jacket water bottle lunch box lunchbox homework folder planner project permission slip show tell instrument trumpet flute clarinet recorder music swimsuit goggles towel cleats skates helmet stick ball jersey uniform shin guards racket door sweatshirt pajama day picture spelling math reading science fish dog cat hamster ipad tablet chromebook".split(" ")]);
+const COUNTDOWN_WORDS = new Set([...LITTLE, ..."beach lake cabin ski camping family trip vacation birthday party christmas eve new year years day halloween thanksgiving easter valentine's hanukkah fourth july summer winter spring fall break first last school camp zoo water park disney disneyland disneyworld field season opener opening sledding snow".split(" ")]);
+const LISTS = { event: EVENT_WORDS, reminder: REMINDER_WORDS, countdown: COUNTDOWN_WORDS } as const;
+
+const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[‘’]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+const nameWords = (names: readonly string[]) => new Set(names.flatMap(name => { const first = wordsOf(name)[0]; return first ? [first, `${first}'s`] : []; }));
+
+/** Whether every word is on that list, a kid's first name or a single digit ("Court 3"), with at least one real word. */
+export function onlyKnownWords(text: string, list: keyof typeof LISTS, kids: readonly string[]): boolean {
+  const names = nameWords(kids);
+  const rest = wordsOf(text).filter(part => !names.has(part) && !/^\d$/.test(part));
+  return rest.some(part => !LITTLE.includes(part)) && rest.every(part => LISTS[list].has(part));
+}
+
+/** A kid's sport with who or where it's against ("Basketball vs Eagles", "Hockey game at Lincoln"): just the sport, or null. */
+export function sportOnly(title: string): string | null {
+  const match = new RegExp(`^((?:${SPORTS.join("|")})(?: (?:practice|game|match|meet|tournament|scrimmage))?)\\s*(?:vs?\\.?|@|at|against)\\s+(.+)$`, "iu").exec(title.trim());
+  return match && !/cancel|postpone|moved|maybe|tbd|\bno\b|\boff\b|\bnot\b|\bif\b/iu.test(match[2]!) ? match[1]! : null;
+}
+
+const NOT_A_MEAL = /(?<!\p{L})(?:mom|mommy|mama|dad|daddy|papa|parents?|grand\p{L}*|nana|gran|aunt\p{L}*|uncle|kids?|kid's|we|we're|us|out|away|gone|alone|leaving|travel\p{L}*|flight|airport|fly\p{L}*|hotel|at|stomach|tummy|bug|puke|fever|nausea|chemo|bland|fast(?:ing)?|party|funeral|date|friends?)(?!\p{L})/iu;
+/** Whether a planned meal is only food as far as the words show: nobody's plans, nobody's health, no parent's name. */
+export function mealIsFood(meal: string, parents: readonly string[]): boolean {
+  const names = nameWords(parents);
+  return !privateReason(meal) && !NOT_A_MEAL.test(meal) && !wordsOf(meal).some(part => names.has(part));
 }
