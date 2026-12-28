@@ -29,10 +29,10 @@ assert.equal(show.NEWS_SHOW_ON, false, "merging changes nothing until the owner 
   assert.equal(show.NEWS_TRIAL.on, true, "only the one-morning trial (the owner, 2026-12-27)");
   const on = { ...show.NEWS_TRIAL, on: true };
   assert.deepEqual(["2026-12-27T09:00", "2026-12-28T07:59", "2026-12-28T08:00", "2026-12-28T10:59", "2026-12-28T11:00", "2026-12-29T09:00", "2027-12-28T09:00"].map(at => show.newsSwitchedOn(time(at), on)), [false, false, true, true, false, false, false], "that one morning only");
-  assert.equal(show.newsSwitchedOn(time("2026-12-28T09:00")), false);
+  assert.deepEqual(["2026-12-28T07:59", "2026-12-28T09:00", "2026-12-28T11:00", "2026-12-29T09:00"].map(at => show.newsSwitchedOn(time(at))), [false, true, false, false], "as shipped");
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), on), false, "a day off, even if the calendar hasn't said so");
   assert.equal(show.newsSchoolDay(true, time("2026-12-29T09:00"), on), true);
-  assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00")), true);
+  assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), { ...on, on: false }), true, "with the trial off, the calendar decides");
 }
 assert.equal(source("../src/lib/showWords.ts"), source("../../api-server/src/lib/showWords.ts"), "the same rules a supplied show's lines pass on the server");
 {
