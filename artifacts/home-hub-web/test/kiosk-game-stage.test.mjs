@@ -137,7 +137,7 @@ assert.equal(new Set(Object.values(STAGE_NAMES)).size, 4);
 
 // ── The one-day sample ──
 {
-  assert.equal(new Date(SAMPLE_ENDS_AT).toISOString(), "2026-12-29T03:30:00.000Z", "9:30 PM in Chicago on December 28");
+  assert.equal(new Date(SAMPLE_ENDS_AT).toISOString(), "2026-12-28T12:00:00.000Z", "6 AM in Chicago on December 28: taken down");
   assert.equal(hypeSampleOpen(SAMPLE_ENDS_AT), false);
   assert.equal(hypeSampleOpen(SAMPLE_ENDS_AT + 40 * 86_400_000), false, "never again");
   const at = hour => new Date(2026, 11, 27, hour).getTime();

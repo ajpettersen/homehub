@@ -18,8 +18,8 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // until the next game, whose date isn't said. Never a family name here: the
 // lineup and the desk take those from the summary.
 
-/** 9:30 PM in Chicago on December 28, 2026. */
-export const SAMPLE_ENDS_AT = Date.parse("2026-12-28T21:30:00-06:00");
+/** Taken down on the morning of December 28, 2026, at the owner's ask. */
+export const SAMPLE_ENDS_AT = Date.parse("2026-12-28T06:00:00-06:00");
 export const SAMPLE_PLAYS = 6;
 /** localStorage: when it was played on this screen. */
 export const SAMPLE_PLAYS_KEY = "homehub.kiosk.hypeSample";

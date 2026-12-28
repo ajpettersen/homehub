@@ -2,7 +2,7 @@
 // routes/kioskNews.ts). No database. Every name is made up.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { gymDone, itemsForScreen, parseNewsItem, type NewsItemInput } from "../src/lib/newsItemRules";
+import { itemsForScreen, parseNewsItem, type NewsItemInput } from "../src/lib/newsItemRules";
 
 const TODAY = "2027-01-11";
 const KIDS = ["Mia", "Leo", "Will"];
@@ -33,12 +33,11 @@ assert.deepEqual(itemsForScreen([stored]), [{ kind: "score", text: good.text, ki
 assert.deepEqual(itemsForScreen([{ ...stored, text: ["Now turn it off."] }, { ...stored, text: ["Mia has strep."] }, { ...stored, kind: "odd" as never }]), []);
 assert.equal(itemsForScreen(Array.from({ length: 20 }, () => stored)).length, 8);
 
-// Ready: every kid's gym workout today, and there is one.
-assert.deepEqual([[], [{ finished: true }], [{ finished: true }, { finished: false }], [{ finished: true }, { finished: true }]].map(gymDone), [false, true, false, true]);
 const route = readFileSync("src/routes/kioskNews.ts", "utf8");
 assert.match(route, /router\.get\("\/kiosk\/news", requireKioskPairing/);
 assert.equal(route.match(/res\.json\(/g)?.length, 1);
-assert.match(route, /res\.json\(\{ ready, items: itemsForScreen\(items\) \}\)/, "one yes or no about the gym, and nothing else");
+assert.match(route, /res\.json\(\{ items: itemsForScreen\(/, "the words sent in, and nothing else (never the gym's workouts)");
+assert.ok(!/gym/i.test(route));
 assert.ok(!/log\.|console/.test(route));
 
 console.log("news item tests passed");

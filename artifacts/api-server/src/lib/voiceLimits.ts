@@ -251,7 +251,9 @@ export const HYPE_SPEECH_RULES: LimitRule[] = [...SPEECH_LIMITS, ...HYPE_SPEECH_
 // are these counts. About 12 cents a show, 17 for the longest. Each rule sits below SPEECH_LIMITS' matching one, as above.
 export const NEWS_SPEECH_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(75, DAY), perHousehold: true },
+  // 18 hours, not a day: the news plays between 6 and 11 AM, so it's still 75 a morning, and yesterday's show can't
+  // use up a show played earlier this morning (security review, 2026-12-28).
+  { limiter: new SlidingWindowLimiter(75, 18 * 60 * MINUTE), perHousehold: true },
   { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];

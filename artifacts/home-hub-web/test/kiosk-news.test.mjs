@@ -24,13 +24,12 @@ const { listenedForWord } = await import("../src/lib/showWords.ts");
 const source = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 // ── Off, and the shared word rules are one file ──
-assert.equal(show.NEWS_SHOW_ON, false, "merging changes nothing until the owner says yes");
+assert.equal(show.NEWS_SHOW_ON, true, "every morning (the owner, 2026-12-28)");
 {
   const time = text => Date.parse(`${text}-06:00`);
-  assert.equal(show.NEWS_TRIAL.on, true, "only the one-morning trial (the owner, 2026-12-27)");
+  assert.equal(show.NEWS_TRIAL.on, true, "its first morning, from 6");
   const on = { ...show.NEWS_TRIAL, on: true };
-  assert.deepEqual(["2026-12-27T09:00", "2026-12-28T07:59", "2026-12-28T08:00", "2026-12-28T10:59", "2026-12-28T11:00", "2026-12-29T09:00", "2027-12-28T09:00"].map(at => show.newsSwitchedOn(time(at), on)), [false, false, true, true, false, false, false], "that one morning only");
-  assert.deepEqual(["2026-12-28T07:59", "2026-12-28T09:00", "2026-12-28T11:00", "2026-12-29T09:00"].map(at => show.newsSwitchedOn(time(at))), [false, true, false, false], "as shipped");
+  assert.ok(["2026-12-28T06:31", "2026-12-29T07:00", "2027-02-01T07:00"].every(at => show.newsSwitchedOn(time(at))), "from now on");
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), on), false, "a day off, even if the calendar hasn't said so");
   assert.equal(show.newsSchoolDay(true, time("2026-12-29T09:00"), on), true);
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), { ...on, on: false }), true, "with the trial off, the calendar decides");
@@ -83,12 +82,26 @@ const offDay = "2027-01-18"; // a Monday with no school
 const calendar = (events, extra = {}) => ({ configured: true, events, failedCalendars: [], pending: [], ...extra });
 const forecast = (date, code, highF, lowF, rainChancePct = 0) => ({ temperatureF: 20, feelsLikeF: 12, windMph: 5, humidityPct: 60, code, isDay: true, highF, lowF, rainChancePct, sunrise: null, sunset: null, forecast: [{ date, highF, lowF, code, rainChancePct }],
   hourly: Array.from({ length: 24 }, (_, h) => ({ time: `${date}T${String(h).padStart(2, "0")}:00`, tempF: Math.round(lowF + (highF - lowF) * Math.max(0, 1 - Math.abs(15 - h) / 12)), feelsLikeF: lowF - 4, code: h >= 11 ? code : 2, isDay: h > 7 && h < 17, snowDepthIn: code === 73 ? 2 : 0 })) });
+/** Stars, goals, routines, Invest and Give and bonus chores, all made up. */
+const cheer = {
+  points: { kids: [
+    { memberId: "3", name: "Mia", balance: 185, available: 185, waiting: false, goal: { rewardId: "r1", title: "Ice cream trip", cost: 200 } },
+    { memberId: "4", name: "Leo", balance: 320, available: 320, waiting: false, goal: { rewardId: "r2", title: "Visit Dana in Boise", cost: 300 } },
+    { memberId: "5", name: "Will", balance: 60, available: 60, waiting: false, goal: null }], rewards: [{ id: "r0", title: "Pick the movie", cost: 40 }, { id: "r1", title: "Ice cream trip", cost: 200 }] },
+  upForGrabs: [{ id: "g1", title: "Rake the front yard", points: 20, paid: false, spotsLeft: 1, takenBy: [] }, { id: "g2", title: "Clean up after Dana's party", points: 30, paid: true, spotsLeft: 2, takenBy: ["3"] }, { id: "g3", title: "Wash the car", points: 25, paid: false, spotsLeft: 1, takenBy: [] }],
+};
+const cheerMore = {
+  routines: [{ kidName: "Mia", startsAt: "07:00", streak: 4, finished: false }, { kidName: "Will", startsAt: "07:00", streak: 1, finished: true }],
+  money: [{ memberId: "3", toSplit: 0, spend: 500, give: 0, invest: { growth: 0 } }, { memberId: "4", toSplit: 0, spend: 0, give: 400, invest: { growth: 120 } }, { memberId: "5", toSplit: 0, spend: 100, give: 0, invest: { growth: 35 } }],
+};
 const busy = {
+  ...cheerMore,
   now: new Date(`${busyDay}T06:10:00`), schoolDay: true,
   headlines: [{ headline: "Star guard out for season with torn ACL" }, { headline: "Wild stretch point streak to nine games with overtime win" }],
   summary: {
+    ...cheer,
     today: busyDay, familyName: "Sample", kids: KIDS, weatherAlerts: [], weather: forecast(busyDay, 73, 27, 11, 80),
-    school: { recess: null, days: [{ date: busyDay, kind: "late", time: null, delayMinutes: 120 }], rotationDay: 3, menuWeek: [] },
+    school: { recess: null, kidRecesses: [{ name: "Mia", times: ["11:30"] }, { name: "Leo", times: ["11:30"] }, { name: "Will", times: ["12:15"] }], days: [{ date: busyDay, kind: "late", time: null, delayMinutes: 120 }, { date: offDay, kind: "off", time: null, delayMinutes: null }], rotationDay: 3, menuWeek: [] },
     departures: [{ id: "d", name: "School bus", time: "07:55", windowMinutes: 10, announce: true }, { id: "p", name: "Swim carpool", time: "15:10", windowMinutes: 10, announce: true }],
     reminders: [{ title: "Library book in your backpack", personName: "Mia", doneToday: false }, { title: "Take meds", personName: "Leo", doneToday: false }, { title: "Pay the sitter", personName: null, doneToday: false }, { title: "Gym shoes", personName: "Will", doneToday: true }],
     schoolMorning: { enabled: true, startTime: null, hatchWake: null, breakfasts: [{ label: "Elementary", items: ["Cinnamon roll", "Milk"] }] },
@@ -117,9 +130,10 @@ const quiet = {
   summary: { today: quietDay, familyName: "Sample", kids: KIDS, weatherAlerts: null, weather: forecast(quietDay, 1, 34, 20), school: null, schoolMorning: null, departures: [], reminders: [], calendar: calendar([]), meals: [{ id: "m", dayOfWeek: 6, mealType: "dinner", meal: "Make-your-own pizza" }], countdowns: [], occasions: [], game: null },
 };
 const dayOff = {
+  ...cheerMore,
   now: new Date(`${offDay}T08:30:00`), schoolDay: false, headlines: [{ headline: "Vikings name new kicking coach" }, { headline: "Wild score five goals in comeback win" }, { headline: "Wolves sign guard to contract extension after record season" }],
   summary: {
-    ...quiet.summary, today: offDay, weather: { ...forecast(offDay, 1, 31, 14), forecast: [...forecast(offDay, 1, 31, 14).forecast, { date: "2027-01-19", highF: 26, lowF: 9, code: 71, rainChancePct: 70 }] },
+    ...quiet.summary, ...cheer, today: offDay, weather: { ...forecast(offDay, 1, 31, 14), forecast: [...forecast(offDay, 1, 31, 14).forecast, { date: "2027-01-19", highF: 26, lowF: 9, code: 71, rainChancePct: 70 }] },
     school: { recess: null, days: [{ date: offDay, kind: "off", time: null, delayMinutes: null }, { date: "2027-01-19", kind: "late", time: null, delayMinutes: 120 }], rotationDay: null, menuWeek: [] },
     calendar: calendar([event("No school - teacher day", offDay), event("Sledding with cousins", `${offDay}T10:30:00`, ["0"]), event("Mia piano lesson", `${offDay}T15:00:00`, ["3"]), event("Family movie night", `${offDay}T18:30:00`, ["0"]), event("Basketball game", `${offDay}T13:00:00`, ["5"]), event("Dinner with the Parkers", `${offDay}T19:30:00`, ["1", "2"]), event("Mom and Dad's night out", `${offDay}T20:00:00`, ["0"]), event("Basketball practice", "2027-01-19T17:30:00", ["5"])]),
     meals: [{ id: "b", dayOfWeek: 1, mealType: "breakfast", meal: "Blueberry waffles" }, { id: "m", dayOfWeek: 1, mealType: "dinner", meal: "Chicken noodle soup" }],
@@ -282,10 +296,7 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
       assert.ok(lines.length <= show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].lines && text(lines).length - lines.length < show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].chars, `${lines.length} lines`);
       assert.ok(show.SIGN_OFFS.includes(lines.at(-1).text) && lines.at(-1).role === "rookie", "Bo always has the last word");
       assert.match(lines[0].text, /^Live from the Sample News Network! It's the family news!$/);
-      if (input.summary.calendar.events.length) {
-        const until = lines.findIndex(line => /will be 8|sledding|library book day|tournament|movie night/i.test(line.text));
-        if (!facts.alert) assert.ok(until > 0 && 3 + lines.slice(0, until - 1).reduce((sum, line) => sum + line.text.length, 0) / 15 <= 30, `${today} ${name}: family news within half a minute\n${text(lines.slice(0, 14))}`);
-      }
+      if (name !== "weekend") assert.match(lines[3].text, /^School (?:news|report)!|^First, a weather alert/, "school first");
       assert.equal(new Set(lines.map(line => line.text)).size, lines.length, `nothing twice: ${text(lines)}`);
       assert.ok(["host", "cohost", "rookie"].every(role => lines.some(line => line.role === role)));
       if (name === "weekend") { if (text(lines.slice(2)) === before) repeats++; before = text(lines.slice(2)); }
@@ -293,16 +304,16 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
   }
   const range = name => [Math.min(...runs[name]), Math.max(...runs[name])].map(Math.round);
   console.log(Object.keys(runs).map(name => `${name}: ${range(name).join(" to ")} s`).join(", "));
-  assert.ok(range("school")[0] >= 95 && Math.max(range("school")[1], range("packed")[1]) <= 140, "about 2 minutes on a school day");
-  assert.ok(range("weekend")[0] >= 135 && range("day off")[0] >= 170 && Math.max(range("weekend")[1], range("day off")[1]) <= 290, "3 to 4 on a day off, less with nothing on, never past 5");
+  assert.ok(range("school")[0] >= 95 && Math.max(range("school")[1], range("packed")[1]) <= 160, "about 2 minutes on a school day, 2 and a half when it's full");
+  assert.ok(range("weekend")[0] >= 75 && range("day off")[0] >= 170 && Math.max(range("weekend")[1], range("day off")[1]) <= 290, "3 to 4 on a day off, much less with nothing on, never past 5");
   assert.equal(repeats, 0, "no two mornings alike");
 }
 
 // ── Its own rundown: a school day and a day off ──
 {
   const order = (input, ...parts) => { const said = text(linesFor(input)); const at = parts.map(part => said.indexOf(part)); assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), `${parts}: ${at}\n${said}`); return said; };
-  order(busy, "late start", "School bus", "library book day", "piano lesson", "Family game night", "Library book in your backpack", "During school hours", "Taco bowls", "Wolves", "Picture day");
-  const off = order(dayOff, "There is no school today!", "Sledding with cousins", "Will has a basketball game at 1!", "Mia has a piano lesson at 3!", "Family movie night", "high of 31", "Blueberry waffles", "Chicken noodle soup", "Wild play tonight at 7", "school has a late start");
+  order(busy, "late start", "no school on Monday, January 18", "School bus", "Cinnamon roll", "During school hours", "At 11:30 for Mia and Leo", "library book day", "piano lesson", "Family game night", "Wolves", "shoutouts", "Up for grabs", "Library book in your backpack", "Taco bowls", "Picture day", "joke of the day");
+  const off = order(dayOff, "There is no school today!", "school is back tomorrow", "high of 31", "Blueberry waffles", "Sledding with cousins", "Will has a basketball game at 1!", "Mia has a piano lesson at 3!", "Family movie night", "Wild play tonight at 7", "shoutouts", "Up for grabs", "Library books by the door", "Chicken noodle soup", "school has a late start", "Today in history", "joke of the day");
   assert.doesNotMatch(off, /Parkers|night out|kicking coach|contract/, "the parents' evening isn't news, nor what a child wouldn't follow");
   assert.doesNotMatch(off, /school hours|\bbell\b|\bbus\b|Backpack check/i);
   assert.equal(newsFacts(alter(quiet, { today: offDay }, { now: new Date(`${offDay}T08:00:00`), schoolDay: true })).kind, "plain", "a weekday nothing says anything about");
@@ -334,12 +345,19 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
   const base = { schoolDay: true, departures: [{ time: "07:55", windowMinutes: 10 }] };
   const open = (time, patch = {}) => { const now = at(time); return show.newsOpen(show.newsWindow({ ...base, ...patch, now }), now.getTime()); };
   assert.deepEqual(["06:10", "06:54", "06:55", "07:37", "07:38", "07:50", "08:30"].map(time => open(time)), [false, false, true, true, false, false, false], "a school day: from an hour before the bus, with time to finish 5 minutes before its countdown, and not after it");
-  assert.deepEqual(["05:59", "06:00", "06:30", "07:38"].map(time => open(time, { ready: true })), [false, true, true, false], "the kids are ready sooner");
+  assert.deepEqual(["05:59", "06:00", "06:30", "07:38"].map(time => open(time, { routineStart: 5 * 60 })), [false, true, true, false], "never before 6");
+  assert.deepEqual(["06:29", "06:30", "07:37", "07:38"].map(time => open(time, { routineStart: 390 })), [false, true, true, false], "from the morning routine's time, still over before the bus");
   const two = { departures: [{ time: "08:30", windowMinutes: 10 }, { time: "07:40", windowMinutes: 15 }, { time: "15:10", windowMinutes: 30 }] };
   assert.deepEqual(["06:39", "06:40", "07:17", "07:18", "08:00"].map(time => open(time, two)), [false, true, true, false, false], "the first of two; an afternoon one doesn't matter");
   assert.deepEqual(["06:59", "07:00", "08:57", "08:58"].map(time => open(time, { departures: [] })), [false, true, true, false], "no departure set");
   const dayOff = { schoolDay: false, departures: [] };
-  assert.deepEqual(["06:30", "07:59", "08:00", "10:57", "10:58", "11:00", "18:00", "22:30", "02:00"].map(time => open(time, dayOff)), [false, false, true, true, false, false, false, false, false], "a day off: 8 to 11");
+  assert.deepEqual(["06:30", "07:59", "08:00", "10:57", "10:58", "11:00", "18:00", "22:30", "02:00"].map(time => open(time, dayOff)), [false, false, true, true, false, false, false, false, false], "a day off with no routine: 8 to 11");
+  assert.deepEqual(["06:44", "06:45", "10:57", "10:58"].map(time => open(time, { ...dayOff, routineStart: 405 })), [false, true, true, false], "a day off: from the routine's time to 11");
+  assert.equal(open("07:00", { departures: [], routineStart: 405 }), true);
+  assert.equal(show.morningRoutineStart([{ startsAt: "15:30" }, { startsAt: "07:15" }, { startsAt: "06:45" }, { startsAt: "x" }, null]), 405, "the earliest morning one");
+  for (const none of [undefined, null, [], [{ startsAt: "19:30" }]]) assert.equal(show.morningRoutineStart(none), null);
+  const first = time => { const now = new Date(`2026-12-28T${time}:00-06:00`); return show.newsOpen(show.newsWindow({ schoolDay: show.newsSchoolDay(true, now.getTime()), departures: base.departures, routineStart: 420, now }), now.getTime()); };
+  assert.deepEqual(["06:31", "07:50", "10:57", "10:58"].map(first), [true, true, true, false], "the first morning: right away, as a day off");
 }
 
 // ── A game to the player, but never taken for one ──

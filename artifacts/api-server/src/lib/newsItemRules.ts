@@ -91,8 +91,3 @@ export function itemsForScreen(items: readonly NewsItemInput[]): ScreenNewsItem[
     .map(item => ({ kind: item.kind, text: item.text, ...(item.kid ? { kid: item.kid } : {}), ...(oneOf(NEWS_OUTCOMES, item.outcome) ? { outcome: item.outcome } : {}) }))
     .slice(0, NEWS_ITEMS_A_DAY);
 }
-
-/** The kids are ready for the news: there are gym workouts today and every one is finished. Only this yes or no goes to the kitchen. */
-export function gymDone(workouts: ReadonlyArray<{ finished: boolean }>): boolean {
-  return workouts.length > 0 && workouts.every(workout => workout.finished);
-}

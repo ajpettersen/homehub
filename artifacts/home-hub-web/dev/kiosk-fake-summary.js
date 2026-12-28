@@ -60,12 +60,13 @@
 // or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
 // (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
 // Until SAMPLE_ENDS_AT (lib/kioskHypeSample.ts), no game means the one-day sample card shows instead.
-// window.__kioskFakeNews = true: the family news (lib/kioskNewsShow.ts, off in the real app) for the made-up Sample family, a
-// local dev build only; "quiet" clears the calendar for it, "off" makes today a day off school. Offered 8 to 11 on a day off (__kioskFakeDay a Saturday,
-// __kioskFakeTime "08:05", __kioskFakeLeave "off") and from an hour before the bus on a school day. On 2026-12-28 the
-// one-day pregame sample's card shows beside it.
-// __kioskFakeNewsItems = true: news sent in for the day (/api/kiosk/news); __kioskFakeNewsReady = true: the kids' gym
-// workouts are done, so a school day's news is offered from 6:00.
+// window.__kioskFakeNews = true: the family news (lib/kioskNewsShow.ts, on in the real app) for the made-up Sample family;
+// "quiet" clears the calendar for it, "off" makes today a day off school. Offered from the fake morning routines' start
+// (8:00 on a day off without one, an hour before the bus on a school day) until 11 on a day off and 5 minutes before
+// the bus countdown on a school day: set __kioskFakeDay, __kioskFakeTime and __kioskFakeLeave. The shoutouts read the
+// fake stars, routines and Invest and Give (Emma's Spend is below zero, so she gets no star or money line), and the
+// bonus chores are the fake "up for grabs" ones.
+// __kioskFakeNewsItems = true: news sent in for the day (/api/kiosk/news).
 // Four plays a day: clear homehub.kiosk.newsShow (and homehub.kiosk.popups) in localStorage to see it again.
 // window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now), "motion"
 // (motion at the driveway camera, set to pop up on motion), "both" (the ring and the motion), "long" (motion at a
@@ -344,7 +345,7 @@
     // Sports news (the School morning view's button and its once-a-morning pop-up): five made-up headlines;
     // window.__kioskFakeSports = "off" answers as if Sports were switched off.
     if (fakeMode && path === "/api/kiosk/news") {
-      return Response.json({ ready: window.__kioskFakeNewsReady === true, items: window.__kioskFakeNewsItems ? [
+      return Response.json({ items: window.__kioskFakeNewsItems ? [
         { kind: "score", text: ["Noah's team won 32 to 28 on Saturday.", "Noah scored 8 points!"], kid: "Noah", outcome: "win" },
         { kind: "school", text: ["Friday is pajama day at the elementary school."] },
         { kind: "local", text: ["The new ice rink opens on Saturday."] },
