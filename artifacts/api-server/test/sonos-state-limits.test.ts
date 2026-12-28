@@ -111,6 +111,62 @@ try {
       assert.equal((await getSonosState(45, config, store)).error, null, "read again once Sonos answers");
     } finally { Date.now = realNow; }
   }
+  // A whole day of the kitchen screen polling every 4 s (2026-12-28: HomeHub used up what Sonos allows in a day).
+  {
+    const { DAILY_POLL_BUDGET, POLL_OVER_BUDGET_MS } = await import("../src/lib/kioskSonos");
+    const { cleanRelayGroups, forgetRelayGroups, noteRelayGroups } = await import("../src/lib/sonosRelayNowPlaying");
+    const { sonosRequestsToday } = await import("../src/lib/sonosClient");
+    const realNow = Date.now;
+    let clock = Date.UTC(2027, 0, 11, 0, 0, 0);
+    Date.now = () => clock;
+    const report = (household: number, state: string) => noteRelayGroups(household, cleanRelayGroups([
+      { uuid: SPORT, state, title: "Song", trackUri: "x-sonos-spotify:spotify%3atrack%3aabcdefghijklmnopqrstuv?sid=12" },
+      { uuid: SPORT2, state: "STOPPED" },
+    ])!, async () => ({ title: "Song", subtitle: "Band", imageUrl: null }));
+    const hours = async (household: number, length: number, relay: string | null) => {
+      const sent = fakeState.calls.length;
+      for (let second = 0; second < length * 3600; second += 4) {
+        clock += 4_000;
+        if (relay && second % 20 === 0) await report(household, relay);
+        await getSonosState(household, config, store, { poll: true });
+      }
+      return fakeState.calls.length - sent;
+    };
+    try {
+      const quiet = await hours(46, 4, "STOPPED");
+      assert.ok(quiet <= 4 * 85, `four quiet hours: ${quiet} requests (over 2,500 before)`);
+      // Someone presses Play in the Sonos app: the relay sees it, and the next poll looks within STATE_FRESH_MS.
+      const group = ([...fakeState.groups.values()] as Array<{ coordinatorId: string; playback: string }>).find(item => item.coordinatorId === SPORT)!;
+      group.playback = "PLAYBACK_STATE_PLAYING";
+      await report(46, "PLAYING");
+      clock += STATE_FRESH_MS + 1_000;
+      const before = groupReads();
+      const now = await getSonosState(46, config, store, { poll: true });
+      assert.equal(groupReads(), before + 1, "looked at once, not a minute later");
+      assert.equal(now.groups.find(item => item.coordinatorId === SPORT)?.nowPlaying?.title, "Song");
+      const playing = await hours(46, 4, "PLAYING");
+      assert.ok(playing <= 4 * 400, `four hours of music: ${playing} requests`);
+      assert.ok(quiet / 4 * 10 + playing / 4 * 14 < DAILY_POLL_BUDGET / 1.5, "a day of both leaves plenty for taps and voice");
+      // Voice and commands don't get the screen's older look.
+      clock += STATE_FRESH_MS + 1_000;
+      await getSonosState(46, config, store);
+      const looks = groupReads();
+      clock += STATE_FRESH_MS + 1_000;
+      await getSonosState(46, config, store);
+      assert.equal(groupReads(), looks + 1);
+      // No relay: sooner looks, and past the day's budget only every five minutes, until the day (UTC) is over.
+      forgetRelayGroups(46);
+      const lone = await hours(46, 14, null);
+      assert.ok(sonosRequestsToday(46) < DAILY_POLL_BUDGET + 300, `never far past the budget: ${sonosRequestsToday(46)}`);
+      assert.ok(lone > 1_000);
+      clock = Date.UTC(2027, 0, 12, 0, 0, 1) + POLL_OVER_BUDGET_MS;
+      assert.equal(sonosRequestsToday(46), 0, "a new day");
+      assert.equal((await getSonosState(46, config, store, { poll: true })).error, null);
+    } finally {
+      Date.now = realNow;
+      forgetRelayGroups();
+    }
+  }
   console.log("sonos-state-limits: ok");
 } finally {
   resetRelays();
