@@ -31,6 +31,8 @@ export interface ChantGame {
   sample?: true;
   /** Not a game: the family news for this day (lib/kioskNewsShow.ts), `show` its lines and `at` the end of its window. Only that file sets it. */
   news?: string;
+  /** The news only: where its lists of bits are up to once this show has played (kioskNewsShow.ts). */
+  newsNext?: Readonly<Record<"joke" | "trivia" | "forecast" | "interview" | "tale" | "challenge", number>>;
 }
 
 export type ShowRole = "host" | "cohost" | "rookie";

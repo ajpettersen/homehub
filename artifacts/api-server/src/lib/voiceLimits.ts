@@ -230,6 +230,12 @@ export const GAME_SHOW_WRITE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];
 
+// Saving an item for the family news (routes/newsItems.ts), the same way.
+export const NEWS_ITEM_WRITE_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(60, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];
+
 /** What a hype part made fresh is counted against: the usual speech limits and the hype's own. */
 export const HYPE_SPEECH_RULES: LimitRule[] = [...SPEECH_LIMITS, ...HYPE_SPEECH_LIMITS];
 

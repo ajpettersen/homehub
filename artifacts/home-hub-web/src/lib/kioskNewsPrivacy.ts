@@ -10,6 +10,9 @@
 // by "appt", "See Karen at 2" isn't): kioskNewsFacts.ts also says only events
 // for a kid or the whole family, or that plainly sound like one.
 //
+// The same file is on the server (api-server/src/lib/kioskNewsPrivacy.ts), which
+// checks news a parent or the assistant sends in (lib/newsItemRules.ts).
+//
 // Pure; test/kiosk-news.test.mjs holds the examples. When in doubt, add a word.
 
 const GROUPS: Readonly<Record<string, readonly string[]>> = {
@@ -21,7 +24,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
     "vaccin\\p{L}*", "immuni[sz]\\p{L}*", "shots?", "boosters?", "flu", "covid", "strep", "sick", "ill", "illness", "infection", "injur\\p{L}*", "concussion", "acl", "x-?\\s?rays?", "mri", "ct", "scans?", "mammo\\p{L}*", "colonosc\\p{L}*", "endosc\\p{L}*", "biops\\p{L}*", "labs?", "blood\\p{L}*", "bloodwork", "urine", "test", "tests", "testing", "results?", "screening",
     "cancer", "chemo\\p{L}*", "radiation", "dialysis", "infusion", "diagnos\\p{L}*", "treatments?", "specialist", "consult\\p{L}*", "nurse", "urgent care", "emergency", "ambulance", "pharmac\\p{L}*", "prescri\\p{L}*", "rx", "refills?", "meds?", "medic\\p{L}*", "pills?", "dos(?:e|es|age)", "inhaler", "epi-?pen", "insulin", "diabet\\p{L}*",
     "rehab\\p{L}*", "detox", "sober", "sobriety", "recovery", "support group", "hospice", "disab\\p{L}*", "adhd", "autis\\p{L}*", "anxiety", "depress\\p{L}*", "evaluations?", "eval", "assessments?", "iep", "504", "speech", "occupational", "weigh-?\\s?in", "vet", "veterin\\p{L}*", "spay\\p{L}*", "neuter\\p{L}*",
-    "m[eé]dic\\p{L}*", "cita", "dentista", "hospitaliz\\p{L}*",
+    "m[eé]dic\\p{L}*", "cita", "dentista", "hospitaliz\\p{L}*", "antibiotics?", "amoxicillin", "fever\\p{L}*", "cough\\p{L}*", "vomit\\p{L}*", "puk(?:e|ed|ing)", "rash", "lice", "stitches", "sprain\\p{L}*", "fractur\\p{L}*", "crutches", "brok(?:e|en) (?:an? |his |her )?(?:arm|leg|wrist|ankle|bone|finger|toe|nose)",
   ],
   // Grief is a family's own to tell.
   loss: ["funerals?", "memorials?", "visitation", "burial", "wake", "celebration of life", "cemetery", "ashes", "passed away", "died", "death", "dying", "euthan\\p{L}*"],
@@ -43,7 +46,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
   ],
   // Parents out for the evening, or away without the kids: nobody listening needs to know.
   out: [
-    "parents?", "adults?", "grown-?ups?", "kid-?free", "no kids", "without (?:the )?kids", "mom (?:and|&) dad", "mom's night", "dad's night", "(?:girls|guys|ladies|boys|mens|men's|womens|women's|moms|dads)'? (?:night|trip|weekend|getaway)", "night out", "getaway", "babysit\\p{L}*", "sitters?", "gala", "fundraiser", "anniversary (?:dinner|trip|weekend)", "dinner reservations?", "reservations?", "cruise",
+    "parents?", "adults?", "grown-?ups?", "kid-?free", "no kids", "without (?:the )?kids", "mom (?:and|&) dad", "mom's night", "dad's night", "(?:girls|guys|ladies|boys|mens|men's|womens|women's|moms|dads)'? (?:night|trip|weekend|getaway)", "night out", "getaway", "out of town", "babysit\\p{L}*", "sitters?", "gala", "fundraiser", "anniversary (?:dinner|trip|weekend)", "dinner reservations?", "reservations?", "cruise",
   ],
   // The house itself: who's away, how to get in.
   house: ["codes?", "pin", "passwords?", "passcode", "lock-?box", "alarm", "wi-?fi", "key", "keys", "guests?", "renters?", "tenants?", "airbnb", "vrbo", "check-?\\s?in", "check-?\\s?out", "cleaners?", "cleaning", "sitter", "babysitter", "nanny", "house ?sitter", "address"],
@@ -68,10 +71,15 @@ export function privateReason(title: string): string | null {
   return PRIVATE.find(rule => rule.test.test(rest))?.group ?? null;
 }
 
+/** The same for a whole sentence sent in for the news, where "will" is a verb or a name, not somebody's will. */
+export function sentencePrivateReason(text: string): string | null {
+  return privateReason(text.replace(/(?<!\p{L})will(?!\p{L})/giu, " "));
+}
+
 // ── Only what it knows ──────────────────────────────────────────────────────
 //
 // The words above can't list every medicine, or every way to write that the
-// parents are away. So an event, a reminder or a countdown is said only when
+// parents are away. So an event, a reminder, a countdown or a departure is said only when
 // every word in it is on its list below (kids' first names aside), and is left
 // out otherwise. Add a word only when it's harmless next to every other one.
 
@@ -80,7 +88,8 @@ const SPORTS = "basketball hockey soccer football baseball softball volleyball l
 const EVENT_WORDS = new Set([...LITTLE, ...SPORTS, ..."practice game games match meet tournament tryouts scrimmage recital lesson lessons class concert rehearsal club team performance play show camp cub boy girl scout scouts pack troop den meeting council school field trip picture day days library book books fair science spirit week pajama gym crazy hair tell sport court rink pool field family kids cousins friends movie night birthday party playdate sleepover zoo museum park sledding ice bowling church sunday youth group bike beach".split(" ")]);
 const REMINDER_WORDS = new Set([...LITTLE, ...SPORTS, ..."bring pack wear grab get take return put practice read feed charge finish remember don't forget library book books backpack bag gym shoes sneakers boots snow pants mittens gloves hat scarf coat jacket water bottle lunch box lunchbox homework folder planner project permission slip show tell instrument trumpet flute clarinet recorder music swimsuit goggles towel cleats skates helmet stick ball jersey uniform shin guards racket door sweatshirt pajama day picture spelling math reading science fish dog cat hamster ipad tablet chromebook".split(" ")]);
 const COUNTDOWN_WORDS = new Set([...LITTLE, ..."beach lake cabin ski camping family trip vacation birthday party christmas eve new year years day halloween thanksgiving easter valentine's hanukkah fourth july summer winter spring fall break first last school camp zoo water park disney disneyland disneyworld field season opener opening sledding snow".split(" ")]);
-const LISTS = { event: EVENT_WORDS, reminder: REMINDER_WORDS, countdown: COUNTDOWN_WORDS } as const;
+const DEPARTURE_WORDS = new Set([...LITTLE, ...SPORTS, ..."school bus van car carpool ride walk walking train morning leave leaving go drop dropoff off elementary middle high preschool kindergarten daycare camp practice early late first second".split(" ")]);
+const LISTS = { event: EVENT_WORDS, reminder: REMINDER_WORDS, countdown: COUNTDOWN_WORDS, departure: DEPARTURE_WORDS } as const;
 
 const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[‘’]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
 const nameWords = (names: readonly string[]) => new Set(names.flatMap(name => { const first = wordsOf(name)[0]; return first ? [first, `${first}'s`] : []; }));

@@ -100,3 +100,4 @@ export * from "./calendarSuggestions";
 export * from "./kidHomeToday";
 export * from "./voiceLearnedPhrases";
 export * from "./printers";
+export * from "./newsItems";

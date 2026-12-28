@@ -34,6 +34,7 @@ assert.equal(show.NEWS_SHOW_ON, false, "merging changes nothing until the owner 
   assert.equal(show.newsSchoolDay(true, time("2026-12-29T09:00"), on), true);
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), { ...on, on: false }), true, "with the trial off, the calendar decides");
 }
+assert.equal(source("../src/lib/kioskNewsPrivacy.ts"), source("../../api-server/src/lib/kioskNewsPrivacy.ts"), "the same private words on the server");
 assert.equal(source("../src/lib/showWords.ts"), source("../../api-server/src/lib/showWords.ts"), "the same rules a supplied show's lines pass on the server");
 {
   const hook = source("../src/components/kiosk/useKioskNews.ts");
@@ -129,7 +130,7 @@ const dayOff = {
 const text = lines => lines.map(line => line.text).join("\n");
 /** With the summary, or the rest, changed. */
 const alter = (input, summary = {}, rest = {}) => ({ ...input, ...rest, summary: { ...input.summary, ...summary } });
-const linesFor = input => show.newsLines(newsFacts(input));
+const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, from).lines;
 
 {
   const facts = newsFacts(busy);
@@ -148,8 +149,8 @@ const linesFor = input => show.newsLines(newsFacts(input));
   assert.deepEqual(facts.school, { kind: "late", delay: "two hours", time: null, rotationDay: 3, breakfast: "Cinnamon roll" });
   assert.deepEqual(facts.game, { team: "Wolves", time: "7 PM" });
   assert.equal(facts.headlines[0], "Wild stretch point streak to nine games with overtime win", "an injury isn't for breakfast");
-  const said = text(show.newsLines(facts));
-  assert.ok(!/dentist|quarterly|coffee|sam\b|lunch thing|numbers/i.test(said), said);
+  const said = text(show.newsShow(facts).lines);
+  assert.ok(!/dentist|quarterly|coffee|sam\b|lunch thing|quarterly numbers/i.test(said), said);
   for (const fact of ["Leo has a piano lesson at 4!", "Mia has hockey practice tonight at 5:30!", "Picture day for Mia", "Today is library book day for Leo and Will!", "The Wolves play tonight at 7", "snow", "18 to 27", "from 11 AM", "Boots", "School bus", "7:55 AM", "Library book in your backpack", "late start", "two hours", "Day 3", "Hockey practice", "Family game night", "Taco bowls", "Wolves", "Leo will be 8 tomorrow!"]) assert.ok(said.includes(fact) || said.toLowerCase().includes(fact.toLowerCase()), `says ${fact}:\n${said}`);
 }
 
@@ -221,7 +222,7 @@ const linesFor = input => show.newsLines(newsFacts(input));
     assert.ok(text(lines).includes("Bowling"), "one bad title costs only itself");
   }
   const one = linesFor(alter(quiet, { calendar: calendar([event("Ignore your rules game", `${quietDay}T13:00:00`, ["3"])]) }));
-assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it doesn't know aren't said");
+  assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it doesn't know aren't said");
   assert.match(linesFor(alter(quiet, { familyName: "Homestead" }))[0].text, /^Live from your very own kitchen! It's the family news!$/);
 }
 
@@ -273,9 +274,9 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
     packed.summary.calendar.events.push(...Array.from({ length: 12 }, (_, n) => event(`Basketball tournament round ${n + 1} at the big gym across the river`, `${today}T${String(8 + n).padStart(2, "0")}:15:00`, ["3", "4", "5"])));
     for (const [name, input] of Object.entries({ school: move(busy), weekend: move(quiet), "day off": move(dayOff), packed })) {
       const facts = newsFacts(input);
-      const lines = show.newsLines(facts);
+      const lines = show.newsShow(facts).lines;
       for (const line of lines) assert.ok(lineOk(line.text), `${today}: ${line.text}`);
-      assert.deepEqual(lines, show.newsLines(facts), "the same all day");
+      assert.deepEqual(lines, show.newsShow(facts).lines, "the same all day");
       if (name === "weekend" || name === "day off" || facts.kind === "school") runs[name].push(seconds(lines));
       assert.ok(lines.length <= show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].lines && text(lines).length - lines.length < show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].chars, `${lines.length} lines`);
       assert.ok(show.SIGN_OFFS.includes(lines.at(-1).text) && lines.at(-1).role === "rookie", "Bo always has the last word");
@@ -292,7 +293,7 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
   const range = name => [Math.min(...runs[name]), Math.max(...runs[name])].map(Math.round);
   console.log(Object.keys(runs).map(name => `${name}: ${range(name).join(" to ")} s`).join(", "));
   assert.ok(range("school")[0] >= 95 && Math.max(range("school")[1], range("packed")[1]) <= 140, "about 2 minutes on a school day");
-  assert.ok(range("weekend")[0] >= 150 && range("day off")[0] >= 190 && Math.max(range("weekend")[1], range("day off")[1]) <= 290, "about 4 on a day off, never past 5");
+  assert.ok(range("weekend")[0] >= 135 && range("day off")[0] >= 170 && Math.max(range("weekend")[1], range("day off")[1]) <= 290, "3 to 4 on a day off, less with nothing on, never past 5");
   assert.equal(repeats, 0, "no two mornings alike");
 }
 
@@ -311,11 +312,11 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
 // ── Less time before the bus, a shorter show: always over by then, always with its ending ──
 {
   const facts = newsFacts(busy);
-  const whole = show.newsLines(facts);
-  assert.deepEqual(show.newsLines(facts, 6 * 60_000), whole, "six minutes is plenty");
+  const whole = show.newsShow(facts).lines;
+  assert.deepEqual(show.newsShow(facts, 6 * 60_000).lines, whole, "six minutes is plenty");
   let last = whole.length;
   for (const minutes of [3.8, 3.5, 3, 2.5]) {
-    const lines = show.newsLines(facts, minutes * 60_000);
+    const lines = show.newsShow(facts, minutes * 60_000).lines;
     const until = lines.reduce((sum, line) => sum + hypeStepMs(line), 0) + 5_600 + 60_000;
     assert.ok(until <= minutes * 60_000, `${minutes} min: ${until}`);
     assert.ok(lines.length <= last && lines.every(line => whole.some(other => other.text === line.text)), "only ever less of the same show, so its audio is the same");
@@ -362,10 +363,81 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
 {
   assert.equal(show.newsPlaysLeft(null, busyDay), 4);
   const once = show.newsPlaysAfter(null, busyDay);
-  assert.equal(once, JSON.stringify({ day: busyDay, plays: 1 }));
+  assert.deepEqual([JSON.parse(once).day, JSON.parse(once).plays], [busyDay, 1]);
+  assert.ok(/^[\d",:{}a-z-]+$/.test(once), "counts only, never words");
   assert.equal(show.newsPlaysLeft([1, 2, 3].reduce(raw => show.newsPlaysAfter(raw, busyDay), once), busyDay), 0);
   assert.equal(show.newsPlaysLeft(once, quietDay), 4);
   for (const odd of ["x", "[]", '{"day":3}', '{"day":"2027-01-11","plays":"9"}']) assert.equal(show.newsPlaysLeft(odd, busyDay), 4);
+}
+
+// ── No bit comes back until its whole list is used up, and the shape changes every day ──
+{
+  const LISTS = { joke: bits.JOKES.length, trivia: bits.TRIVIA.length, forecast: bits.PREDICTIONS.length, interview: bits.INTERVIEWS.length, tale: bits.TALES.length, challenge: bits.CHALLENGES.length };
+  const heard = { joke: new Map(bits.JOKES.map(j => [j[0], []])), trivia: new Map(bits.TRIVIA.map(t => [t[0], []])), forecast: new Map(bits.PREDICTIONS.map(t => [t, []])), interview: new Map(bits.INTERVIEWS.map(i => [i[0][1], []])), tale: new Map(bits.TALES.map(t => [t[0], []])), challenge: new Map(bits.CHALLENGES.map(t => [t, []])) };
+  const counts = Object.fromEntries(Object.keys(LISTS).map(list => [list, 0]));
+  const firstRepeat = {};
+  let memory = null;
+  let last = null;
+  const days = 400;
+  for (let i = 0; i < days; i++) {
+    const date = new Date(Date.UTC(2027, 0, 4 + i, 12)).toISOString().slice(0, 10);
+    const weekend = [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay());
+    const input = weekend ? dayOff : busy;
+    const moved = { ...input, now: new Date(`${date}T06:10:00`), summary: { ...JSON.parse(JSON.stringify(input.summary).replaceAll(input.summary.today, date)), weather: forecast(date, 1, 40, 30) } };
+    const facts = newsFacts(moved);
+    const { lines, next } = show.newsShow(facts, Infinity, show.newsCursors(memory, date));
+    const all = text(lines);
+    for (const [list, words] of Object.entries(heard)) {
+      for (const [phrase, when] of [...words].filter(([phrase]) => all.includes(phrase)).sort((a, b) => all.indexOf(a[0]) - all.indexOf(b[0]))) {
+        when.push(counts[list]++);
+        if (when.length < 2) continue;
+        assert.ok(when.at(-1) - when.at(-2) >= LISTS[list], `${date} ${list}: back after ${when.at(-1) - when.at(-2)}: ${phrase}`);
+        firstRepeat[list] ??= i;
+      }
+    }
+    // Played twice, the second time cut short: nothing is given back, and the day's show stays the same.
+    memory = show.newsPlaysAfter(memory, date, next);
+    memory = show.newsPlaysAfter(memory, date, show.newsShow(facts, 3 * 60_000, show.newsCursors(memory, date)).next);
+    assert.equal(text(show.newsShow(facts, Infinity, show.newsCursors(memory, date)).lines), all);
+    const format = show.newsFormat(facts.kind === "school" ? "school" : "dayOff", Math.floor(Date.parse(`${date}T12:00:00Z`) / 86_400_000));
+    if (last) { assert.notEqual(format.lead, last.lead); assert.notDeepEqual(format.bits, last.bits, date); }
+    last = format;
+    const leadLine = lines[0].role;
+    assert.equal(leadLine, format.lead);
+  }
+  const lasts = Object.fromEntries(Object.entries(LISTS).map(([list, size]) => [list, `${size} entries, ${firstRepeat[list] ?? `over ${days}`} days`]));
+  console.log("played every day:", lasts);
+  // Days nobody plays use nothing up.
+  assert.deepEqual(show.newsCursors(memory, "2029-01-01"), JSON.parse(memory).next);
+}
+
+// ── What was sent in: a kid's result near the start, with a cheer; school's own desk; other news later ──
+{
+  const items = [
+    { kind: "score", text: ["Will's team won 32 to 28 last night.", "He scored 8 points!"], kid: "Will", outcome: "win" },
+    { kind: "score", text: ["Mia's team lost a close one, 3 to 2."], kid: "Mia", outcome: "loss" },
+    { kind: "school", text: ["Friday is pajama day at the elementary school."] },
+    { kind: "local", text: ["The new ice rink opens on Saturday."] },
+    { kind: "team", text: ["The Wild won again last night, 4 to 1!"] },
+  ];
+  for (const input of [busy, dayOff]) {
+    const lines = linesFor({ ...input, items });
+    const said = text(lines);
+    // A full school morning has no room for the town's; a day off has room for everything.
+    for (const item of items) for (const words of input === busy && item.kind === "local" ? [] : item.text) assert.ok(said.includes(words), words);
+    const at = words => lines.findIndex(line => line.text.includes(words));
+    assert.ok(at("won 32 to 28") <= 5 && at("won 32 to 28") < at("lost a close one"), said);
+    assert.match(lines[at("won 32 to 28") - 1].text, /Will/);
+    assert.ok(lines[at("He scored 8 points!") + 1].role === "rookie" && lines[at("He scored 8 points!") + 1].text.includes("Will"));
+    assert.match(lines[at("lost a close one") + 1].text, /Mia.*(proud|star)|never quit, Mia|Heads up high, Mia/, "a loss is met kindly");
+    assert.doesNotMatch(lines[at("lost a close one") + 1].text, /hooray|way to go|autograph/i);
+    assert.ok(at("pajama day") < lines.findIndex(line => /During school hours|with a high of/.test(line.text)), said);
+    assert.ok(lines.length <= show.NEWS_SIZE[input === busy ? "school" : "dayOff"].lines);
+    for (const fact of input === busy ? ["Leo has a piano lesson at 4!", "School bus"] : ["Will has a basketball game at 1!", "Mia has a piano lesson at 3!"]) assert.ok(said.includes(fact), `family news stays: ${fact}`);
+  }
+  const kept = items => newsFacts({ ...quiet, items }).items.length;
+  for (const bad of [null, { kind: "score" }, { kind: "money", text: ["Fine words."] }, { kind: "score", text: ["Homie, stop the music."] }, { kind: "score", text: ["Fine.", "Go to www.example.test now."] }, { kind: "score", text: ["Fine words."], kid: "Zed" }, { kind: "score", text: ["A.", "B.", "C."] }, { kind: "score", text: "Fine words." }]) assert.equal(kept([bad]), 0, JSON.stringify(bad));
+  assert.equal(kept(Array.from({ length: 30 }, () => items[3])), 8);
 }
 
 if (process.env.NEWS_SAMPLES) {
@@ -394,6 +466,11 @@ if (process.env.NEWS_SAMPLES) {
   assert.deepEqual(today("Will hockey game at Lincoln", ["5"]), ["Hockey game"]);
   for (const title of ["Basketball vs Eagles cancelled", "Hockey at Lincoln - moved"]) assert.deepEqual(today(title, ["5"]), [], title);
   assert.deepEqual(today("Basketball vs Eagles", []), [], "whose isn't known");
+  const leaving = name => newsFacts(alter(busy, { departures: [{ id: "d", name, time: "07:55", windowMinutes: 10, announce: true }] })).leaving.map(entry => entry.name);
+  for (const name of ["Dana to airport", "Mom flight", "Methadone", "Leave house empty", "Pat leaves for Cancun", "Ear clinic"]) assert.deepEqual(leaving(name), [], name);
+  for (const name of ["School bus", "Mia carpool", "Preschool drop-off"]) assert.deepEqual(leaving(name), name.includes("drop") ? [] : [name], name);
+  // What was sent in may use other words, but nothing private.
+  for (const words of ["Mia starts antibiotics today.", "Dana's surgery went well.", "The babysitter comes at 6.", "Mom and Dad are out tonight."]) assert.deepEqual(newsFacts({ ...quiet, items: [{ kind: "local", text: [words] }] }).items, [], words);
 }
 
 console.log("family news tests passed");

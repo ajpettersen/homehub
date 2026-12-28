@@ -10,7 +10,7 @@ import {
   hypeStepMs, hypeWindow, nextShowLine, openingMs, readHypeMemory, skolRounds, type HypeCue, type HypeFamily, type HypeMemory,
 } from "@/lib/kioskGameHype";
 import { SAMPLE_PLAYS_KEY, hypeSampleOpen, readSamplePlays, samplePlaysLeft } from "@/lib/kioskHypeSample";
-import { NEWS_NEEDS_MS, NEWS_PLAYS_KEY, newsPlaysAfter, newsPlaysLeft } from "@/lib/kioskNewsShow";
+import { NEWS_NEEDS_MS, NEWS_PLAYS_KEY, newsCursors, newsPlaysAfter, newsPlaysLeft, type BitCursors } from "@/lib/kioskNewsShow";
 import { isQuietHour } from "@/lib/kioskPopups";
 import { kioskCameraOpen } from "./KioskCameraView";
 
@@ -91,11 +91,15 @@ function otherShow(game: ChantGame): OtherShow | null {
     return { key: SAMPLE_PLAYS_KEY, open: hypeSampleOpen, left: raw => samplePlaysLeft(readSamplePlays(raw)), after: raw => JSON.stringify([...readSamplePlays(raw), Date.now()]) };
   }
   const day = game.news;
-  if (day) return { key: NEWS_PLAYS_KEY, open: now => now < game.at - NEWS_NEEDS_MS, left: raw => newsPlaysLeft(raw, day), after: raw => newsPlaysAfter(raw, day) };
+  if (day) return { key: NEWS_PLAYS_KEY, open: now => now < game.at - NEWS_NEEDS_MS, left: raw => newsPlaysLeft(raw, day), after: raw => newsPlaysAfter(raw, day, game.newsNext) };
   return null;
 }
 function stored(key: string): string | null {
   try { return window.localStorage.getItem(key); } catch { return null; }
+}
+/** Where the news's lists of bits are up to on this screen, for that day's show. */
+export function newsCursorsNow(day: string): BitCursors {
+  return newsCursors(stored(NEWS_PLAYS_KEY), day);
 }
 /** Plays left on this screen. A show that isn't a game keeps its own count and never touches a real game's. */
 export function hypePlaysLeftNow(game: ChantGame): number {

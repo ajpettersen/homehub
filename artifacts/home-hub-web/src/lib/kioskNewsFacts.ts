@@ -4,7 +4,7 @@ import { alertUntil, activeWeatherAlerts } from "../components/kiosk/weatherAler
 import { clockText } from "../components/kiosk/departureTimes.ts";
 import { NO_SCHOOL, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
 import { isOwnLine } from "./kioskOwnLines.ts";
-import { mealIsFood, onlyKnownWords, privateReason, sportOnly } from "./kioskNewsPrivacy.ts";
+import { mealIsFood, onlyKnownWords, privateReason, sentencePrivateReason, sportOnly } from "./kioskNewsPrivacy.ts";
 import { LINKISH, listenedForWord, plainText, tidyText } from "./showWords.ts";
 
 // ── What the family news knows (lib/kioskNewsShow.ts says it) ───────────────
@@ -72,6 +72,10 @@ export type CalendarWord = "events" | "clear" | "some" | "unknown";
 
 export type Sky = "sun" | "partly" | "cloud" | "fog" | "rain" | "snow" | "storm";
 
+/** One thing a parent or the assistant sent in for today (api-server lib/newsItems.ts): its own sentences, and whose result it is. */
+export interface NewsItem { kind: "score" | "school" | "local" | "team"; text: string[]; kid: string | null; outcome: "win" | "loss" | "tie" | null }
+const ITEM_KINDS: readonly NewsItem["kind"][] = ["score", "school", "local", "team"];
+
 export interface NewsFacts {
   /** The screen's day, "2027-01-11". */
   date: string;
@@ -99,6 +103,8 @@ export interface NewsFacts {
   countdowns: Array<{ name: string; days: number }>;
   game: { team: string; time: string } | null;
   headlines: string[];
+  /** Checked when saved, when sent to this screen and again here; one that isn't quite right is left out whole. */
+  items: NewsItem[];
   tomorrowSchool: "off" | "late" | null;
   tomorrowWeather: { sky: Sky; maybe: boolean; high: number } | null;
 }
@@ -111,6 +117,7 @@ export interface NewsInput {
   /** Every school kid is staying home today: nothing about school (and never why). */
   everyoneHome?: boolean;
   headlines?: ReadonlyArray<{ headline: string }>;
+  items?: readonly unknown[];
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -317,7 +324,7 @@ export function newsFacts(input: NewsInput): NewsFacts {
     school,
     leaving: (summary.departures ?? []).map(entry => ({ entry, minutes: Number(entry.time.slice(0, 2)) * 60 + Number(entry.time.slice(3, 5)) }))
       .filter(({ minutes }) => minutes > minutesNow && minutes < 12 * 60).sort((a, b) => a.minutes - b.minutes)
-      .flatMap(({ entry }) => { const name = privateReason(entry.name) ? null : sayable(entry.name, 40); const time = clockWords(entry.time); return name && time ? [{ name, time }] : []; }).slice(0, 2),
+      .flatMap(({ entry }) => { const name = privateReason(entry.name) || !onlyKnownWords(entry.name.replace(EMOJI, " "), "departure", (summary.kids ?? []).map(kid => kid.name)) ? null : sayable(entry.name, 40); const time = clockWords(entry.time); return name && time ? [{ name, time }] : []; }).slice(0, 2),
     reminders: (summary.reminders ?? []).flatMap(reminder => {
       const who = reminder.personName ? firstName(reminder.personName) : null;
       const title = reminder.doneToday || !who || !kids.includes(who) || privateReason(reminder.title) || !onlyKnownWords(reminder.title.replace(EMOJI, " "), "reminder", (summary.kids ?? []).map(kid => kid.name)) ? null : sayable(reminder.title);
@@ -331,6 +338,13 @@ export function newsFacts(input: NewsInput): NewsFacts {
     countdowns,
     game: team && gameAt && Number.isFinite(gameAt.getTime()) && localDate(gameAt) === today && gameAt > now ? { team, time: timeWords(gameAt) } : null,
     headlines,
+    items: (input.items ?? []).slice(0, 8).flatMap(value => {
+      const item = (value ?? {}) as { kind?: unknown; text?: unknown; kid?: unknown; outcome?: unknown };
+      const text = Array.isArray(item.text) ? item.text : [];
+      const kid = item.kid == null ? null : kids.find(name => name === item.kid);
+      if (!ITEM_KINDS.includes(item.kind as NewsItem["kind"]) || kid === undefined || text.length < 1 || text.length > 2 || !text.every(line => typeof line === "string" && lineOk(line) && !sentencePrivateReason(line))) return [];
+      return [{ kind: item.kind as NewsItem["kind"], text: text as string[], kid, outcome: item.outcome === "win" || item.outcome === "loss" || item.outcome === "tie" ? item.outcome : null }];
+    }),
     tomorrowSchool: nextSchool === "off" || nextSchool === "late" ? nextSchool : null,
     tomorrowWeather: nextWeather && { sky: nextWeather.sky, maybe: nextWeather.maybe, high: nextWeather.high },
   };
