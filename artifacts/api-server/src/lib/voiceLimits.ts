@@ -196,7 +196,7 @@ export const SPEECH_LIMITS: LimitRule[] = [
 // family's lineup and a script: about 85 seconds in at most 20 parts. A
 // supplied pregame show (lib/gameShows.ts) is the lineup and up to 24 lines
 // of at most 180 characters (2,200 together), one part each, plus "Skol!" in
-// both voices: three to four minutes in at most 33 parts. The show asks for
+// both voices: three to four minutes in at most 34 parts. The show asks for
 // the first two parts at once and then one as each line starts, so it never
 // makes 30 in a minute.
 //
@@ -206,7 +206,7 @@ export const SPEECH_LIMITS: LimitRule[] = [
 // each time (at most 2 parts of a supplied show); the show or script itself
 // comes from the cache (a deploy, or a busy day filling it, means it's made
 // again). The pop-up comes up for at most 3 games a day, 3 plays each: at the
-// very most 92 fresh parts, which fits the daily cap of 100 (test:game-shows
+// very most 93 fresh parts, which fits the daily cap of 100 (test:game-shows
 // plays all nine). A part is about 12 seconds of audio at most (about 280 output
 // tokens, half a cent; 1,000 tokens, 2 cents, is the hard cap per call), and a
 // whole supplied show about 9 cents. Worst case about $0.55 a day per

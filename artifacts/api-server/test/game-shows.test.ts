@@ -10,7 +10,7 @@ import { HYPE_SPEECH_RULES, takeVoiceSlot } from "../src/lib/voiceLimits";
 import { SPEECH_STYLES, SPEECH_VOICES, isShowVoiceRole, isSpeechStyle, readAloudRules, showSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
 import { chantGame } from "../../home-hub-web/src/lib/kioskGameChant.ts";
 import { SAMPLE_SHOW } from "../../home-hub-web/src/lib/kioskHypeSample.ts";
-import { HYPE_LEAD_MS, hypeFamily, hypeLineMs, hypeLineup, hypeLines, hypeShowLines } from "../../home-hub-web/src/lib/kioskGameHype.ts";
+import { HYPE_LEAD_MS, hypeFamily, hypeLineMs, hypeLineup, hypeLines, hypeShowLines, networkLine } from "../../home-hub-web/src/lib/kioskGameHype.ts";
 
 const MINUTE = 60_000;
 const NOW = new Date("2027-01-03T15:00:00Z");
@@ -167,14 +167,15 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
 // ── The longest show against the caps ──
 {
   const kids = ["Alexandria", "Bartholomew", "Christiana", "Dominique", "Evangeline", "Ferdinand"].map((name, i) => ({ id: String(i), name }));
-  const family = hypeFamily(kids, [{ id: "p1", name: "Gwendolyn" }, { id: "p2", name: "Harrison" }]);
+  const family = hypeFamily(kids, [{ id: "p1", name: "Gwendolyn" }, { id: "p2", name: "Harrison" }], "Example");
   const per = Math.floor(SHOW_TOTAL_CHARS / SHOW_LINES_MAX);
   const longest = parse(body({ lines: Array.from({ length: SHOW_LINES_MAX }, (_, i) => ({ role: i % 2 ? "cohost" : "host", text: `${String.fromCharCode(65 + i)}${"a ".repeat(per)}`.slice(0, per - 1) + "." })) }));
   assert.ok(longest.ok);
   // The lineup is mixed up on each play: the longest of many.
   const lineup = Math.max(...Array.from({ length: 5_000 }, () => hypeLines(hypeLineup(family, Math.random)).length));
-  const parts = lineup + SHOW_LINES_MAX + 2; // and "Skol!" by each of the two
-  assert.ok(parts <= 33, `${parts} parts at most, as lib/voiceLimits.ts says`);
+  const network = networkLine(family.name)!;
+  const parts = 1 + lineup + SHOW_LINES_MAX + 2; // the network's name first, and "Skol!" by each of the two
+  assert.ok(parts <= 34, `${parts} parts at most, as lib/voiceLimits.ts says`);
   const game = chantGame({ teamShort: "Vikings", sport: "football", startsAt: START, skol: true, show: longest.value.lines })!;
   // Asked for as the screen does: the first two at once, then each as the one two before it begins. Three different
   // games in a day, each played three times: the show comes from the cache after the first play, the mixed-up lineup
@@ -195,7 +196,7 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
       // No lineup ever comes twice here, though a real one sometimes does.
       for (const line of hypeShowLines(tonight, family, Math.random)) {
         assert.ok(line.role, "every line of a supplied show is one whole part");
-        ask(line.lineup ? `${show}:${play}:${line.text}` : `${line.role}:${line.text}`);
+        ask(line.lineup && line.text !== network ? `${show}:${play}:${line.text}` : `${line.role}:${line.text}`);
         now += hypeLineMs(line.text) / 2; // even at twice the usual pace
       }
       ask("host:Skol!");
@@ -203,7 +204,7 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
     }
   }
   assert.equal(refused, 0, "three plays of each of three full shows a day are never cut by a cap");
-  assert.ok(fresh <= 3 * (SHOW_LINES_MAX + 3 * lineup) + 2 && fresh <= 100, `${fresh} fresh parts`);
+  assert.ok(fresh <= 3 * (SHOW_LINES_MAX + 3 * lineup) + 3 && fresh <= 100, `${fresh} fresh parts`);
   assert.ok(lineup <= 2, `the lineup is ${lineup} parts at most, as lib/voiceLimits.ts says`);
   console.log(`longest show: ${lineup} lineup parts, ${parts} in all, ${fresh} made for nine plays, about ${Math.round(hypeShowLines(game, family).reduce((sum, line) => sum + line.text.length, 0) / 15)} s of talk`);
 }

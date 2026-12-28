@@ -176,7 +176,17 @@ export const LINEUP_CLOSERS = [
   "That is one tough family to beat!",
 ] as const;
 
-export interface HypeFamily { kids: string[]; parents: string[]; }
+export interface HypeFamily { kids: string[]; parents: string[]; /** The family's name (summary.familyName), for networkLine. */ name?: string }
+
+/**
+ * How every show begins (AJ, 2026-12-27): the name on the stage's desk, said
+ * like any lineup line, moderated. Null without a plain family name, or with
+ * one the wake listener might act on.
+ */
+export function networkLine(name: string | undefined): string | null {
+  if (!name || !/^\p{L}[\p{L}'’-]{1,30}$/u.test(name) || /stop|spot|top|drop|shop|stomp|turn|hom/i.test(name)) return null;
+  return `Live from the ${name} Sports Network!`;
+}
 
 /** First names only, plain letters, each once ("AJ" and "AJ Pettersen" are one), at most `max`. */
 function lineupNames(names: readonly string[], max: number): string[] {
@@ -190,11 +200,12 @@ function lineupNames(names: readonly string[], max: number): string[] {
 }
 
 /** The household's kids and parents from the summary's `kids` and `people` (parents and kids, never pets). */
-export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = []): HypeFamily {
+export function hypeFamily(kids: ReadonlyArray<{ id: string; name: string }> = [], people: ReadonlyArray<{ id: string; name: string }> = [], name?: string | null): HypeFamily {
   const kidIds = new Set(kids.map(kid => kid.id));
   return {
     kids: lineupNames(kids.map(kid => kid.name), LINEUP_KIDS_MAX),
     parents: lineupNames(people.filter(person => !kidIds.has(person.id)).map(person => person.name), 2),
+    ...(name?.trim() ? { name: name.trim() } : {}),
   };
 }
 
@@ -276,7 +287,9 @@ export interface HypeLine { text: string; role?: ShowRole; cue?: HypeCue; lineup
  * too, so a replay would pay for all of it again instead of the lineup alone.
  */
 export function hypeShowLines(game: ChantGame, family: HypeFamily, random?: () => number): HypeLine[] {
-  const lineup: HypeLine[] = hypeLines(hypeLineup(family, random)).map(text => ({ text, ...(game.show ? { role: "host" as const } : {}), lineup: true as const }));
+  // A line of its own, the same on each play, so only the first one is paid for.
+  const network = networkLine(family.name);
+  const lineup: HypeLine[] = [...(network ? [network] : []), ...hypeLines(hypeLineup(family, random))].map(text => ({ text, ...(game.show ? { role: "host" as const } : {}), lineup: true as const }));
   const rest: HypeLine[] = game.show ?? hypeLines(gameSpeech(game) ?? hypeScript(game)).map(text => ({ text }));
   const lines = [...lineup, ...rest];
   const sounds = hypeSounds(game);

@@ -20,7 +20,7 @@ const {
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
   hypedThisGame, readHypeMemory, LINEUP_CLOSERS, LINEUP_KIDS_MAX, LINEUP_OPENERS, LINEUP_POSITIONS, hypeFamily, hypeLineup, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
-  CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeShowLines, hypeSounds, hypeStepMs, nextShowLine, openingMs,
+  CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeShowLines, networkLine, hypeSounds, hypeStepMs, nextShowLine, openingMs,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
 const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
@@ -158,6 +158,16 @@ for (const sport of SPORTS) {
     for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(text), `the lineup never says ${what}: ${text}`);
     assert.ok(!/tonight|evening|morning|afternoon|today/i.test(text), `right at any time of day: ${text}`);
   }
+  // Every show begins with the network's name, from the summary, never written here; without a safe one it's left out.
+  for (const game of [vikings, wolves]) {
+    const first = hypeShowLines(game, { ...family, name: "Example" });
+    assert.equal(first[0].text, "Live from the Example Sports Network!");
+    assert.deepEqual(first.slice(1).map(line => line.text), hypeShowLines(game, family).map(line => line.text));
+    for (const [pattern, what] of NOT_SAID) assert.ok(!pattern.test(first[0].text), `never says ${what}`);
+  }
+  for (const bad of [undefined, "", "Stopford", "Homer", "<b>", "Two Words", "http://x.co"]) assert.equal(networkLine(bad), null, String(bad));
+  assert.equal(hypeFamily(kids, people, " Example ").name, "Example");
+  assert.ok(!("name" in hypeFamily(kids, people, null)));
   for (const like of [/\bsocks?\b/i, /\bfoam\b/i]) assert.ok(!LINEUP_POSITIONS.some(position => like.test(position)), "nor what sounds like stop or Homie");
   assert.deepEqual(hypeFamily([{ id: "1", name: "<b>x</b>" }, { id: "2", name: "http://x.co" }, { id: "3", name: "" }]).kids, [], "only plain names");
   for (const line of hypeLines(show)) assert.ok(line.length <= HYPE_LINE_MAX);
