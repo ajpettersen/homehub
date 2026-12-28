@@ -55,7 +55,7 @@ export function useKioskNews(input: {
       if (document.visibilityState === "hidden") return;
       void fetch(`/api/kiosk/news?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, { cache: "no-store" })
         .then(response => (response.ok ? response.json() as Promise<{ items?: unknown; stars?: unknown }> : null))
-        .then(body => { if (!gone && body) setSent({ day, items: Array.isArray(body.items) ? body.items : [], stars: Array.isArray(body.stars) ? body.stars : [] }); })
+        .then(body => { if (!gone && body) setSent(before => ({ day, items: Array.isArray(body.items) ? body.items : before?.day === day ? before.items : [], stars: Array.isArray(body.stars) ? body.stars : [] })); })
         // The news plays without them.
         .catch(() => undefined);
     };

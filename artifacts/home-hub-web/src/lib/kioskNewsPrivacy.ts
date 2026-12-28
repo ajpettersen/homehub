@@ -71,8 +71,21 @@ export function privateReason(title: string): string | null {
   return PRIVATE.find(rule => rule.test.test(rest))?.group ?? null;
 }
 
+/**
+ * A sentence that says who's away or where a grown-up is, or a child's trouble. Sentences are free text, so this errs
+ * toward refusing ("an away win" is sent in another way); a word list can't catch every wording.
+ */
+const AWAY = word([
+  "away", "gone", "nobody", "no ?one", "empty house", "house (?:is|will be|sits) empty", "(?:the |our )?(?:whole|entire) family", "family'?s? (?:is|are|will|leaves?|left|heads?|headed)", "everyone (?:is|will be|leaves|left)", "we(?:'re| are|'ll| will) (?:at|in|on|out|off|leaving|heading|staying|visiting)",
+  "moms?", "mom's", "mommy", "dads?", "dad's", "daddy", "mother'?s?", "father'?s?", "grandma'?s?", "grandpa'?s?", "grandparents?", "flies", "flying", "flew", "flights?", "airports?", "on vacation", "stay(?:s|ing)? (?:with|at|over|overnight)", "leav(?:es|ing) for", "picked up by", "alone",
+  "suspended", "suspension", "expelled", "detention", "hurt", "bullied", "bully\\p{L}*",
+]);
+
 /** The same for a whole sentence sent in for the news, where "will" is a verb or a name, not somebody's will. */
 export function sentencePrivateReason(text: string): string | null {
+  const plain = text.normalize("NFKD").replace(/\p{M}+/gu, "").replace(/[‘’]/g, "'");
+  if (/(?:'s|s'|\b(?:his|her|their|the|a)) will\b(?! (?:be|play|have|start|open|close|host|win|need|get|go|come|meet|begin|end|run|bring|see|take|make|not|also|then)\b)|\bwill (?:was|were|is)\b/i.test(plain)) return "legal";
+  if (AWAY.test(plain)) return "away";
   return privateReason(text.replace(/(?<!\p{L})will(?!\p{L})/giu, " "));
 }
 

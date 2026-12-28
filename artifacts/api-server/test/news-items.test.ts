@@ -2,7 +2,7 @@
 // routes/kioskNews.ts). No database. Every name is made up.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { itemsForScreen, parseNewsItem, type NewsItemInput } from "../src/lib/newsItemRules";
+import { checkSentence, itemsForScreen, parseNewsItem, type NewsItemInput } from "../src/lib/newsItemRules";
 
 const TODAY = "2027-01-11";
 const KIDS = ["Mia", "Leo", "Will"];
@@ -36,8 +36,18 @@ assert.equal(itemsForScreen(Array.from({ length: 20 }, () => stored)).length, 8)
 const route = readFileSync("src/routes/kioskNews.ts", "utf8");
 assert.match(route, /router\.get\("\/kiosk\/news", requireKioskPairing/);
 assert.equal(route.match(/res\.json\(/g)?.length, 1);
-assert.match(route, /res\.json\(\{ items: itemsForScreen\(items\), stars \}\);/, "the words sent in and the week's stars, and nothing else (never the gym's workouts)");
+assert.match(route, /res\.json\(\{ \.\.\.\(items \? \{ items: itemsForScreen\(items\) \} : \{\}\), stars \}\);/, "the words sent in and the week's stars, and nothing else (never the gym's workouts)");
 assert.ok(!/gym/i.test(route));
 assert.ok(!/log\.|console/.test(route));
 
 console.log("news item tests passed");
+
+// Who's away, a grown-up's whereabouts and a child's trouble are refused; ordinary scores and school news aren't.
+for (const text of ["Nobody will be here this weekend.", "The whole family is at the lake until Sunday.", "Mom flies to Denver today.", "Mia and Leo are staying with Karen tonight.", "Mia was suspended from school.", "Dana's will was read on Monday.", "A boy named Jack was hurt in the game.", "Everyone is out tonight.", "We're at the lake.", "Hommie is here."]) {
+  assert.equal(checkSentence(text).ok, false, text);
+}
+for (const text of ["The Eagles won 42 to 38!", "Liam's team will play the Hawks on Saturday.", "There is no school until Monday.", "The Flyers beat the Hawks 3 to 2 in overtime.", "The science fair will start at six.", "Winter vacation starts on Friday.", "The Eagles' coach will have a new lineup."]) {
+  const checked = checkSentence(text);
+  assert.equal(checked.ok, true, `${text} ${checked.ok ? "" : checked.why}`);
+}
+console.log("news sentences: away, whereabouts and trouble refused");

@@ -45,13 +45,17 @@ export async function getNewsItem(ex: Executor, householdId: number, itemId: str
   return row ? asItem(row) : null;
 }
 
-/** For the wall screen: `today`'s only, in the order they were first sent. None before 0160, or when they can't be read. Old ones go here too, so they go even when nothing more is ever sent. */
-export async function newsItemsForScreen(householdId: number, today: string, ex: Executor = db): Promise<NewsItem[]> {
+/** For the wall screen: `today`'s only, in the order they were first sent. None before 0160; null when they can't be read (logged by the error's name only), so the screen keeps what it had. Old ones go here too, so they go even when nothing more is ever sent. */
+export async function newsItemsForScreen(householdId: number, today: string, ex: Executor = db): Promise<NewsItem[] | null> {
   try {
     await ex.delete(newsItemsTable).where(and(eq(newsItemsTable.householdId, householdId), lt(newsItemsTable.day, addMaintenanceDays(today, -KEEP_DAYS))));
     return (await ex.select().from(newsItemsTable).where(and(eq(newsItemsTable.householdId, householdId), eq(newsItemsTable.day, today))).orderBy(...ORDER).limit(NEWS_ITEMS_A_DAY)).map(asItem);
-  } catch {
-    return [];
+  } catch (err) {
+    if (isMissingTable(err)) return [];
+    // Loaded only when something goes wrong, as in lib/kioskSportsNews.ts.
+    const errName = err instanceof Error ? err.name : "unknown";
+    void import("./logger").then(({ logger }) => logger.warn({ errName }, "Family news items couldn't be read"), () => {});
+    return null;
   }
 }
 

@@ -28,7 +28,7 @@ router.get("/kiosk/news", requireKioskPairing, async (req, res) => {
     newsItemsForScreen(householdId, today),
     starsEarnedLately(db, householdId).catch(() => []),
   ]);
-  res.json({ items: itemsForScreen(items), stars });
+  res.json({ ...(items ? { items: itemsForScreen(items) } : {}), stars });
 });
 
 export default router;
