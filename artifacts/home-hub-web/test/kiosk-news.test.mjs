@@ -386,6 +386,13 @@ if (process.env.NEWS_SAMPLES) {
   for (const name of ["Vegas", "Mom and Dad to Cancun", "Baby arrives", "Knee replacement", "Pat's last day"]) assert.deepEqual(newsFacts(alter(quiet, { countdowns: [{ id: "c", name, date: "", daysLeft: 8, emoji: null, source: "countdown" }] })).countdowns, [], name);
   const countdown = source => newsFacts(alter(quiet, { countdowns: [{ id: "c", name: "Beach trip", date: "", daysLeft: 8, emoji: null, source }] })).countdowns.length;
   assert.deepEqual([countdown("countdown"), countdown("calendar")], [1, 0], "one from the calendar doesn't say whose it is");
+  // Never "a wide open day" when something is on it.
+  const wild = { teamShort: "Wild", sport: "hockey", startsAt: new Date(`${quietDay}T19:00:00`).toISOString() };
+  const word = (events, game = null) => newsFacts(alter(quiet, { game, calendar: calendar(events) })).calendar;
+  assert.equal(word([event("Wild vs Kings", `${quietDay}T19:00:00`)], wild), "some", "the sports desk says the game");
+  assert.equal(word([event("Wild rice soup supper", `${quietDay}T17:30:00`, ["0"])], wild), "some");
+  assert.equal(word([event("Hockey practice", `${quietDay}T07:30:00`, ["3"], { end: new Date(`${quietDay}T09:30:00`).toISOString() })]), "some", "already under way");
+  assert.equal(word([event("Hockey practice", `${quietDay}T06:00:00`, ["3"], { end: new Date(`${quietDay}T07:00:00`).toISOString() })]), "clear", "over and done");
   const dinner = meal => newsFacts(alter(quiet, { meals: [{ id: "m", dayOfWeek: 6, mealType: "dinner", meal }] })).dinner;
   for (const meal of ["Soft foods for Leo", "Popsicles and broth, Leo tonsils", "Liquids only", "Gluten free pizza, celiac", "Murray's for two", "D & P Murray's", "Em in Vegas, frozen pizza", "Pizza, Olsons watching Mia and Leo", "Just Mia and Leo tonight", "Neighbors bring dinner, new baby", "Pizza at 6"]) assert.equal(dinner(meal), null, meal);
   for (const meal of ["Taco bowls", "Sheet pan chicken fajitas with peppers", "Make-your-own pizza", "Spaghetti and meatballs", "Tater tot hotdish".replace("tot ", "")]) assert.ok(dinner(meal), meal);

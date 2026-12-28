@@ -190,13 +190,16 @@ function onDay(event: KioskEvent, day: string, now: Date): boolean {
 function dayEvents(input: NewsInput, day: string): { events: NewsEvent[]; leftOut: number } {
   const kids = input.summary.kids ?? [];
   const game = input.summary.game?.teamShort;
+  // Said by the sports desk, or already under way: not listed here, but the day isn't empty either.
+  const teams = (event: KioskEvent) => !!game && event.title.toLowerCase().includes(game.toLowerCase()) && (event.people ?? []).every(person => !kids.some(kid => kid.id === person.id));
+  const underWay = (event: KioskEvent) => !event.allDay && !!event.end && localDate(new Date(event.start)) === day && new Date(event.start) <= input.now && new Date(event.end) > input.now;
   const listed = input.summary.calendar.events.filter(event => onDay(event, day, input.now)
-    // Said by the school report, or by the sports desk.
+    // Said by the school report.
     && !(event.allDay && (NO_SCHOOL.test(event.title) || /^\s*day\s+[1-6]\s*$/i.test(event.title)))
-    && !(game && event.title.toLowerCase().includes(game.toLowerCase()) && (event.people ?? []).every(person => !kids.some(kid => kid.id === person.id))))
+    && !teams(event))
     .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start));
   const events: NewsEvent[] = [];
-  let leftOut = 0;
+  let leftOut = input.summary.calendar.events.filter(event => (onDay(event, day, input.now) && teams(event)) || underWay(event)).length;
   for (const raw of listed) {
     const event = newsEvent(raw, kids, day);
     if (!event) { leftOut++; continue; }
