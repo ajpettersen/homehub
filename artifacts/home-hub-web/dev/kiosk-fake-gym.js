@@ -47,7 +47,12 @@
 //                          Juniper · "busy" four kids, 12 exercises each with long words and long sentences
 //   window.__gymFakeKidExercises = 4 (default) exercises each, 1 to 12 · window.__gymFakeKidSets = 3 (default) 1 to 5
 //   window.__gymFakeKidsLong = true  long words and sentences in every exercise (also with __gymFake = "long")
-//   window.__gymFakeKidsDone = "some"  the first kid has a set done, the second has finished (else none done)
+//   window.__gymFakeKidsDone = "some"  the first kid has a set done, the second has finished (else none done) ·
+//                          "last" everyone is one set away from finishing
+//   window.__gymFakeKidName = "…"  the first kid's name (a long one, say)
+//   The cartoon characters (lib/gymCharacters.ts) come by for about one finish in three, and all three when every kid
+//   is done, once a day. To see one for sure, before the last set: localStorage.removeItem("homehub.gym.characters")
+//   and Math.random = () => 0.
 //   Set taps work as the server's do (in order, the last one done comes back, the last set finishes and pays).
 // Done, Undo, Lock, the PIN pad and the music's buttons all work, in this tab only. Reload to go back to real data.
 (() => {
@@ -273,6 +278,7 @@
     { id: "5", name: "Daphne", color: "#C2185B", birthDate: "2020-04-02" },
     { id: "6", name: "Juniper", color: "#6A1B9A", birthDate: "2021-09-30" },
   ];
+  if (window.__gymFakeKidName) KIDS[0].name = String(window.__gymFakeKidName);
   const KID_EXERCISES = [
     ["10 push-ups", "push-up"], ["20 jumping jacks", "jump"], ["10 squats", "squat"], ["30-second plank", "plank"], ["10 lunges each leg", "lunge"],
     ["15 sit-ups", "sit-up"], ["20 high knees", "run"], ["5 burpees", "jump"], ["Bear crawl to the wall and back", "crawl"], ["30-second wall sit", "squat"],
@@ -339,6 +345,7 @@
   }
   if (!state.kidSets) {
     state.kidSets = {};
+    if (window.__gymFakeKidsDone === "last") for (const r of kidRoutines()) state.kidSets[r.id] = r.sets - 1;
     if (window.__gymFakeKidsDone === "some") { state.kidSets["201"] = 1; state.kidSets["202"] = kidSets(); }
   }
   const kidWorkouts = () => kidRoutines().map(r => {

@@ -175,14 +175,72 @@ function harness({ style = "calm", sets = [] } = {}) {
   assert.ok(CHEER_BATCH_MS < CONGRATS_MS);
 }
 
+{
+  // A cartoon character's line (lib/gymCharacters.ts) goes in place of that kid's cheer, never beside it.
+  const { queue, state, advance, pending } = harness();
+  let shown = 0;
+  const come = () => { shown++; };
+  assert.equal(queue.instead("Leo", come), false, "no cheer waiting: nothing extra is said");
+  queue.add({ name: "Leo", stars: 1 });
+  advance(300);
+  assert.equal(queue.instead("Mia", come), false, "someone else's");
+  assert.equal(queue.instead("Leo", come), true);
+  assert.equal(pending(), 0);
+  assert.equal(JSON.parse(state.log).count, 1, "it's one of the day's 30");
+  advance(60_000);
+  assert.deepEqual([shown, state.said.length], [1, 0], "one line for one finish");
+  assert.equal(queue.instead("Leo", come), false, "not twice");
+
+  // Another kid's cheer that was waiting is still said, once the gap is over.
+  queue.add({ name: "Leo", stars: 1 });
+  queue.add({ name: "Mia", stars: 1 });
+  assert.equal(queue.instead("Leo", come), true);
+  const before = state.said.length;
+  advance(cheers.GYM_CHEER_GAP_MS - 1);
+  assert.equal(state.said.length, before, "15 s apart, like any two");
+  advance(1);
+  assert.match(state.said.at(-1).line, /, Mia!/);
+
+  // Inside the gap, over other sound, or after the day's 30: refused, and the cheer goes on as usual.
+  queue.add({ name: "Will", stars: 1 });
+  advance(100);
+  assert.equal(queue.instead("Will", come), false, "a cheer a moment ago");
+  advance(cheers.GYM_CHEER_GAP_MS);
+  assert.match(state.said.at(-1).line, /, Will!/);
+  advance(60_000);
+  state.busy = true;
+  queue.add({ name: "Will", stars: 1 });
+  assert.equal(queue.instead("Will", come), false, "other sound");
+  state.busy = false;
+  state.muted = true;
+  assert.equal(queue.instead("Will", come), false, "quiet hours, or sound still locked");
+  state.muted = false;
+  state.log = JSON.stringify({ ...JSON.parse(state.log), count: CHEERS_A_DAY });
+  assert.equal(queue.instead("Will", come), false, "the day's 30 are said");
+  queue.stop();
+}
+{
+  // All three at once: in place of every cheer waiting.
+  const { queue, state, advance, pending } = harness();
+  queue.add({ name: "Leo", stars: 1 });
+  queue.add({ name: "Mia", stars: 1 });
+  assert.equal(queue.instead("all", () => undefined), true);
+  assert.equal(pending(), 0);
+  advance(60_000);
+  assert.deepEqual(state.said, []);
+  assert.equal(queue.instead("all", () => undefined), false);
+}
+
 // ---------------------------------------------------------------------------
 // Speech on the gym screen, end to end with a fake app and a fake server.
 let gymTablet = true;
 const asked = [];
+const bodies = [];
 const CHEER = /^(Nice job|Great work|Way to go|Well done|Awesome job|High five|Goal), (Holden|Daphne)!( One star[.!])?$/;
 globalThis.fetch = async (url, init = {}) => {
   const body = init.body ? JSON.parse(init.body) : null;
   asked.push({ url: String(url), text: body?.text });
+  if (body) bodies.push(body);
   const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   if (String(url).startsWith("/api/kiosk/voice/speech?timezone=")) return json(200, { tablet: true, style: "calm", sound: "marin" });
   if (String(url).startsWith("/api/kiosk/gym/voice/speech?timezone=")) {
@@ -272,6 +330,18 @@ await audio.speak("Hello there, everyone.");
 assert.equal(said.length, before, "refused by the gym's stream: no voice says it");
 assert.deepEqual(asked.map(item => item.url), ["/api/kiosk/gym/voice/speak-stream"]);
 assert.ok(asked.every(item => !item.url.startsWith("/api/kiosk/voice/")));
+
+// A character's line: asked whole, as its words alone (never a voice or a role), with "Tablet's own voice" too.
+gymTablet = true;
+await device.readSpeechChoice();
+bodies.length = 0;
+asked.length = 0;
+const LINE = "Wow, Leo! I cheered so loud, my pencil fell off the desk!";
+await audio.speak(LINE, "gym-character", undefined, { role: "host" });
+assert.deepEqual(asked.map(item => [item.url, item.text]), [["/api/kiosk/gym/voice/speak-stream", LINE]], "refused by this fake: no voice says it");
+assert.deepEqual(bodies.map(body => Object.keys(body)), [["text"]]);
+gymTablet = false;
+await device.readSpeechChoice();
 
 // Back to the kitchen: its choice again (calm until its answer), and what the gym cleared isn't kept.
 delete globalThis.AudioContext;

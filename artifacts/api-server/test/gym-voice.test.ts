@@ -9,7 +9,8 @@ import path from "node:path";
 import { SAME_AS_KITCHEN, gymSpeechFor } from "../src/lib/gymVoice";
 import { GYM_SPEECH_CHECK_LIMITS, GYM_SPEECH_LIMITS, GYM_SPEECH_RULES, GYM_STREAM_ASK_LIMITS } from "../src/routes/kioskGymSpeech";
 import { SPEECH_CHECK_LIMITS, SPEECH_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "../src/lib/voiceLimits";
-import { DEFAULT_SPEECH_VOICE, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
+import { ALL_DONE_LINES, CHARACTER_LINES, GYM_CHARACTERS, characterLine, characterSaying, mightBeCharacterLine } from "../src/lib/gymCharacterLines";
+import { DEFAULT_SPEECH_VOICE, SHOW_VOICE_ROLES, clipForSpeech, showSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
 import { isCheerLine } from "../src/lib/voiceCheers";
 import { HYPE_CHEER_SETS, cheerLine, cheerTurn } from "../../home-hub-web/src/lib/kioskCheers.ts";
 
@@ -141,6 +142,33 @@ const DAY = 24 * 60 * MINUTE;
 }
 
 // ---------------------------------------------------------------------------
+// The cartoon characters' lines (lib/gymCharacterLines.ts): word for word, one child's first name in the gap.
+{
+  const children = ["Leo", "Mae", "D'Arcy"];
+  assert.equal(readFileSync(path.resolve("src/lib/gymCharacterLines.ts"), "utf8"), readFileSync(path.resolve("../home-hub-web/src/lib/gymCharacterLines.ts"), "utf8"), "the screen's own lines");
+  assert.deepEqual([...GYM_CHARACTERS], [...SHOW_VOICE_ROLES]);
+  assert.equal(new Set(GYM_CHARACTERS.map(who => speechSoundId(showSound(who)))).size, 3, "three voices");
+  for (const who of GYM_CHARACTERS) {
+    for (const line of ALL_DONE_LINES[who]) assert.equal(characterSaying(line, []), who);
+    for (const template of CHARACTER_LINES[who]) {
+      for (const child of children) {
+        const line = characterLine(template, child);
+        assert.equal(characterSaying(line, children), who, line);
+        assert.ok(mightBeCharacterLine(line));
+        assert.equal(clipForSpeech(line), line, "said whole");
+        assert.equal(isCheerLine(line, children), false, "never taken for a cheer in the gym's voice");
+        for (const bad of [`${line} Bye.`, `Hi. ${line}`, line.toUpperCase(), line.replace(/[!?]$/, "."), line.replace(child, `${child} and Mom`), line.replace(child, `${child}, ${child}`)]) {
+          assert.equal(characterSaying(bad, children), null, bad);
+        }
+      }
+      for (const name of ["Parent", "everyone", "Leo Example", "leo", "", "{kid}", "the door code is 1234", "$&"]) {
+        assert.equal(characterSaying(characterLine(template, name), children), null, `${template} with "${name}"`);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The routes: workout screens only, never behind the PIN, never moderated, cheers only, never logging a line.
 {
   // The code, without its comments (which name the kitchen's gate to say it isn't used).
@@ -156,14 +184,17 @@ const DAY = 24 * 60 * MINUTE;
   assert.doesNotMatch(route, /requireGymUnlocked|withGymSettings|requireKioskPairing|requireAnyKioskScreen/, "no PIN, and never another screen's gate");
   assert.doesNotMatch(route, /isFlagged|moderation|speechChecker|noteCheckedLine|noteIssuedLine|wasIssuedLine|isOwnLine/, "nothing is moderated or let through as the server's own");
   // Both routes that say something check the cheer first.
-  assert.equal(route.split("await isGymCheer(scope.householdId, line)").length - 1, 2);
+  assert.equal(route.split("await gymCheerOf(scope.householdId, line)").length - 1, 2);
+  // A character's voice is the fixed table's, by the line's own words; the body is read for its text and nothing else.
+  assert.match(route, /const sound = cheer\.character \? showSound\(cheer\.character\) : \(await speechOf\(scope\)\)\.sound;/);
+  assert.deepEqual([...route.matchAll(/req\.body\??\.(\w+)/g)].map(match => match[1]), ["text"]);
   assert.match(route, /checked: true,\n\s*limits: GYM_SPEECH_RULES,/);
   // /speak-stream: its request limit comes before the cheer check, and a screen that left is noticed before any
   // await (the close listener) and again right before the paid call.
   const stream = route.slice(route.indexOf('"/kiosk/gym/voice/speak-stream"'));
   const at = (text: string) => { const i = stream.indexOf(text); assert.ok(i >= 0, text); return i; };
   assert.ok(at('res.on("close"') < at("await "), "the close listener is attached before the first await");
-  assert.ok(at("takeVoiceSlot(GYM_STREAM_ASK_LIMITS, scope.householdId)") < at("await isGymCheer"));
+  assert.ok(at("takeVoiceSlot(GYM_STREAM_ASK_LIMITS, scope.householdId)") < at("await gymCheerOf"));
   assert.ok(at("if (cancel.signal.aborted || res.destroyed)") < at("await speakLineShared("));
   // Log lines: codes and numbers only.
   const logs = [...route.matchAll(/req\.log\.\w+\(([\s\S]*?),\s*"[^"]+"\s*,?\s*\)/g)].map(match => match[1]);

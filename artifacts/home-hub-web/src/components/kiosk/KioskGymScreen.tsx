@@ -400,8 +400,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           )}
         </>
       )}
-      {/* A kid finishing: their stars and "Great job!", above whatever's showing. */}
-      <KioskGymCelebrations />
+      {/* A kid finishing: their stars and "Great job!", above whatever's showing, and now and then a cartoon friend. */}
+      <KioskGymCelebrations kids={kids} />
     </div>
   );
 }
