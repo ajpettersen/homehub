@@ -520,6 +520,8 @@ type Line = {
   fetches?: AbortController[];
   /** A part of the game hype (speak's `purpose`): the server also counts it against the hype's own cap. */
   hype?: boolean;
+  /** A line of the family news, handled like a hype line; the server counts it against the news's own cap instead. */
+  news?: boolean;
   /**
    * A line of a supplied pregame show (speak's `role`): the host's, the co-host's or the rookie's. The server gives each its own
    * voice, so its sound is never kept or looked up here (the kept lines are the household's voice only).
@@ -786,7 +788,7 @@ function streamPart(text: string, line?: Line): StreamedPart {
       const response = await fetch(routes.stream, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(line?.hype ? { text, hype: true, role: line.role } : { text }),
+        body: JSON.stringify(line?.hype ? { text, [line.news ? "news" : "hype"]: true, role: line.role } : { text }),
         cache: "no-store",
         signal: controller.signal,
       });
@@ -957,13 +959,13 @@ export function speak(
   text: string,
   owner: string | null = null,
   onFirstSound?: (at: number) => void,
-  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype"; role?: ShowRole } = {},
+  options: { prefetch?: boolean; after?: Promise<unknown>; before?: () => Promise<boolean>; purpose?: "hype" | "news"; role?: ShowRole } = {},
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
   const line: Line = {
     text: trimmed, parts: options.role ? [clipForSpeech(trimmed)] : speechParts(trimmed), owner, cancelled: false, onFirstSound,
-    ...(options.purpose === "hype" ? { hype: true, role: options.role } : {}),
+    ...(options.purpose ? { hype: true, role: options.role } : {}), ...(options.purpose === "news" ? { news: true } : {}),
   };
   if (tabletVoiceInUse() && !line.role) {
     // Cleared while the line before it is said, so the tablet starts the moment it's its turn.

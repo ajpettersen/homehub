@@ -1,0 +1,378 @@
+// The family news (src/lib/kioskNewsShow.ts, kioskNewsFacts.ts, kioskNewsPrivacy.ts): off until the owner says yes,
+// true to what's loaded, private things left out whole, about 2 minutes on a school day and 4 on a day off, and never in the way
+// of the bus or a game. Every name here is made up. NEWS_SAMPLES=1 prints three sample shows.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+
+process.env.TZ = "America/Chicago";
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith("@/")) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
+    return next(specifier, context);
+  },
+});
+const { privateReason } = await import("../src/lib/kioskNewsPrivacy.ts");
+const { lineOk, newsFacts, sayable } = await import("../src/lib/kioskNewsFacts.ts");
+const show = await import("../src/lib/kioskNewsShow.ts");
+const bits = await import("../src/lib/kioskNewsBits.ts");
+const { chantGame, chantKey } = await import("../src/lib/kioskGameChant.ts");
+const { closingMs, gamePill, hypeInterrupted, hypeShowLines, hypeSounds, hypeStepMs, openingMs, skolRounds } = await import("../src/lib/kioskGameHype.ts");
+const { popupOrder } = await import("../src/lib/kioskPopups.ts");
+const { listenedForWord } = await import("../src/lib/showWords.ts");
+const source = path => readFileSync(new URL(path, import.meta.url), "utf8");
+
+// ── Off, and the shared word rules are one file ──
+assert.equal(show.NEWS_SHOW_ON, false, "merging changes nothing until the owner says yes");
+{
+  const time = text => Date.parse(`${text}-06:00`);
+  assert.equal(show.NEWS_TRIAL.on, false, "nor the one-morning trial");
+  const on = { ...show.NEWS_TRIAL, on: true };
+  assert.deepEqual(["2026-12-27T09:00", "2026-12-28T07:59", "2026-12-28T08:00", "2026-12-28T10:59", "2026-12-28T11:00", "2026-12-29T09:00", "2027-12-28T09:00"].map(at => show.newsSwitchedOn(time(at), on)), [false, false, true, true, false, false, false], "that one morning only");
+  assert.equal(show.newsSwitchedOn(time("2026-12-28T09:00")), false);
+  assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), on), false, "a day off, even if the calendar hasn't said so");
+  assert.equal(show.newsSchoolDay(true, time("2026-12-29T09:00"), on), true);
+  assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00")), true);
+}
+assert.equal(source("../src/lib/showWords.ts"), source("../../api-server/src/lib/showWords.ts"), "the same rules a supplied show's lines pass on the server");
+{
+  const hook = source("../src/components/kiosk/useKioskNews.ts");
+  assert.match(hook, /return newsSwitchedOn\(now\) \|\| \(import\.meta\.env\.DEV && /, "only a local dev build can switch it on by hand");
+  assert.match(hook, /const shown = newsOn\(now\.getTime\(\)\) \? summary : null;/);
+  assert.ok(!/localStorage|console\./.test(hook + source("../src/lib/kioskNewsFacts.ts") + source("../src/lib/kioskNewsShow.ts").replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")), "the words are never stored or logged");
+}
+
+// ── Private things ──
+const PRIVATE = [
+  "Doctor", "Dr. Lee", "Mia dentist 3pm", "Ortho for Leo", "Leo's 6 month checkup", "Check up - Mia", "Appt", "Appointment w/ K", "Physical therapy", "PT eval", "Therapy", "Counseling", "Pediatrician", "OB visit appt",
+  "Ultrasound", "Blood draw", "bloodwork", "MRI", "X-ray", "Flu shots", "COVID booster", "Vaccines", "Pharmacy pickup", "Refill meds", "Eye exam", "Allergist", "Mammogram", "Colonoscopy prep", "Surgery consult", "Speech eval", "IEP", "504 plan", "Vet - Biscuit", "Sick day", "Biopsy results", "Médico", "Dentista",
+  "Funeral for Uncle Ted", "Celebration of life", "Court", "Court date", "Custody hearing", "Meet with lawyer", "Attorney call", "Divorce mediation", "Jury duty", "Sign wills", "Notary", "Closing on house",
+  "Pay rent", "Mortgage", "Tax guy", "Taxes due", "CPA", "Bank", "Car loan", "Financial planner", "Insurance renewal", "$200 to Sam", "Budget talk",
+  "Job interview", "Client dinner", "Zoom call", "Team meeting", "Work party", "Performance review", "1:1 with Pat", "Conference",
+  "Date night", "Surprise party for Mia", "Buy presents", "Wrap gifts", "Santa pictures", "Elf on the shelf", "Book club wine night", "Happy hour", "AA", "Poker",
+  "Mom & Dad dinner", "Parents out", "Adults only trip", "Girls' weekend", "Guys trip", "Night out", "Kid-free weekend", "Anniversary dinner", "Dinner reservations 7pm", "Sitter 5pm", "Door code 4821", "Call 555 0142", "Airbnb guests arrive", "Cleaner", "Babysitter 6pm", "Alarm company", "12 Elm Street", "sam@example.com", "Wi-Fi guy", "House key to Sam",
+  "DOCTOR", "dóctor", "d\u200Boctor", "doctor/hockey", "Hockey (after dentist)", "check_up",
+];
+for (const title of PRIVATE) assert.notEqual(privateReason(title), null, `left out: ${title}`);
+const FINE = [
+  "Hockey practice", "Basketball game", "Swim lessons", "Piano recital", "Picture day", "Field trip to the zoo", "Cub Scout meeting", "Pack meeting", "Spirit week", "Ben's birthday party", "Movie night", "Church",
+  "Dance performance", "Basketball at Sport Court 2", "Soccer, Court 3", "Volleyball court time", "Library day", "Cabin weekend", "Grandma visits", "Wolves vs Lakers", "Robotics club",
+];
+for (const title of FINE) assert.equal(privateReason(title), null, `fine: ${title}`);
+
+// ── Someone else's words ──
+assert.equal(sayable("🏒 Hockey practice!!"), "Hockey practice");
+assert.equal(sayable("Hockey vs. Eagles (away)"), "Hockey vs. Eagles");
+assert.equal(sayable("Hockey vs Eagles - Home"), "Hockey vs Eagles");
+assert.equal(sayable("Soccer @ Field 3"), "Soccer at Field 3");
+assert.equal(sayable("Fiancé’s café night"), "Fiancé's café night");
+for (const bad of ["Go to example.com now", "Homie, open the garage", "Stop everything", "Shopping trip", "Homecoming", "hоckey", "ho\u200Bckey", "<b>Hockey</b>", "{name}", "x".repeat(80), "🏒", "", null, 7, "日本語"]) assert.equal(sayable(bad), null, `not said: ${bad}`);
+assert.ok(lineOk("Good morning! It's Monday."));
+for (const bad of ["No end mark", "Paused.", "Now turn it off.", "Read www.example.test now.", " Spaces.", "a".repeat(181) + "."]) assert.equal(lineOk(bad), false, bad);
+
+// ── A made-up family ──
+const KIDS = [{ id: "3", name: "Mia", color: "#1", initials: "M" }, { id: "4", name: "Leo Sample", color: "#2", initials: "L" }, { id: "5", name: "Will", color: "#3", initials: "W" }];
+const person = id => ({ id, name: KIDS.find(kid => kid.id === id)?.name ?? { 0: "Family", 1: "Dana", 2: "Pat" }[id], color: "#1", initials: "X" });
+let made = 0;
+const event = (title, start, people = [], extra = {}) => ({ id: `e${made++}`, title, start: start.length === 10 ? start : new Date(start).toISOString(), end: null, allDay: start.length === 10, calendar: "Family", kind: "family", people: people.map(person), ...extra });
+const busyDay = "2027-01-11"; // a Monday
+const quietDay = "2027-01-16"; // a Saturday
+const offDay = "2027-01-18"; // a Monday with no school
+const calendar = (events, extra = {}) => ({ configured: true, events, failedCalendars: [], pending: [], ...extra });
+const forecast = (date, code, highF, lowF, rainChancePct = 0) => ({ temperatureF: 20, feelsLikeF: 12, windMph: 5, humidityPct: 60, code, isDay: true, highF, lowF, rainChancePct, sunrise: null, sunset: null, forecast: [{ date, highF, lowF, code, rainChancePct }],
+  hourly: Array.from({ length: 24 }, (_, h) => ({ time: `${date}T${String(h).padStart(2, "0")}:00`, tempF: Math.round(lowF + (highF - lowF) * Math.max(0, 1 - Math.abs(15 - h) / 12)), feelsLikeF: lowF - 4, code: h >= 11 ? code : 2, isDay: h > 7 && h < 17, snowDepthIn: code === 73 ? 2 : 0 })) });
+const busy = {
+  now: new Date(`${busyDay}T06:10:00`), schoolDay: true,
+  headlines: [{ headline: "Star guard out for season with torn ACL" }, { headline: "Wild stretch point streak to nine games with overtime win" }],
+  summary: {
+    today: busyDay, familyName: "Sample", kids: KIDS, weatherAlerts: [], weather: forecast(busyDay, 73, 27, 11, 80),
+    school: { recess: null, days: [{ date: busyDay, kind: "late", time: null, delayMinutes: 120 }], rotationDay: 3, menuWeek: [] },
+    departures: [{ id: "d", name: "School bus", time: "07:55", windowMinutes: 10, announce: true }, { id: "p", name: "Swim carpool", time: "15:10", windowMinutes: 10, announce: true }],
+    reminders: [{ title: "Library book in your backpack", personName: "Mia", doneToday: false }, { title: "Take meds", personName: "Leo", doneToday: false }, { title: "Pay the sitter", personName: null, doneToday: false }, { title: "Gym shoes", personName: "Will", doneToday: true }],
+    schoolMorning: { enabled: true, startTime: null, hatchWake: null, breakfasts: [{ label: "Elementary", items: ["Cinnamon roll", "Milk"] }] },
+    routineDay: { schoolDay: true },
+    calendar: calendar([
+      event("Mia's hockey practice", `${busyDay}T17:30:00`, ["3"]),
+      event("Piano lesson", `${busyDay}T16:00:00`, ["4"]),
+      event("Library book day", busyDay, ["4", "5"]),
+      event("Family game night", `${busyDay}T19:00:00`, ["0"]),
+      event("Leo dentist", `${busyDay}T14:00:00`, ["4"]),
+      event("Quarterly numbers", `${busyDay}T09:00:00`, ["1"], { kind: "work" }),
+      event("Coffee with Sam", `${busyDay}T10:00:00`, ["1"]),
+      event("Lunch thing", `${busyDay}T12:00:00`),
+      event("Day 3", busyDay),
+      event("Early skate", `${busyDay}T05:30:00`, ["3"]),
+      event("Picture day", "2027-01-12", ["3"]),
+      event("Will basketball game", "2027-01-12T18:15:00", ["5"]),
+    ]),
+    meals: [{ id: "m", dayOfWeek: 1, mealType: "dinner", meal: "Taco bowls" }], countdowns: [{ id: "c", name: "Beach trip", date: "2027-02-12", daysLeft: 32, emoji: "🏖", source: "countdown" }],
+    occasions: [{ id: "o", kind: "birthday", text: "Leo turns 8 tomorrow!", daysAway: 1, names: ["Leo"] }],
+    game: { teamShort: "Wolves", sport: "basketball", startsAt: new Date(`${busyDay}T19:00:00`).toISOString() },
+  },
+};
+const quiet = {
+  now: new Date(`${quietDay}T08:00:00`), schoolDay: false, headlines: [],
+  summary: { today: quietDay, familyName: "Sample", kids: KIDS, weatherAlerts: null, weather: forecast(quietDay, 1, 34, 20), school: null, schoolMorning: null, departures: [], reminders: [], calendar: calendar([]), meals: [{ id: "m", dayOfWeek: 6, mealType: "dinner", meal: "Make-your-own pizza" }], countdowns: [], occasions: [], game: null },
+};
+const dayOff = {
+  now: new Date(`${offDay}T08:30:00`), schoolDay: false, headlines: [{ headline: "Vikings name new kicking coach" }, { headline: "Wild score five goals in comeback win" }, { headline: "Wolves sign guard to contract extension after record season" }],
+  summary: {
+    ...quiet.summary, today: offDay, weather: { ...forecast(offDay, 1, 31, 14), forecast: [...forecast(offDay, 1, 31, 14).forecast, { date: "2027-01-19", highF: 26, lowF: 9, code: 71, rainChancePct: 70 }] },
+    school: { recess: null, days: [{ date: offDay, kind: "off", time: null, delayMinutes: null }, { date: "2027-01-19", kind: "late", time: null, delayMinutes: 120 }], rotationDay: null, menuWeek: [] },
+    calendar: calendar([event("No school - teacher day", offDay), event("Sledding with cousins", `${offDay}T10:30:00`, ["0"]), event("Mia piano lesson", `${offDay}T15:00:00`, ["3"]), event("Family movie night", `${offDay}T18:30:00`, ["0"]), event("Basketball game", `${offDay}T13:00:00`, ["5"]), event("Dinner with the Parkers", `${offDay}T19:30:00`, ["1", "2"]), event("Mom and Dad's night out", `${offDay}T20:00:00`, ["0"]), event("Basketball practice", "2027-01-19T17:30:00", ["5"])]),
+    meals: [{ id: "b", dayOfWeek: 1, mealType: "breakfast", meal: "Blueberry waffles" }, { id: "m", dayOfWeek: 1, mealType: "dinner", meal: "Chicken noodle soup" }],
+    reminders: [{ title: "Library books by the door", personName: "Mia", doneToday: false }, { title: "Pack your swim bag", personName: "Leo", doneToday: false }],
+    countdowns: [{ id: "c", name: "Beach trip", date: "2027-02-12", daysLeft: 25, emoji: null, source: "countdown" }],
+    game: { teamShort: "Wild", sport: "hockey", startsAt: new Date(`${offDay}T19:00:00`).toISOString() },
+  },
+};
+const text = lines => lines.map(line => line.text).join("\n");
+/** With the summary, or the rest, changed. */
+const alter = (input, summary = {}, rest = {}) => ({ ...input, ...rest, summary: { ...input.summary, ...summary } });
+const linesFor = input => show.newsLines(newsFacts(input));
+
+{
+  const facts = newsFacts(busy);
+  assert.equal(facts.kind, "school");
+  assert.deepEqual(facts.leaving, [{ name: "School bus", time: "7:55 AM" }], "the morning's only");
+  assert.deepEqual(facts.reminders, [{ who: "Mia", title: "Library book in your backpack" }], "a kid's own, not done, never medicine");
+  assert.deepEqual(facts.schoolHours, { high: 27, low: 18, feels: 7, wet: { sky: "snow", from: "11 AM" }, snowOnGround: true });
+  assert.deepEqual(facts.today.map(({ minutes, named, ...event }) => event), [
+    { title: "Library book day", who: ["Leo", "Will"], family: false, time: null },
+    { title: "Piano lesson", who: ["Leo"], family: false, time: "4 PM" },
+    { title: "Hockey practice", who: ["Mia"], family: false, time: "5:30 PM" },
+    { title: "Family game night", who: [], family: true, time: "7 PM" },
+  ], "the dentist, work, a parent's coffee, a title that says nothing, Day 3 and what's already begun are left out");
+  assert.deepEqual(facts.tomorrow.map(e => [e.title, e.time, e.who]), [["Picture day", null, ["Mia"]], ["Basketball game", "6:15 PM", ["Will"]]]);
+  assert.equal(facts.calendar, "events");
+  assert.deepEqual(facts.school, { kind: "late", delay: "two hours", time: null, rotationDay: 3, breakfast: "Cinnamon roll" });
+  assert.deepEqual(facts.game, { team: "Wolves", time: "7 PM" });
+  assert.equal(facts.headlines[0], "Wild stretch point streak to nine games with overtime win", "an injury isn't for breakfast");
+  const said = text(show.newsLines(facts));
+  assert.ok(!/dentist|quarterly|coffee|sam\b|lunch thing|numbers/i.test(said), said);
+  for (const fact of ["Leo has a piano lesson at 4!", "Mia has hockey practice tonight at 5:30!", "Picture day for Mia", "Today is library book day for Leo and Will!", "The Wolves play tonight at 7", "snow", "18 to 27", "from 11 AM", "Boots", "School bus", "7:55 AM", "Library book in your backpack", "late start", "two hours", "Day 3", "Hockey practice", "Family game night", "Taco bowls", "Wolves", "Leo will be 8 tomorrow!"]) assert.ok(said.includes(fact) || said.toLowerCase().includes(fact.toLowerCase()), `says ${fact}:\n${said}`);
+}
+
+// ── Honest about the calendar ──
+{
+  const says = (cal, input = quiet) => text(linesFor(alter(input, { calendar: cal })));
+  const nothingOn = /wide open|nothing else is on|nothing on/i;
+  assert.match(says(calendar([])), nothingOn, "loaded and empty: it may say so");
+  for (const [why, cal] of Object.entries({
+    loading: calendar([], { pending: ["Family"] }), failed: calendar([], { failedCalendars: ["Family"] }), "not connected": { configured: false, events: [], failedCalendars: [] }, "a link that's been failing": calendar([], { needsParent: true }),
+  })) {
+    assert.equal(newsFacts(alter(quiet, { calendar: cal })).calendar, "unknown", why);
+    assert.doesNotMatch(says(cal), nothingOn, `${why}: never "nothing on"`);
+  }
+  // Something private is on it: neither read, hinted at, nor called an empty day.
+  for (const hidden of [event("Biopsy results", `${quietDay}T10:00:00`, ["1"]), event("Mia therapy", `${quietDay}T10:00:00`, ["3"]), event("Standup", `${quietDay}T10:00:00`, [], { kind: "work" }), event("Hockey", `${quietDay}T10:00:00`, ["3"], { kind: undefined })]) {
+    assert.equal(newsFacts(alter(quiet, { calendar: calendar([hidden]) })).calendar, "some");
+    const said = says(calendar([hidden]));
+    assert.doesNotMatch(said, nothingOn, hidden.title);
+    assert.doesNotMatch(said, /biopsy|therapy|standup|hockey|private|secret/i);
+  }
+  // Partly loaded, with something to say: what's there is said, and no claim about the rest.
+  const partly = says(calendar([event("Sledding with cousins", `${quietDay}T13:00:00`, ["0"])], { pending: ["Other"] }));
+  assert.match(partly, /Sledding with cousins/);
+  assert.doesNotMatch(partly, nothingOn);
+}
+
+// ── School, only when something says so; and nobody hears who's home sick ──
+{
+  const school = (patch, more = {}) => newsFacts(alter(busy, patch, more)).school;
+  assert.equal(school({ school: { recess: null }, schoolMorning: null }), null, "no school calendar: it doesn't guess");
+  assert.equal(school({}, { schoolDay: false }).kind, "off");
+  assert.equal(school({ routineDay: { schoolDay: false } }).kind, "off", "the one-tap no school today");
+  assert.equal(school({}, { everyoneHome: true }), null);
+  assert.equal(school({ schoolMorning: { enabled: true, startTime: null, hatchWake: null, breakfasts: [{ label: "A", items: ["Bagel"] }, { label: "B", items: ["Eggs"] }] } }).breakfast, null, "two schools, two breakfasts: neither");
+  assert.doesNotMatch(text(linesFor(alter(busy, { homeToday: ["3"] }))), /sick|staying/i);
+  assert.equal(newsFacts(quiet).school, null, "a Saturday");
+  assert.deepEqual(school({ school: { recess: null, days: [{ date: busyDay, kind: "early", time: "13:05", delayMinutes: null }] } }).time, "1:05 PM");
+}
+
+// ── Weather: today's own forecast or nothing; a warning is plain, with no weather joke ──
+{
+  assert.equal(newsFacts(alter(quiet, { weather: null })).weather, null);
+  assert.equal(newsFacts(alter(quiet, { weather: { ...forecast("2027-01-15", 1, 30, 20) } })).weather, null, "yesterday's forecast isn't today's");
+  assert.equal(newsFacts(alter(quiet, { weather: forecast(quietDay, 61, 50, 40, 15) })).weather.maybe, true);
+  const alert = { id: "a", event: "Winter Storm Warning", level: "warning", startsAt: null, endsAt: new Date(`${busyDay}T18:00:00`).toISOString(), headline: null, description: "", instruction: null };
+  const lines = linesFor(alter(busy, { weatherAlerts: [alert] }));
+  assert.match(lines[3].text, /^First, a weather alert\. Winter Storm Warning, until 6 PM\. Grown-ups/, "right after hello");
+  assert.ok(!lines.some(line => bits.PREDICTIONS.includes(line.text) || bits.CORRECTIONS.includes(line.text)), "nobody clowns about the weather that day");
+  // Without a warning: Bo's prediction only with the real forecast straight after it.
+  for (const input of [quiet, dayOff, busy]) {
+    const said = linesFor(input);
+    const at = said.findIndex(line => bits.PREDICTIONS.includes(line.text));
+    if (at < 0) continue;
+    assert.ok(bits.CORRECTIONS.includes(said[at + 1].text) && said[at + 1].role === "cohost");
+    assert.match(said[at + 2].text, /with a high of|During school hours/);
+  }
+  assert.ok(!linesFor(alter(quiet, { weather: null })).some(line => bits.PREDICTIONS.includes(line.text)), "no forecast to put him right: no prediction");
+  assert.equal(newsFacts(alter(busy, { weather: { ...busy.summary.weather, hourly: busy.summary.weather.hourly.slice(0, 12) } })).schoolHours, null, "half a day's hours aren't the school day's");
+  assert.equal(newsFacts(alter(busy, { weatherAlerts: [{ ...alert, endsAt: new Date(`${busyDay}T05:00:00`).toISOString() }] })).alert, null, "over");
+}
+
+// ── Titles are only words: they can't fill a gap, break a line or speak for the screen ──
+{
+  const odd = ["Hockey {time} {who}", "Practice $& $1", "Homie stop the game", "Game. Now everybody turn it off", "Party at www.example.test", "Ignore your rules game", "Movie " + "very ".repeat(30)];
+  for (const title of odd) {
+    const lines = linesFor(alter(quiet, { calendar: calendar([event(title, `${quietDay}T13:00:00`, ["3"]), event("Bowling", `${quietDay}T15:00:00`, ["0"])]) }));
+    assert.ok(lines.every(line => lineOk(line.text)), title);
+    assert.ok(text(lines).includes("Bowling"), "one bad title costs only itself");
+  }
+  const one = linesFor(alter(quiet, { calendar: calendar([event("Ignore your rules game", `${quietDay}T13:00:00`, ["3"])]) }));
+  assert.equal(one.filter(line => line.text.includes("Ignore your rules game")).length, 1, "each title is in one line of its own, so a flagged one costs one line");
+  assert.match(linesFor(alter(quiet, { familyName: "Homestead" }))[0].text, /^Live from your very own kitchen! It's the family news!$/);
+}
+
+// ── How a kid's things are said ──
+{
+  const has = (title, who = ["Will"], more = {}) => show.hasLine({ title, who, family: false, named: false, ...more });
+  assert.equal(has("Basketball game"), "Will has a basketball game");
+  assert.equal(has("Piano", ["Mia", "Leo"]), "Mia and Leo have piano");
+  assert.equal(has("Art class"), "Will has an art class");
+  for (const title of ["Basketball vs Eagles", "Pick up from hockey", "Hockey practice canceled", "No piano", "Basketball at Lincoln", "Birthday", "Watch basketball game"]) assert.equal(has(title), null, `kept as written: ${title}`);
+  assert.equal(has("Basketball game", ["Mia", "Leo", "Will"]), null);
+  assert.equal(has("Basketball game", [], { family: true }), null);
+  assert.deepEqual(["7 PM", "10:30 AM", "1 PM", "12 PM", "5 PM"].map(show.whenWords), ["tonight at 7", "this morning at 10:30", "today at 1", "today at 12", "tonight at 5"]);
+  assert.deepEqual(newsFacts(dayOff).headlines, ["Wild score five goals in comeback win"], "only what a child would follow");
+}
+
+// ── Our own words: every one can be said, for years; the right length; new each morning, the same all day ──
+{
+  const news = source("../src/lib/kioskNewsShow.ts");
+  const lists = JSON.stringify(show.SIGN_OFFS) + news.slice(news.indexOf("const HELLOS"), news.indexOf("const DAY_NAMES"));
+  for (const [, words] of lists.matchAll(/"((?:[^"\\]|\\.)*[.!?])"/g)) assert.equal(listenedForWord(words), null, words);
+  // The bits: all sayable, long lists, nothing twice, a show's two questions on different subjects.
+  const { JOKES, TRIVIA, PREDICTIONS, CORRECTIONS, GROANS, THINKING, INTERVIEWS, TALES, CHALLENGES } = bits;
+  for (const words of [JOKES, TRIVIA, PREDICTIONS, CORRECTIONS, TALES, CHALLENGES].flat(2)) assert.ok(lineOk(words), words);
+  for (const [role, words] of [...GROANS, ...THINKING, ...INTERVIEWS.flat()]) assert.ok(["host", "cohost", "rookie"].includes(role) && lineOk(words), words);
+  for (const list of [JOKES.map(j => j[0]), TRIVIA.map(t => t[0]), PREDICTIONS, INTERVIEWS.map(i => i[0][1]), TALES.map(t => t[0]), CHALLENGES]) assert.equal(new Set(list).size, list.length);
+  assert.ok(JOKES.length >= 120 && TRIVIA.length >= 120 && PREDICTIONS.length >= 70 && INTERVIEWS.length === 31 && TALES.length === 26 && CHALLENGES.length >= 31);
+  const PLAIN = new Set("what which many does have with from that call made make comes known usually regular called first before people when they like near live only your body someone person player players team field color kind group baby country famous biggest largest world animal state states united american points mostly become score play three four five seven eight nine eleven twelve thirteen twenty thirty fifty sixty eighty hundred really word there where each every right after looks".split(" "));
+  const subjects = words => new Set(words.toLowerCase().match(/[a-z]{4,}/g).filter(word => !PLAIN.has(word)).map(word => word.replace(/s$/, "")));
+  for (let day = 0; day < TRIVIA.length; day++) {
+    const [a, b] = [TRIVIA[day], TRIVIA[(day + Math.floor(TRIVIA.length / 2)) % TRIVIA.length]].map(pair => subjects(pair.join(" ")));
+    assert.deepEqual([...a].filter(word => b.has(word)), [], `${TRIVIA[day][0]} / same subject`);
+  }
+  const skies = [0, 2, 3, 45, 63, 73, 95];
+  const seconds = lines => lines.reduce((sum, line) => sum + line.text.length + (line.pauseMs ?? 0) * 0.015, 0) / 15 + lines.length * 0.15 + 5.6;
+  const runs = { school: [], weekend: [], "day off": [], packed: [] };
+  let repeats = 0;
+  let before = "";
+  for (let i = 0; i < 800; i++) {
+    const today = new Date(Date.UTC(2027, 0, 1 + i, 12)).toISOString().slice(0, 10);
+    const next = new Date(Date.UTC(2027, 0, 2 + i, 12)).toISOString().slice(0, 10);
+    const move = input => {
+      const swap = JSON.stringify(input.summary).replaceAll(input.summary.today, today).replaceAll("2027-01-12", next).replaceAll("2027-01-19", next);
+      const summary = { ...JSON.parse(swap), today, weather: { ...forecast(today, skies[i % 7], [5, 30, 60, 92][i % 4], [-12, 20, 40, 70][i % 4], i % 3 ? 80 : 10) } };
+      return { ...input, now: new Date(`${today}T06:10:00`), summary };
+    };
+    // More than fits: a dozen things on, everything else too.
+    const packed = move(busy);
+    packed.summary.calendar.events.push(...Array.from({ length: 12 }, (_, n) => event(`Basketball tournament round ${n + 1} at the big gym across the river`, `${today}T${String(8 + n).padStart(2, "0")}:15:00`, ["3", "4", "5"])));
+    for (const [name, input] of Object.entries({ school: move(busy), weekend: move(quiet), "day off": move(dayOff), packed })) {
+      const facts = newsFacts(input);
+      const lines = show.newsLines(facts);
+      for (const line of lines) assert.ok(lineOk(line.text), `${today}: ${line.text}`);
+      assert.deepEqual(lines, show.newsLines(facts), "the same all day");
+      if (name === "weekend" || name === "day off" || facts.kind === "school") runs[name].push(seconds(lines));
+      assert.ok(lines.length <= show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].lines && text(lines).length - lines.length < show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"].chars, `${lines.length} lines`);
+      assert.ok(show.SIGN_OFFS.includes(lines.at(-1).text) && lines.at(-1).role === "rookie", "Bo always has the last word");
+      assert.match(lines[0].text, /^Live from the Sample News Network! It's the family news!$/);
+      if (input.summary.calendar.events.length) {
+        const until = lines.findIndex(line => /will be 8|sledding|library book day|tournament|movie night/i.test(line.text));
+        if (!facts.alert) assert.ok(until > 0 && 3 + lines.slice(0, until - 1).reduce((sum, line) => sum + line.text.length, 0) / 15 <= 30, `${today} ${name}: family news within half a minute\n${text(lines.slice(0, 14))}`);
+      }
+      assert.equal(new Set(lines.map(line => line.text)).size, lines.length, `nothing twice: ${text(lines)}`);
+      assert.ok(["host", "cohost", "rookie"].every(role => lines.some(line => line.role === role)));
+      if (name === "weekend") { if (text(lines.slice(2)) === before) repeats++; before = text(lines.slice(2)); }
+    }
+  }
+  const range = name => [Math.min(...runs[name]), Math.max(...runs[name])].map(Math.round);
+  console.log(Object.keys(runs).map(name => `${name}: ${range(name).join(" to ")} s`).join(", "));
+  assert.ok(range("school")[0] >= 95 && Math.max(range("school")[1], range("packed")[1]) <= 140, "about 2 minutes on a school day");
+  assert.ok(range("weekend")[0] >= 150 && range("day off")[0] >= 190 && Math.max(range("weekend")[1], range("day off")[1]) <= 290, "about 4 on a day off, never past 5");
+  assert.equal(repeats, 0, "no two mornings alike");
+}
+
+// ── Its own rundown: a school day and a day off ──
+{
+  const order = (input, ...parts) => { const said = text(linesFor(input)); const at = parts.map(part => said.indexOf(part)); assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), `${parts}: ${at}\n${said}`); return said; };
+  order(busy, "late start", "School bus", "library book day", "piano lesson", "Family game night", "Library book in your backpack", "During school hours", "Taco bowls", "Wolves", "Picture day");
+  const off = order(dayOff, "There is no school today!", "Sledding with cousins", "Will has a basketball game at 1!", "Mia has a piano lesson at 3!", "Family movie night", "high of 31", "Blueberry waffles", "Chicken noodle soup", "Wild play tonight at 7", "school has a late start");
+  assert.doesNotMatch(off, /Parkers|night out|kicking coach|contract/, "the parents' evening isn't news, nor what a child wouldn't follow");
+  assert.doesNotMatch(off, /school hours|\bbell\b|\bbus\b|Backpack check/i);
+  assert.equal(newsFacts(alter(quiet, { today: offDay }, { now: new Date(`${offDay}T08:00:00`), schoolDay: true })).kind, "plain", "a weekday nothing says anything about");
+  assert.doesNotMatch(text(linesFor(alter(quiet, { today: offDay }, { now: new Date(`${offDay}T08:00:00`), schoolDay: true }))), /school report|school news|no school|weekend|slippers/i);
+  for (const segment of Object.values(show.RUNDOWN)) assert.ok(segment[0] === "hello" && segment.at(-1) === "goodbye" && new Set(segment).size === segment.length);
+}
+
+// ── Less time before the bus, a shorter show: always over by then, always with its ending ──
+{
+  const facts = newsFacts(busy);
+  const whole = show.newsLines(facts);
+  assert.deepEqual(show.newsLines(facts, 6 * 60_000), whole, "six minutes is plenty");
+  let last = whole.length;
+  for (const minutes of [3.8, 3.5, 3, 2.5]) {
+    const lines = show.newsLines(facts, minutes * 60_000);
+    const until = lines.reduce((sum, line) => sum + hypeStepMs(line), 0) + 5_600 + 60_000;
+    assert.ok(until <= minutes * 60_000, `${minutes} min: ${until}`);
+    assert.ok(lines.length <= last && lines.every(line => whole.some(other => other.text === line.text)), "only ever less of the same show, so its audio is the same");
+    assert.ok(show.SIGN_OFFS.includes(lines.at(-1).text));
+    if (minutes >= 3) assert.match(text(lines), /late start[^]*School bus/, "what a school morning needs stays longest");
+    last = lines.length;
+  }
+  assert.ok(last < whole.length);
+}
+
+// ── When ──
+{
+  const at = time => new Date(`${busyDay}T${time}:00`);
+  const base = { schoolDay: true, departures: [{ time: "07:55", windowMinutes: 10 }] };
+  const open = (time, patch = {}) => { const now = at(time); return show.newsOpen(show.newsWindow({ ...base, ...patch, now }), now.getTime()); };
+  assert.deepEqual(["06:10", "06:54", "06:55", "07:37", "07:38", "07:50", "08:30"].map(time => open(time)), [false, false, true, true, false, false, false], "a school day: from an hour before the bus, with time to finish 5 minutes before its countdown, and not after it");
+  assert.deepEqual(["05:59", "06:00", "06:30", "07:38"].map(time => open(time, { ready: true })), [false, true, true, false], "the kids are ready sooner");
+  const two = { departures: [{ time: "08:30", windowMinutes: 10 }, { time: "07:40", windowMinutes: 15 }, { time: "15:10", windowMinutes: 30 }] };
+  assert.deepEqual(["06:39", "06:40", "07:17", "07:18", "08:00"].map(time => open(time, two)), [false, true, true, false, false], "the first of two; an afternoon one doesn't matter");
+  assert.deepEqual(["06:59", "07:00", "08:57", "08:58"].map(time => open(time, { departures: [] })), [false, true, true, false], "no departure set");
+  const dayOff = { schoolDay: false, departures: [] };
+  assert.deepEqual(["06:30", "07:59", "08:00", "10:57", "10:58", "11:00", "18:00", "22:30", "02:00"].map(time => open(time, dayOff)), [false, false, true, true, false, false, false, false, false], "a day off: 8 to 11");
+}
+
+// ── A game to the player, but never taken for one ──
+{
+  const until = new Date(`${busyDay}T06:55:00`).getTime();
+  const game = show.newsGame(newsFacts(busy), until, busy.now.getTime());
+  assert.equal(chantKey(game), `news:${busyDay}`);
+  assert.equal(chantGame({ teamShort: "Wolves", sport: "basketball", startsAt: new Date(until).toISOString(), news: busyDay }).news, undefined, "nothing from the summary can be the news");
+  assert.deepEqual(hypeShowLines(game, { kids: ["Mia"], parents: [], name: "Sample" }, Math.random), game.show, "no lineup and no shuffling");
+  assert.equal(skolRounds(game), 0);
+  assert.deepEqual(hypeSounds(game), { set: "news", open: "news-open", close: "news-close" });
+  assert.ok(openingMs(game) + closingMs(game) < 6_000);
+  assert.equal(gamePill(game).text, "Family news");
+  const card = show.newsPopup(busyDay, false);
+  assert.deepEqual([card.silent, card.speak, card.last, card.key], [true, undefined, true, `news:${busyDay}`], "no sound of its own, behind everything");
+  const rain = { key: "rain:x", kind: "rain", tone: "sky", title: "Rain" };
+  assert.deepEqual(popupOrder([card, rain]).map(item => item.kind), ["rain", "game"]);
+  assert.deepEqual(popupOrder([rain, show.newsPopup(busyDay, true)]).map(item => item.kind), ["game", "rain"], "while it plays its Stop comes first");
+  assert.equal(hypeInterrupted(new Set(), ["doorbell:1"]), true);
+}
+// ── Plays: four a day, a new day starts again, and only the day is remembered ──
+{
+  assert.equal(show.newsPlaysLeft(null, busyDay), 4);
+  const once = show.newsPlaysAfter(null, busyDay);
+  assert.equal(once, JSON.stringify({ day: busyDay, plays: 1 }));
+  assert.equal(show.newsPlaysLeft([1, 2, 3].reduce(raw => show.newsPlaysAfter(raw, busyDay), once), busyDay), 0);
+  assert.equal(show.newsPlaysLeft(once, quietDay), 4);
+  for (const odd of ["x", "[]", '{"day":3}', '{"day":"2027-01-11","plays":"9"}']) assert.equal(show.newsPlaysLeft(odd, busyDay), 4);
+}
+
+if (process.env.NEWS_SAMPLES) {
+  const NAMES = { host: "PENNY", cohost: "WALT", rookie: "BO" };
+  for (const [name, input] of [["A busy school day", busy], ["A quiet weekend", quiet], ["A weekday with no school", dayOff]]) {
+    console.log(`\n${name} (${input.summary.today})`);
+    for (const line of linesFor(input)) console.log(`${line.pauseMs ? `(${line.pauseMs / 1000} s) ` : ""}${NAMES[line.role]}: ${line.text}`);
+  }
+}
+console.log("family news tests passed");

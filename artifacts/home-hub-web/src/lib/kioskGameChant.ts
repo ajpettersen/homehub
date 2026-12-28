@@ -29,11 +29,14 @@ export interface ChantGame {
   show?: ShowLine[];
   /** Not a game: the one-day sample (lib/kioskHypeSample.ts). Only that file sets it; nothing from the summary can. */
   sample?: true;
+  /** Not a game: the family news for this day (lib/kioskNewsShow.ts), `show` its lines and `at` the end of its window. Only that file sets it. */
+  news?: string;
 }
 
 export type ShowRole = "host" | "cohost" | "rookie";
 const isShowRole = (value: unknown): value is ShowRole => value === "host" || value === "cohost" || value === "rookie";
-export interface ShowLine { role: ShowRole; text: string }
+/** `pauseMs`: a quiet moment before it (the news's own jokes and trivia only; nothing supplied has one). */
+export interface ShowLine { role: ShowRole; text: string; pauseMs?: number }
 
 /** The server's limits (lib/gameShowRules.ts), checked again: a show that isn't quite right is no show. */
 function showLines(value: unknown): ShowLine[] | null {
@@ -77,6 +80,7 @@ export function chantGame(value: unknown): ChantGame | null {
 
 /** One per game: the team and its start. */
 export function chantKey(game: ChantGame): string {
+  if (game.news) return `news:${game.news}`;
   return game.sample ? "sample:pregame-show" : `game:${game.teamShort}:${game.startsAt}`;
 }
 

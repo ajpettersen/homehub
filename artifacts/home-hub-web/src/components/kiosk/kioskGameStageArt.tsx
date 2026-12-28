@@ -64,7 +64,7 @@ export const PennyBody = memo(function PennyBody() {
   return (
     <Layer>
       <path d="M130 640v-80q-6-170 92-176h36q98 6 92 176v80z" fill="#17a398" />
-      <path d="M262 384q92 8 88 176v80h-46v-80q8-110-42-176z" fill="#0e7c74" />
+      <path d="M262 384q92 8 88 176v110h-46v-80q8-110-42-176z" fill="#0e7c74" />
       <path d="M205 384l35 62 35-62z" fill="#fff" />
       <path d="M240 398l12 14-6 52h-12l-6-52z" fill="#ffc62f" />
       <path d="M132 250q-22-150 108-156 132 4 110 156 26 70-6 112-40 14-60-20h-90q-20 34-62 18-28-42 0-110z" fill="#e2562b" />
@@ -215,8 +215,30 @@ const PAST = 560;
 const ABOVE = 1_200;
 const WIDE = STAGE_W + 2 * PAST;
 
+/** What's behind the family news's desk in the crowd's place: a town at breakfast, some of its windows lit. */
+function Town({ c }: { c: StageColours }) {
+  const house = 105;
+  return (
+    <>
+      <rect x={-PAST} y="176" width={WIDE} height="140" fill="#f6b26b" />
+      <rect x={-PAST} y="176" width={WIDE} height="46" fill="#f9cf8f" />
+      <circle cx="450" cy="262" r="62" fill="#fff1c4" />
+      {Array.from({ length: Math.ceil(WIDE / house) }, (_, i) => {
+        const x = i * house - PAST;
+        const y = 250 - ((i * 5) % 4) * 14;
+        return (
+          <g key={i}>
+            <path d={`M${x} ${y}l${house / 2} -34l${house / 2} 34v110h${-house}z`} fill={i % 2 ? c.wall : c.beam} />
+            {[24, 60].map((dx, w) => <rect key={dx} x={x + dx} y={y + 14} width="20" height="22" rx="3" fill={(i + w) % 3 ? "#ffe9a8" : c.deep} />)}
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
 /** `lift`: how much wall a tall screen shows above the box, in the box's own units; the sign and the lights go up into it. */
-export const StageSet = memo(function StageSet({ c, sport, lift }: { c: StageColours; sport: ChantSport; lift: number }) {
+export const StageSet = memo(function StageSet({ c, sport, lift, news = false }: { c: StageColours; sport: ChantSport; lift: number; news?: boolean }) {
   const floor = STAGE_FLOORS[sport];
   const crowd = [c.beam, c.jersey, c.jerseyDeep, c.accent, c.beam];
   const bigger = 1 + Math.min(0.55, lift / 700);
@@ -234,10 +256,10 @@ export const StageSet = memo(function StageSet({ c, sport, lift }: { c: StageCol
       ))}
       <g transform={`translate(450 ${64 - up}) scale(${bigger})`}>
         <rect x="-210" y="-45" width="420" height="90" rx="10" fill={c.deep} stroke={c.accent} strokeWidth="6" />
-        <SignText x={0} y={2} size={42} max={370} fill={c.accent}>PREGAME SHOW</SignText>
+        <SignText x={0} y={2} size={42} max={370} fill={c.accent}>{news ? "FAMILY NEWS" : "PREGAME SHOW"}</SignText>
       </g>
-      <rect x={-PAST} y="176" width={WIDE} height="140" fill={c.deep} />
-      {[0, 1, 2].map(row => Array.from({ length: Math.ceil(WIDE / 37) }, (_, i) => (
+      {news ? <Town c={c} /> : <rect x={-PAST} y="176" width={WIDE} height="140" fill={c.deep} />}
+      {!news && [0, 1, 2].map(row => Array.from({ length: Math.ceil(WIDE / 37) }, (_, i) => (
         <circle key={`${row}-${i}`} cx={i * 37 + (row % 2) * 18 - PAST} cy={206 + row * 34} r={15 + row * 2} fill={crowd[(i * 7 + row * 3) % 5]} />
       )))}
       <rect x={-PAST} y="306" width={WIDE} height="400" fill={floor.base} />
@@ -272,12 +294,26 @@ function Ball({ sport }: { sport: ChantSport }) {
   return <><circle cx="860" cy="476" r="29" fill="#fff" /><path d="M860 463l13 9-5 15h-16l-5-15zM860 447v16M873 472l15-5M868 487l9 13M852 487l-9 13M847 472l-15-5" stroke="#22262e" strokeWidth="3" fill="#22262e" /></>;
 }
 
+/** The morning paper, on the news desk where a ball would be. */
+function Paper() {
+  return (
+    <>
+      <path d="M822 452h70v54h-70z" fill="#fff" />
+      <path d="M892 460h10v40q0 6-10 6z" fill="#dfe4ee" />
+      <path d="M830 462h54" stroke="#22262e" strokeWidth="7" />
+      <path d="M830 474h24M830 482h24M830 490h24M830 498h54" stroke="#8a93a6" strokeWidth="3" />
+      <rect x="860" y="472" width="24" height="20" fill="#8cd2f4" />
+    </>
+  );
+}
+
 /** Below this size the family's name and "SPORTS NETWORK" take a line each, so a long name stays readable. */
 const ONE_LINE_MIN = 23;
 const DESK_TEXT_W = 520;
 
-export const StageDesk = memo(function StageDesk({ c, sport, family }: { c: StageColours; sport: ChantSport; family: string }) {
+export const StageDesk = memo(function StageDesk({ c, sport, family, news = false }: { c: StageColours; sport: ChantSport; family: string; news?: boolean }) {
   const name = family.toUpperCase();
+  const network = news ? "NEWS NETWORK" : "SPORTS NETWORK";
   const [oneLine, setOneLine] = useState({ name, size: 40 });
   const stacked = oneLine.name === name && oneLine.size < ONE_LINE_MIN;
   return (
@@ -289,15 +325,15 @@ export const StageDesk = memo(function StageDesk({ c, sport, family }: { c: Stag
         {stacked ? (
           <>
             <SignText x={450} y={537} size={31} max={DESK_TEXT_W} fill={c.ink}>{name}</SignText>
-            <SignText x={450} y={569} size={24} max={DESK_TEXT_W} fill={c.ink}>SPORTS NETWORK</SignText>
+            <SignText x={450} y={569} size={24} max={DESK_TEXT_W} fill={c.ink}>{network}</SignText>
           </>
         ) : (
-          <SignText x={450} y={554} size={40} max={DESK_TEXT_W} fill={c.ink} onSize={size => setOneLine({ name, size })}>{`${name} SPORTS NETWORK`}</SignText>
+          <SignText x={450} y={554} size={40} max={DESK_TEXT_W} fill={c.ink} onSize={size => setOneLine({ name, size })}>{`${name} ${network}`}</SignText>
         )}
       </g>
       <path d="M60 452h42l-5 56H65z" fill="#fff" />
       <path d="M96 462q26 0 18 22-6 12-20 10" fill="none" stroke="#fff" strokeWidth="7" />
-      <Ball sport={sport} />
+      {news ? <Paper /> : <Ball sport={sport} />}
     </Layer>
   );
 });

@@ -15,6 +15,7 @@ import { gameHypeMix, holdKioskSound, kioskAudioContext } from "@/lib/kioskAudio
 export type GameSoundCue =
   | "basketball-open" | "basketball-sting" | "basketball-close"
   | "viking-open" | "viking-skol-beat" | "viking-close"
+  | "news-open" | "news-close"
   | "crowd-bed";
 
 /** How long each cue lasts, tail included (ms). */
@@ -25,6 +26,8 @@ export const GAME_SOUND_MS: Record<GameSoundCue, number> = {
   "viking-open": 6_200,
   "viking-skol-beat": 3_000,
   "viking-close": 6_400,
+  "news-open": 3_000,
+  "news-close": 2_600,
   "crowd-bed": 8_000,
 };
 
@@ -145,9 +148,11 @@ export function stopGameSounds(): void {
 
 // ── Making the buffers ──────────────────────────────────────────────────────
 
-const SETS: Record<"viking" | "basketball", GameSoundCue[]> = {
+type SoundSet = "viking" | "basketball" | "news";
+const SETS: Record<SoundSet, GameSoundCue[]> = {
   viking: ["viking-open", "viking-skol-beat", "viking-close"],
   basketball: ["basketball-open", "basketball-sting", "basketball-close"],
+  news: ["news-open", "news-close"],
 };
 
 let made = new Map<GameSoundCue, Promise<AudioBuffer | null>>();
@@ -178,10 +183,10 @@ function gameSoundBuffer(cue: GameSoundCue, rate: number): Promise<AudioBuffer |
  * the first one starts at once. Works while sound is still locked. Safe to
  * call often: each cue is made once.
  */
-export async function prepareGameSounds(set: "viking" | "basketball"): Promise<void> {
+export async function prepareGameSounds(set: SoundSet): Promise<void> {
   const ctx = kioskAudioContext();
   if (!ctx) return;
-  await Promise.all([...SETS[set], "crowd-bed" as const].map(cue => gameSoundBuffer(cue, ctx.sampleRate)));
+  await Promise.all([...SETS[set], ...(set === "news" ? [] : ["crowd-bed" as const])].map(cue => gameSoundBuffer(cue, ctx.sampleRate)));
 }
 
 /** One cue, made from scratch (the playing code keeps them; also used by dev/game-sounds-render.mjs). */
@@ -987,6 +992,30 @@ const RECIPES: Record<GameSoundCue, Recipe> = {
       }
       const last = hit + 6 * BEAT - 0.35;
       buzzer(stage, last, 0.95, 1.25);
+    },
+  },
+  // The family news (lib/kioskNewsShow.ts): our own little tune over a ticking desk clock, about half a game's level.
+  "news-open": {
+    seed: 71, hall: { seconds: 1.1, dark: 2.4, wet: 0.35 }, level: 0.55, ceiling: 0.5,
+    build: stage => {
+      const beat = 0.23;
+      for (let tick = 0; tick < 8; tick++) burst(stage, out(stage, 0.3, 0.05), 0.02 + tick * beat, "highpass", 5200, 0.8, tick % 2 ? 0.5 : 0.9, 0.035);
+      for (const [step, length, notes] of [[0, 0.8, [D4, A4]], [1, 0.8, [G4]], [2, 0.8, [A4]], [4, 0.8, [F4, C5]], [5, 0.8, [D5]]] as const) hornSection(stage, 0.02 + step * beat, length * beat, notes, 0.8, 0.8);
+      bass(stage, 0.02, beat * 2, D2, 0.6);
+      bass(stage, 0.02 + 4 * beat, beat * 2, F2, 0.6);
+      snare(stage, 0.02 + 7 * beat, 0.35);
+      hornSection(stage, 0.02 + 8 * beat, 0.7, [G4, C5, D5], 1, 0.9);
+      bass(stage, 0.02 + 8 * beat, 0.6, G2, 0.7);
+    },
+  },
+  "news-close": {
+    seed: 73, hall: { seconds: 1.1, dark: 2.4, wet: 0.35 }, level: 0.55, ceiling: 0.5,
+    build: stage => {
+      const beat = 0.21;
+      for (let tick = 0; tick < 5; tick++) burst(stage, out(stage, 0.3, 0.05), 0.02 + tick * beat, "highpass", 5200, 0.8, tick % 2 ? 0.5 : 0.9, 0.035);
+      for (const [step, notes] of [[0, [D5]], [1, [C5]], [2, [A4]], [3, [G4]]] as const) hornSection(stage, 0.02 + step * beat, 0.8 * beat, notes, 0.8, 0.8);
+      hornSection(stage, 0.02 + 5 * beat, 0.7, [D4, A4, D5], 1, 0.9);
+      bass(stage, 0.02 + 5 * beat, 0.6, D2, 0.7);
     },
   },
   "crowd-bed": {

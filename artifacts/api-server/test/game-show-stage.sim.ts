@@ -10,10 +10,11 @@
 //   API_PROXY_TARGET=http://127.0.0.1:5078 PORT=5178 BASE_PATH=/ pnpm --filter @workspace/home-hub-web run dev
 //
 // Then open /kiosk, paste artifacts/home-hub-web/dev/kiosk-fake-summary.js in
-// the console with window.__kioskFakeGame = "show" or "show-basketball", and
+// the console with window.__kioskFakeGame = "show" or "show-basketball" (or
+// window.__kioskFakeNews = true for the family news), and
 // window.__kioskShowGaps() lists the quiet between one line and the next.
 import http from "node:http";
-import { HYPE_SPEECH_RULES } from "../src/lib/voiceLimits";
+import { HYPE_SPEECH_RULES, NEWS_SPEECH_RULES } from "../src/lib/voiceLimits";
 import { isShowVoiceRole, showSound, speechSoundId, wavToPcm, type SpeechSound } from "../src/lib/voiceSpeech";
 import { speakLineShared } from "../src/routes/kioskSpeech";
 
@@ -42,7 +43,7 @@ const server = http.createServer(async (req, res) => {
   if (path === "/api/kiosk/summary") return json(200, summary());
   if (path === "/api/kiosk/voice/speech") return json(200, { tablet: false, style: HOMIE.style, sound: speechSoundId(HOMIE) });
   if (path !== "/api/kiosk/voice/speak-stream") return json(404, {});
-  const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { text: string; hype?: boolean; role?: unknown };
+  const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { text: string; hype?: boolean; news?: boolean; role?: unknown };
   const sound = isShowVoiceRole(body.role) ? showSound(body.role) : HOMIE;
   const cancel = new AbortController();
   res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
@@ -50,7 +51,7 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) res.writeHead(200, { "Content-Type": "application/octet-stream", "X-Speech-Voice": speechSoundId(sound), ...(whole ? { "X-Speech-Whole": "1" } : {}) });
   };
   const outcome = await speakLineShared(1, body.text, sound, {
-    checked: false, limits: HYPE_SPEECH_RULES, signal: cancel.signal,
+    checked: false, limits: body.news === true ? NEWS_SPEECH_RULES : HYPE_SPEECH_RULES, signal: cancel.signal,
     onAudio: pcm => { begin(false); res.write(pcm); },
   });
   console.log(`${speechSoundId(sound)}: ${outcome.ok ? `${outcome.ms} ms${outcome.cached ? ", kept" : ""}` : outcome.reason}`);

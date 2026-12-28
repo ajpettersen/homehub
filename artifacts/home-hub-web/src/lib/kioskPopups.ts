@@ -44,6 +44,8 @@ export interface PopupItem {
   showMs?: number;
   /** After every other pop-up, so it never keeps one that matters off the screen (the sample show's card, until it plays). */
   last?: boolean;
+  /** The family news's card (lib/kioskNewsShow.ts): a game's card with a news button and picture. */
+  news?: true;
   /** The vacuum's opaque key (an HMAC, never Roborock's id): its card's buttons act on that vacuum. */
   vacuumKey?: string;
 }
@@ -66,6 +68,8 @@ export interface HomePill {
   label: string;
   /** The pop-up that says the same thing: the pill waits while that's up. */
   popupKey?: string;
+  /** The family news (lib/kioskNewsShow.ts), which takes the game's place. */
+  news?: true;
 }
 
 /**

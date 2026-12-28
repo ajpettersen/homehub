@@ -116,7 +116,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
   const { calm, warm } = useCalm();
   const { line, talking, rookieIn, jumps, up } = stage;
   const c = stageColours(stage.teamShort);
-  const network = networkName(familyName);
+  const network = networkName(familyName, stage.news);
   const [raised, setRaised] = useState(false);
   const who = line?.who ?? null;
   const isTalking = (role: ShowRole) => talking && (who === role || who === "all");
@@ -176,7 +176,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
     <div
       ref={root}
       {...(up ? { "data-kiosk-overlay": "", "data-kiosk-stage": "", role: "dialog", "aria-modal": true } : {})}
-      aria-label={`${network}: the pregame show`}
+      aria-label={`${network}: ${stage.news ? "the family news" : "the pregame show"}`}
       data-stage-calm={calm ? "" : undefined}
       data-testid="kiosk-game-stage"
       className="fixed inset-0 z-[43] flex flex-col overflow-hidden"
@@ -186,12 +186,12 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
       <div ref={scene} className="relative min-h-0 flex-1 overflow-hidden" aria-hidden>
         {box.width > 0 && (
           <div data-stage-cam className="absolute bottom-0" style={{ width: box.width, height: box.height, left: `calc(50% - ${box.width / 2}px)`, transform: stageCamera(line, calm || box.lift > TALL_LIFT) }}>
-            <StageSet c={c} sport={stage.sport} lift={box.lift} />
+            <StageSet c={c} sport={stage.sport} lift={box.lift} news={stage.news} />
             <Character who="rookie" talking={isTalking("rookie")} raised={raised} calm={calm} rookieIn={rookieIn}
               body={<RookieBody c={c} sport={stage.sport} />} arm={<RookieArm c={c} />} />
             <Character who="host" talking={isTalking("host")} raised={raised} calm={calm} body={<PennyBody />} arm={<PennyArm />} />
             <Character who="cohost" talking={isTalking("cohost")} raised={raised} calm={calm} body={<WaltBody c={c} />} arm={<WaltArm />} />
-            <StageDesk c={c} sport={stage.sport} family={network.replace(/ Sports Network$/, "")} />
+            <StageDesk c={c} sport={stage.sport} news={stage.news} family={network.replace(/ (?:Sports|News) Network$/, "")} />
           </div>
         )}
       </div>
@@ -199,7 +199,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs 
       <div className="flex shrink-0 items-stretch gap-6 px-8 py-5 text-white" style={{ background: c.deep, height: "clamp(11rem, 25%, 21rem)" }}>
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <p className="kiosk-clock w-fit max-w-full shrink-0 break-words rounded-lg px-4 py-1.5 text-xl leading-tight" style={{ background: c.accent, color: c.ink }} data-testid="kiosk-game-stage-name">
-            {who ? STAGE_NAMES[who] : `${stage.teamShort} pregame show`}
+            {who ? STAGE_NAMES[who] : stage.news ? "The family news" : `${stage.teamShort} pregame show`}
           </p>
           <FitBlock className="min-h-0 flex-1 font-semibold" max={who === "all" ? 64 : 36} min={16} lineHeight={1.25} contentKey={text}>
             <span data-testid="kiosk-game-stage-words">{text}</span>

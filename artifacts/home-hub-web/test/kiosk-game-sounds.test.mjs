@@ -97,13 +97,15 @@ const { GAME_SOUND_MS, SKOL_CLAP_AT_MS, playGameSound, prepareGameSounds, render
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const settled = async promise => { let done = false; void promise.then(() => { done = true; }); await wait(5); return done; };
 
-const CUES = ["basketball-open", "basketball-sting", "basketball-close", "viking-open", "viking-skol-beat", "viking-close", "crowd-bed"];
+const CUES = ["basketball-open", "basketball-sting", "basketball-close", "viking-open", "viking-skol-beat", "viking-close", "news-open", "news-close", "crowd-bed"];
 assert.deepEqual(Object.keys(GAME_SOUND_MS).sort(), [...CUES].sort());
 
 // Lengths: openers and closes about 6 s, the sting 1 to 1.5, the skol beat about 3, its clap well inside it.
-for (const cue of CUES.filter(name => /open|close/.test(name))) assert.ok(GAME_SOUND_MS[cue] >= 5_000 && GAME_SOUND_MS[cue] <= 6_500, cue);
+for (const cue of CUES.filter(name => /open|close/.test(name) && !name.startsWith("news-"))) assert.ok(GAME_SOUND_MS[cue] >= 5_000 && GAME_SOUND_MS[cue] <= 6_500, cue);
 assert.ok(GAME_SOUND_MS["basketball-sting"] >= 1_000 && GAME_SOUND_MS["basketball-sting"] <= 1_500);
 assert.ok(Math.abs(GAME_SOUND_MS["viking-skol-beat"] - 3_000) <= 300);
+// The family news: short, at breakfast.
+for (const cue of ["news-open", "news-close"]) assert.ok(GAME_SOUND_MS[cue] >= 2_000 && GAME_SOUND_MS[cue] <= 3_000, cue);
 assert.ok(SKOL_CLAP_AT_MS > 1_000 && SKOL_CLAP_AT_MS < 2_000);
 
 // Every cue renders at its length, never over -1 dBFS, and starts and ends on silence.
