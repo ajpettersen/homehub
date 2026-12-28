@@ -29,9 +29,9 @@ router.get("/kiosk/sonos", requireKioskPairing, async (req, res) => {
     res.json({ problem: "not_set_up", message: "Sonos isn't set up for this screen yet.", rooms: [], groups: [] });
     return;
   }
-  const { error, ...state } = await getSonosState(scope.householdId, config, sonosTokenStore);
+  const { error, ...state } = await getSonosState(scope.householdId, config, sonosTokenStore, { poll: true });
   if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Sonos unavailable for the wall screen");
-  // What the rooms can play without Spotify (cached five minutes); an empty list if Sonos won't say.
+  // What the rooms can play without Spotify (cached half an hour); an empty list if Sonos won't say.
   const favorites = error ? [] : await getSonosFavorites(scope.householdId, config, sonosTokenStore).catch(() => []);
   // Quietly keeps the last room HomeHub played in visible to Spotify, so the next play there is quick
   // (lib/kioskSonos.ts keepRoomsReady: throttled, no sound, never touches music playing anywhere).

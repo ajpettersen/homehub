@@ -418,6 +418,16 @@ export interface SonosTokenStore {
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();
 const refreshing = new Map<number, Promise<string>>();
 const pausedUntil = new Map<number, number>();
+/** Requests sent to the Control API this UTC day, per household (Sonos seems to count by the day). In memory: a deploy starts it again. */
+const sentToday = new Map<number, { day: string; count: number }>();
+export function sonosRequestsToday(householdId: number, now = Date.now()): number {
+  const sent = sentToday.get(householdId);
+  return sent && sent.day === new Date(now).toISOString().slice(0, 10) ? sent.count : 0;
+}
+function countRequest(householdId: number): void {
+  const now = Date.now();
+  sentToday.set(householdId, { day: new Date(now).toISOString().slice(0, 10), count: sonosRequestsToday(householdId, now) + 1 });
+}
 /** Bumped by forgetSonosSession, so a refresh that was already running can't write over a new connection. */
 const generations = new Map<number, number>();
 /** How long to stop calling Sonos after it refuses even a freshly refreshed token. */
@@ -484,10 +494,13 @@ export function sonosSession(householdId: number, config: SonosAppConfig, store:
       const pause = pausedUntil.get(householdId) ?? 0;
       if (pause > Date.now()) throw new SonosError("rate_limited", "Waiting out Sonos's rate limit", pause - Date.now());
       try {
-        let response = await apiRequest(config, await accessTokenFor(householdId, config, store), method, path, body);
+        const token = await accessTokenFor(householdId, config, store);
+        countRequest(householdId);
+        let response = await apiRequest(config, token, method, path, body);
         if (response.status === 401) {
           // The access token expired early or was revoked: get a fresh one and try once more.
           accessTokens.delete(householdId);
+          countRequest(householdId);
           response = await apiRequest(config, await accessTokenFor(householdId, config, store), method, path, body);
           if (response.status === 401 || response.status === 403) {
             // Refused even with a brand-new token: access was revoked. Stop refreshing on every poll.

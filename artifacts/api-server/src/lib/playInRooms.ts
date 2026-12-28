@@ -2,7 +2,7 @@ import { SpotifyError, problemMessage, type SpotifyAppConfig, type SpotifyTokenS
 import { getMusicState, precheckMusicCommand, runMusicCommand, spotifyLinksFor, type MusicCommand } from "./kioskMusic";
 import { relayProblemReply, relayRooms, sendToRelay } from "./sonosRelay";
 import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
-import { getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed, takeCommandSlot } from "./kioskSonos";
+import { forgetSonosStateCache, getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed, takeCommandSlot } from "./kioskSonos";
 import { roomUnreachableReply } from "./favoriteMatch";
 import { cleanPlaceName, spokenPlace } from "./musicPlaces";
 
@@ -114,6 +114,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
         }
         const resumed = await sendToRelay(householdId, { kind: "resume", room: roomIds[0] });
         if (resumed.ok) {
+          forgetSonosStateCache(householdId);
           notePlayedIn(householdId, roomIds);
           return done({ ok: true, roomNames: names, how: "relay" });
         }
@@ -140,6 +141,8 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
     const result = await sendToRelay(householdId, shuffle ? { kind: "play", rooms: roomIds, links, shuffle } : { kind: "play", rooms: roomIds, links });
     timing.relayMs = Date.now() - sentAt;
     if (result.ok) {
+      // The rooms may be grouped differently now: the next look asks Sonos.
+      forgetSonosStateCache(householdId);
       notePlayedIn(householdId, roomIds);
       if (command.kind === "play" && command.playlistId) lastPlaylist.set(householdId, command.playlistId);
       return done({ ok: true, roomNames: names, how: "relay", playing });
