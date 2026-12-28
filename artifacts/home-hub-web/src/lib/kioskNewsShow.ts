@@ -2,6 +2,7 @@ import type { ChantGame, ShowLine, ShowRole } from "./kioskGameChant.ts";
 import { hypeStepMs, networkLine } from "./kioskGameHype.ts";
 import { CHALLENGES, CORRECTIONS, GROANS, INTERVIEWS, JOKES, PREDICTIONS, TALES, THINKING, TRIVIA } from "./kioskNewsBits.ts";
 import { joinWords, lineOk, type NewsEvent, type NewsFacts, type Sky } from "./kioskNewsFacts.ts";
+import { isMorningRoutine, routineMinutes } from "./routineWindow.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 
 // ── The family news (the owner, 2026-12-27: "Could we run with this news thing with cartoons?") ──
@@ -27,16 +28,14 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // NEWS_SAMPLES=1.
 
 /**
- * Off until the owner has heard a sample and said yes. Constants, not a
- * setting: while both are off nothing is drawn, fetched or said
+ * On every morning (the owner, 2026-12-28: "load up the news right now and
+ * starting at the morning routine time moving forward"). A constant, not a
+ * setting: while it's off nothing is drawn, fetched or said
  * (components/kiosk/useKioskNews.ts).
  */
-export const NEWS_SHOW_ON: boolean = false;
-/**
- * One morning's trial: `on: true` shows it on December 28, 2026, 8 to 11 AM in
- * Chicago, and never again. A day without school, so that's the whole window.
- */
-export const NEWS_TRIAL = { on: true as boolean, from: Date.parse("2026-12-28T08:00:00-06:00"), until: Date.parse("2026-12-28T11:00:00-06:00") };
+export const NEWS_SHOW_ON: boolean = true;
+/** The first morning, December 28, 2026 in Chicago: from 6 AM ("right now"), whatever the routine's time. */
+export const NEWS_TRIAL = { on: true as boolean, from: Date.parse("2026-12-28T06:00:00-06:00"), until: Date.parse("2026-12-28T11:00:00-06:00") };
 export function newsSwitchedOn(now: number, trial = NEWS_TRIAL): boolean {
   return NEWS_SHOW_ON || (trial.on && now >= trial.from && now < trial.until);
 }
@@ -48,10 +47,10 @@ export function newsSchoolDay(schoolDay: boolean, now: number, trial = NEWS_TRIA
 
 // ── When it's offered ───────────────────────────────────────────────────────
 
-/** Minutes since midnight: weekends, breaks and any day without school (the owner: 8 to 11). */
+/** Minutes since midnight: a day without school and without a morning routine opens at 8; every day off closes at 11. */
 export const NEWS_OPENS_MIN = 8 * 60;
 export const NEWS_CLOSES_MIN = 11 * 60;
-/** On a school day: from an hour before the first departure (from the end of the night clock once `ready`)… */
+/** On a school day: without a morning routine: from an hour before the first departure… */
 export const NEWS_BEFORE_DEPARTURE_MIN = 60;
 const NIGHT_ENDS_MIN = 6 * 60;
 /** …and over this long before that departure's countdown takes the screen. */
@@ -70,26 +69,39 @@ export const NEWS_PLAYS_KEY = "homehub.kiosk.newsShow";
 interface BusLike { time: string; windowMinutes: number }
 
 /**
- * When the news is on offer today, in ms, or null: the one rule. A day off: 8
- * to 11. A school day: from an hour before the first departure, or from 6 when
- * the kids are `ready` sooner, until 5 minutes before that departure's
+ * When the news is on offer today, in ms, or null: the one rule. It opens at
+ * the kids' morning routine's set start, never before 6. With no morning
+ * routine today: 8 on a day off, an hour before the first departure on a
+ * school day. A day off closes at 11; a school day's runs until 5 minutes before that departure's
  * countdown opens; it doesn't come back after the bus.
  */
 export function newsWindow(input: {
   now: Date; schoolDay: boolean;
   /** Today's departures for the kids going (Kiosk.tsx's schoolDepartures); only the ones before noon count. */
   departures: readonly BusLike[];
-  /** The kids are done with what comes before the news on a school morning. */
-  ready?: boolean;
+  /** The earliest set start of today's morning routines, minutes since midnight; null without one. */
+  routineStart?: number | null;
 }): { from: number; until: number } | null {
   const at = (minutes: number) => { const time = new Date(input.now); time.setHours(0, minutes, 0, 0); return time.getTime(); };
-  if (!input.schoolDay) return { from: at(NEWS_OPENS_MIN), until: at(NEWS_CLOSES_MIN) };
+  const first = NEWS_TRIAL.on && input.now.getTime() >= NEWS_TRIAL.from && input.now.getTime() < NEWS_TRIAL.until;
+  const opens = first ? NIGHT_ENDS_MIN : input.routineStart == null ? null : Math.max(NIGHT_ENDS_MIN, input.routineStart);
+  if (!input.schoolDay) return (opens ?? 0) < NEWS_CLOSES_MIN ? { from: at(opens ?? NEWS_OPENS_MIN), until: at(NEWS_CLOSES_MIN) } : null;
   const buses = input.departures.filter(bus => /^\d{2}:\d{2}$/.test(bus.time))
     .map(bus => ({ leaves: Number(bus.time.slice(0, 2)) * 60 + Number(bus.time.slice(3, 5)), windowMinutes: bus.windowMinutes })).filter(bus => bus.leaves < 12 * 60);
-  if (buses.length === 0) return { from: at(input.ready ? NIGHT_ENDS_MIN : SCHOOL_HOURS_MIN.from), until: at(SCHOOL_HOURS_MIN.until) };
-  const from = input.ready ? NIGHT_ENDS_MIN : Math.max(NIGHT_ENDS_MIN, Math.min(...buses.map(bus => bus.leaves)) - NEWS_BEFORE_DEPARTURE_MIN);
+  if (buses.length === 0) return { from: at(opens ?? SCHOOL_HOURS_MIN.from), until: at(SCHOOL_HOURS_MIN.until) };
+  const from = opens ?? Math.max(NIGHT_ENDS_MIN, Math.min(...buses.map(bus => bus.leaves)) - NEWS_BEFORE_DEPARTURE_MIN);
   const until = Math.min(...buses.map(bus => bus.leaves - bus.windowMinutes - NEWS_BEFORE_BUS_MIN));
   return until > from ? { from: at(from), until: at(until) } : null;
+}
+
+/** The earliest set start of the morning routines in the summary (minutes since midnight), or null. */
+export function morningRoutineStart(routines: unknown): number | null {
+  const starts = (Array.isArray(routines) ? routines : []).flatMap(routine => {
+    const start = (routine as { startsAt?: unknown } | null)?.startsAt;
+    const minutes = typeof start === "string" && isMorningRoutine(start) ? routineMinutes(start) : null;
+    return minutes === null ? [] : [minutes];
+  });
+  return starts.length ? Math.min(...starts) : null;
 }
 
 /** Now is inside it, with time for a show, and it isn't night. */

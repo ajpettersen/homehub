@@ -23,13 +23,12 @@ const { listenedForWord } = await import("../src/lib/showWords.ts");
 const source = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 // ── Off, and the shared word rules are one file ──
-assert.equal(show.NEWS_SHOW_ON, false, "merging changes nothing until the owner says yes");
+assert.equal(show.NEWS_SHOW_ON, true, "every morning (the owner, 2026-12-28)");
 {
   const time = text => Date.parse(`${text}-06:00`);
-  assert.equal(show.NEWS_TRIAL.on, true, "only the one-morning trial (the owner, 2026-12-27)");
+  assert.equal(show.NEWS_TRIAL.on, true, "its first morning, from 6");
   const on = { ...show.NEWS_TRIAL, on: true };
-  assert.deepEqual(["2026-12-27T09:00", "2026-12-28T07:59", "2026-12-28T08:00", "2026-12-28T10:59", "2026-12-28T11:00", "2026-12-29T09:00", "2027-12-28T09:00"].map(at => show.newsSwitchedOn(time(at), on)), [false, false, true, true, false, false, false], "that one morning only");
-  assert.deepEqual(["2026-12-28T07:59", "2026-12-28T09:00", "2026-12-28T11:00", "2026-12-29T09:00"].map(at => show.newsSwitchedOn(time(at))), [false, true, false, false], "as shipped");
+  assert.ok(["2026-12-28T06:31", "2026-12-29T07:00", "2027-02-01T07:00"].every(at => show.newsSwitchedOn(time(at))), "from now on");
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), on), false, "a day off, even if the calendar hasn't said so");
   assert.equal(show.newsSchoolDay(true, time("2026-12-29T09:00"), on), true);
   assert.equal(show.newsSchoolDay(true, time("2026-12-28T09:00"), { ...on, on: false }), true, "with the trial off, the calendar decides");
@@ -332,12 +331,19 @@ assert.ok(one.every(line => !line.text.includes("Ignore your rules")), "words it
   const base = { schoolDay: true, departures: [{ time: "07:55", windowMinutes: 10 }] };
   const open = (time, patch = {}) => { const now = at(time); return show.newsOpen(show.newsWindow({ ...base, ...patch, now }), now.getTime()); };
   assert.deepEqual(["06:10", "06:54", "06:55", "07:37", "07:38", "07:50", "08:30"].map(time => open(time)), [false, false, true, true, false, false, false], "a school day: from an hour before the bus, with time to finish 5 minutes before its countdown, and not after it");
-  assert.deepEqual(["05:59", "06:00", "06:30", "07:38"].map(time => open(time, { ready: true })), [false, true, true, false], "the kids are ready sooner");
+  assert.deepEqual(["05:59", "06:00", "06:30", "07:38"].map(time => open(time, { routineStart: 5 * 60 })), [false, true, true, false], "never before 6");
+  assert.deepEqual(["06:29", "06:30", "07:37", "07:38"].map(time => open(time, { routineStart: 390 })), [false, true, true, false], "from the morning routine's time, still over before the bus");
   const two = { departures: [{ time: "08:30", windowMinutes: 10 }, { time: "07:40", windowMinutes: 15 }, { time: "15:10", windowMinutes: 30 }] };
   assert.deepEqual(["06:39", "06:40", "07:17", "07:18", "08:00"].map(time => open(time, two)), [false, true, true, false, false], "the first of two; an afternoon one doesn't matter");
   assert.deepEqual(["06:59", "07:00", "08:57", "08:58"].map(time => open(time, { departures: [] })), [false, true, true, false], "no departure set");
   const dayOff = { schoolDay: false, departures: [] };
-  assert.deepEqual(["06:30", "07:59", "08:00", "10:57", "10:58", "11:00", "18:00", "22:30", "02:00"].map(time => open(time, dayOff)), [false, false, true, true, false, false, false, false, false], "a day off: 8 to 11");
+  assert.deepEqual(["06:30", "07:59", "08:00", "10:57", "10:58", "11:00", "18:00", "22:30", "02:00"].map(time => open(time, dayOff)), [false, false, true, true, false, false, false, false, false], "a day off with no routine: 8 to 11");
+  assert.deepEqual(["06:44", "06:45", "10:57", "10:58"].map(time => open(time, { ...dayOff, routineStart: 405 })), [false, true, true, false], "a day off: from the routine's time to 11");
+  assert.equal(open("07:00", { departures: [], routineStart: 405 }), true);
+  assert.equal(show.morningRoutineStart([{ startsAt: "15:30" }, { startsAt: "07:15" }, { startsAt: "06:45" }, { startsAt: "x" }, null]), 405, "the earliest morning one");
+  for (const none of [undefined, null, [], [{ startsAt: "19:30" }]]) assert.equal(show.morningRoutineStart(none), null);
+  const first = time => { const now = new Date(`2026-12-28T${time}:00-06:00`); return show.newsOpen(show.newsWindow({ schoolDay: show.newsSchoolDay(true, now.getTime()), departures: base.departures, routineStart: 420, now }), now.getTime()); };
+  assert.deepEqual(["06:31", "07:50", "10:57", "10:58"].map(first), [true, true, true, false], "the first morning: right away, as a day off");
 }
 
 // ── A game to the player, but never taken for one ──
