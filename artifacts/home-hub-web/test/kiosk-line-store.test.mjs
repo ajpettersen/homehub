@@ -25,6 +25,8 @@ const { newsFacts } = await import("@/lib/kioskNewsFacts");
 const { chantGame } = await import("@/lib/kioskGameChant");
 const { HYPE_SCRIPTS, hypeShowLines, skolRounds } = await import("@/lib/kioskGameHype");
 const bits = await import("@/lib/kioskNewsBits");
+const phrases = await import("@/lib/kioskNewsPhrases");
+const daysOff = await import("@/lib/kioskNewsDaysOff");
 
 // ── The list ────────────────────────────────────────────────────────────────
 const KIDS = [{ id: "3", name: "Mia", color: "#1", initials: "M" }, { id: "4", name: "Leo", color: "#2", initials: "L" }];
@@ -77,7 +79,7 @@ for (const line of showFixedLines()) {
   assert.ok(line.length <= 450 && line === line.trim() && !/\s\s/.test(line), line);
 }
 // Never these, though each is written here: they say something about the day, or never come back in time.
-for (const line of ["School news! There is no school today!", "School report! School is on today.", "The rest of today is wide open on the family calendar. That's a headline too!", bits.JOKES[0][0], bits.TRIVIA[0][1], bits.TALES[0][0], show.WARM[0], "Mia, we think you're terrific!", ""]) assert.equal(isShowFixedLine(line, "Sample"), false, line);
+for (const line of ["School news! There is no school today!", "School report! School is on today.", "The rest of today is wide open on the family calendar. That's a headline too!", bits.JOKES[0][0], bits.TRIVIA[0][1], bits.TALES[0][0], phrases.WARM[0], phrases.MORE[0], phrases.TEAM_SHOUTS[0], ...daysOff.ANY_DAY_OFF, ...daysOff.REASON_LINES.snow, ...daysOff.DAY_OFF_IDEAS.snow, ...daysOff.SCHOOL_TOMORROW, "Mia, we think you're terrific!", ""]) assert.equal(isShowFixedLine(line, "Sample"), false, line);
 // The network's line only with this family's name.
 assert.equal(isShowFixedLine("Live from the Sample Sports Network!", "Sample"), true);
 assert.equal(isShowFixedLine("Live from the Sample Sports Network!", "Other"), false);

@@ -4,12 +4,16 @@
  */
 
 /** A weekday the school calendar (Settings → Calendar & weather) says is different: no school, a late start, an early release. */
-export interface KioskSchoolDay { date: string; kind: "off" | "late" | "early"; time: string | null; delayMinutes: number | null }
+export interface KioskSchoolDay {
+  date: string; kind: "off" | "late" | "early"; time: string | null; delayMinutes: number | null;
+  /** Why a day is off, one of the server's fixed words, when its title says (never the title). Missing from older servers. */
+  reason?: DayOffReason;
+}
 export interface KioskSchool {
   recess: { label: string; time: string } | null;
   /** Each kid's recess times (first name, colour, "HH:MM"), for kids that have one; missing from older servers. */
   kidRecesses?: Array<{ name: string; color: string | null; times: string[] }>;
-  /** Yesterday to two weeks ahead; absent when no school calendar is set up. Never shown, only decides school days. */
+  /** About three weeks back (where a break began) to two weeks ahead; absent when no school calendar is set up. Never shown, only decides school days. */
   days?: KioskSchoolDay[];
   /** This week's school breakfast by day, Monday to Friday (the Meals tab; food names only). Missing from older servers. */
   menuWeek?: KioskMenuWeek[];
@@ -21,6 +25,21 @@ export interface KioskMenuWeek { label: string; kind: "breakfast"; days: Array<{
 
 /** Calendar events that mean "no school" (all-day ones only). */
 export const NO_SCHOOL = /no school|school (is )?closed|\b(winter|spring|christmas|holiday|thanksgiving|fall|mid-?winter|summer) break\b|teacher (work|prep|in-?service)|staff development|non[- ]?school day|snow day|e-?learning day|distance learning day/i;
+
+/** Why there's no school. The same words and rules as the server's (api-server lib/schoolCalendar.ts; test/kiosk-news-fresh.test.mjs compares them). */
+export type DayOffReason = "winter" | "spring" | "summer" | "break" | "holiday" | "teacher" | "snow";
+/** The reason a "no school" title gives, or null: only words that leave no doubt. */
+export function dayOffReason(title: string): DayOffReason | null {
+  const time = String.raw`[- ]?(?:break|vacation|recess|holidays?)\b`;
+  if (/\bsnow day\b/i.test(title)) return "snow";
+  if (new RegExp(String.raw`(?<!mid[- ]?)\b(?:winter|christmas)${time}`, "i").test(title)) return "winter";
+  if (new RegExp(String.raw`\b(?:spring|easter)${time}`, "i").test(title)) return "spring";
+  if (new RegExp(String.raw`\bsummer${time}`, "i").test(title)) return "summer";
+  if (new RegExp(String.raw`\b(?:mid-?winter|fall|autumn|thanksgiving|holiday|february|mid-?term|semester)${time}`, "i").test(title)) return "break";
+  if (/\bteachers?['’]? (?:work|prep|planning|in-?service|workshop|development|professional|duty|records|day)|\bstaff (?:development|work|in-?service)\b|\bprofessional (?:development|learning)\b|\b(?:pd|p\.d\.) day\b|\bworkshop day\b/i.test(title)) return "teacher";
+  if (/\b(?:labor|memorial|presidents'?|president's|independence|new year'?s|christmas|thanksgiving|veterans'?|indigenous peoples'?|columbus) day\b|\bmartin luther king\b|\bmlk\b|\bjuneteenth\b|\bgood friday\b|\bschool holiday\b/i.test(title)) return "holiday";
+  return null;
+}
 
 interface DayEvent { title: string; start: string; end: string | null; allDay: boolean }
 

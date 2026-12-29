@@ -109,6 +109,22 @@ assert.deepEqual(cleanMark({ kind: "late", allDay: true, start: "2027-01-01", en
   assert.deepEqual(combineSchoolDays([a, []]), [], "one kid has school");
 }
 
+// Why a day is off: one fixed word, never the title, and only when the title leaves no doubt.
+{
+  const reason = (title: string) => classifySchoolTitle(title).find(kind => kind.kind === "off")?.reason ?? null;
+  assert.deepEqual(["Winter Break - No School", "Spring Break", "No School - Teacher Workshop", "No School - Labor Day", "No School", "No School - Conferences"].map(reason), ["winter", "spring", "teacher", "holiday", null, null]);
+  const mark = { kind: "off", allDay: true, start: "2026-12-21", end: "2026-12-24", time: null, delayMinutes: null };
+  assert.equal(cleanMark({ ...mark, reason: "winter" })?.reason, "winter");
+  assert.ok(!("reason" in cleanMark({ ...mark, reason: "Mia's surgery" })!), "a stored copy can't bring any other word");
+  assert.ok(!("reason" in cleanMark({ ...mark, kind: "late", reason: "winter" })!));
+  const days = schoolDaysFrom([cleanMark({ ...mark, reason: "winter" })!], zone, "2026-12-01", "2026-12-31");
+  assert.ok(days.length > 0 && days.every(day => day.reason === "winter" && Object.keys(day).sort().join() === "date,delayMinutes,kind,reason,time"));
+  // Two schools, two reasons: just a day off.
+  const teacher = days.map(day => ({ ...day, reason: "teacher" as const }));
+  assert.ok(combineSchoolDays([days, teacher]).every(day => day.kind === "off" && !("reason" in day)));
+  assert.ok(combineSchoolDays([days, days]).every(day => day.reason === "winter"));
+}
+
 // Is there school?
 assert.equal(schoolDayOn(days, "2027-01-18").school, false);
 assert.equal(schoolDayOn(days, "2027-01-19").school, true);
