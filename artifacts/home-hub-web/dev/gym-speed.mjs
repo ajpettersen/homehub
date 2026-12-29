@@ -11,6 +11,7 @@
 //     memory 1: instead of speed, what the page's memory is (Chrome's own memory report, page + drawing process) with a
 //            photo background and album covers: Workout, Music, and after an hour's worth of timers run 30x faster
 //            photo=2400x1600 (the biggest Settings saves; 0 = a gradient)
+//     fake   another kiosk-fake-gym.js, to compare two branches on the same data
 //     css    a stylesheet added to the page, to try a look out ("what if nothing were frosted")
 // It prints one JSON object. Port 5188 (GYM_SPEED_PORT) serves the page; Chrome: CHROME=/path/to/chrome.
 import { spawn } from "node:child_process";
@@ -21,7 +22,7 @@ import path from "node:path";
 
 const [dir, ...rest] = process.argv.slice(2);
 if (!dir) { console.error("node dev/gym-speed.mjs <build folder> [cpu=6] [mode=bests] [idle=60] [runs=3]"); process.exit(1); }
-const opt = { cpu: "6", mode: "bests", idle: "60", runs: "3", first: "0", gpu: "0", light: "1", profile: "0", memory: "0", photo: "2400x1600", css: "", shot: "", ...Object.fromEntries(rest.map(arg => arg.split("="))) };
+const opt = { cpu: "6", mode: "bests", idle: "60", runs: "3", first: "0", gpu: "0", light: "1", profile: "0", memory: "0", photo: "2400x1600", css: "", shot: "", fake: "", ...Object.fromEntries(rest.map(arg => arg.split("="))) };
 const PORT = Number(process.env.GYM_SPEED_PORT || 5188);
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -84,7 +85,7 @@ async function connect(url) {
 }
 
 // Runs in the page before its own scripts: the fakes, a server's delay, and counters.
-const fake = fs.readFileSync(new URL("./kiosk-fake-gym.js", import.meta.url), "utf8");
+const fake = fs.readFileSync(opt.fake || new URL("./kiosk-fake-gym.js", import.meta.url), "utf8");
 const setup = `
   ${opt.memory === "1" ? `
   if (${opt.photo !== "0"}) window.__gymFakeBackground = "photo";
@@ -203,6 +204,10 @@ async function taps(page) {
   out.push(await tap(page, "close number pad", `${PAD}?.querySelector("[aria-label=Close]")`, `!${PAD}`));
   out.push(await tap(page, "open Music", byLabel("Music"), `document.body.innerText.includes("Gym bangers")`));
   out.push(await tap(page, "back to Workout", byLabel("Workout"), `(c => c && c.dataset.fit !== "measuring")(document.querySelector("[data-testid=gym-cards]"))`));
+  // The parents' one part at a time (KioskGymSections.tsx); "missing" on a build without it.
+  const part = `document.querySelector("[data-testid=gym-section-check]")`;
+  await evaluate(page, `window.__part = ${part}?.getAttribute("aria-label")`);
+  out.push(await tap(page, "a part's check", part, `${part}?.getAttribute("aria-label") !== window.__part`));
   const done = `[...document.querySelectorAll("[data-testid=gym-workout] button")].find(b => /^(Mark|Confirm) .* done$/.test(b.getAttribute("aria-label") || ""))`;
   out.push(await tap(page, "Done", done, `/^Confirm/.test((${done})?.getAttribute("aria-label") || "")`));
   out.push(await tap(page, "Sure?", done, `!!document.querySelector('button[aria-label^="Undo:"]')`));

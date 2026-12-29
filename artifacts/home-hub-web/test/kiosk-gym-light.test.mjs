@@ -22,7 +22,7 @@ assert.match(preload, /role === 'workout'\) void import\('@\/pages\/WorkoutScree
 assert.match(preload, /role === 'home'\) void import\('@\/pages\/Kiosk'\)/, "the kitchen still starts loading its page at once");
 assert.equal(app.match(/import\('@\/pages\/Kiosk'\)/g).length, 1, "nothing else loads the kitchen's page");
 assert.match(read("src/pages/KioskEntry.tsx"), /data-kiosk-light[^>]*><WorkoutScreen/, "the gym screen wears the light look");
-assert.match(read("src/pages/GymPreviewFrame.tsx"), /data-kiosk-light/, "and so does its preview");
+assert.match(read("src/SignedInApp.tsx"), /data-kiosk-light[^>]*><GymPreviewFrame/, "and so does its preview");
 assert.match(read("src/components/kiosk/KioskGymScreen.tsx"), /<Backdrop [^>]*still \/>/, "the gym's photo is the shrunk one (KioskBackdrop.tsx)");
 assert.doesNotMatch(read("src/pages/Kiosk.tsx"), /<Backdrop [^>]*still/, "the kitchen's is as saved");
 const html = read("index.html");

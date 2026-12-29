@@ -212,7 +212,7 @@ html[data-density="compact"] { --phone-tab-bar: calc(3.5rem + 1px + env(safe-are
   font-synthesis: none;
 }
 
-/* The gym screen's light look (pages/KioskEntry.tsx, pages/GymPreviewFrame.tsx): a small tablet's graphics chip pays
+/* The gym screen's light look (pages/KioskEntry.tsx, and its preview's route in SignedInApp.tsx): a small tablet's graphics chip pays
    for every frosted card each time the screen changes, so nothing here is blurred. The cards and the panels over them
    are nearly solid instead, solid enough that text reads on any photo behind them (test:themes checks these numbers).
    Outside any layer, so it wins over the blur and fill utilities; !important only where the photo's glass is set on
