@@ -21,7 +21,7 @@ import { isOwnLine } from "../lib/voiceOwnLines";
 import { noteIssuedLine } from "../lib/voiceSpeech";
 import { speechAheadFor, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
-import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
+import { duckMusic, duckReading, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply, nameAnswer } from "../lib/voiceConversation";
 import { LEARNED_AI_EXAMPLES, aiMeaningKind, aiTurnKind, learnPair, matchedTurnKind, mayUseLearned, pairToLearn, type MeaningKind, type MissedTurn } from "../lib/voiceLearned";
@@ -946,7 +946,7 @@ async function runVoiceMusicSteps(action: VoiceMusicAction, scope: KioskScope, h
     const sonos = await loadSonos(scope);
     if (sonos) {
       const control: PlaybackControl = action.type === "music.volume" ? { kind: "volume", percent: 0 } : { kind: action.command };
-      const source = pickPlaybackSource(control, state && !state.error ? state : null, sonos.state, lastSonosPlace(scope.householdId));
+      const source = pickPlaybackSource(control, state && (!state.error || state.lastLook) ? state : null, sonos.state, lastSonosPlace(scope.householdId));
       const group = source.via === "sonos" ? sonos.state.groups.find(item => item.id === source.groupId) : undefined;
       const rooms = group ? sonos.state.rooms.filter(room => group.roomIds.includes(room.id)) : [];
       if (rooms.length > 0 && control.kind === "play" && source.via === "sonos") {
@@ -1300,7 +1300,8 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     loadReminders(scope, today, timeZone).catch(() => []),
     loadReminders(scope, tomorrow, timeZone).catch(() => []),
     loadWeather(scope).catch(() => null),
-    config ? getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : Promise.resolve(null),
+    // The look the screens share, up to a few seconds old.
+    config ? getMusicState(scope.householdId, config, spotifyTokenStore, { poll: true }).catch(() => null) : Promise.resolve(null),
     getVoiceSettings(scope.householdId),
     // Read-only ESPN fantasy scores; an ESPN problem just leaves them out.
     loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
@@ -1718,22 +1719,10 @@ function duckOps(scope: KioskScope): DuckOps {
   return {
     async read() {
       const [music, rooms] = await Promise.all([
-        spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null,
+        spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore, { speakersMs: 60_000 }).catch(() => null) : null,
         sonos ? getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null) : null,
       ]);
-      const playing = music && !music.error ? music.nowPlaying : null;
-      return {
-        spotify: playing ? {
-          isPlaying: playing.isPlaying,
-          speakerName: playing.speaker?.name ?? null,
-          volume: playing.speaker?.volumePercent ?? null,
-          supportsVolume: playing.speaker?.supportsVolume ?? false,
-        } : null,
-        sonos: rooms && !rooms.error ? {
-          rooms: rooms.rooms.map(room => ({ id: room.id, name: room.name })),
-          groups: rooms.groups.map(group => ({ roomIds: group.roomIds, playing: group.playback === "playing", volume: group.volume })),
-        } : null,
-      };
+      return duckReading(music, rooms);
     },
     async setSpotifyVolume(percent) {
       if (!spotify) throw new Error("Spotify isn't set up");

@@ -55,6 +55,9 @@ const MAX_TRACKS = 500;
 /** New tracks looked up on Spotify per household per minute: a song changes every few minutes. */
 const LOOKUPS_PER_MINUTE = 12;
 const lookups = new Map<number, number[]>();
+/** Tracks Spotify couldn't say just now: the relay reports every few seconds, so each is left alone this long. */
+const TRACK_RETRY_MS = 2 * 60_000;
+const failedTracks = new Map<string, number>();
 
 function takeLookup(householdId: number, now: number): boolean {
   const recent = (lookups.get(householdId) ?? []).filter(at => now - at < 60_000);
@@ -117,10 +120,16 @@ export async function noteRelayGroups(householdId: number, groups: RelayGroupRep
   await Promise.all(ids.map(async id => {
     const known = tracks.get(id);
     if (known && now - known.at < TRACK_KEEP_MS) return;
+    if (now - (failedTracks.get(id) ?? -Infinity) < TRACK_RETRY_MS) return;
     if (!resolve || !takeLookup(householdId, now)) return;
     const track = await resolve(id).catch(() => null);
-    // A failed look is tried again on a later report, not cached.
-    if (!track) return;
+    // A failed look is tried again on a report a couple of minutes on.
+    if (!track) {
+      if (failedTracks.size >= MAX_TRACKS) failedTracks.clear();
+      failedTracks.set(id, now);
+      return;
+    }
+    failedTracks.delete(id);
     if (tracks.size >= MAX_TRACKS) tracks.delete(tracks.keys().next().value as string);
     tracks.set(id, { at: now, track });
   }));
@@ -147,7 +156,7 @@ export function noteRelayPlayback(householdId: number, coordinatorId: string, pl
 }
 
 export function forgetRelayGroups(householdId?: number): void {
-  if (householdId === undefined) { reports.clear(); tracks.clear(); lookups.clear(); }
+  if (householdId === undefined) { reports.clear(); tracks.clear(); lookups.clear(); failedTracks.clear(); }
   else reports.delete(householdId);
 }
 

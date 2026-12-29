@@ -201,7 +201,7 @@ async function searchFound(householdId: number, query: string, kinds: SearchKind
   searchTimes.set(householdId, [...recent, now]);
 
   const params = new URLSearchParams({ q: query, type: kinds === "all" ? "track,artist,album,playlist" : "track", limit: String(SEARCH_LIMIT) });
-  const body = await spotifySession(householdId, config, store).request("GET", `/search?${params}`);
+  const body = await spotifySession(householdId, config, store, "search").request("GET", `/search?${params}`);
   const accountId = allowExplicit || kinds !== "all" ? null : (await store.load(householdId).catch(() => null))?.spotifyUserId ?? null;
   const found = { results: parseSearchResults(body, allowExplicit, accountId), songs: parseSongs(body) };
   searchCache.set(key, { at: now, found });

@@ -6,6 +6,7 @@ import {
   classifyApiError,
   createPkcePair,
   exchangeCode,
+  dropSpotifyAccessToken,
   forgetSpotifySession,
   parsePlayer,
   parsePlaylists,
@@ -19,6 +20,7 @@ import {
   spotifySession,
   type SpotifyTokenStore,
 } from "../src/lib/spotifyClient";
+import { resetSpotifyLimit } from "../src/lib/spotifyLimit";
 import { forgetMusicCache, getMusicState, parseMusicCommand, runMusicCommand } from "../src/lib/kioskMusic";
 import { SPOTIFY_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "../src/lib/hatchCrypto";
 
@@ -69,7 +71,8 @@ assert.equal(classifyApiError(403, { error: { status: 403, message: "Check setti
 const limited = classifyApiError(429, null, "7");
 assert.equal(limited.problem, "rate_limited");
 assert.equal(limited.retryAfterMs, 7_000);
-assert.equal(classifyApiError(429, null, "99999").retryAfterMs, 600_000, "a huge Retry-After is capped");
+assert.equal(classifyApiError(429, null, "20000").retryAfterMs, 20_000_000, "hours of Retry-After are honoured in full");
+assert.equal(classifyApiError(429, null, "9999999").retryAfterMs, 24 * 60 * 60_000, "more than a day is taken for a mistake");
 assert.equal(classifyApiError(502, "<html>").problem, "unavailable");
 assert.match(problemMessage("premium"), /Spotify Premium/);
 assert.match(problemMessage("unavailable"), /Spotify isn't available right now/);
@@ -286,13 +289,14 @@ assert.equal(down.nowPlaying, null);
 assert.deepEqual(down.speakers, []);
 assert.deepEqual(down.playlists.map(playlist => playlist.name), ["Dinner"], "cached playlists survive an outage");
 
-// Spotify's rate limit pauses this household's calls instead of hammering it.
+// Spotify's rate limit pauses everyone's calls instead of hammering it (more in spotify-calm.test.ts).
 forgetMusicCache(1);
 playerAnswer = () => json({ error: { status: 429, message: "API rate limit exceeded" } }, 429, { "Retry-After": "30" });
 assert.equal((await getMusicState(1, config, store)).error?.problem, "rate_limited");
 calls.length = 0;
 await assert.rejects(spotifySession(1, config, store).request("GET", "/me/player"), (error: unknown) => error instanceof SpotifyError && error.problem === "rate_limited");
 assert.equal(calls.length, 0, "no calls while paused");
+resetSpotifyLimit();
 
 // A revoked login is flagged for a parent to reconnect, and not retried.
 forgetSpotifySession(2);
@@ -303,6 +307,49 @@ assert.equal(store.rows.get(2)?.needsReconnect, true);
 calls.length = 0;
 await assert.rejects(spotifySession(2, config, store).request("GET", "/me/player"), (error: unknown) => error instanceof SpotifyError && error.problem === "reconnect");
 assert.equal(calls.length, 0, "a flagged login isn't tried again until it's reconnected");
+
+// A rotated token the database won't take: tried once more, then held for the next refresh. And a database
+// error's own words (it carries the values it was saving) never get out, since callers log messages.
+{
+  refreshFails = "no"; rotate = true;
+  playerAnswer = () => new Response(null, { status: 204 });
+  const dbError = () => new Error("Failed query: update spotify_connections params: SEALED-TOKEN");
+  let failing = 1, tries = 0;
+  const flaky: SpotifyTokenStore = {
+    load: id => store.load(id),
+    async saveRefreshToken(id, token) { tries++; if (failing-- > 0) throw dbError(); await store.saveRefreshToken(id, token); },
+    async markNeedsReconnect() { throw dbError(); },
+  };
+  const ask = () => spotifySession(4, config, flaky).request("GET", "/me/player");
+  const sentToken = () => new URLSearchParams(calls.filter(call => call.url.pathname === "/api/token").at(-1)!.body).get("refresh_token");
+  store.rows.set(4, { refreshToken: "original", needsReconnect: false });
+  await ask();
+  const first = `refresh-${accessCounter}`;
+  assert.deepEqual([tries, store.rows.get(4)?.refreshToken], [2, first], "one hiccup: the second try saves it");
+
+  dropSpotifyAccessToken(4); failing = 2; tries = 0;
+  await ask();
+  const second = `refresh-${accessCounter}`;
+  assert.deepEqual([tries, store.rows.get(4)?.refreshToken], [2, first], "both failed, and the music goes on");
+  dropSpotifyAccessToken(4); rotate = false;
+  await ask();
+  assert.equal(sentToken(), second, "the held token is used, not the retired one in the row");
+  assert.equal(store.rows.get(4)?.refreshToken, second, "and saved now, though Spotify didn't rotate it again");
+
+  // Held for one connection only.
+  dropSpotifyAccessToken(4); rotate = true; failing = 2;
+  await ask();
+  forgetSpotifySession(4); store.rows.set(4, { refreshToken: "reconnected", needsReconnect: false }); rotate = false;
+  await ask();
+  assert.equal(sentToken(), "reconnected");
+
+  const hidden = (error: unknown) => error instanceof SpotifyError && !/SEALED|query/.test(error.message);
+  dropSpotifyAccessToken(4); refreshFails = "invalid_grant";
+  await assert.rejects(Promise.all([ask(), ask()]), hidden, "marking it failed");
+  const unreadable: SpotifyTokenStore = { ...flaky, load: async () => { throw dbError(); } };
+  await assert.rejects(spotifySession(5, config, unreadable).request("GET", "/me/player"), hidden);
+  assert.ok(hidden((await getMusicState(5, config, unreadable)).error));
+}
 
 // Network failures become "unavailable", never a crash.
 refreshFails = "no";
