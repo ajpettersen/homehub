@@ -1201,7 +1201,6 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
       setState(current => current && { ...current, nowPlaying: heldSpotify(current.nowPlaying) });
     }
     // A Sonos group may have changed too.
-    window.setTimeout(() => void sonos.reload(), 600);
   };
 
   const togglePlay = () => {
@@ -1223,7 +1222,6 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
       ? { on: !current.shuffle }
       : { mode: current.repeat === "off" ? "one" : current.repeat === "one" ? "all" : "off" };
     const problem = await send(action, body);
-    window.setTimeout(() => void sonos.reload(), 600);
     if (problem) { setStatus({ kind: "problem", text: problem }); return; }
     if (lastModes.current) setModesShown({ modes: lastModes.current, at: Date.now() });
   };
