@@ -202,6 +202,21 @@ try {
     assert.equal((await shared(crypto.randomBytes(32).toString("base64url"))).status, 404, "and the next link still gets its answer");
   }
 
+  // ── Three new pregame shows a day ──
+  await admin.query("DELETE FROM saved_shows");
+  {
+    const start = (hours: number) => new Date(T0.getTime() + hours * 3_600_000);
+    for (const hours of [0, 3, 6]) assert.equal((await save(1, game("Vikings", start(hours)), T0)).saved, "saved");
+    assert.equal((await save(1, game("Vikings", start(9)), T0)).saved, "day-full", "a fourth that day");
+    assert.equal((await save(1, game("Vikings", start(3)), T0)).saved, "already", "one that's there is still that");
+    await admin.query("UPDATE saved_shows SET removed_at = now() WHERE starts_at = $1", [start(0)]);
+    assert.equal((await save(1, game("Vikings", start(9)), T0)).saved, "day-full", "deleting one doesn't make room");
+    assert.equal((await save(1, game("Vikings", start(0)), T0)).saved, "already");
+    assert.equal((await save(1, news([hello, bye]), T0)).saved, "saved", "the news isn't a game show");
+    assert.equal((await save(1, game("Vikings", start(24)), start(24))).saved, "saved", "the next day has its own three");
+    assert.equal((await admin.query("SELECT count(*)::int AS n FROM saved_shows WHERE kind = 'game'")).rows[0].n, 4);
+  }
+
   // ── How much is kept ──
   await admin.query("DELETE FROM saved_shows");
   await admin.query("UPDATE show_lines SET keep_until = '2027-06-01'");

@@ -764,6 +764,22 @@ swallowed for
       `test:game-shows` (rules, then Postgres and HTTP),
       `test:kiosk-game-hype`, `test:kiosk-game-sounds`,
       `test:kiosk-tablet-voice`.
+- **When a pregame show opens** (owner, 2026-12-29; `openWindows` /
+  `earlyShowAt` in `lib/gameChant.ts`, migration 0163 `game_shows.show_at`): a
+  game at 7 PM or later on the household's clock opens at 6:45 PM, or at the
+  show's own `showAt`; anything else 15 minutes before the start. `startsAt`
+  is always the real start: merging copies and "is the family home" use it,
+  never the show's time. More than 15 minutes ahead is an "early" show:
+  `summary.game` then carries `showAt` / `showUntil` (45 minutes at most, two
+  late games take turns), and the screen (`ChantGame.early`, `showEnd`) shows
+  nothing at the start: no pop-up, claps or chant. A script line that says
+  "soon" needs an entry in `EARLY_WORDS` (`lib/kioskGameHype.ts`;
+  `test:kiosk-game-hype` fails otherwise). `show_at` is not in the Drizzle
+  table on purpose, so every read works before 0163. Try it with
+  `window.__kioskFakeGame = "early"`.
+- Saved shows: a household saves at most three new pregame shows a day,
+  deleted ones included (`GAME_SHOWS_PER_DAY`, `lib/savedShowRules.ts`),
+  because a paired screen may now name a game up to 18 hours ahead.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,

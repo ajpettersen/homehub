@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   CHANTS_PER_DAY, CHANT_KEEP_MS, CHANT_LEAD_MS, CHANT_LINES, CHANT_TEAM_GAP_MS, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid,
-  chantWindow, chantedLately, gamePopup, gamePopupTitle, readChantMemory, soonWords,
+  chantWindow, chantedLately, gamePopup, gamePopupTitle, readChantMemory, showEnd, soonWords, startWhen,
 } from "../src/lib/kioskGameChant.ts";
 
 const local = (hh, mm) => { const d = new Date(2026, 11, 23); d.setHours(hh, mm, 0, 0); return d; };
@@ -163,6 +163,24 @@ const popup = gamePopup(wolves);
 assert.deepEqual(popup, { key: chantKey(wolves), kind: "game", tone: "primary", title: "Wolves · tip-off at 7:00", detail: "Let's go Wolves!", silent: true });
 assert.equal(popup.speak, undefined, "no line of its own: the chant says it");
 
+// A game whose show opens early (the owner, 2026-12-29): the real time in the title, and never a chant.
+{
+  const early = (start, from, until) => chantGame({ teamShort: "Wolves", sport: "basketball", startsAt: start.toISOString(), showAt: from.toISOString(), showUntil: until.toISOString() });
+  const late = early(local(21, 30), local(18, 45), local(19, 30));
+  assert.deepEqual(late.early, { from: local(18, 45).getTime(), until: local(19, 30).getTime() });
+  assert.equal(late.at, local(21, 30).getTime(), "the start stays the real one");
+  assert.equal(chantKey(late), `game:Wolves:${local(21, 30).toISOString()}`, "remembered by the real start, so a changed show time is no new game");
+  assert.equal(showEnd(late), local(19, 30).getTime());
+  assert.equal(showEnd(wolves), wolves.at);
+  for (let t = local(17, 0).getTime(); t < local(22, 0).getTime(); t += 60_000) assert.equal(chantWindow(late, t), "over", "no claps or chant at any time, the real start included");
+  assert.equal(gamePopupTitle(late), "Wolves · tonight at 9:30");
+  assert.equal(startWhen(early(local(15, 0), local(13, 0), local(13, 45))), "today at 3:00");
+  // An odd one is no early show, never a broken screen.
+  for (const [showAt, showUntil] of [["soon", "later"], [local(18, 45).toISOString(), undefined], [undefined, local(19, 0).toISOString()], [local(19, 0).toISOString(), local(18, 0).toISOString()], [local(21, 0).toISOString(), local(22, 0).toISOString()]]) {
+    assert.ok(!("early" in chantGame({ teamShort: "Wolves", sport: "basketball", startsAt: local(21, 30).toISOString(), showAt, showUntil })));
+  }
+}
+
 // The wall screen's wiring: the hook waits for everything the spec names, and the pop-up stops it when closed.
 {
   const hook = readFileSync(new URL("../src/components/kiosk/useKioskGameChant.ts", import.meta.url), "utf8");
@@ -180,12 +198,13 @@ assert.equal(popup.speak, undefined, "no line of its own: the chant says it");
   };
   const arrival = inOrder("arrival", [
     'if (hypeWindow(parsed!, now) === "before")',
-    "if (arrivedLately(hypeMemory, parsed!, now)) { later(parsed!.at - now + 50); return; }",
+    "if (arrivedLately(hypeMemory, parsed!, now)) { later(end - now + 50); return; }",
     "if (somethingElse()) { later(RETRY_MS); return; }",
     "writeHypeMemory(hypeMemoryAfterArrival(hypeMemory, parsed!, now));",
     "setArrived(chantKey(parsed!));",
   ]);
   const chanting = inOrder("chant", [
+    'if (chantWindow(parsed!, now) === "over") { later(end - now + 50); return; }',
     'if (chantWindow(parsed!, now) === "before")',
     "if (chantedLately(memory, parsed!, now)) { later(parsed!.at - now + 50); return; }",
     "if (hypeQuietsChant(hyped, parsed!, now))",

@@ -112,18 +112,22 @@ export interface KioskSummary {
   maintenanceTab?: boolean;
   /**
    * The game-time chant (lib/kioskGameChant.ts): today's next game for one of the household's Sports teams
-   * that the family will be home for, from the calendars. Only the team's short name, the sport and the
-   * start; null with none, missing from older servers.
+   * that the family will be home for, from the calendars. Only the team's short name, the sport, the
+   * start and when a late game's show opens; null with none, missing from older servers.
    */
   game?: KioskGame | null;
 }
 
 export type KioskGameSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
 export interface KioskGame {
-  teamShort: string; sport: KioskGameSport; startsAt: string;
+  teamShort: string; sport: KioskGameSport;
+  /** The real start. */
+  startsAt: string;
+  /** Only when its show opens early (a game at 7 PM or later opens at 6:45): when the button comes and when it goes. */
+  showAt?: string; showUntil?: string;
   /** A Vikings football game in the NFL's months: the game hype (lib/kioskGameHype.ts) may end "Skol!". Missing otherwise. */
   skol?: boolean;
-  /** A pregame show supplied for this game (a parent's or the owner's assistant's), only from about 17 minutes before the start: who says each line, in order. */
+  /** A pregame show supplied for this game (a parent's or the owner's assistant's), only from about two minutes before its button comes: who says each line, in order. */
   show?: Array<{ role: "host" | "cohost" | "rookie"; text: string }>;
 }
 

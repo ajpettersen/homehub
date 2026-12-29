@@ -1,4 +1,4 @@
-import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, startClock, type ChantGame, type ChantSport, type ShowRole } from "./kioskGameChant.ts";
+import { CHANT_KEEP_MS, START_WORD, chantKey, chantedLately, gamePopup, showEnd, startClock, startWhen, type ChantGame, type ChantSport, type ShowRole } from "./kioskGameChant.ts";
 import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, type GameSoundCue } from "./kioskGameSounds.ts";
 import { samplePill } from "./kioskHypeSample.ts";
 import { newsPill } from "./kioskNewsShow.ts";
@@ -15,7 +15,10 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // once per game, by the chant's own guard (never twice for a team within two
 // hours, at most three a day: strangers' calendar invitations can't make it
 // pop up more), never 10 PM–6 AM; a pill on Home brings it back until the
-// start. At most three plays per game on this screen; the server caps hype
+// start. A game at 7 PM or later (or one sent with a show time) opens early
+// instead (ChantGame.early): the same button and pill from then for up to 45
+// minutes, the show over by the end of them, and nothing at the start itself.
+// At most three plays per game on this screen; the server caps hype
 // speech per household a day too (api-server lib/voiceLimits.ts). The
 // five-minute chant is skipped for a game that was hyped, and while any hype
 // played in the last ten minutes.
@@ -55,10 +58,15 @@ export const HYPE_LINE_MAX = 200;
  */
 export const HYPE_POPUP_SHOW_MS = HYPE_LEAD_MS + 3 * 60_000;
 
-/** Before the fifteen minutes, in them, or over (the game has started). */
+/** When its pop-up and button come. */
+export function hypeOpens(game: ChantGame): number {
+  return game.early?.from ?? game.at - HYPE_LEAD_MS;
+}
+
+/** Before its time (the fifteen minutes before the start, or an early show's), in it, or over. */
 export function hypeWindow(game: ChantGame, now: number): "before" | "open" | "over" {
-  if (now >= game.at) return "over";
-  return now >= game.at - HYPE_LEAD_MS ? "open" : "before";
+  if (now >= showEnd(game)) return "over";
+  return now >= hypeOpens(game) ? "open" : "before";
 }
 
 /**
@@ -138,6 +146,25 @@ export const HYPE_SCRIPTS: Readonly<Record<ChantSport, readonly string[]>> = {
   ],
 };
 
+/**
+ * The scripts are written for the last fifteen minutes. For a show that opens
+ * early, "moments away" becomes the real start ("tonight at 9:30"), and what
+ * the players are doing now becomes what they'll do later. {when} is
+ * startWhen's. test:kiosk-game-hype checks that nothing says "soon" after it.
+ */
+const EARLY_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/It is game time, and the \{team\} are getting ready to play!/g, "It is game day, and the {team} play later!"],
+  [/it is almost time for tip-off!/g, "tip-off is {when}!"],
+  [/\b((?:tip-off|kickoff|faceoff|first pitch|game time|the start) is) (?:just )?(?:moments away|almost here|right around the corner|coming up (?:fast|soon))/gi, "$1 {when}"],
+  [/The game starts in just a few moments\./g, "The game starts {when}."],
+  [/are about to take the field,/g, "take the field later,"],
+  [/ (play|take the field|hit the ice) soon,/g, " $1 later,"],
+  [/The players are stretching, the sneakers are squeaking, and the ball is ready to bounce\./g, "Later on, the players will stretch, the sneakers will squeak, and the ball will bounce."],
+  [/The players are lacing up their cleats and buckling their chin straps right now\./g, "Later on, the players will lace up their cleats and buckle their chin straps."],
+  [/The ballpark is buzzing, and so is this kitchen\./g, "The ballpark will be buzzing later, and this kitchen is buzzing already."],
+  [/The players are warming up, and so are we\./g, "The players warm up later, and we are warming up now."],
+];
+
 /** Days since 1970 by the game's local date: the same game always gets the same script. */
 function localDay(at: number): number {
   const start = new Date(at);
@@ -147,7 +174,8 @@ function localDay(at: number): number {
 /** The whole script for this game: picked by its date, the team's short name in, "Skol!" only when the server said so. */
 export function hypeScript(game: ChantGame): string {
   const scripts = HYPE_SCRIPTS[game.sport];
-  const script = scripts[((localDay(game.at) % scripts.length) + scripts.length) % scripts.length];
+  const usual = scripts[((localDay(game.at) % scripts.length) + scripts.length) % scripts.length];
+  const script = game.early ? EARLY_WORDS.reduce((text, [now, later]) => text.replace(now, later), usual).replace(/\{when\}/g, startWhen(game)) : usual;
   const skol = game.sport === "football" && game.skol === true ? " Skol!" : "";
   return script.replace(/\{team\}/g, game.teamShort).replace(/\{skol\}/g, skol);
 }
@@ -342,7 +370,7 @@ export function closingMs(game: ChantGame): number {
 }
 
 /**
- * Which line to queue at `index`, with `msLeft` until the game starts and
+ * Which line to queue at `index`, with `msLeft` until the show's time is over (showEnd: the start, or sooner) and
  * `ahead` until everything already queued is over: that one while it, the
  * last line and the closing (`closing`) still fit; else straight to the last
  * line, so a show started late still ends properly; null when even that
@@ -391,9 +419,9 @@ export function hypeLines(script: string): string[] {
 
 // ── The pop-up and the pill ─────────────────────────────────────────────────
 
-/** The game pop-up, up from its arrival until the start (unless closed): silent, like the chant's. */
+/** The game pop-up, up from its arrival until its time is over (unless closed): silent, like the chant's. */
 export function hypePopup(game: ChantGame): PopupItem {
-  return { ...gamePopup(game), showMs: HYPE_POPUP_SHOW_MS };
+  return { ...gamePopup(game), showMs: HYPE_POPUP_SHOW_MS - HYPE_LEAD_MS + showEnd(game) - hypeOpens(game) };
 }
 
 /** Home's pill once the pop-up was closed: "Wolves 7:00"; a tap brings the pop-up back. */
@@ -406,7 +434,7 @@ export function gamePill(game: ChantGame): HomePill {
     kind: "game",
     tone: "primary",
     text: `${game.teamShort} ${clock}`,
-    label: `${game.teamShort}, ${START_WORD[game.sport]} at ${clock}. Open the Hype us up button.`,
+    label: `${game.teamShort}, ${START_WORD[game.sport]} ${game.early ? startWhen(game) : `at ${clock}`}. Open the Hype us up button.`,
     popupKey: chantKey(game),
   };
 }

@@ -118,14 +118,18 @@ function iconFor(item: PopupItem): LucideIcon {
   return CloudRain;
 }
 
+/** What a game title's start begins with: the sport's word, or a late game's (startWhen). */
+const TITLE_STARTS = [...Object.values(START_WORD), "tonight", "today"];
+
 /**
- * A game's title with its start in one piece: "Wolves ·" then "tip-off at 7:00", never "7:00" alone on the last
- * line (a long team name beside a second pop-up did that). Only the team's words wrap, and the "·" stays with them.
+ * A game's title with its start in one piece: "Wolves ·" then "tip-off at 7:00" (or a late game's "tonight at 9:30"),
+ * never "7:00" alone on the last line (a long team name beside a second pop-up did that). Only the
+ * team's words wrap, and the "·" stays with them.
  * The start is at most about 130 px at the card's smallest type ("puck drop at 12:05"), and a game card's words
  * always have at least that.
  */
 function gameTitle(title: string): React.ReactNode {
-  const start = Object.values(START_WORD).find(word => title.includes(` · ${word} at `));
+  const start = TITLE_STARTS.find(word => title.includes(` · ${word} at `));
   const split = start ? title.lastIndexOf(` · ${start} at `) : -1;
   if (split <= 0) return title;
   return <>{title.slice(0, split)}{"\u00a0· "}<span className="whitespace-nowrap">{title.slice(split + 3)}</span></>;
