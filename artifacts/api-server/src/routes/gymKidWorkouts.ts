@@ -7,6 +7,10 @@ import {
   createGymWorkout, deleteGymWorkout, deleteGymWorkoutsByExternalId, getGymWorkout, GymApiNeedsMigration, listGymWorkouts,
   parseGymWorkout, putGymWorkoutByExternalId, replaceGymWorkout, type WriteResult,
 } from "../lib/gymKidWorkoutsApi";
+import { gymKidProgress } from "../lib/gymKidProgress";
+import { parseProgressRange } from "../lib/gymProgressRange";
+import { dateInMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { workoutTimezone } from "../lib/workoutReminders";
 
 // Kids' gym workouts (Kids → Routines, "Shows on: Gym screen") for the owner's
 // assistant and parents (lib/gymKidWorkoutsApi.ts). The family can read them;
@@ -39,6 +43,8 @@ function sendWrite(res: Response, result: WriteResult, single: boolean) {
   else if (result.kind === "tooMany") res.status(400).json({ error: `The household can have up to ${ROUTINES_MAX} routines (one-day workouts that are over don't count).` });
   else if (result.kind === "taken") res.status(409).json({ error: "That externalId is already used here. PUT /api/gym-kid-workouts/by-external-id/{externalId} changes it." });
   else if (result.kind === "needsScores") res.status(503).json({ error: "Keep score isn't switched on yet (migration 0155). Leave keepScore out, or try again after HomeHub's next update." });
+  else if (result.kind === "needsEndGames") res.status(503).json({ error: "Once at the end isn't switched on yet (migration 0162). Leave onceAtEnd out, or try again after HomeHub's next update." });
+  else if (result.kind === "onlyEndGames") res.status(400).json({ error: "At least one exercise has to stay in the sets. One left out of onceAtEnd keeps the setting it had: send onceAtEnd false for it." });
   else if (result.kind === "oneKid") res.status(400).json({ error: "This is one kid's workout: send one memberId. PUT …/by-external-id/{externalId} changes a workout for several." });
   else res.status(404).json({ error: "That workout is gone." });
 }
@@ -136,6 +142,28 @@ router.delete("/gym-kid-workouts/by-external-id/:externalId", async (req, res) =
     res.status(204).end();
   } catch (err) {
     failed(req, res, err, "Failed to delete a kids' gym workout by external id");
+  }
+});
+
+// Which workouts the kids started or finished, their stars, scores and bests, by date (parents and the owner's key).
+router.get("/gym-kid-workouts/progress", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const range = parseProgressRange(req.query, dateInMaintenanceTimeZone(await workoutTimezone(scope.householdId)));
+    if (!range.ok) {
+      res.status(400).json({ error: range.error });
+      return;
+    }
+    const progress = await gymKidProgress(db, scope.householdId, range.value);
+    if (!progress) {
+      res.status(503).json({ error: "Kids' progress isn't switched on yet (migration 0162). Try again after HomeHub's next update." });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json(progress);
+  } catch (err) {
+    failed(req, res, err, "Failed to read the kids' gym progress");
   }
 });
 

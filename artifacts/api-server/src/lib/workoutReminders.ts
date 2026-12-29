@@ -20,6 +20,7 @@ import {
   type HealthWorkout,
   type WorkoutHealth,
 } from "./workoutHealthMath";
+import { resolveMaintenanceTimeZone } from "./maintenanceDates";
 import { DEFAULT_REMIND_AT, reminderBody, reminderDue } from "./workoutReminderRules";
 
 /** Missing table (42P01) or column (42703): 0114 hasn't been applied. */
@@ -45,7 +46,10 @@ function localDate(now: Date, timezone: string): { date: string; time: string } 
   }
 }
 
-/** The household's workout day: Workouts' own timezone, else the notification one, else UTC. */
+/**
+ * The household's workout day: Workouts' own timezone, else the notification one, else UTC. A stored "UTC" is the
+ * column's default, not a choice (it turned "today" over at 6 PM Central), so it counts as not set.
+ */
 export async function workoutTimezones(householdIds: number[]): Promise<Map<number, string>> {
   if (householdIds.length === 0) return new Map();
   const [workoutRows, notificationRows] = await Promise.all([
@@ -56,9 +60,17 @@ export async function workoutTimezones(householdIds: number[]): Promise<Map<numb
   ]);
   const zones = new Map<number, string>();
   for (const id of householdIds) zones.set(id, "UTC");
-  for (const row of notificationRows) zones.set(row.householdId, row.timezone);
-  for (const row of workoutRows) zones.set(row.householdId, row.timezone);
+  for (const rows of [notificationRows, workoutRows]) {
+    for (const row of rows) if (row.timezone && row.timezone !== "UTC" && resolveMaintenanceTimeZone(row.timezone)) zones.set(row.householdId, row.timezone);
+  }
   return zones;
+}
+
+/** One household's, or `fallback` (a screen's own zone) when neither was ever picked. */
+export async function workoutTimezone(householdId: number, fallback?: unknown): Promise<string> {
+  const zone = (await workoutTimezones([householdId])).get(householdId) ?? "UTC";
+  if (zone !== "UTC" || !fallback) return zone;
+  return resolveMaintenanceTimeZone(fallback) ?? "UTC";
 }
 
 export async function workoutToday(householdId: number, now = new Date()): Promise<string> {

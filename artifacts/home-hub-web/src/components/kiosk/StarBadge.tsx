@@ -5,7 +5,7 @@ import { Star } from "lucide-react";
 
 /**
  * "sm" and "md" are fixed widths, so a list's badges line up. "fit" is only as wide as its number, for one badge
- * alone in a tight row (a kid's sets on the gym screen); its width is starBadgeFitPx.
+ * alone in a tight row (a kid's name on the gym screen).
  */
 export function StarBadge({ stars, size = "md" }: { stars: number; size?: "sm" | "md" | "fit" }) {
   if (!(stars > 0)) return null;
@@ -18,9 +18,4 @@ export function StarBadge({ stars, size = "md" }: { stars: number; size?: "sm" |
       {stars > 9999 ? "9999+" : stars}
     </span>
   );
-}
-
-/** At most how wide a "fit" badge is, px: its padding, star and gap, then each figure (14 px type, equal-width figures). */
-export function starBadgeFitPx(stars: number): number {
-  return 31 + 9 * String(stars > 9999 ? "9999+" : Math.round(stars)).length;
 }

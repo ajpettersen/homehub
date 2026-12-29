@@ -130,6 +130,14 @@ try {
   process.env.SONOS_CLIENT_ID = "fake";
   process.env.SONOS_CLIENT_SECRET = "fake";
   delete process.env.HOMEHUB_AGENT_API_KEY;
+  // The unlock lasts 10 minutes, except from 6 to 10 AM Central (test:gym-sections covers those): run in the morning,
+  // this test's clock is moved past them.
+  const { gymIdleAt } = await import("../src/lib/gymHours");
+  const clock = Date.now;
+  const TEN_MINUTES = 10 * 60_000;
+  let ahead = 0;
+  while ([0, TEN_MINUTES, 3 * TEN_MINUTES].some(on => gymIdleAt(clock() + ahead + on) !== clock() + ahead + on + TEN_MINUTES && gymIdleAt(clock() + ahead + on) - (clock() + ahead + on) > TEN_MINUTES + 1000)) ahead += 60 * 60_000;
+  if (ahead) Date.now = () => clock() + ahead;
   const { default: app } = await import("../src/app");
   const { pool } = await import("@workspace/db");
   const { saveSpotifyConnection } = await import("../src/lib/spotifyConnection");
@@ -233,7 +241,10 @@ try {
 
   // --- Locked: no workouts (nor their people's photos); the music stays open ---------------
   {
+    const { setWebBuildIdForTest } = await import("../src/lib/webBuildId");
+    setWebBuildIdForTest("build-1");
     const lock = ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 200, "lock state");
+    assert.equal(lock.buildId, "build-1", "the web build, so the screen can pick up a new one");
     assert.deepEqual([lock.pinSet, lock.locked], [true, true]);
     assert.equal("workouts" in lock || "people" in lock, false, "the lock view carries no workout data");
     for (const url of ["/kiosk/workout/today?timezone=America/Chicago", "/kiosk/gym/avatars", "/kiosk/gym/avatars/1"]) {

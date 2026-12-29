@@ -1,11 +1,10 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   db,
   familyMembersTable,
   workoutExercisesTable,
   workoutParticipantsTable,
-  workoutPreferencesTable,
   workoutsTable,
 } from "@workspace/db";
 import {
@@ -24,7 +23,10 @@ import { createKioskScreen } from "../lib/kioskScreens";
 import { requireGymUnlocked } from "../lib/gymScreen";
 import { allowWeight, saveWeight, takesWeight, validWeight, weightsFor, weightsOnExercise } from "../lib/workoutWeights";
 import { workoutClock, workoutScreenOrder } from "../lib/gymWorkouts";
-import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { dateInMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { workoutTimezone } from "../lib/workoutReminders";
+import { isGymSection, type GymSection } from "../lib/gymSections";
+import { markSection, sectionedExercises, sectionStates, tapOf } from "../lib/workoutSections";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { getClockFont } from "../lib/kioskClockFont";
@@ -72,12 +74,6 @@ function screenToday(timezone: string): string {
   return dateInMaintenanceTimeZone(timezone);
 }
 
-async function householdTimezone(householdId: number, fromScreen: unknown): Promise<string> {
-  const [preferences] = await db.select({ timezone: workoutPreferencesTable.timezone }).from(workoutPreferencesTable)
-    .where(eq(workoutPreferencesTable.householdId, householdId)).limit(1);
-  return resolveMaintenanceTimeZone(preferences?.timezone) ?? resolveMaintenanceTimeZone(fromScreen) ?? "UTC";
-}
-
 /** The screen's people that are still parents of this household. */
 async function screenPeople(householdId: number, memberIds: number[]) {
   if (!memberIds.length) return [];
@@ -113,20 +109,21 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
   try {
     const display = getDisplaySettings(scope.householdId).catch(() => null);
     const theme = getHouseholdTheme(scope.householdId).catch(() => null);
-    const timezone = await householdTimezone(scope.householdId, req.query.timezone);
+    const timezone = await workoutTimezone(scope.householdId, req.query.timezone);
     const today = screenToday(timezone);
     const people = await screenPeople(scope.householdId, screen.memberIds);
     const ids = await todaysWorkoutIds(scope.householdId, people.map(person => person.id), today);
-    const [workouts, participants, exercises] = ids.length ? await Promise.all([
+    const [workouts, participants, sectioned] = ids.length ? await Promise.all([
       db.select().from(workoutsTable).where(inArray(workoutsTable.id, ids)),
       db.select({ workoutId: workoutParticipantsTable.workoutId, id: familyMembersTable.id, name: familyMembersTable.name, color: familyMembersTable.color })
         .from(workoutParticipantsTable)
         .innerJoin(familyMembersTable, eq(workoutParticipantsTable.memberId, familyMembersTable.id))
         .where(inArray(workoutParticipantsTable.workoutId, ids))
         .orderBy(asc(workoutParticipantsTable.createdAt)),
-      db.select().from(workoutExercisesTable).where(inArray(workoutExercisesTable.workoutId, ids))
-        .orderBy(asc(workoutExercisesTable.sortOrder), asc(workoutExercisesTable.id)),
-    ]) : [[], [], []];
+      sectionedExercises(db, ids),
+    ]) : [[], [], new Map() as Awaited<ReturnType<typeof sectionedExercises>>];
+    const exercises = [...sectioned.values()].flat();
+    const sections = await sectionStates(db, workouts, sectioned);
     // Each card's people picked for this screen, and their weight per exercise (today's, else their last; on a shared
     // card only weights logged together). The planned weight never changes.
     const onScreen = new Set(people.map(person => person.id));
@@ -153,6 +150,8 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
         // Only household family members are listed; the workout's own notes stay in the app.
         participants: participants.filter(row => row.workoutId === workout.id)
           .map(row => ({ id: String(row.id), name: row.name, color: row.color })),
+        // Its sections in order, each with when it was checked off here (the last one's check is the workout's).
+        sections: sections.get(workout.id) ?? [],
         exercises: exercises.filter(row => row.workoutId === workout.id).map(row => ({
           id: String(row.id),
           name: row.name,
@@ -161,6 +160,8 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
           weightLbs: row.weightLbs,
           durationSeconds: row.durationSeconds,
           notes: row.notes,
+          section: row.section,
+          perSide: row.perSide,
           ...(weightsByWorkout.get(workout.id) && takesWeight(row) ? {
             weights: weightsOnExercise(weightsByWorkout.get(workout.id)!, cardPeople(workout.id), row.name),
           } : {}),
@@ -175,17 +176,21 @@ router.get("/kiosk/workout/today", requireWorkoutScreen, requireGymUnlocked, asy
   }
 });
 
-// Check-offs from a screen are rare: 30 a day per screen is plenty.
-const CHANGES_PER_DAY = 30;
-const changes = new Map<string, { day: string; used: number }>();
-function takeChange(screenId: string, today: string): boolean {
-  const current = changes.get(screenId);
+// Check-offs from a screen are a few a workout: four sections, plus unchecks and corrections.
+const CHANGES_PER_DAY = 120;
+const CHANGES_PER_MINUTE = 30;
+const changes = new Map<string, { day: string; used: number; minute: number; inMinute: number }>();
+function takeChange(screenId: string, today: string, now = Date.now()): boolean {
+  const minute = Math.floor(now / 60_000);
+  let current = changes.get(screenId);
   if (!current || current.day !== today) {
-    changes.set(screenId, { day: today, used: 1 });
-    return true;
+    current = { day: today, used: 0, minute, inMinute: 0 };
+    changes.set(screenId, current);
   }
-  if (current.used >= CHANGES_PER_DAY) return false;
+  if (current.minute !== minute) { current.minute = minute; current.inMinute = 0; }
+  if (current.used >= CHANGES_PER_DAY || current.inMinute >= CHANGES_PER_MINUTE) return false;
   current.used += 1;
+  current.inMinute += 1;
   return true;
 }
 
@@ -194,11 +199,12 @@ function workoutIdParam(value: unknown): number | null {
 }
 
 /**
- * Check off (done: true) or undo (done: false) one of today's planned
- * workouts for the screen's people. Only planned workouts dated today, only
- * scheduled ↔ completed.
+ * One of today's planned workouts for the screen's people checked off or unchecked: a section of it, or (section null)
+ * the whole workout. The body says when it was tapped ({ timezone, at, ageMs, resend }, lib/workoutSections.ts tapOf). The
+ * last section completes the workout at that time, and unchecking it puts it back to scheduled. Repeating one
+ * changes nothing, nor does one from before somebody else's change: `stale`, with how the workout is now.
  */
-async function setDone(req: import("express").Request, res: import("express").Response, done: boolean) {
+async function mark(req: Request, res: Response, section: GymSection | null, done: boolean) {
   const scope = getKioskScope(res);
   const screen = scope.screen!;
   const workoutId = workoutIdParam(req.params.id);
@@ -206,9 +212,9 @@ async function setDone(req: import("express").Request, res: import("express").Re
     res.status(400).json({ error: "Not a workout." });
     return;
   }
+  const tap = tapOf(req.body, screen.id);
   try {
-    const timezone = await householdTimezone(scope.householdId, req.body?.timezone);
-    const today = screenToday(timezone);
+    const today = screenToday(await workoutTimezone(scope.householdId, req.body?.timezone));
     const people = await screenPeople(scope.householdId, screen.memberIds);
     const ids = await todaysWorkoutIds(scope.householdId, people.map(person => person.id), today);
     if (!ids.includes(workoutId)) {
@@ -216,41 +222,30 @@ async function setDone(req: import("express").Request, res: import("express").Re
       return;
     }
     if (!takeChange(screen.id, today)) {
-      res.status(429).json({ error: "That's enough changes for today. Use the HomeHub app." });
+      res.status(429).json({ error: "That's a lot of changes. Try again in a minute." });
       return;
     }
-    const [updated] = await db.update(workoutsTable)
-      .set(done
-        ? { sessionStatus: "completed", completedAt: new Date(), followUpDismissedAt: new Date() }
-        : { sessionStatus: "scheduled", completedAt: null })
-      .where(and(
-        eq(workoutsTable.id, workoutId),
-        sql`${workoutsTable.scheduledDate} IS NOT NULL`,
-        eq(workoutsTable.sessionStatus, done ? "scheduled" : "completed"),
-      ))
-      .returning({ status: workoutsTable.sessionStatus });
-    if (!updated) {
-      const [current] = await db.select({ status: workoutsTable.sessionStatus, scheduledDate: workoutsTable.scheduledDate })
-        .from(workoutsTable).where(eq(workoutsTable.id, workoutId)).limit(1);
-      // Already the way they asked: fine.
-      if (current && current.scheduledDate !== null && current.status === (done ? "completed" : "scheduled")) {
-        res.json({ done });
-        return;
-      }
-      res.status(409).json({ error: "This workout can't be changed here." });
-      return;
-    }
-    res.json({ done });
+    const result = await markSection(db, { workoutId, section, done, tap });
+    if (result.kind === "missing") res.status(404).json({ error: "That part isn't in the workout any more." });
+    else if (result.kind === "closed") res.status(409).json({ error: "This workout can't be changed here." });
+    else if (result.kind === "needsMigration") res.status(503).json({ code: "not_ready", error: "Checking off parts isn't switched on yet." });
+    else res.json({ done: result.done, sections: result.sections, ...(result.stale ? { stale: true } : {}) });
   } catch (err) {
-    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to change a workout from the gym screen");
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to check off a workout from the gym screen");
     res.status(500).json({ error: "Couldn't save that." });
   }
 }
 
-router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, true));
-router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, false));
-
-
+router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, requireGymUnlocked, (req, res) => mark(req, res, null, true));
+router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, requireGymUnlocked, (req, res) => mark(req, res, null, false));
+router.post("/kiosk/workout/:id/sections/:section", requireWorkoutScreen, requireGymUnlocked, (req, res) => {
+  const section = req.params.section;
+  if (!isGymSection(section) || typeof req.body?.done !== "boolean") {
+    res.status(400).json({ error: "Not a section." });
+    return;
+  }
+  return mark(req, res, section, req.body.done);
+});
 
 /**
  * A participant's weight for an exercise of one of today's workouts on this screen (behind the workouts' PIN):
@@ -270,7 +265,7 @@ router.post("/kiosk/workout/:id/exercises/:exerciseId/weights", requireWorkoutSc
     return;
   }
   try {
-    const timezone = await householdTimezone(scope.householdId, req.body?.timezone);
+    const timezone = await workoutTimezone(scope.householdId, req.body?.timezone);
     const today = screenToday(timezone);
     const people = await screenPeople(scope.householdId, screen.memberIds);
     const ids = await todaysWorkoutIds(scope.householdId, people.map(person => person.id), today);

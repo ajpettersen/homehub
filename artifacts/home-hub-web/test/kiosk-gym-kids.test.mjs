@@ -2,11 +2,11 @@
 // the server answers, how an answer reads, and the one "a kid finished" moment everything else listens to.
 import assert from "node:assert/strict";
 import {
-  CONGRATS_MS, KID_CARD_ACROSS_PX, STACK_ROW_MIN_PX, afterTap, announceKidFinished, answerHere, cardGroupSizes, congratsLine, kidsRowAt, kindsWithKids,
+  CONGRATS_MS, afterTap, announceKidFinished, answerHere, congratsLine, kindsWithKids,
   onKidFinished, setAnswerOf, setLooks, setTap, setsDoneOf, shownKindWithKids, starsLine, withAnswer,
 } from "../src/lib/gymKids.ts";
 import {
-  announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreRowMinPx, scoreSavedLine, scoreText, withBest,
+  announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreSavedLine, scoreText, withBest,
 } from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
@@ -150,36 +150,13 @@ assert.ok(CONGRATS_MS >= 2_000 && CONGRATS_MS <= 5_000, "short");
   assert.equal(shownKindWithKids([], 0, null), null, "nobody: nothing");
 }
 
-// How many cards go across: a kid's counts narrower, so two parents and four kids fit the 853 px tablet (821 px
-// inside its margins) with no pager; more go in groups beside a pager, each group as many as fit.
-{
-  assert.equal(KID_CARD_ACROSS_PX < 150, true);
-  assert.deepEqual(cardGroupSizes([], 821, 64), []);
-  assert.deepEqual(cardGroupSizes([false, false, true, true, true, true], 821, 64), [6], "2 parents + 4 kids at 853: one screen");
-  assert.deepEqual(cardGroupSizes([false, false, true, true, true], 930, 64), [5], "2 parents + 3 kids at 962: one screen");
-  assert.deepEqual(cardGroupSizes([false, false, false, false, false, false], 821, 64), [4, 2], "six parents' cards: 4 beside the pager, then 2");
-  assert.deepEqual(cardGroupSizes([false, false, true, true, true], 569, 64), [3, 2], "portrait 601 px: in groups");
-  assert.deepEqual(cardGroupSizes([false], 100, 64), [1], "always at least one");
-  // On a tall screen the kids' go under the parents' instead of a pager.
-  assert.equal(kidsRowAt([false, false, true, true, true], 569, 750), 2, "portrait: the kids' row under the parents'");
-  assert.equal(kidsRowAt([false, false, true, true, true], 569, 2 * STACK_ROW_MIN_PX), null, "too short for two rows: the pager");
-  assert.equal(kidsRowAt([false, false, true, true, true], 930, 750), null, "all fit across: one row");
-  assert.equal(kidsRowAt([true, true, true, true, true, true], 569, 750), null, "only kids: no parents' row to go under");
-  assert.equal(kidsRowAt([false, false, false, false, false, true], 569, 750), null, "the parents' row itself doesn't fit across: the pager");
-}
-
 // ── personal bests: the chip, the pad, the answer, the line ──
 assert.equal(scoreText("highest", 42), "42");
 assert.equal(scoreText("fastest", 38), "0:38");
 assert.equal(scoreText("fastest", 725), "12:05");
 assert.equal(scoreChipText({ kind: "highest", best: null }), "Score");
 assert.equal(scoreChipText({ kind: "fastest", best: 38 }), "0:38");
-// Rows that keep score share the spare height, up to a finger's, and never past the room.
-assert.equal(scoreRowMinPx([30, 30, 50], [true, true, true], 200), 44);
-assert.equal(scoreRowMinPx([30, 30, 50], [true, true, true], 126), 38);
-assert.equal(scoreRowMinPx([30, 30, 50], [true, false, true], 114), 34, "only the ones that keep score grow");
-assert.equal(scoreRowMinPx([30, 30], [true, true], 60), null, "no room: as measured");
-assert.equal(scoreRowMinPx([50, 30], [true, false], 200), null, "nothing to grow");
+
 assert.equal(padValue("highest", "42"), 42);
 assert.equal(padValue("highest", "0"), 0, "zero is a score");
 assert.equal(padValue("highest", ""), null);

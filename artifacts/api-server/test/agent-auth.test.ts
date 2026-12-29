@@ -252,6 +252,7 @@ for (const name of ["GET /household/anniversary", "PUT /household/anniversary", 
 const GYM_KID_ROUTES: Record<string, string> = {
   "GET /gym-kid-workouts": "read kids' gym workouts, as the family can in Kids → Routines",
   "POST /gym-kid-workouts": "a parent's add, as in Kids → Routines (gym only)",
+  "GET /gym-kid-workouts/progress": "read the kids' gym workouts done, stars and scores by day, as a parent can (owner, 2026-12-29)",
   "GET /gym-kid-workouts/:id": "read one kid's gym workout",
   "PUT /gym-kid-workouts/:id": "a parent's change, as in Kids → Routines (gym only)",
   "DELETE /gym-kid-workouts/:id": "a parent's delete, as in Kids → Routines (gym only)",

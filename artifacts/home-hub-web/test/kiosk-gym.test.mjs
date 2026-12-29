@@ -1,15 +1,12 @@
 // The gym screen's rules (src/lib/gymScreen.ts): how an exercise reads, which tab a workout is on (Workout or
-// Run) and which tab opens, how a tab's workouts share the screen side by side and each workout's exercises its
-// columns, when the screen rests and where a tap wakes it, and how often a touch tells the server. And what the
+// Run) and which tab opens, when the screen rests and where a tap wakes it, and how often a touch tells the server. And what the
 // preview in the app makes of its reads (src/lib/gymPreview.ts).
 import assert from "node:assert/strict";
-import { pagesByHeight } from "../src/components/kiosk/kioskTextFit.ts";
 import { PAD_SETTLE_MS, WEIGHT_PAD, padSaveReady, shownBest, weightRemovalLabel, weightInitials, weightOf, weightText } from "../src/lib/gymScreen.ts";
 import { GymPreviewNotAdmin, loadGymPreview } from "../src/lib/gymPreview.ts";
 import {
-  GYM_KINDS, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS, cardsAcross, cardsGeometry, columnLadder, columnWidthIn,
-  cardGroups, defaultKind, durationText, exerciseColumns, exerciseLine, exerciseParts, gymActivePlace, gymBarPlaces, gymRoomsLabel, gymWorkoutOf, kindsToday, localDate,
-  gymWeatherOf, musicRoomsFailure, nextTypeStep, peopleText, planCards, restDue, shownKind, stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutKind,
+  GYM_KINDS, GYM_REST_AFTER_MS, MUSIC_ROOMS_UNREACHABLE, STILL_HERE_EVERY_MS,   defaultKind, durationText, exerciseLine, exerciseParts, gymActivePlace, gymBarPlaces, gymRoomsLabel, gymWorkoutOf, kindsToday, localDate,
+  gymWeatherOf, musicRoomsFailure, peopleText, restDue, shownKind, stillHereWhen, todaysWorkouts, wakeTab, workoutClock, workoutKind,
   workoutScreenOrder, workoutTimeText, workoutsOfKind,
 } from "../src/lib/gymScreen.ts";
 
@@ -125,176 +122,6 @@ for (const kinds of [[], ["workout"], ["run"], ["workout", "run"]]) {
 assert.equal(gymActivePlace("music", ["workout", "run"], "run"), "music");
 assert.equal(gymActivePlace("workouts", ["workout", "run"], "run"), "run", "the kind on screen is lit");
 assert.equal(gymActivePlace("workouts", [], null), "workouts", "locked: the one Workouts tab");
-
-// ── a tab's workouts side by side, each whole: columns, then smaller type, a pager last ──
-// The room each screen gives the cards: the window less the page's 16 px sides.
-const area = width => width - 32;
-// pad: the card's 1 px glass border and its padding (16 px alone, 8 beside others).
-assert.deepEqual(cardsGeometry(1), { pad: 17, cardGap: 0, columnGap: 24, minColumn: 200 }, "a lone workout keeps the roomy look");
-assert.deepEqual(cardsGeometry(2), { pad: 9, cardGap: 8, columnGap: 12, minColumn: 90 }, "several sit closer, a kid's few exercises in a narrow column");
-assert.deepEqual(cardsGeometry(5), cardsGeometry(2));
-assert.equal(columnWidthIn(area(962), 1, 3), 282, "a lone card's three columns at 962");
-assert.equal(columnWidthIn(300, 2, 2), 135, "a 300 px card beside others: two columns of 135");
-// A lone card is the whole width: it's measured at exactly its one to four columns, none under 200 px.
-assert.deepEqual(columnLadder(area(962), 1), [206, 282, 436, 896], "the Tab M8 at 962");
-assert.deepEqual(columnLadder(area(853), 1), [246, 381, 787], "at 853 four would be under 200 px");
-assert.deepEqual(columnLadder(area(601), 1), [255, 535], "portrait");
-assert.deepEqual(columnLadder(area(1280), 1), [285, 388, 595, 1214]);
-assert.deepEqual(columnLadder(0, 1), []);
-assert.deepEqual(columnLadder(area(962), 0), []);
-// Several: from 90 px a little wider each time, to the widest one can be while every other keeps a narrow column.
-for (const [width, cards, widest] of [[area(962), 2, 930 - 116 - 18], [area(853), 5, 821 - 4 * 116 - 18], [area(962), 6, 930 - 5 * 116 - 18], [area(1280), 3, 1248 - 2 * 116 - 18]]) {
-  const ladder = columnLadder(width, cards);
-  assert.equal(ladder[0], 90, `${cards} cards in ${width}: from 90`);
-  assert.equal(ladder.at(-1), widest, `${cards} cards in ${width}: up to ${widest}`);
-  // 8% steps while a column is narrow (a few pixels decide whether a long workout is whole), then 20%.
-  for (let i = 1; i < ladder.length; i++) assert.ok(ladder[i] > ladder[i - 1] && ladder[i] <= Math.round(ladder[i - 1] * (ladder[i - 1] < 320 ? 1.08 : 1.2)) + 1, `${ladder}`);
-}
-assert.deepEqual(columnLadder(area(601), 5), [90], "more than really fit: one narrow width");
-// Five cards side by side at 853 and at the Tab M8's 962 (two parents and three kids); more page as a group.
-assert.equal(cardsAcross(area(853)), 5);
-assert.equal(cardsAcross(area(962)), 5);
-assert.equal(cardsAcross(area(1280)), 7);
-assert.equal(cardsAcross(area(601)), 3, "portrait");
-assert.equal(cardsAcross(0), 1);
-// More than fit: groups as even as they can be.
-assert.deepEqual(cardGroups(6, 4), [[0, 3], [3, 6]], "two of three, not four and two");
-assert.deepEqual(cardGroups(10, 4), [[0, 4], [4, 7], [7, 10]]);
-assert.deepEqual(cardGroups(10, 5), [[0, 5], [5, 10]]);
-assert.deepEqual(cardGroups(3, 5), [[0, 3]], "all fit: one group");
-assert.deepEqual(cardGroups(0, 5), [[0, 0]], "none: one empty group");
-for (let cards = 1; cards <= 12; cards++) {
-  for (let across = 1; across <= 7; across++) {
-    const groups = cardGroups(cards, across);
-    assert.equal(groups.length, Math.ceil(cards / across), `${cards} cards ${across} across: as few groups as can be`);
-    assert.ok(groups.every(([from, to]) => to - from >= 1 && to - from <= across), `${cards}/${across}: ${JSON.stringify(groups)}`);
-    assert.ok(groups.every(([from], i) => from === (i === 0 ? 0 : groups[i - 1][1])) && groups.at(-1)[1] === cards, "every card once, in order");
-    const sizes = groups.map(([from, to]) => to - from);
-    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${cards}/${across}: even ${sizes}`);
-  }
-}
-
-// planCards on made-up measurements: rows of the same height at every width are easy to follow, so here a row is
-// shorter the wider its column (a line of words wraps less), like the real ones.
-const rows = (n, height) => Array(n).fill(height);
-const measure = (ladder, cards, head = 70) => ({
-  widths: ladder,
-  rows: cards.map(({ count, tall }) => ladder.map(x => rows(count, Math.round(tall * 200 / Math.min(x, 400))))),
-  heads: cards.map(() => ladder.map(() => head)),
-});
-const plan = (width, height, cards, step = 0, head = 70) => planCards({ step, smallest: 8, width, height, chrome: 8, pagerRow: 56, measures: measure(columnLadder(width, cards.length), cards, head) });
-const shape = result => (result.kind === "smaller" ? "smaller" : `${result.kind}: ${result.cards.map(card => `${card.width}px×${card.columns}${card.pages ? " paged" : ""}`).join(", ")}`);
-// A lone card: the fewest columns that hold it, but at least as many as stay 340 px wide.
-assert.equal(shape(plan(area(962), 400, [{ count: 4, tall: 60 }])), "fits: 930px×2", "a run on its own: two columns across the screen");
-assert.equal(shape(plan(area(962), 400, [{ count: 9, tall: 140 }])), "fits: 930px×3", "a strength workout on its own: three columns");
-assert.equal(shape(plan(area(962), 400, [{ count: 30, tall: 80 }])), "smaller", "too long: a step smaller");
-// At the floor: the columns that page least (three pages whether two or four), the fewest on a tie.
-assert.equal(shape(plan(area(962), 400, [{ count: 30, tall: 80 }], 8)), "pages: 930px×2 paged");
-// Several: each as narrow as it can be whole, then the width left over shared alike by every column.
-const both = plan(area(962), 400, [{ count: 9, tall: 100 }, { count: 4, tall: 60 }]);
-assert.equal(both.kind, "fits");
-assert.ok(both.cards[0].width > both.cards[1].width, `the longer workout is wider: ${shape(both)}`);
-assert.ok(both.cards[0].columns >= both.cards[1].columns, shape(both));
-assert.ok(both.cards[0].width + both.cards[1].width + 8 <= area(962), "side by side in the width");
-const evenly = plan(area(1280), 600, [{ count: 3, tall: 50 }, { count: 4, tall: 50 }]);
-assert.equal(Math.abs(evenly.cards[0].width - evenly.cards[1].width) <= 1, true, `two short ones share the width evenly: ${shape(evenly)}`);
-// The width left over goes to every column alike: a card in two columns gains twice what a card in one does.
-const shares = planCards({ step: 0, smallest: 8, width: 1000, height: 400, chrome: 8, pagerRow: 56,
-  measures: { widths: [100, 200], rows: [[rows(4, 150), rows(4, 150)], [rows(2, 100), rows(2, 100)]], heads: [[70, 70], [70, 70]] } });
-// Narrowest: two columns of 100 (230 px) and one of 100 (118 px); 992 − 348 = 644 left, 2 : 1.
-assert.deepEqual(shares.cards.map(card => card.width), [230 + 429, 118 + 214], shape(shares));
-// A width where a card's longest word doesn't fit is never used (no "Pla nk"): the narrowest whole is the next one up.
-const wordy = { widths: [100, 200], rows: [[rows(2, 100), rows(2, 100)], [rows(2, 100), rows(2, 100)]], heads: [[70, 70], [70, 70]] };
-const narrow = planCards({ step: 0, smallest: 8, width: 300, height: 400, chrome: 8, pagerRow: 56, measures: wordy });
-assert.equal(narrow.kind, "fits", shape(narrow));
-const words = planCards({ step: 0, smallest: 8, width: 300, height: 400, chrome: 8, pagerRow: 56, measures: { ...wordy, words: [[true, true], [false, true]] } });
-assert.equal(words.kind, "smaller", "the second card needs 200 px for its word, 318 + 118 > 292: a step smaller");
-const wordsFit = planCards({ step: 0, smallest: 8, width: 400, height: 400, chrome: 8, pagerRow: 56, measures: { ...wordy, words: [[true, true], [false, true]] } });
-assert.equal(wordsFit.kind, "fits", shape(wordsFit));
-assert.ok(wordsFit.cards[1].at === 1 && wordsFit.cards[1].width >= 218, `drawn at the width its word fits: ${shape(wordsFit)}`);
-// Kids' short cards stay narrow beside a parent's long one.
-const family = plan(area(853), 330, [{ count: 9, tall: 40 }, { count: 3, tall: 30 }, { count: 3, tall: 30 }, { count: 4, tall: 30 }]);
-assert.equal(family.kind, "fits", shape(family));
-assert.ok(family.cards.slice(1).every(card => card.width < family.cards[0].width && card.columns === 1), shape(family));
-// Too many to be whole at the floor: the short ones whole, the long one pages over what's left.
-const crowded = plan(area(853), 300, [{ count: 16, tall: 90 }, { count: 3, tall: 30 }, { count: 3, tall: 30 }, { count: 3, tall: 30 }, { count: 4, tall: 30 }], 8);
-assert.equal(crowded.kind, "pages", shape(crowded));
-assert.ok(crowded.cards[0].pages && crowded.cards.slice(1).every(card => !card.pages), shape(crowded));
-assert.equal(crowded.cards.reduce((sum, card) => sum + card.width, 0) + 4 * 8 <= area(853), true, "still in the width");
-assert.equal(crowded.cards[0].room, 300 - 70 - 8 - 56, "a card that pages gives its pager a row");
-// The lists start level when every card is whole: every header at the tallest one's height.
-const levels = planCards({ step: 0, smallest: 8, width: area(962), height: 400, chrome: 8, pagerRow: 56,
-  measures: { widths: [110, 300], rows: [[rows(3, 60), rows(3, 40)], [rows(2, 60), rows(2, 40)]], heads: [[90, 70], [120, 90]] } });
-assert.equal(levels.kind, "fits");
-assert.deepEqual(levels.cards.map(card => card.headAt), [1, 1], "each header as measured at the widest width inside its card");
-assert.equal(levels.header, 90, `level at the tallest header: ${JSON.stringify(levels)}`);
-assert.ok(levels.cards.every(card => card.room === 400 - levels.header - 8));
-// A short header isn't stretched to a much taller one (a narrow card's title over its picture): each keeps its own.
-const apart = planCards({ step: 0, smallest: 8, width: area(962), height: 400, chrome: 8, pagerRow: 56,
-  measures: { widths: [110, 300], rows: [[rows(3, 60), rows(3, 40)], [rows(2, 60), rows(2, 40)]], heads: [[90, 70], [170, 120]] } });
-assert.equal(apart.header, null, `120 against 70: ${JSON.stringify(apart)}`);
-assert.deepEqual(apart.cards.map(card => card.room), [400 - 70 - 8, 400 - 120 - 8]);
-// The largest type that fits in five tries at most: the largest first, then halving what's left.
-assert.equal(nextTypeStep({}, 8), 0, "most days fit at the largest type");
-assert.equal(nextTypeStep({ 0: true }, 8), 0, "and stay there");
-assert.equal(nextTypeStep({ 0: false }, 8), 4);
-assert.equal(nextTypeStep({ 0: false, 4: true }, 8), 2);
-assert.equal(nextTypeStep({ 0: false, 4: true, 2: false }, 8), 3);
-assert.equal(nextTypeStep({ 0: false, 4: true, 2: false, 3: true }, 8), 3, "found, and it's the one drawn");
-assert.equal(nextTypeStep({ 0: false, 4: true, 2: false, 3: false }, 8), 4, "found: drawn again at 4");
-assert.equal(nextTypeStep({ 0: false, 4: false }, 8), 6);
-assert.equal(nextTypeStep({ 0: false, 4: false, 6: false, 7: false }, 8), 8);
-assert.equal(nextTypeStep({ 0: false, 4: false, 6: false, 7: false, 8: false }, 8), 8, "nothing fits: the smallest, where a card pages");
-for (let answer = 0; answer <= 8; answer++) {
-  const tried = {};
-  let step = nextTypeStep(tried, 8);
-  let tries = 0;
-  while (tried[step] === undefined) { tried[step] = step >= answer; step = nextTypeStep(tried, 8); tries++; }
-  assert.equal(step, answer, `finds step ${answer}`);
-  assert.ok(tries <= 5, `step ${answer} in ${tries} tries`);
-}
-// Whatever the measurements: whole cards fit their room, widths fit the screen, four columns a card at most.
-for (const height of [260, 330, 420, 560]) {
-  for (const count of [1, 2, 3, 5]) {
-    for (const step of [0, 8]) {
-      const cards = Array.from({ length: count }, (_, i) => ({ count: [9, 6, 3, 4, 16][i], tall: [70, 50, 40, 40, 90][i] }));
-      const width = area(853);
-      const ladder = columnLadder(width, count);
-      const measures = measure(ladder, cards);
-      const result = planCards({ step, smallest: 8, width, height, chrome: 8, pagerRow: 56, measures });
-      if (result.kind === "smaller") { assert.equal(step, 0); continue; }
-      const g = cardsGeometry(count);
-      assert.ok(result.cards.reduce((sum, card) => sum + card.width, 0) + (count - 1) * g.cardGap <= width, `${count} cards, ${height} tall: ${shape(result)}`);
-      result.cards.forEach((card, i) => {
-        assert.ok(card.columns >= 1 && card.columns <= 4);
-        assert.ok(ladder[card.at] <= columnWidthIn(card.width, count, card.columns), "rows measured no wider than drawn");
-        if (count > 1) assert.ok(ladder[card.headAt] <= card.width - 2 * g.pad, "the header measured no wider than drawn");
-        if (!card.pages) assert.ok(exerciseColumns(measures.rows[i][card.at], card.room, card.columns).length === 1, `${count} cards, ${height} tall: card ${i} whole`);
-      });
-    }
-  }
-}
-
-// Inside a card, columns come out even, and only as many as it takes.
-assert.deepEqual(exerciseColumns(rows(4, 88), 380, 2), [[[0, 2], [2, 4]]], "two and two, not four and none");
-assert.deepEqual(exerciseColumns(rows(9, 110), 380, 3), [[[0, 3], [3, 6], [6, 9]]]);
-assert.deepEqual(exerciseColumns(rows(4, 88), 380, 3), [[[0, 2], [2, 4]]], "four rows over three columns: two of two");
-assert.deepEqual(exerciseColumns([], 380, 2), [[[0, 0]]]);
-const paged = exerciseColumns(rows(10, 133), 380, 4);
-assert.deepEqual(paged, [[[0, 2], [2, 4], [4, 6], [6, 8]], [[8, 10]]], "ten tall rows in four columns of two: a second page");
-for (const page of paged) for (const [from, to] of page) assert.ok(to - from === 1 || (to - from) * 133 <= 380);
-// Whatever the heights, every row shows once, in order, and no column is taller than the room (unless one row is).
-const uneven = [96, 140, 60, 210, 88, 88, 120, 40, 300, 72, 64];
-for (const columns of [1, 2, 3, 4]) {
-  const pages = exerciseColumns(uneven, 380, columns);
-  const flat = pages.flat();
-  assert.equal(flat[0][0], 0);
-  assert.equal(flat.at(-1)[1], uneven.length);
-  for (let i = 1; i < flat.length; i++) assert.equal(flat[i][0], flat[i - 1][1]);
-  for (const page of pages) assert.ok(page.length <= columns);
-  for (const [from, to] of flat) assert.ok(to - from === 1 || uneven.slice(from, to).reduce((a, b) => a + b, 0) <= 380);
-  if (pagesByHeight(uneven, 380).length <= columns) assert.equal(pages.length, 1, `${columns} columns: one page when it all fits`);
-}
 
 // ── resting and waking ──
 assert.equal(GYM_REST_AFTER_MS, 10 * 60_000, "the same ten minutes as the server's unlock");

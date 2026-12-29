@@ -4,7 +4,7 @@ import {
   Sun, Timer, Trash2, TreePine, Trophy, Utensils, Volleyball, WashingMachine, Wind, Zap, type LucideIcon,
 } from "lucide-react";
 import {
-  BalanceFigure, CrawlFigure, HoopIcon, JumpRopeFigure, LungeFigure, PlankFigure, PullUpFigure, PushUpFigure, SitUpFigure, SquatFigure,
+  BalanceFigure, CrawlFigure, BaseballIcon, HoopIcon, JumpRopeFigure, LungeFigure, PlankFigure, PullUpFigure, PushUpFigure, SitUpFigure, SquatFigure,
 } from "./exerciseIcons";
 
 // The pictures a routine step, a chore or a reward can use: a fixed set, no
@@ -66,6 +66,7 @@ export const ROUTINE_ICON_SET: Record<string, { Icon: LucideIcon; label: string 
   "jump-rope": { Icon: JumpRopeFigure, label: "Jump rope" },
   "balance": { Icon: BalanceFigure, label: "Balance" },
   "hoop": { Icon: HoopIcon, label: "Shoot hoops" },
+  "baseball": { Icon: BaseballIcon, label: "Baseball" },
   "star": { Icon: Star, label: "Anything" },
 };
 

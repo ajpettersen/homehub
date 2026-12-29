@@ -6,6 +6,7 @@
  */
 import { NEWS_ITEMS_AHEAD_DAYS, NEWS_ITEMS_A_DAY, NEWS_SENTENCES_MAX, NEWS_SENTENCE_CHARS } from "./newsItemRules";
 import { SHOW_AHEAD_DAYS, SHOW_ID_RULE, SHOW_LINES_MAX, SHOW_LINES_MIN, SHOW_LINE_CHARS, SHOW_TOTAL_CHARS } from "./gameShowRules";
+import { PROGRESS_DAYS_MAX } from "./gymProgressRange";
 import { ROUTINE_ICONS } from "./routineIconList";
 
 export interface AgentEndpoint {
@@ -40,14 +41,15 @@ const WORKOUT = {
   externalId: "harper-2026-12-10-upper",
   exercises: [{
     id: "901", workoutId: "412", libraryExerciseId: "33", name: "Bench press", muscleGroups: ["chest"],
-    sets: 3, reps: 8, weightLbs: 155, durationSeconds: null, notes: "Last set hard",
+    sets: 3, reps: 8, weightLbs: 155, durationSeconds: null, notes: "Last set hard", section: "weights", sectionGuessed: false, perSide: false,
   }],
+  sections: [{ section: "weights", checkedAt: "2026-12-10T12:00:00.000Z" }],
   createdAt: "2026-12-14T15:02:11.000Z",
 };
 
 const EXERCISES_IN = [
-  { name: "Bench press", muscleGroups: ["chest"], sets: 3, reps: 8, weightLbs: 155, notes: "Last set hard" },
-  { name: "Plank", durationSeconds: 60 },
+  { name: "Bench press", muscleGroups: ["chest"], section: "weights", sets: 3, reps: 8, weightLbs: 155, notes: "Last set hard" },
+  { name: "Hip flexor stretch", section: "stretch", perSide: true, durationSeconds: 60 },
 ];
 
 const TASK = {
@@ -84,7 +86,7 @@ const GYM_KID_EXERCISES = [
   { text: "8 reverse lunges (each side)", icon: "lunge" },
   { text: "10-sec bear crawl", icon: "crawl" },
   { text: "15-sec plank", keepScore: "longest" },
-  { text: "Dribble a basketball for 2 minutes" },
+  { text: "Around the bases: home runs in 10 swings", icon: "baseball", keepScore: "highest", onceAtEnd: true },
 ];
 
 const GYM_KID_BODY = {
@@ -126,11 +128,11 @@ const GYM_KID_WORKOUT = {
   days: ["fri"],
   date: "2026-12-25",
   exercises: [
-    { id: "501", text: "10 bodyweight squats", icon: "squat", keepScore: "off" },
-    { id: "502", text: "8 reverse lunges (each side)", icon: "lunge", keepScore: "off" },
-    { id: "503", text: "10-sec bear crawl", icon: "crawl", keepScore: "off" },
-    { id: "504", text: "15-sec plank", icon: "plank", keepScore: "longest" },
-    { id: "505", text: "Dribble a basketball for 2 minutes", icon: "ball", keepScore: "off" },
+    { id: "501", text: "10 bodyweight squats", icon: "squat", keepScore: "off", onceAtEnd: false },
+    { id: "502", text: "8 reverse lunges (each side)", icon: "lunge", keepScore: "off", onceAtEnd: false },
+    { id: "503", text: "10-sec bear crawl", icon: "crawl", keepScore: "off", onceAtEnd: false },
+    { id: "504", text: "15-sec plank", icon: "plank", keepScore: "longest", onceAtEnd: false },
+    { id: "505", text: "Around the bases: home runs in 10 swings", icon: "baseball", keepScore: "highest", onceAtEnd: true },
   ],
   externalId: "harper-2026-12-25-kids",
 };
@@ -186,6 +188,9 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
     {
       area: "Workouts",
       notes: [
+        "section on an exercise is warmup, weights, finisher or stretch; the gym screen shows one section at a time, in that order. Send it when you know it. Left out or null, HomeHub works it out from the notes (\"Finisher: ...\"), the name, the muscle groups and where it sits, else weights; sectionGuessed says when it did. Keep the sets and reps (or time) the same within a section: the screen then says them once at the top, like \"3 x 10 each side\".",
+        "perSide (true, false or null) says the reps or time are for each side. Left out or null, it's worked out: yes for a single-leg or one-arm name, or words like \"each side\"; alternating isn't. Use short exercise names; longer notes are a tap away on the gym screen.",
+        "sections on one workout lists its sections in order with checkedAt, when each was checked off on the gym screen (null: not). Checking the last one (stretching, when there is any) completes the workout at that time, and unchecking it puts it back to scheduled, so its checkedAt is the workout's completedAt. Read-only.",
         "A logged workout has sessionStatus 'completed'; one on the plan is 'scheduled' (or 'skipped').",
         "Exercises: name required; muscleGroups from full_body, chest, back, shoulders, arms, core, glutes, quadriceps, hamstrings, calves, cardio, mobility (left out: the library's, else full_body); sets, reps, weightLbs, durationSeconds, notes optional.",
         "To sync without duplicates, use PUT /api/workout-sessions/by-external-id/{yourId}: it creates the workout the first time and replaces it after that.",
@@ -338,6 +343,7 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         "To load workouts every morning without duplicates, use PUT /api/gym-kid-workouts/by-external-id/{yourId}. It is the whole workout: every kid in memberIds gets theirs made or brought in line, and a kid with this id who isn't listed any more has theirs removed. Sending the same body again changes nothing (changed: false). Use a new id per day for one-day workouts (like harper-2026-12-25-kids).",
         "A weekly workout and a one-day workout on the same day both show on the gym screen, as two workouts. To swap a kid's usual workout for a special one that day, delete the weekly one first (DELETE /api/gym-kid-workouts/{id} or …/by-external-id/{id}), or replace it.",
         "An exercise's keepScore turns on a personal best for it: off, highest (a number, like baskets made), fastest or longest (a time). Leave it out and the kid's setting for those words stays: what a parent chose in the app (Off included) carries over to a new workout with the same words, even under a new externalId and date, and the kid's bests are kept by the exercise's words, so they carry over too. Send it only to change it. Reads always say it (\"off\" when none).",
+        "onceAtEnd: true on an exercise (like a scored game) leaves it out of the sets: it shows once, after the last set, and the workout's stars are paid when it's done instead of with the last set. At least one exercise has to stay in the sets. Leave it out on a replace and an exercise with the same words keeps its setting; a new one is in every set. It goes with any keepScore, or none, and any kind of game: basketball (icon hoop), baseball (icon baseball), or anything else.",
         "Changing a workout a kid already started or finished today keeps their sets and their finished day. Stars are paid once a day per kid under the same externalId: changing the stars, or dropping a kid and adding them back, never pays twice under the same externalId and never takes back stars already paid. An exercise that keeps its words keeps its place in the kid's progress and any setting a parent gave it in the app.",
         "A kid's workout changed in the app (PUT /api/gym-kid-workouts/{id} too) keeps its externalId; the next PUT by that id brings it back in line.",
       ],
@@ -353,6 +359,17 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
           summary: "A new workout for one or more kids (one routine each). With externalId, 409 if the household already has one with it.",
           body: GYM_KID_BODY,
           response: { changed: true, workouts: [GYM_KID_WORKOUT, { ...GYM_KID_WORKOUT, id: "88", memberId: "4", memberName: "Ben" }, { ...GYM_KID_WORKOUT, id: "89", memberId: "5", memberName: "Cleo" }] },
+        },
+        {
+          method: "GET", path: "/api/gym-kid-workouts/progress",
+          summary: `Each kid's progress by day: the workouts they started or finished (sets done, when, stars earned), every kept score from their games, and the personal best for each game played in the range. Read-only, up to ${PROGRESS_DAYS_MAX} days. Kept after a one-day workout is gone. A game keeps its best and its latest 20 scores, so older ones can be missing. startedAt is null for days before this was added. stars are what finishing paid.`,
+          query: { from: "optional, YYYY-MM-DD; a week up to `to`", to: "optional, YYYY-MM-DD, included; today" },
+          response: { from: "2026-12-23", to: "2026-12-29", kids: [{
+            memberId: "3", name: "Ava", workoutsStarted: 1, workoutsFinished: 1, setsDone: 3, starsEarned: 2,
+            workouts: [{ workoutId: "87", externalId: "harper-2026-12-25-kids", day: "2026-12-25", title: "Christmas workout", status: "finished", sets: 3, setsDone: 3, startedAt: "2026-12-25T13:02:11.000Z", finishedAt: "2026-12-25T13:21:40.000Z", stars: 2 }],
+            scores: [{ day: "2026-12-25", exercise: "Around the bases: home runs in 10 swings", kind: "highest", value: 6, at: "2026-12-25T13:21:12.000Z", personalBest: true }],
+            personalBests: [{ exercise: "Around the bases: home runs in 10 swings", kind: "highest", best: 6, day: "2026-12-25" }],
+          }] },
         },
         { method: "GET", path: "/api/gym-kid-workouts/:id", summary: "One kid's gym workout.", response: GYM_KID_WORKOUT },
         {
