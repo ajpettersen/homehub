@@ -13,7 +13,7 @@ import { currentSection, lastSection, perSideOf, sectionAmounts, sectionList, se
 import { gymLockState, touchGymUnlock, unlockGymScreen } from "../src/lib/gymScreen";
 import { hashPassword } from "../src/lib/passwords";
 import { PROGRESS_DAYS_MAX, parseProgressRange } from "../src/lib/gymProgressRange";
-import { SECTION_LATE_MS, sectionFields, tappedAt, withSectionFields } from "../src/lib/workoutSections";
+import { TAP_LATE_MS, sectionFields, staleTap, tapOf, withSectionFields } from "../src/lib/workoutSections";
 import { parseGymWorkout } from "../src/lib/gymKidWorkoutsApi";
 
 for (const file of ["gymHours.ts", "gymSections.ts", "routineIconGuess.ts"]) {
@@ -91,10 +91,30 @@ for (const [day, offset] of [["2026-01-15", "-06:00"], ["2026-07-15", "-05:00"],
   assert.equal(touchGymUnlock("SectionsTestScreenAAAAAA", settings, at("2026-01-15T10:10:01-06:00")).locked, true, "a touch doesn't open it");
 }
 
-// ── a check that arrives late keeps its own time ──
+// ── a tap's own time, on the server's clock whatever the tablet's says ──
 const now = new Date("2026-01-15T15:00:00Z");
-assert.equal(tappedAt("2026-01-15T14:20:00.000Z", now).toISOString(), "2026-01-15T14:20:00.000Z");
-for (const odd of [undefined, 5, "soon", "2026-01-15T15:00:01Z", new Date(now.valueOf() - SECTION_LATE_MS - 1).toISOString()]) assert.equal(tappedAt(odd, now), now, String(odd));
+const ago = (minutes: number) => new Date(now.valueOf() - minutes * 60_000);
+const tap = (body: unknown, screen = "gym") => tapOf(body, screen, now);
+assert.deepEqual(tap({ at: "2031-05-05T05:05:05.000Z", ageMs: 40 * 60_000 }).at, ago(40), "a tablet years ahead: only the age counts");
+for (const odd of [undefined, null, {}, { ageMs: -1 }, { ageMs: "5" }, { ageMs: NaN }, { ageMs: TAP_LATE_MS + 1 }]) {
+  assert.deepEqual(tap(odd).at, now, "a first send is now");
+  assert.equal(tap({ ...(odd ?? {}), resend: true }).at, null, "a retry's time isn't guessed");
+}
+
+// ── a tap from before the last change changes nothing ──
+{
+  const at = "2026-01-15T14:20:00.000Z", ms = Date.parse(at);
+  const change = (minutesAgo: number, by: string | null = null) => ({ at: ago(minutesAgo), tap: by });
+  assert.equal(staleTap({ at: null, tap: null }, tap({ at, ageMs: 9e6, resend: true })), false, "nothing changed yet");
+  assert.equal(staleTap(change(5), tap({ at, ageMs: 40 * 60_000, resend: true })), true);
+  assert.equal(staleTap(change(5), tap({ at, ageMs: 40 * 60_000 })), true, "a first send that waited, too");
+  assert.equal(staleTap(change(50), tap({ at, ageMs: 40 * 60_000, resend: true })), false);
+  assert.equal(staleTap(change(50), tap({ at, ageMs: -5, resend: true })), true, "a retry that can't say when never undoes a change");
+  // The same screen's own taps go by its own clock: a slow network can't make the next one look older.
+  assert.equal(staleTap(change(0, `gym@${ms - 500}`), tap({ at, ageMs: 800 })), false);
+  assert.equal(staleTap(change(0, `gym@${ms + 500}`), tap({ at, ageMs: 0, resend: true })), true);
+  assert.equal(staleTap(change(0, `other@${ms - 500}`), tap({ at, ageMs: 800 })), true, "another screen's go by the server's");
+}
 
 // ── the fields as sent ──
 assert.deepEqual(sectionFields({ section: "stretch", perSide: true }), { section: "stretch", perSide: true });

@@ -149,10 +149,10 @@ router.post("/kiosk/gym/unlock", requireWorkoutScreen, async (req, res) => {
 });
 
 /** "Lock" on the screen: locked now. */
-router.post("/kiosk/gym/lock", requireWorkoutScreen, (req, res) => {
+router.post("/kiosk/gym/lock", requireWorkoutScreen, async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const scope = getKioskScope(res);
-  if (scope.screen) lockGymScreen(scope.screen.id);
+  if (scope.screen) await lockGymScreen(scope.screen.id);
   res.json({ ok: true });
 });
 

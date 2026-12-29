@@ -258,7 +258,11 @@ export type WriteResult =
   /** Keep score was asked for before migration 0155. */
   | { kind: "needsScores" }
   /** Once at the end was asked for before migration 0162. */
-  | { kind: "needsEndGames" };
+  | { kind: "needsEndGames" }
+  /** With the settings kept from before, every exercise would be once at the end. */
+  | { kind: "onlyEndGames" };
+
+class OnlyEndGames extends Error {}
 
 /** Keep score turned on needs 0155; off or left out works without it. */
 async function scoresAllowed(tx: Executor, input: GymWorkoutInput): Promise<boolean> {
@@ -350,6 +354,8 @@ async function updateOne(tx: Executor, row: Row, input: GymWorkoutInput, kinds: 
     if (index < 0) add.push({ position, text: exercise.text, icon: exercise.icon });
     else keep.push({ step: unused.splice(index, 1)[0], position, icon: exercise.icon });
   });
+  // Left out keeps what the same words had, which could leave nothing in the sets: refused, and nothing is changed.
+  if (keep.every(({ step, position }) => input.exercises[position].onceAtEnd ?? step.onceAtEnd) && add.every(({ position }) => input.exercises[position].onceAtEnd)) throw new OnlyEndGames();
   if (unused.length) {
     await tx.delete(kidRoutineStepsTable).where(inArray(kidRoutineStepsTable.id, unused.map(step => step.id)));
     changed = true;
@@ -401,6 +407,7 @@ async function inTransaction(ex: Executor, householdId: number, now: Date, work:
       return work(tx);
     });
   } catch (err) {
+    if (err instanceof OnlyEndGames) return { kind: "onlyEndGames" };
     if (isUniqueViolation(err)) return { kind: "taken" };
     throw err;
   }

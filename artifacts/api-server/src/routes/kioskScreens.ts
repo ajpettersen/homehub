@@ -163,7 +163,7 @@ router.patch("/household/kiosk-screens/:id", async (req, res) => {
     }
     // A new role locks its workouts at once. Its PIN, music rooms and wrong tries are kept: back as a
     // workout screen, it asks for the same PIN (only a parent setting the PIN starts the tries over).
-    if (changes.role !== undefined) lockGymScreen(screenId);
+    if (changes.role !== undefined) await lockGymScreen(screenId);
     res.json(await screensReply(scope.householdId));
   } catch (err) {
     if (err instanceof KioskScreensNeedMigration) return needsMigration(res);

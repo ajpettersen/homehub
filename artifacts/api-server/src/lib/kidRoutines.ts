@@ -405,7 +405,11 @@ export type SaveResult =
   | { kind: "ok"; routine: RoutineJson; copies: RoutineJson[] }
   | { kind: "missing" } | { kind: "noKid" } | { kind: "tooMany" }
   /** A gym workout before migration 0151, an exercise that keeps score before 0155, or one once at the end before 0162. */
-  | { kind: "needsMigration" };
+  | { kind: "needsMigration" }
+  /** With the settings kept from before, every exercise would be once at the end. */
+  | { kind: "onlyEndGames" };
+
+class OnlyEndGames extends Error {}
 
 type RoutineFields = Omit<RoutineInput, "memberIds" | "steps">;
 
@@ -453,7 +457,7 @@ export async function saveRoutine(
   ex: Executor,
   args: { householdId: number; id?: number; input: RoutineInput; by: string },
 ): Promise<SaveResult> {
-  return ex.transaction(async tx => {
+  return ex.transaction(async (tx): Promise<SaveResult> => {
     const kids = args.id === undefined ? args.input.memberIds : [args.input.memberId];
     for (const memberId of kids) if (!(await childOf(tx, args.householdId, memberId))) return { kind: "noKid" };
     const withPlace = await canWritePlace(tx);
@@ -527,6 +531,8 @@ export async function saveRoutine(
     // Same steps (only the name, days, window, points, place or sets changed): keep them, and today's ticks.
     // Once at the end, not said: what the same words had.
     const wantEnd = args.input.steps.map(step => place.showsOn === "gym" && (step.onceAtEnd ?? old.find(had => had.text === step.text)?.onceAtEnd ?? false));
+    // Undoes everything above.
+    if (place.showsOn === "gym" && wantEnd.every(Boolean)) throw new OnlyEndGames();
     const same = old.length === args.input.steps.length && old.every((step, i) => step.text === args.input.steps[i].text && step.icon === args.input.steps[i].icon);
     if (same) {
       // Only a step's "snowy or cold days" option changed: update it in place, keeping today's ticks.
@@ -558,6 +564,9 @@ export async function saveRoutine(
     await writeScores(tx, steps, scored);
     for (const [i, step] of steps.entries()) if (wantEnd[i]) await setOnceAtEnd(tx, step.id, true);
     return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, steps.map((step, i) => ({ ...step, keepScore: scored[i].keepScore, onceAtEnd: wantEnd[i] }))), copies: [] };
+  }).catch((err: unknown): SaveResult => {
+    if (err instanceof OnlyEndGames) return { kind: "onlyEndGames" };
+    throw err;
   });
 }
 

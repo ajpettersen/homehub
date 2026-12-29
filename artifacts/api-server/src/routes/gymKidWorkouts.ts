@@ -44,6 +44,7 @@ function sendWrite(res: Response, result: WriteResult, single: boolean) {
   else if (result.kind === "taken") res.status(409).json({ error: "That externalId is already used here. PUT /api/gym-kid-workouts/by-external-id/{externalId} changes it." });
   else if (result.kind === "needsScores") res.status(503).json({ error: "Keep score isn't switched on yet (migration 0155). Leave keepScore out, or try again after HomeHub's next update." });
   else if (result.kind === "needsEndGames") res.status(503).json({ error: "Once at the end isn't switched on yet (migration 0162). Leave onceAtEnd out, or try again after HomeHub's next update." });
+  else if (result.kind === "onlyEndGames") res.status(400).json({ error: "At least one exercise has to stay in the sets. One left out of onceAtEnd keeps the setting it had: send onceAtEnd false for it." });
   else if (result.kind === "oneKid") res.status(400).json({ error: "This is one kid's workout: send one memberId. PUT …/by-external-id/{externalId} changes a workout for several." });
   else res.status(404).json({ error: "That workout is gone." });
 }

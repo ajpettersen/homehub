@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   db,
@@ -25,8 +25,8 @@ import { allowWeight, saveWeight, takesWeight, validWeight, weightsFor, weightsO
 import { workoutClock, workoutScreenOrder } from "../lib/gymWorkouts";
 import { dateInMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { workoutTimezone } from "../lib/workoutReminders";
-import { isGymSection } from "../lib/gymSections";
-import { markSection, sectionedExercises, sectionStates, tappedAt } from "../lib/workoutSections";
+import { isGymSection, type GymSection } from "../lib/gymSections";
+import { markSection, sectionedExercises, sectionStates, tapOf } from "../lib/workoutSections";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { getClockFont } from "../lib/kioskClockFont";
@@ -199,11 +199,12 @@ function workoutIdParam(value: unknown): number | null {
 }
 
 /**
- * Check off (done: true) or undo (done: false) one of today's planned
- * workouts for the screen's people. Only planned workouts dated today, only
- * scheduled ↔ completed.
+ * One of today's planned workouts for the screen's people checked off or unchecked: a section of it, or (section null)
+ * the whole workout. The body says when it was tapped ({ timezone, at, ageMs, resend }, lib/workoutSections.ts tapOf). The
+ * last section completes the workout at that time, and unchecking it puts it back to scheduled. Repeating one
+ * changes nothing, nor does one from before somebody else's change: `stale`, with how the workout is now.
  */
-async function setDone(req: import("express").Request, res: import("express").Response, done: boolean) {
+async function mark(req: Request, res: Response, section: GymSection | null, done: boolean) {
   const scope = getKioskScope(res);
   const screen = scope.screen!;
   const workoutId = workoutIdParam(req.params.id);
@@ -211,66 +212,9 @@ async function setDone(req: import("express").Request, res: import("express").Re
     res.status(400).json({ error: "Not a workout." });
     return;
   }
+  const tap = tapOf(req.body, screen.id);
   try {
-    const timezone = await workoutTimezone(scope.householdId, req.body?.timezone);
-    const today = screenToday(timezone);
-    const people = await screenPeople(scope.householdId, screen.memberIds);
-    const ids = await todaysWorkoutIds(scope.householdId, people.map(person => person.id), today);
-    if (!ids.includes(workoutId)) {
-      res.status(404).json({ error: "That isn't one of today's workouts here." });
-      return;
-    }
-    if (!takeChange(screen.id, today)) {
-      res.status(429).json({ error: "That's enough changes for today. Use the HomeHub app." });
-      return;
-    }
-    const [updated] = await db.update(workoutsTable)
-      .set(done
-        ? { sessionStatus: "completed", completedAt: new Date(), followUpDismissedAt: new Date() }
-        : { sessionStatus: "scheduled", completedAt: null })
-      .where(and(
-        eq(workoutsTable.id, workoutId),
-        sql`${workoutsTable.scheduledDate} IS NOT NULL`,
-        eq(workoutsTable.sessionStatus, done ? "scheduled" : "completed"),
-      ))
-      .returning({ status: workoutsTable.sessionStatus });
-    if (!updated) {
-      const [current] = await db.select({ status: workoutsTable.sessionStatus, scheduledDate: workoutsTable.scheduledDate })
-        .from(workoutsTable).where(eq(workoutsTable.id, workoutId)).limit(1);
-      // Already the way they asked: fine.
-      if (current && current.scheduledDate !== null && current.status === (done ? "completed" : "scheduled")) {
-        res.json({ done });
-        return;
-      }
-      res.status(409).json({ error: "This workout can't be changed here." });
-      return;
-    }
-    res.json({ done });
-  } catch (err) {
-    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to change a workout from the gym screen");
-    res.status(500).json({ error: "Couldn't save that." });
-  }
-}
-
-router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, true));
-router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, requireGymUnlocked, (req, res) => setDone(req, res, false));
-
-/**
- * One section of one of today's planned workouts checked off or unchecked: body { timezone, done, at? }, `at` being
- * when it was tapped if the screen was offline. The last section's check completes the workout at that time, and
- * unchecking it puts it back to scheduled (lib/workoutSections.ts). Repeating one changes nothing.
- */
-router.post("/kiosk/workout/:id/sections/:section", requireWorkoutScreen, requireGymUnlocked, async (req, res) => {
-  const scope = getKioskScope(res);
-  const screen = scope.screen!;
-  const workoutId = workoutIdParam(req.params.id);
-  const section = req.params.section;
-  if (!workoutId || !isGymSection(section) || typeof req.body?.done !== "boolean") {
-    res.status(400).json({ error: "Not a section." });
-    return;
-  }
-  try {
-    const today = screenToday(await workoutTimezone(scope.householdId, req.body.timezone));
+    const today = screenToday(await workoutTimezone(scope.householdId, req.body?.timezone));
     const people = await screenPeople(scope.householdId, screen.memberIds);
     const ids = await todaysWorkoutIds(scope.householdId, people.map(person => person.id), today);
     if (!ids.includes(workoutId)) {
@@ -281,15 +225,26 @@ router.post("/kiosk/workout/:id/sections/:section", requireWorkoutScreen, requir
       res.status(429).json({ error: "That's a lot of changes. Try again in a minute." });
       return;
     }
-    const result = await markSection(db, { workoutId, section, done: req.body.done, at: tappedAt(req.body.at) });
+    const result = await markSection(db, { workoutId, section, done, tap });
     if (result.kind === "missing") res.status(404).json({ error: "That part isn't in the workout any more." });
     else if (result.kind === "closed") res.status(409).json({ error: "This workout can't be changed here." });
     else if (result.kind === "needsMigration") res.status(503).json({ code: "not_ready", error: "Checking off parts isn't switched on yet." });
-    else res.json({ done: result.done, sections: result.sections });
+    else res.json({ done: result.done, sections: result.sections, ...(result.stale ? { stale: true } : {}) });
   } catch (err) {
-    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to check off a part of a workout");
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to check off a workout from the gym screen");
     res.status(500).json({ error: "Couldn't save that." });
   }
+}
+
+router.post("/kiosk/workout/:id/complete", requireWorkoutScreen, requireGymUnlocked, (req, res) => mark(req, res, null, true));
+router.post("/kiosk/workout/:id/reopen", requireWorkoutScreen, requireGymUnlocked, (req, res) => mark(req, res, null, false));
+router.post("/kiosk/workout/:id/sections/:section", requireWorkoutScreen, requireGymUnlocked, (req, res) => {
+  const section = req.params.section;
+  if (!isGymSection(section) || typeof req.body?.done !== "boolean") {
+    res.status(400).json({ error: "Not a section." });
+    return;
+  }
+  return mark(req, res, section, req.body.done);
 });
 
 /**
