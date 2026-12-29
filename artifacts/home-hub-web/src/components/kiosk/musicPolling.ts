@@ -22,6 +22,9 @@ const ASLEEP_AFTER_MS = 20 * 60_000;
 /** A touch after this long untouched looks again at once. */
 const WAKE_AFTER_MS = 30_000;
 
+/** A look HomeHub hasn't answered by now is given up, so a hung one can't stop the looking (one at a time). */
+export const MUSIC_POLL_TIMEOUT_MS = 15_000;
+
 let touchedAt = Date.now();
 let changedAt = -Infinity;
 let listening = false;

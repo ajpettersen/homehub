@@ -1,7 +1,7 @@
 import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Cast, ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Plus, Repeat2, SkipForward, Speaker, Waves, X } from "lucide-react";
-import { noteMusicCommand, useMusicPoll } from "@/components/kiosk/musicPolling";
+import { MUSIC_POLL_TIMEOUT_MS, noteMusicCommand, useMusicPoll } from "@/components/kiosk/musicPolling";
 import { heldGroups, holdPlayback } from "@/components/kiosk/musicHold";
 
 // The wall screen's Rooms: where the music plays, through the household's
@@ -59,7 +59,7 @@ export function useSonosRooms(enabled = true) {
   const load = useCallback(async () => {
     if (!enabled) return;
     try {
-      const response = await fetch("/api/kiosk/sonos", { cache: "no-store" });
+      const response = await fetch("/api/kiosk/sonos", { cache: "no-store", signal: AbortSignal.timeout(MUSIC_POLL_TIMEOUT_MS) });
       if (!response.ok) throw new Error(String(response.status));
       const answer = await response.json() as SonosState;
       // A Pause or Play just confirmed stays shown, even if this answer left before it (./musicHold.ts).

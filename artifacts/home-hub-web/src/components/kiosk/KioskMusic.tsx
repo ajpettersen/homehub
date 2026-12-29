@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
 import { lastRoomsFor, whatsPlaying } from "@/components/kiosk/musicNow";
-import { musicPollQuery, noteMusicCommand, useMusicPoll } from "@/components/kiosk/musicPolling";
+import { MUSIC_POLL_TIMEOUT_MS, musicPollQuery, noteMusicCommand, useMusicPoll } from "@/components/kiosk/musicPolling";
 import { heldGroups, heldSpotify, holdPlayback } from "@/components/kiosk/musicHold";
 import { SonosRooms, useSonosRooms, type PlayModes, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
@@ -842,7 +842,7 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     // The preview's sample never asks anything.
     if (sample) return;
     try {
-      const response = await fetch(`${source.base}${musicPollQuery(choosing.current)}`, { cache: "no-store" });
+      const response = await fetch(`${source.base}${musicPollQuery(choosing.current)}`, { cache: "no-store", signal: AbortSignal.timeout(MUSIC_POLL_TIMEOUT_MS) });
       if (!response.ok) throw new Error(String(response.status));
       const answer = await response.json() as MusicState;
       // A Pause or Play just confirmed stays shown, even if this answer left before it (./musicHold.ts).
@@ -1966,7 +1966,7 @@ export function useQuickMusic(enabled = true, source: MusicSource = KITCHEN_MUSI
   const load = useCallback(async () => {
     if (sample) return;
     try {
-      const response = await fetch(`${source.base}${musicPollQuery()}`, { cache: "no-store" });
+      const response = await fetch(`${source.base}${musicPollQuery()}`, { cache: "no-store", signal: AbortSignal.timeout(MUSIC_POLL_TIMEOUT_MS) });
       if (!response.ok) throw new Error(String(response.status));
       const answer = await response.json() as MusicState;
       setState({ ...answer, nowPlaying: heldSpotify(answer.nowPlaying) });

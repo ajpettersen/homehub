@@ -5,7 +5,16 @@
 // household stops asking until its Retry-After is over, however long that is
 // (it can be hours). Only what a person just asked for may still try: a tap on
 // Pause shouldn't have to wait out a limit that polling ran into. A try that
-// Spotify refuses too makes the next one wait longer, so it stays careful.
+// Spotify refuses too makes that household's next one wait longer, and all
+// households together get a few tries at a time, so it stays careful.
+//
+// Nothing ever asks just to see whether the limit is over. But once people's
+// own requests have gone through for several minutes, it plainly is, however
+// long Spotify's Retry-After was: polling starts again, slowly until that time
+// (spotifyEasingIn). If Spotify then refuses, its next word is kept to the end.
+//
+// A person's player command can also be refused for that one account ("too
+// many plays in a row"): that household's commands wait, nobody else does.
 //
 // Memory only: after a restart the first request learns the limit again.
 // What's counted and logged is numbers only.
@@ -25,13 +34,28 @@ const RETRY_AFTER_MAX_MS = 24 * 60 * 60_000;
 /** A person's request that Spotify refused: the next try waits this long, doubling up to the most. */
 const TRY_AGAIN_MS = 5_000;
 const TRY_AGAIN_MAX_MS = 5 * 60_000;
+/** While limited, people's requests from every household together: at most this many in WINDOW_MS. */
+const TRIES_TOGETHER = 12;
+/** People's requests that worked while limited, this many over this long: the limit is over. */
+const OVER_AFTER_MS = 3 * 60_000;
+const OVER_AFTER_REQUESTS = 3;
 const REPORT_EVERY_MS = 60 * 60_000;
 /** The stretch Spotify counts over. */
 const WINDOW_MS = 30_000;
 
 let until = 0;
 let inARow = 0;
-const tries = new Map<SpotifyLane, { nextAt: number; refused: number }>();
+/** Per household and lane. `own`: Spotify's limit on that account, whether or not the app's is on. */
+const tries = new Map<string, { nextAt: number; refused: number; own: boolean }>();
+const tryKey = (householdId: number, lane: SpotifyLane) => `${householdId}:${lane}`;
+/** When people's requests went out while limited. */
+let sentWhileLimited: number[] = [];
+/** People's requests that worked since the limit started, or since one was last refused. */
+let worked: { since: number; count: number } | null = null;
+/** Polling again before Spotify's own wait is over: slowly, until then. */
+let easeUntil = 0;
+/** The limit came back after it was taken for over: this one is waited out to the end. */
+let waitItOut = false;
 
 export type SpotifyTrafficEvent = { event: "spotify_requests" | "spotify_limited" } & Record<string, string | number>;
 let reporter: (info: SpotifyTrafficEvent) => void = () => {};
@@ -55,11 +79,15 @@ export function parseRetryAfter(header: string | null | undefined, now = Date.no
   return Number.isFinite(ms) && ms > 0 ? Math.min(RETRY_AFTER_MAX_MS, ms) : null;
 }
 
-/** How long this kind of request has to wait before Spotify may be asked; 0 = go ahead. */
-export function spotifyWaitMs(lane: SpotifyLane, now = Date.now()): number {
-  if (until <= now) return 0;
+/** How long this household's request has to wait before Spotify may be asked; 0 = go ahead. */
+export function spotifyWaitMs(householdId: number, lane: SpotifyLane, now = Date.now()): number {
+  const tried = tries.get(tryKey(householdId, lane));
+  const own = tried?.own ? Math.max(0, tried.nextAt - now) : 0;
+  if (until <= now) return own;
   if (lane === "background") return until - now;
-  return Math.max(0, Math.min(until, tries.get(lane)?.nextAt ?? 0) - now);
+  sentWhileLimited = sentWhileLimited.filter(at => now - at < WINDOW_MS);
+  const together = sentWhileLimited.length >= TRIES_TOGETHER ? sentWhileLimited[0] + WINDOW_MS - now : 0;
+  return Math.max(own, together, Math.min(until, tried?.nextAt ?? 0) - now, 0);
 }
 
 /** Whether Spotify's limit is on for polling. */
@@ -67,30 +95,61 @@ export function spotifyLimited(now = Date.now()): boolean {
   return until > now;
 }
 
-/** Spotify answered 429. */
-export function noteSpotifyLimited(lane: SpotifyLane, retryAfterMs: number | null, now = Date.now()): void {
+/** Polling started again before Spotify's own wait was over: screens get their slowest pace. */
+export function spotifyEasingIn(now = Date.now()): boolean {
+  return easeUntil > now;
+}
+
+/** A 429 about one account's player ("rate limited due to too frequent track play"), not HomeHub's requests as a whole. */
+export function isAccountLimit(method: string, reason: string): boolean {
+  return method !== "GET" && reason === "RATE_LIMITED";
+}
+
+/** Spotify answered 429. `own`: only for this household's account (isAccountLimit). */
+export function noteSpotifyLimited(householdId: number, lane: SpotifyLane, retryAfterMs: number | null, own = false, now = Date.now()): void {
+  if (lane !== "background") {
+    const refused = (tries.get(tryKey(householdId, lane))?.refused ?? 0) + 1;
+    const next = Math.min(TRY_AGAIN_MAX_MS, TRY_AGAIN_MS * 2 ** Math.min(10, refused - 1));
+    tries.set(tryKey(householdId, lane), { refused, own, nextAt: now + (own ? Math.max(next, retryAfterMs ?? 0) : next) });
+  }
+  if (own) {
+    report({ event: "spotify_limited", scope: "account", lane, waitSeconds: Math.round(spotifyWaitMs(householdId, lane, now) / 1000), requestsLast30s: recent(now).length });
+    return;
+  }
   const already = until > now;
   // Several requests on their way at once are one refusal, not several in a row.
   if (!already) inARow++;
   const doubled = Math.min(DOUBLED_PAUSE_MAX_MS, DEFAULT_PAUSE_MS * 2 ** Math.min(10, Math.max(0, inARow - 1)));
   // Refused again right after a pause: at least a little longer than Spotify's own word each time.
   const least = retryAfterMs === null ? doubled : inARow > 1 ? doubled / 2 : 0;
-  until = Math.max(until, now + Math.max(retryAfterMs ?? 0, least));
-  if (lane !== "background") {
-    const refused = (tries.get(lane)?.refused ?? 0) + 1;
-    tries.set(lane, { refused, nextAt: now + Math.min(TRY_AGAIN_MAX_MS, TRY_AGAIN_MS * 2 ** Math.min(10, refused - 1)) });
+  if (spotifyEasingIn(now)) {
+    // It wasn't over after all: at least Spotify's first word again, and this time to the end.
+    until = easeUntil;
+    easeUntil = 0;
+    waitItOut = true;
   }
-  if (!already) report({ event: "spotify_limited", lane, waitSeconds: Math.round((until - now) / 1000), inARow, requestsLast30s: recent(now).length });
+  until = Math.max(until, now + Math.max(retryAfterMs ?? 0, least));
+  worked = null;
+  if (!already) report({ event: "spotify_limited", scope: "app", lane, waitSeconds: Math.round((until - now) / 1000), inARow, requestsLast30s: recent(now).length });
 }
 
 /** Spotify answered something other than 429. */
-export function noteSpotifyAnswered(lane: SpotifyLane, now = Date.now()): void {
-  if (lane !== "background") tries.delete(lane);
-  // A command getting through doesn't end the pause: polling still waits for as long as Spotify said.
-  if (until <= now) {
-    inARow = 0;
-    tries.clear();
+export function noteSpotifyAnswered(householdId: number, lane: SpotifyLane, now = Date.now()): void {
+  if (lane !== "background") tries.delete(tryKey(householdId, lane));
+  if (until > now) {
+    // One command getting through doesn't end the pause; people's requests going through for minutes do.
+    if (lane === "background" || waitItOut) return;
+    worked = { since: worked?.since ?? now, count: (worked?.count ?? 0) + 1 };
+    if (now - worked.since < OVER_AFTER_MS || worked.count < OVER_AFTER_REQUESTS) return;
+    easeUntil = until;
+    until = 0;
+    report({ event: "spotify_limited", scope: "app", over: 1, earlySeconds: Math.round((easeUntil - now) / 1000) });
+  } else if (!spotifyEasingIn(now)) {
+    waitItOut = false;
   }
+  worked = null;
+  inARow = 0;
+  for (const [key, tried] of tries) if (!tried.own || tried.nextAt <= now) tries.delete(key);
 }
 
 // ── counting ─────────────────────────────────────────────────────────────────
@@ -117,6 +176,7 @@ export function spotifyRequestKind(method: string, path: string): SpotifyRequest
 /** One request is going to Spotify. Once an hour the last hour's counts are logged. */
 export function countSpotifyRequest(kind: SpotifyRequestKind, now = Date.now()): void {
   recent(now).push(now);
+  if (until > now) sentWhileLimited.push(now);
   if (hour && now - hour.since >= REPORT_EVERY_MS) {
     const counts = hour.counts;
     report({ event: "spotify_requests", minutes: Math.round((now - hour.since) / 60_000), total: Object.values(counts).reduce((sum, count) => sum + count, 0), ...counts });
@@ -131,6 +191,10 @@ export function resetSpotifyLimit(): void {
   until = 0;
   inARow = 0;
   tries.clear();
+  sentWhileLimited = [];
+  worked = null;
+  easeUntil = 0;
+  waitItOut = false;
   times = [];
   hour = null;
 }

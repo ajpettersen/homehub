@@ -39,6 +39,10 @@ export function createFakeSpotifyState() {
     retryAfter: null,
     /** Which calls `refuse` is about: every one, unless set. */
     refuseOnly: null,
+    /** The 429's `reason`, as Spotify's player errors carry one. */
+    refuseReason: null,
+    /** Path → a promise the answer waits for (or null): a slow one. A refusal never waits. */
+    hold: null,
     /** Answer this HTTP status to everything instead (an outage). */
     down: null,
     /** "METHOD /path?query" for every API call. */
@@ -79,7 +83,7 @@ export function handleFakeSpotify(state) {
     const url = new URL(req.url, "http://fake");
     const chunks = [];
     req.on("data", chunk => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       if (url.pathname === "/api/token") return json(res, 200, { access_token: "fake-access", expires_in: 3600 });
       const path = url.pathname.replace(/^\/v1/, "");
       state.calls.push(`${req.method} ${path}${url.search}`);
@@ -87,8 +91,9 @@ export function handleFakeSpotify(state) {
       if (state.refuse > 0 && (!state.refuseOnly || state.refuseOnly(req.method, path))) {
         state.refuse--;
         res.writeHead(429, { "Content-Type": "application/json", ...(state.retryAfter === null ? {} : { "Retry-After": String(state.retryAfter) }) });
-        return res.end(JSON.stringify({ error: { status: 429, message: "API rate limit exceeded" } }));
+        return res.end(JSON.stringify({ error: { status: 429, message: "API rate limit exceeded", ...(state.refuseReason ? { reason: state.refuseReason } : {}) } }));
       }
+      await state.hold?.(path);
       if (req.method === "GET" && path === "/search") {
         return json(res, 200, search(state, url.searchParams.get("q") ?? "", (url.searchParams.get("type") ?? "").split(",")));
       }

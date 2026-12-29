@@ -6,6 +6,9 @@
 // The duck is remembered in memory per household. If the screen never says
 // it's done (a reload, a lost connection), the music comes back by itself.
 
+import type { MusicAnswer } from "./kioskMusic";
+import type { SonosState } from "./kioskSonos";
+
 /** Music drops to this share of its volume. */
 export const DUCK_SHARE = 0.35;
 /** Already this quiet: leave it alone. */
@@ -31,6 +34,26 @@ function placeKey(name: string): string {
 export interface DuckReading {
   spotify: { isPlaying: boolean; speakerName: string | null; volume: number | null; supportsVolume: boolean } | null;
   sonos: { rooms: Array<{ id: string; name: string }>; groups: Array<{ roomIds: string[]; playing: boolean; volume: number | null }> } | null;
+}
+
+/**
+ * What the speakers just said. A service that couldn't be asked is null: while Spotify's limit is on, its last
+ * look (`lastLook`) may hold an old volume, so nothing is lowered or put back by it.
+ */
+export function duckReading(music: Pick<MusicAnswer, "nowPlaying" | "error"> | null, rooms: Pick<SonosState, "rooms" | "groups"> & { error: unknown } | null): DuckReading {
+  const playing = music && !music.error ? music.nowPlaying : null;
+  return {
+    spotify: playing ? {
+      isPlaying: playing.isPlaying,
+      speakerName: playing.speaker?.name ?? null,
+      volume: playing.speaker?.volumePercent ?? null,
+      supportsVolume: playing.speaker?.supportsVolume ?? false,
+    } : null,
+    sonos: rooms && !rooms.error ? {
+      rooms: rooms.rooms.map(room => ({ id: room.id, name: room.name })),
+      groups: rooms.groups.map(group => ({ roomIds: group.roomIds, playing: group.playback === "playing", volume: group.volume })),
+    } : null,
+  };
 }
 
 export interface DuckOps {

@@ -10,6 +10,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   countSpotifyRequest,
+  isAccountLimit,
   noteSpotifyAnswered,
   noteSpotifyLimited,
   parseRetryAfter,
@@ -200,7 +201,7 @@ async function timedFetch(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
-async function tokenRequest(config: SpotifyAppConfig, params: Record<string, string>, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
+async function tokenRequest(config: SpotifyAppConfig, params: Record<string, string>, householdId = 0, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
   countSpotifyRequest("token");
   const response = await timedFetch(`${ACCOUNTS_URL}/api/token`, {
     method: "POST",
@@ -214,7 +215,7 @@ async function tokenRequest(config: SpotifyAppConfig, params: Record<string, str
   if (response.ok) return parseTokenResponse(body);
   if (response.status === 429) {
     const wait = parseRetryAfter(response.headers.get("retry-after"));
-    noteSpotifyLimited(lane, wait);
+    noteSpotifyLimited(householdId, lane, wait);
     throw new SpotifyError("rate_limited", "Spotify rate-limited a token request", wait ?? undefined);
   }
   // invalid_grant: the refresh token was revoked or already used, or the code expired.
@@ -226,8 +227,8 @@ export function exchangeCode(config: SpotifyAppConfig, code: string, verifier: s
   return tokenRequest(config, { grant_type: "authorization_code", code, redirect_uri: config.redirectUri, code_verifier: verifier });
 }
 
-export function refreshAccessToken(config: SpotifyAppConfig, refreshToken: string, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
-  return tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken }, lane);
+export function refreshAccessToken(config: SpotifyAppConfig, refreshToken: string, householdId = 0, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
+  return tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken }, householdId, lane);
 }
 
 /** Who just connected, for "Connected as …" in Settings. */
@@ -414,8 +415,8 @@ export function forgetSpotifySession(householdId: number): void {
 }
 
 /** Spotify's limit is on (lib/spotifyLimit.ts, app-wide): nothing is sent, unless this request may try anyway. */
-function waitOutLimit(lane: SpotifyLane): void {
-  const wait = spotifyWaitMs(lane);
+function waitOutLimit(householdId: number, lane: SpotifyLane): void {
+  const wait = spotifyWaitMs(householdId, lane);
   if (wait > 0) throw new SpotifyError("rate_limited", "Waiting out Spotify's rate limit", wait);
 }
 
@@ -445,20 +446,23 @@ async function accessTokenFor(householdId: number, config: SpotifyAppConfig, sto
   // and two refreshes racing with the same old one would sign us out.
   const pending = refreshing.get(householdId);
   if (pending) return pending;
-  const work = (async () => {
+  const current = () => refreshing.get(householdId) === work;
+  const work: Promise<string> = (async () => {
     const stored = await store.load(householdId);
     if (!stored) throw new SpotifyError("not_connected", "Spotify isn't connected");
     if (stored.needsReconnect) throw new SpotifyError("reconnect", "Spotify needs reconnecting");
     try {
-      waitOutLimit(lane);
-      const tokens = await refreshAccessToken(config, stored.refreshToken, lane);
+      waitOutLimit(householdId, lane);
+      const tokens = await refreshAccessToken(config, stored.refreshToken, householdId, lane);
+      // Another account was connected (or this one removed) meanwhile: these tokens are the old one's.
+      if (!current()) throw new SpotifyError("unavailable", "The Spotify connection changed meanwhile");
       if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
         await store.saveRefreshToken(householdId, tokens.refreshToken);
       }
       accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
       return tokens.accessToken;
     } catch (error) {
-      if (error instanceof SpotifyError && error.problem === "reconnect") await store.markNeedsReconnect(householdId);
+      if (error instanceof SpotifyError && error.problem === "reconnect" && current()) await store.markNeedsReconnect(householdId);
       throw error;
     }
   })();
@@ -466,7 +470,7 @@ async function accessTokenFor(householdId: number, config: SpotifyAppConfig, sto
   try {
     return await work;
   } finally {
-    refreshing.delete(householdId);
+    if (refreshing.get(householdId) === work) refreshing.delete(householdId);
   }
 }
 
@@ -488,7 +492,7 @@ export function spotifySession(householdId: number, config: SpotifyAppConfig, st
 
   return {
     async request(method, path, body) {
-      waitOutLimit(lane);
+      waitOutLimit(householdId, lane);
       try {
         let response = await send(method, path, body, await accessTokenFor(householdId, config, store, lane));
         if (response.status === 401) {
@@ -496,14 +500,19 @@ export function spotifySession(householdId: number, config: SpotifyAppConfig, st
           accessTokens.delete(householdId);
           response = await send(method, path, body, await accessTokenFor(householdId, config, store, lane));
         }
-        if (response.status === 429) noteSpotifyLimited(lane, parseRetryAfter(response.headers.get("retry-after")));
-        else noteSpotifyAnswered(lane);
-        const raw = await response.text();
+        const limited = response.status === 429;
+        if (!limited) noteSpotifyAnswered(householdId, lane);
+        const raw = await (limited ? response.text().catch(() => "") : response.text());
         let parsed: unknown = null;
         if (raw) {
           try { parsed = JSON.parse(raw); } catch { parsed = null; }
         }
         if (response.ok) return parsed;
+        // Its body says whether it's about HomeHub's requests or this one account's player.
+        if (limited) {
+          const reason = (parsed as { error?: { reason?: unknown } } | null)?.error?.reason;
+          noteSpotifyLimited(householdId, lane, parseRetryAfter(response.headers.get("retry-after")), isAccountLimit(method, typeof reason === "string" ? reason : ""));
+        }
         throw classifyApiError(response.status, parsed, response.headers.get("retry-after"));
       } catch (error) {
         if (error instanceof SpotifyError) throw error;

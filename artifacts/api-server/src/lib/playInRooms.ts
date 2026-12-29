@@ -101,6 +101,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
       // A plain "play music here". Never takes over the household's Spotify playing somewhere else (a phone,
       // the car): that isn't the wall screen's to cut off.
       const music = await getMusicState(householdId, spotify.config, spotify.store, { speakersMs: 60_000 }).catch(() => null);
+      // (Known only when Spotify answered: its last look, while its limit is on, never refuses a Play.)
       const elsewhere = music?.nowPlaying?.isPlaying ? music.nowPlaying.speaker?.name ?? "another device" : null;
       if (elsewhere && !names.includes(elsewhere)) {
         return done({ ok: false, problem: "playing_elsewhere", from: "sonos", reply: `Spotify is playing on ${cleanPlaceName(elsewhere)}. Move it from there, or tell me what to play here.` });
@@ -116,6 +117,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
         const resumed = await sendToRelay(householdId, { kind: "resume", room: roomIds[0] });
         if (resumed.ok) {
           forgetSonosStateCache(householdId);
+          noteMusicChanged(householdId);
           notePlayedIn(householdId, roomIds);
           return done({ ok: true, roomNames: names, how: "relay" });
         }
