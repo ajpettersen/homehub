@@ -4575,6 +4575,10 @@ They are **never shown** on the wall screen; they only decide school days.
   parent switches one (`departure_rules`): none on a no-school day, shifted
   by a stated late-start delay, skipped on a late start without one; early
   release changes nothing; a typed special date wins.
+- **"Snow day if needed" is a school day** (2026-12-29; `saysDayOff`, the same
+  function in `schoolCalendar.ts` and `kioskSchool.ts`): a snow, weather or
+  e-learning day only pencilled in ("if needed", "possible", "make-up") isn't
+  a day off; with "No School" or a break in the title it still is.
 - Voice: "is there school tomorrow?" is a free pattern (topic `school_day`),
   and the AI sees today's and tomorrow's school status.
 - Repeating events: `lib/icalRepeats.ts` (shared with `lib/kioskFeeds.ts`,

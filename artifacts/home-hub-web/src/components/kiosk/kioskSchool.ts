@@ -23,8 +23,18 @@ export interface KioskSchool {
 /** One school's breakfast on its school days this week. */
 export interface KioskMenuWeek { label: string; kind: "breakfast"; days: Array<{ date: string; items: string[] }> }
 
-/** Calendar events that mean "no school" (all-day ones only). */
+/** Words that have to do with a day off (all-day events only). Whether school is really off is `saysDayOff`. */
 export const NO_SCHOOL = /no school|school (is )?closed|\b(winter|spring|christmas|holiday|thanksgiving|fall|mid-?winter|summer) break\b|teacher (work|prep|in-?service)|staff development|non[- ]?school day|snow day|e-?learning day|distance learning day/i;
+const DAY_OFF = NO_SCHOOL;
+
+/**
+ * Whether a title really says there's no school. A day kept in case of snow ("Snow Day if needed", "Possible
+ * Snow Day") is a school day until the school says otherwise; "No School - Snow Day if needed" is still off.
+ */
+export function saysDayOff(title: string): boolean {
+  const incase = /\b(?:if|as|when) (?:needed|necessary|required|used)\b|\b(?:possible|possibly|potential|potentially|tentative|tentatively|maybe|may be|contingency|make[- ]?up)\b|\bday\s*\?/i.test(title);
+  return DAY_OFF.test(incase ? title.replace(/\b(?:snow|weather|e-?learning|distance learning) days?\b/gi, " ") : title);
+}
 
 /** Why there's no school. The same words and rules as the server's (api-server lib/schoolCalendar.ts; test/kiosk-news-fresh.test.mjs compares them). */
 export type DayOffReason = "winter" | "spring" | "summer" | "break" | "holiday" | "teacher" | "snow";
@@ -62,7 +72,7 @@ export function isSchoolDay(date: string, events: DayEvent[], school: KioskSchoo
   if (dow === 0 || dow === 6) return false;
   if (school?.days?.some(day => day.date === date && day.kind === "off")) return false;
   return !events.some(event => {
-    if (!event.allDay || !NO_SCHOOL.test(event.title)) return false;
+    if (!event.allDay || !saysDayOff(event.title)) return false;
     const last = event.end && event.end > event.start ? addDays(event.end, -1) : event.start;
     return event.start <= date && date <= last;
   });

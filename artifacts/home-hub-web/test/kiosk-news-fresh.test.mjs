@@ -17,7 +17,7 @@ const show = await import("../src/lib/kioskNewsShow.ts");
 const { lineOk, newsFacts } = await import("../src/lib/kioskNewsFacts.ts");
 const phrases = await import("../src/lib/kioskNewsPhrases.ts");
 const daysOff = await import("../src/lib/kioskNewsDaysOff.ts");
-const { dayOffReason } = await import("../src/components/kiosk/kioskSchool.ts");
+const { dayOffReason, isSchoolDay } = await import("../src/components/kiosk/kioskSchool.ts");
 const { listenedForWord } = await import("../src/lib/showWords.ts");
 const { saysName } = await import("../src/lib/kioskWakeName.ts");
 
@@ -333,8 +333,13 @@ const shows = new Map();
     "PD Day": "teacher", "Labor Day - No School": "holiday", "MLK Day, No School": null, "Martin Luther King Jr. Day": "holiday", "Snow Day": "snow", "Snow makeup day": null, "Snow day if needed": null, "Snow Day (built-in)": null, "Built-in snow day": null, "Snow day makeup": null, "Potential snow day": null, "Snow day?": null, "Presidents' Day (snow day if needed)": "holiday", "Snow Day - No School": "snow", "Spring Holiday": "holiday", "Spring Holidays": "spring", "Winter Holiday Break": "winter", "No School: Conferences": null, "Summer Vacation": "summer",
   })) if (title !== "MLK Day, No School") assert.equal(dayOffReason(title), reason, title);
   assert.equal(dayOffReason("MLK Day, No School"), "holiday");
-  const body = path => { const source = readFileSync(new URL(path, import.meta.url), "utf8"); const at = source.indexOf("export function dayOffReason"); return source.slice(at, source.indexOf("\n}\n", at)); };
+  // A day kept in case of snow is a school day (buses, routines and the news all ask isSchoolDay).
+  const school = title => isSchoolDay("2027-02-10", [{ title, start: "2027-02-10", end: "2027-02-11", allDay: true }], null);
+  for (const title of ["Snow Day if needed", "Snow Day (if needed)", "Possible Snow Day", "Potential Snow Day", "Snow Day?", "Snow Make-up Day if needed", "Snow Day Makeup", "E-Learning Day if needed", "Weather Day (as needed)"]) assert.equal(school(title), true, title);
+  for (const title of ["Snow Day", "Snow Day - No School", "No School - Snow Day if needed", "No School (snow make-up day if needed)", "Winter Break (snow day if needed)", "Built-in Snow Day", "Snow Day: email your teacher if you have questions", "E-Learning Day"]) assert.equal(school(title), false, title);
+  const body = (path, name = "dayOffReason") => { const source = readFileSync(new URL(path, import.meta.url), "utf8"); const at = source.indexOf(`export function ${name}`); return source.slice(at, source.indexOf("\n}\n", at)); };
   assert.equal(body("../src/components/kiosk/kioskSchool.ts"), body("../../api-server/src/lib/schoolCalendar.ts"));
+  assert.equal(body("../src/components/kiosk/kioskSchool.ts", "saysDayOff"), body("../../api-server/src/lib/schoolCalendar.ts", "saysDayOff"));
 }
 
 if (process.env.NEWS_SAMPLES) {

@@ -2,7 +2,7 @@ import type { KioskSummary } from "../components/kiosk/kioskTypes.ts";
 import type { KioskEvent } from "../components/kiosk/KioskCalendar.tsx";
 import { alertUntil, activeWeatherAlerts } from "../components/kiosk/weatherAlerts.ts";
 import { clockText } from "../components/kiosk/departureTimes.ts";
-import { NO_SCHOOL, dayOffReason, isSchoolDay, type DayOffReason, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
+import { NO_SCHOOL, dayOffReason, isSchoolDay, saysDayOff, type DayOffReason, type KioskSchoolDay } from "../components/kiosk/kioskSchool.ts";
 import { historyLine } from "./kioskNewsHistory.ts";
 import { isOwnLine } from "./kioskOwnLines.ts";
 import { NOT_ON, mealIsFood, onlyKnownWords, privateReason, sentencePrivateReason, sportOnly } from "./kioskNewsPrivacy.ts";
@@ -384,7 +384,7 @@ function dayOffFact(input: NewsInput, kind: NewsFacts["kind"]): NewsFacts["dayOf
     const known = school?.days?.find(day => day.date === date && day.kind === "off")?.reason;
     if (known) return known;
     for (const event of calendar.events) {
-      if (event.allDay && NO_SCHOOL.test(event.title) && event.start <= date && date < (event.end && event.end > event.start ? event.end : addDay(event.start))) {
+      if (event.allDay && saysDayOff(event.title) && event.start <= date && date < (event.end && event.end > event.start ? event.end : addDay(event.start))) {
         const reason = dayOffReason(event.title);
         if (reason) return reason;
       }
