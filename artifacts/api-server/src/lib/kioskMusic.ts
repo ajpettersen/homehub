@@ -451,7 +451,7 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
     // pause, and its answer from before would flip the Music tab back (lib/playbackHold.ts).
     return { nowPlaying: heldSpotifyNow(householdId, movedOn(nowPlaying, playerAt)), speakers, playlists, error: null, lastLook: null };
   } catch (err) {
-    const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", err instanceof Error ? err.message : "Spotify request failed");
+    const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", "Spotify request failed");
     // Don't call Spotify again while it's failing; the last list we had is still useful.
     return { nowPlaying: null, speakers: [], playlists: playlistCache.get(householdId)?.playlists ?? [], error, lastLook: error.problem === "rate_limited" ? standIn(householdId) : null };
   }

@@ -410,11 +410,23 @@ export interface SpotifyTokenStore {
 
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();
 const refreshing = new Map<number, Promise<string>>();
+/** A rotated refresh token the database wouldn't take, held so the next refresh can still use and save it. */
+const unsaved = new Map<number, { refreshToken: string; version: unknown }>();
+const SAVE_AGAIN_MS = 500;
+
+/**
+ * Anything but Spotify's own problems in fixed words: a database error's message holds the values it was
+ * saving, the sealed login among them, and callers log messages.
+ */
+function plainError(error: unknown): SpotifyError {
+  return error instanceof SpotifyError ? error : new SpotifyError("unavailable", "Spotify request failed");
+}
 
 /** Drops everything cached for a household, e.g. after it connects a different account or disconnects. */
 export function forgetSpotifySession(householdId: number): void {
   accessTokens.delete(householdId);
   refreshing.delete(householdId);
+  unsaved.delete(householdId);
 }
 
 /** Spotify's limit is on (lib/spotifyLimit.ts, app-wide): nothing is sent, unless this request may try anyway. */
@@ -448,19 +460,29 @@ async function accessTokenFor(householdId: number, config: SpotifyAppConfig, sto
   // One refresh at a time per household: Spotify may rotate the refresh token,
   // and two refreshes racing with the same old one would sign us out.
   const pending = refreshing.get(householdId);
-  if (pending) return pending;
+  if (pending) return pending.catch(error => { throw plainError(error); });
   const current = () => refreshing.get(householdId) === work;
   const work: Promise<string> = (async () => {
     const stored = await store.load(householdId);
     if (!stored) throw new SpotifyError("not_connected", "Spotify isn't connected");
     if (stored.needsReconnect) throw new SpotifyError("reconnect", "Spotify needs reconnecting");
+    // If the last rotation couldn't be saved, the row still holds a token Spotify has retired: use the held one.
+    const held = unsaved.get(householdId);
+    const using = held && held.version === stored.version ? held.refreshToken : stored.refreshToken;
     try {
       waitOutLimit(householdId, lane);
-      const tokens = await refreshAccessToken(config, stored.refreshToken, householdId, lane);
+      const tokens = await refreshAccessToken(config, using, householdId, lane);
       // First of all, so a rotated token is never lost. The store saves it only over the login this refresh
       // loaded: another account connected meanwhile keeps its own.
-      if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
-        await store.saveRefreshToken(householdId, tokens.refreshToken, stored.version);
+      const newest = tokens.refreshToken ?? using;
+      if (newest !== stored.refreshToken) {
+        const save = () => store.saveRefreshToken(householdId, newest, stored.version);
+        // Losing it loses the connection: a database hiccup gets one more try, then it's held in memory.
+        const saved = await save().catch(() => new Promise(resolve => setTimeout(resolve, SAVE_AGAIN_MS)).then(save)).then(() => true, () => false);
+        if (current()) {
+          if (saved) unsaved.delete(householdId);
+          else unsaved.set(householdId, { refreshToken: newest, version: stored.version });
+        }
       }
       // Another account was connected (or this one removed) meanwhile: this access token is the old one's.
       if (!current()) throw new SpotifyError("unavailable", "The Spotify connection changed meanwhile");
@@ -474,6 +496,8 @@ async function accessTokenFor(householdId: number, config: SpotifyAppConfig, sto
   refreshing.set(householdId, work);
   try {
     return await work;
+  } catch (error) {
+    throw plainError(error);
   } finally {
     if (refreshing.get(householdId) === work) refreshing.delete(householdId);
   }
@@ -520,8 +544,7 @@ export function spotifySession(householdId: number, config: SpotifyAppConfig, st
         }
         throw classifyApiError(response.status, parsed, response.headers.get("retry-after"));
       } catch (error) {
-        if (error instanceof SpotifyError) throw error;
-        throw new SpotifyError("unavailable", error instanceof Error ? error.message : "Spotify request failed");
+        throw plainError(error);
       }
     },
   };

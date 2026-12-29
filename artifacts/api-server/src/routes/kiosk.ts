@@ -1141,7 +1141,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     logPlay("spotify", `spotify:${known}`);
-    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
+    // A database error's message holds the values it sent: only Spotify's own words are logged.
+    if (known === "unavailable") req.log.warn({ err: err instanceof SpotifyError ? err.message : err instanceof Error ? err.name : "error" }, "Spotify command failed");
     else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });
   }
