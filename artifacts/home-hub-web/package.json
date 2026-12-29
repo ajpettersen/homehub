@@ -42,6 +42,7 @@
     "test:kiosk-wake-voices": "node ./test/kiosk-wake-voices.test.mjs",
     "test:contact-import": "node ./test/contact-import.test.mjs",
     "test:workout-export": "node ./test/workout-export.test.mjs",
+    "test:gym-sections": "node ./test/gym-sections.test.mjs",
     "test:kiosk-gym": "node ./test/kiosk-gym.test.mjs",
     "test:weight-queue": "node ./test/weight-queue.test.mjs",
     "test:kiosk-gym-kids": "node ./test/kiosk-gym-kids.test.mjs",

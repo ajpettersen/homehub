@@ -1011,6 +1011,8 @@ export type SetResult =
   | { kind: "ok"; sets: number; setsDone: number; finished: boolean; justFinished: boolean; pointsEarned: number; memberId: number; name: string }
   /** Not this household's gym workout, or not on today. */
   | { kind: "missing" }
+  /** A set no workout has. */
+  | { kind: "invalid" }
   /** Not the next set (or, to take one back, not the last one done): the screen is out of date. */
   | { kind: "order" }
   /** Taking a set back after it's finished: the stars are paid. */
@@ -1038,14 +1040,16 @@ export async function markGymSet(
     )).for("update").limit(1);
     if (!routine || routine.showsOn !== "gym" || !routineOn(routine, args.day)) return { kind: "missing" };
     const about = { sets: routine.sets, memberId: routine.memberId, name: routine.name };
+    const [endStep] = await tx.select({ id: kidRoutineStepsTable.id }).from(kidRoutineStepsTable)
+      .where(and(eq(kidRoutineStepsTable.routineId, routine.id), ONCE_AT_END)).limit(1);
+    const total = routine.sets + (endStep ? 1 : 0);
+    // The place after the most sets a workout may have is only ever a game's.
+    if (args.set > ROUTINE_SETS_MAX && !endStep) return { kind: "invalid" };
     const [already] = await tx.select({ day: kidRoutineDaysTable.day }).from(kidRoutineDaysTable)
       .where(and(eq(kidRoutineDaysTable.routineId, routine.id), eq(kidRoutineDaysTable.day, args.day))).limit(1);
     if (already) {
       return args.done ? { kind: "ok", ...about, setsDone: routine.sets, finished: true, justFinished: false, pointsEarned: 0 } : { kind: "finished" };
     }
-    const [endStep] = await tx.select({ id: kidRoutineStepsTable.id }).from(kidRoutineStepsTable)
-      .where(and(eq(kidRoutineStepsTable.routineId, routine.id), ONCE_AT_END)).limit(1);
-    const total = routine.sets + (endStep ? 1 : 0);
     if (args.set < 1 || args.set > total) return { kind: "order" };
     const [row] = await tx.select({ done: kidRoutineSetsTable.done }).from(kidRoutineSetsTable)
       .where(and(eq(kidRoutineSetsTable.routineId, routine.id), eq(kidRoutineSetsTable.day, args.day))).limit(1);

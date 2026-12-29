@@ -30,6 +30,8 @@ const allowedTests = new Set([
   "gym-screen.test.ts",
   "kiosk-gym.integration.ts",
   "kiosk-gym-kids.integration.ts",
+  "gym-sections.test.ts",
+  "gym-sections.integration.ts",
   "kiosk-gym-bests.integration.ts",
   "workout-weights.integration.ts",
   "tablet-heat.test.ts",

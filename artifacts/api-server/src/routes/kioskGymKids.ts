@@ -79,6 +79,10 @@ router.post("/kiosk/gym/kids/:id/sets/:set", requireWorkoutScreen, async (req, r
       return;
     }
     const result = await markGymSet(db, { householdId: scope.householdId, routineId: id, set, day, done: req.body.done });
+    if (result.kind === "invalid") {
+      res.status(400).json({ error: "Invalid set" });
+      return;
+    }
     if (result.kind === "missing") {
       res.status(404).json({ error: "That workout is gone." });
       return;
