@@ -350,6 +350,14 @@
         [["10 dry swings each side", "baseball"], ["10 ground balls", "baseball"], ["20-second plank", "plank"], ["Strikes out of 10 pitches", "baseball", "highest", null]],
         [["10 jumping jacks", "jump"], ["5 frog jumps", "jump"], ["Bear crawl to the wall", "crawl"], ["Beanbags in the bucket", "star", "highest", 4]],
       ];
+      // More before the game: __gymFakeKidExercises, one number or one a kid ([5, 6, 6]).
+      const extra = [
+        [["Toe-touch stretch", "stretch"], ["15 mountain climbers", "run"], ["Wall sit, 30 seconds", "timer"], ["10 push-ups", "pushup"], ["Side shuffles", "run"]],
+        [["8 lunges each leg", "lunge"], ["Crow hops, 5 each way", "jump"], ["Arm circles", "stretch"], ["10 push-ups", "pushup"], ["Quick feet, 20 seconds", "run"]],
+        [["Balance on one foot", "stretch"], ["10 star jumps", "jump"], ["Crab walk to the line", "crawl"], ["Touch your toes 5 times", "stretch"], ["Jump the line 10 times", "jump"]],
+      ];
+      const counts = window.__gymFakeKidExercises;
+      if (counts) lists.forEach((list, k) => list.splice(-1, 0, ...extra[k].slice(0, (Array.isArray(counts) ? counts[k] : counts) - list.length)));
       return lists.map((list, k) => ({
         id: String(201 + k), kid: KIDS[k], name: ["Hoops workout", "Baseball workout", "Wiggle workout"][k], points: 1, sets: 3,
         steps: list.map(([text, icon, keepScore, best], i) => ({ id: String((201 + k) * 100 + i), text, icon, onlyWhen: null, keepScore: keepScore ?? null, best: best ?? null, onceAtEnd: i === list.length - 1 })),

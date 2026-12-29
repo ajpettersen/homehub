@@ -1,28 +1,27 @@
 // The parents' workout on the gym screen, one part at a time (owner,
-// 2026-12-29): Warm-up, Weights, Finishers, Stretching. The part's sets and
-// reps are said once at the top ("3 x 10 each side") when they're all the
-// same, then the exercises by their short names in the largest type that fits,
-// and one check for the part. Checking it goes on to the next part; the last
-// one's check completes the workout. The labels along the top go back (to
-// uncheck a mistake) or ahead. An exercise's notes are a tap on its name away.
-// Nothing scrolls; a part of more than 16 exercises pages.
+// 2026-12-29): Warm-up, Weights, Finishers, Stretching, as one card beside the
+// kids' (KioskGymCards.tsx lays them out, all in one type size). The part's
+// sets and reps are said once at the top ("3 x 10 each side") when they're all
+// the same, then the exercises by their short names, and one check for the
+// part. Checking it goes on to the next part; the last one's check completes
+// the workout. The labels along the top go back (to uncheck a mistake) or
+// ahead. An exercise's notes are a tap on its name away.
 
-import { useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Info, X } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import { Check, Info, X } from "lucide-react";
 import { GYM_WEIGHTS_SHOWN, workoutTimeText, type GymWorkout } from "@/lib/gymScreen";
 import type { SectionedGymExercise, SectionedGymWorkout } from "@/lib/gymChecks";
 import { SECTION_NAMES, currentSection, lastSection, sectionAmounts, shortExerciseName, type GymSection } from "@/lib/gymSections";
-import { FitBlock, FitText } from "./KioskFitText";
+import { FitBlock } from "./KioskFitText";
+import { GymList } from "./KioskGymCards";
 import { WeightChip } from "./KioskGymWeights";
 import { GLASS } from "./kioskLayout";
-import { useFitType } from "./useFitType";
 
 /** Checks a part (null: the whole of a workout with no exercises listed), or takes the check back. Shown at once. */
 export type OnCheck = (workoutId: string, section: GymSection | null, done: boolean) => void;
 
 /** After a check the next part's sits in the same place: a double tap is held off it this long. */
 const CHECK_SETTLE_MS = 700;
-const PAGE = 16;
 const DONE_LOOK = "bg-emerald-600 text-white active:bg-emerald-700";
 
 /** The part to be on when nobody picked one: the next to do, else the last (whose check is the workout's). */
@@ -32,21 +31,31 @@ export function sectionNow(workout: SectionedGymWorkout): GymSection | null {
   return currentSection(sections, workout.sections.filter(state => state.checkedAt).map(state => state.section)) ?? lastSection(sections);
 }
 
-export function KioskGymSections({ workout, others, picked, onPick, onPickWorkout, onCheck, line }: {
+/** The part on screen (`picked`, else the one to be on) and its exercises. */
+export function sectionShown(workout: SectionedGymWorkout, picked: GymSection | null): { section: GymSection | null; exercises: SectionedGymExercise[] } {
+  const section = picked && workout.sections.some(state => state.section === picked) ? picked : sectionNow(workout);
+  return { section, exercises: section ? workout.exercises.filter(exercise => exercise.section === section) : workout.exercises };
+}
+
+/** Drawn again only when something of its own changes: not for a kid's set. */
+export const KioskGymSections = memo(function KioskGymSections({ workout, others, picked, onPick, onCheck, line, per, big }: {
   workout: SectionedGymWorkout;
   /** Every one of the parents' workouts on this tab, when there's more than one. */
   others: GymWorkout[];
   picked: GymSection | null;
-  onPick: (section: GymSection | null) => void;
-  onPickWorkout: (workoutId: string) => void;
+  /** Another workout, another part of one, or (null) whatever is next. */
+  onPick: (workoutId: string | null, section: GymSection | null) => void;
   onCheck: OnCheck;
   /** What to say about saving, if anything. */
   line: string | null;
+  /** Exercises shown at a time. */
+  per: number;
+  /** Alone on the screen: its header is bigger too. */
+  big: boolean;
 }) {
   const sections = workout.sections.map(state => state.section);
-  const section = picked && sections.includes(picked) ? picked : sectionNow(workout);
+  const { section, exercises } = sectionShown(workout, picked);
   const checked = section ? !!workout.sections.find(state => state.section === section)?.checkedAt : workout.done;
-  const exercises = section ? workout.exercises.filter(exercise => exercise.section === section) : workout.exercises;
   const amounts = sectionAmounts(exercises);
   const [noteId, setNoteId] = useState<string | null>(null);
   const note = exercises.find(exercise => exercise.id === noteId) ?? null;
@@ -61,107 +70,86 @@ export function KioskGymSections({ workout, others, picked, onPick, onPickWorkou
     checkedAt.current = Date.now();
     onCheck(workout.id, section, !checked);
     // Checked: on to the next part. Taken back: stay on it.
-    onPick(checked ? section : null);
+    // The last part's check finishes the workout.
+    onPick(!checked && section === lastSection(sections) ? null : workout.id, checked ? section : null);
   };
 
   return (
     <section aria-label={workout.title} data-testid="gym-workout" data-section={section ?? ""}
-      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl px-3 pb-2 pt-2 ${GLASS}`}>
+      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl px-2.5 pb-1.5 pt-2 ${GLASS}`}>
       {others.length > 1 && (
         <div className="mb-1.5 flex shrink-0 gap-1.5" role="group" aria-label="Today's workouts">
           {others.map(other => (
-            <button key={other.id} type="button" aria-pressed={other.id === workout.id} onClick={() => onPickWorkout(other.id)}
-              className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl px-2 text-base font-medium ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60"}`}>
+            <button key={other.id} type="button" aria-pressed={other.id === workout.id} onClick={() => onPick(other.id, null)}
+              className={`flex min-h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl px-2 py-1 text-sm font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60"}`}>
               {other.done && <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" strokeWidth={3} aria-label="Done" />}
-              <FitText min={0.7}>{other.title}</FitText>
+              <span className="min-w-0 break-words">{other.title}</span>
             </button>
           ))}
         </div>
       )}
       {!one && (
-        <div className="flex shrink-0 gap-1.5" role="tablist" aria-label="Parts of the workout">
+        // Four across, or two by two in a narrow card.
+        <div className="flex shrink-0 flex-wrap gap-1.5" role="tablist" aria-label="Parts of the workout">
           {workout.sections.map(state => {
             const on = state.section === section;
             return (
-              <button key={state.section} type="button" role="tab" aria-selected={on} onClick={() => onPick(state.section)}
+              <button key={state.section} type="button" role="tab" aria-selected={on} onClick={() => onPick(workout.id, state.section)}
                 aria-label={`${SECTION_NAMES[state.section]}${state.checkedAt ? ", done" : ""}`}
-                className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl px-1.5 text-lg font-semibold ${on ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground/80 active:bg-muted"}`}>
+                className={`relative flex h-11 min-w-0 flex-[1_1_clamp(20%,calc((370px_-_100%)*999),45%)] items-center justify-center rounded-xl font-semibold ${big ? "text-lg" : "text-[15px]"} ${on ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground/80 active:bg-muted"}`}>
+                {SECTION_NAMES[state.section]}
                 {state.checkedAt && (
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-3.5 w-3.5" strokeWidth={3.5} aria-hidden /></span>
+                  <span className="absolute -right-0.5 -top-1 flex h-[1.15rem] w-[1.15rem] items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-3 w-3" strokeWidth={4} aria-hidden /></span>
                 )}
-                <FitText min={0.65}>{SECTION_NAMES[state.section]}</FitText>
               </button>
             );
           })}
         </div>
       )}
-      <header className="flex shrink-0 items-center gap-3 border-b border-border/60 py-2">
+      <header className="flex shrink-0 items-center gap-2 border-b border-border/60 py-1.5">
         <div className="min-w-0 flex-1">
-          {line ? <p role="status" className="my-0.5 rounded-lg bg-foreground px-2 py-0.5 text-base font-semibold text-background" data-testid="gym-not-saved"><FitText min={0.7}>{line}</FitText></p>
-            : !one && <p className="text-sm font-medium text-foreground/75"><FitText min={0.8}>{title}</FitText></p>}
-          <h2 className="text-[clamp(2rem,5.5vh,3rem)] font-semibold leading-tight">
-            <FitText min={0.6}>{name}{amounts.header && <span className="font-bold tabular-nums text-primary">{"\u2002"}{amounts.header}</span>}</FitText>
+          <h2 className={`font-semibold leading-tight ${big ? "text-[clamp(2rem,5.5vh,3rem)]" : "text-[22px]"}`}>
+            {name}{amounts.header && <>{" "}<span className="inline-block font-bold tabular-nums text-primary">{amounts.header}</span></>}
           </h2>
-          {one && !line && title !== workout.title && <p className="text-sm font-medium text-foreground/75">{title.slice(workout.title.length + 3)}</p>}
+          {line ? <p role="status" className="mt-0.5 rounded-lg bg-foreground px-2 py-0.5 text-sm font-semibold text-background" data-testid="gym-not-saved">{line}</p>
+            : (!one || title !== workout.title) && <p className="text-sm font-medium leading-snug text-foreground/75">{one ? title.slice(workout.title.length + 3) : title}</p>}
         </div>
         <button type="button" onClick={check} disabled={!workout.planned} aria-pressed={checked}
           aria-label={checked ? `${name} done. Tap to uncheck` : `Check off ${name}`} data-testid="gym-section-check"
-          className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl ${checked ? DONE_LOOK : "border-[3px] border-emerald-600 bg-background/70 text-emerald-700/35 active:bg-emerald-500/20 dark:border-emerald-500 dark:text-emerald-400/40"}`}>
-          <Check className="h-10 w-10" strokeWidth={3.5} aria-hidden />
+          className={`flex shrink-0 items-center justify-center rounded-2xl ${big ? "h-16 w-16" : "h-14 w-14"} ${checked ? DONE_LOOK : "border-[3px] border-emerald-600 bg-background/70 text-emerald-700/35 active:bg-emerald-500/20 dark:border-emerald-500 dark:text-emerald-400/40"}`}>
+          <Check className={big ? "h-10 w-10" : "h-9 w-9"} strokeWidth={3.5} aria-hidden />
         </button>
       </header>
-      <ExerciseList key={`${workout.id}:${section}`} workout={workout} exercises={exercises} rows={amounts.rows} onNote={setNoteId} />
+      {exercises.length === 0 && <p className="shrink-0 py-3 text-foreground/75">No exercises listed for this one.</p>}
+      <GymList key={`${workout.id}:${section}`} per={per} title={workout.title}>
+        {exercises.map((exercise, i) => <ExerciseRow key={exercise.id} workout={workout} exercise={exercise} amount={amounts.rows[i]} onNote={setNoteId} />)}
+      </GymList>
       {note && <Details exercise={note} onClose={() => setNoteId(null)} />}
     </section>
   );
-}
+}, (before, after) => before.per === after.per && before.big === after.big && before.picked === after.picked && before.line === after.line
+  && before.onPick === after.onPick && before.onCheck === after.onCheck
+  && JSON.stringify([before.workout, before.others]) === JSON.stringify([after.workout, after.others]));
 
-function ExerciseList({ workout, exercises, rows, onNote }: { workout: SectionedGymWorkout; exercises: SectionedGymExercise[]; rows: string[]; onNote: (id: string) => void }) {
-  const [page, setPage] = useState(0);
-  const pages = Math.max(1, Math.ceil(exercises.length / PAGE));
-  const at = Math.min(page, pages - 1);
-  const shown = exercises.slice(at * PAGE, (at + 1) * PAGE);
-  // A long list goes in two columns, down the first and then the second, when that makes the words larger.
-  const inColumns = (columns: number) => (box: HTMLOListElement) => {
-    box.style.gridTemplateColumns = `repeat(${columns},minmax(0,1fr))`;
-    box.style.gridTemplateRows = `repeat(${Math.ceil(shown.length / columns)},minmax(min-content,1fr))`;
-  };
-  const [ref] = useFitType<HTMLOListElement>(JSON.stringify(shown.map((exercise, i) => [exercise.name, rows[at * PAGE + i], exercise.notes ? 1 : 0])), 64, 13,
-    shown.length > 5 ? [inColumns(1), inColumns(2)] : [inColumns(1)]);
-  if (exercises.length === 0) return <p className="flex flex-1 items-center justify-center text-xl text-foreground/75">No exercises listed for this one.</p>;
+/** One exercise, in the kids' rows' look (KioskGymKidParts.tsx KidExerciseRow). */
+function ExerciseRow({ workout, exercise, amount, onNote }: { workout: SectionedGymWorkout; exercise: SectionedGymExercise; amount: string; onNote: (id: string) => void }) {
+  const more = !!exercise.notes || !!exercise.weightLbs || shortExerciseName(exercise.name) !== exercise.name;
+  const words = (
+    <span className="block min-w-0 flex-1 break-words leading-snug [text-wrap-mode:var(--gym-wrap)]" data-fit-word>
+      <span className="font-semibold">{shortExerciseName(exercise.name)}</span>
+      {amount && <>{" "}<span className="inline-block text-[0.85em] font-medium tabular-nums text-foreground/75">{amount}</span></>}
+    </span>
+  );
   return (
-    <>
-      <ol ref={ref} className="grid min-h-0 flex-1 grid-flow-col overflow-hidden gap-x-5 leading-[1.15]" data-testid="gym-exercises">
-        {shown.map((exercise, i) => {
-          const more = !!exercise.notes || !!exercise.weightLbs || shortExerciseName(exercise.name) !== exercise.name;
-          const amount = rows[at * PAGE + i];
-          const words = (
-            <span className="block min-w-0 flex-1" data-fit-word>
-              <span className="font-semibold">{shortExerciseName(exercise.name)}</span>
-              {amount && <>{" "}<span className="inline-block text-[0.78em] font-medium tabular-nums text-foreground/75">{amount}</span></>}
-            </span>
-          );
-          return (
-            <li key={exercise.id} className="flex min-w-0 items-center gap-2 border-b border-border/50 last:border-b-0">
-              {more ? (
-                <button type="button" onClick={() => onNote(exercise.id)} aria-label={`${exercise.name}: notes`}
-                  className="flex h-full min-w-0 flex-1 items-center gap-2 py-[0.08em] text-left active:bg-muted/40">
-                  {words}<Info className="h-[clamp(16px,0.6em,24px)] w-[clamp(16px,0.6em,24px)] shrink-0 text-foreground/45" aria-hidden />
-                </button>
-              ) : <span className="flex min-w-0 flex-1 items-center py-[0.08em]">{words}</span>}
-              {GYM_WEIGHTS_SHOWN && <span className="relative shrink-0 text-lg"><WeightChip workout={workout} exercise={exercise} still={false} /></span>}
-            </li>
-          );
-        })}
-      </ol>
-      {pages > 1 && (
-        <div className="flex shrink-0 items-center justify-end gap-2 pt-1">
-          <span className="text-base font-medium tabular-nums">{at + 1}/{pages}</span>
-          <button type="button" disabled={at === 0} onClick={() => setPage(at - 1)} aria-label="Earlier exercises" className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted/70 disabled:opacity-35"><ChevronLeft className="h-6 w-6" /></button>
-          <button type="button" disabled={at >= pages - 1} onClick={() => setPage(at + 1)} aria-label="More exercises" className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
-        </div>
-      )}
-    </>
+    <li className="flex min-w-0 items-center gap-2 border-b border-border/50 last:border-b-0">
+      {more ? (
+        <button type="button" onClick={() => onNote(exercise.id)} aria-label={`${exercise.name}: notes`}
+          className="flex h-full min-w-0 flex-1 items-center gap-1 py-[0.28em] text-left active:bg-muted/40">
+          {words}<Info className="h-[clamp(14px,0.7em,24px)] w-[clamp(14px,0.7em,24px)] shrink-0 text-foreground/45" aria-hidden />
+        </button>
+      ) : <span className="flex min-w-0 flex-1 items-center py-[0.28em]">{words}</span>}
+      {GYM_WEIGHTS_SHOWN && <span className="relative shrink-0 text-lg"><WeightChip workout={workout} exercise={exercise} still={false} /></span>}
+    </li>
   );
 }
 

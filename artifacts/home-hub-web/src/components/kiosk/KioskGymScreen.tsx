@@ -303,10 +303,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
                   ? state.kids === null
                     ? <Waiting problem={null} />
                     : kids.length > 0
-                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" compact={shape.compact} onCheck={onCheck} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
+                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" onCheck={onCheck} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
                       : <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} compact={shape.compact} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
+                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}

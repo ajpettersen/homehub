@@ -1,50 +1,75 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useFontsReady } from "./useTextFit";
 
+/** A way to lay the box out, set on it directly. `weight`: how much its type counts for (1 unless given). */
+export interface Arrangement { apply: (box: HTMLElement) => void; weight?: number }
+
+/** Changing the layout has to earn it: the one on screen counts this much more. */
+const STAY = 1.05;
+/** Sizes that settled differently after a fit (a font, a wrapped header) fit again at most this many times. */
+const REFITS_MAX = 3;
+
 /**
- * The largest type, `max` down to `min` px, at which everything in a box of fixed size fits it and no word is wider than
- * its line (elements marked data-fit-word). It's set on the box itself, in one go before it's painted, so nothing is
- * drawn again while it's found; what's inside sizes itself in em. `content` is what the words are: a change fits again,
- * and so does the box changing size. Answers whether they fit even at `min`. `arrangements`: other ways to lay the box
- * out (columns, say), set on it the same way; the one with the largest type wins, the first on a tie.
+ * One type size for everything in a box of fixed size: the largest, `max` down to `min` px, at which each list in it
+ * (data-fit-box) holds its rows and no word is wider than its line (data-fit-word). It's set on the box itself, in one
+ * go before it's painted, so nothing is drawn twice while it's found and there are no unseen copies; what's inside
+ * sizes itself in em. `arrangements(width, height)`: the ways the box may be laid out; the one with the largest type
+ * (times its weight) wins, the first when none
+ * fits. `content` is what the words are: a change fits again, and so does the box
+ * changing size. Answers whether it all fits even at `min`.
  */
-export function useFitType<T extends HTMLElement>(content: string, max: number, min: number, arrangements: ((box: T) => void)[] = []): [React.RefObject<T | null>, boolean] {
+export function useFitType<T extends HTMLElement>(content: string, max: number, min: number, arrangements: (width: number, height: number) => Arrangement[]): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T | null>(null);
   const fonts = useFontsReady();
-  const [fits, setFits] = useState(true);
+  const [fitted, setFitted] = useState({ content: "", fits: true });
   const ways = useRef(arrangements);
   ways.current = arrangements;
+  const shown = useRef({ at: -1, of: 0 });
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
+    const boxes = [...box.querySelectorAll<HTMLElement>("[data-fit-box]")];
+    const words = [...box.querySelectorAll<HTMLElement>("[data-fit-word]")];
     const holds = (px: number) => {
       box.style.fontSize = `${px}px`;
-      return box.scrollHeight <= box.clientHeight + 1
-        && ![...box.querySelectorAll<HTMLElement>("[data-fit-word]")].some(line => line.scrollWidth > line.clientWidth + 1);
+      return boxes.every(part => part.clientHeight > 0 && part.scrollHeight <= part.clientHeight + 1) && words.every(line => line.scrollWidth <= line.clientWidth + 1);
     };
+    const sizes = () => [box, ...boxes].map(part => `${part.clientWidth}x${part.clientHeight}`).join();
+    let settled = "", refits = 0, outer = "";
     const fit = () => {
-      if (box.clientHeight <= 0) return;
-      const largest = () => {
-        let low = min, high = max;
+      if (box.clientHeight <= 0 || sizes() === settled) return;
+      const now = `${box.clientWidth}x${box.clientHeight}`;
+      refits = now === outer ? refits + 1 : 0;
+      if (refits > REFITS_MAX) return;
+      outer = now;
+      const tries = ways.current(box.clientWidth, box.clientHeight);
+      const stay = shown.current.of === tries.length ? shown.current.at : -1;
+      let best = { score: 0, px: min, at: 0 };
+      const order = tries.map((_, at) => at).sort((a, b) => Number(b === stay) - Number(a === stay) || a - b);
+      for (const at of order) {
+        const weight = (tries[at].weight ?? 1) * (at === stay ? STAY : 1);
+        // The least that beats the best so far: most ways are out after one look.
+        let low = Math.max(min, Math.floor(best.score / weight) + 1), high = max;
+        if (low > high) continue;
+        tries[at].apply(box);
+        if (!holds(low)) continue;
         while (low < high) {
           const middle = Math.ceil((low + high) / 2);
           if (holds(middle)) low = middle; else high = middle - 1;
         }
-        return low;
-      };
-      let best = -1, way = 0;
-      ways.current.forEach((arrange, index) => {
-        arrange(box);
-        const px = largest();
-        if (px > best) { best = px; way = index; }
-      });
-      if (ways.current.length > 1) ways.current[way](box);
-      setFits(holds(ways.current.length ? best : largest()));
+        best = { score: low * weight, px: low, at };
+      }
+      tries[best.at]?.apply(box);
+      shown.current = { at: best.at, of: tries.length };
+      const fits = holds(best.px);
+      setFitted(old => (old.content === content && old.fits === fits ? old : { content, fits }));
+      settled = sizes();
     };
     fit();
     const observer = new ResizeObserver(fit);
-    observer.observe(box);
+    for (const part of [box, ...boxes]) observer.observe(part);
     return () => observer.disconnect();
   }, [content, max, min, fonts]);
-  return [ref, fits];
+  // Until this content has been fitted, it fits: the last one's answer says nothing about it.
+  return [ref, fitted.content !== content || fitted.fits];
 }
