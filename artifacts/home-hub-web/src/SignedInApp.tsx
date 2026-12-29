@@ -146,7 +146,8 @@ function WholeWindowRoutes() {
     <PageErrorBoundary location={location}>
     <Suspense fallback={<PageLoading />}>
       <Switch>
-        <Route path="/gym-preview/frame" component={GymPreviewFrame} />
+        {/* In the gym tablet's own light look (pages/KioskEntry.tsx), so the preview shows what the gym sees. */}
+        <Route path="/gym-preview/frame"><div data-kiosk-light className="contents"><GymPreviewFrame /></div></Route>
         <Route path="/gym-preview" component={GymPreview} />
         <Route path="/shows/:id" component={ShowReplay} />
       </Switch>

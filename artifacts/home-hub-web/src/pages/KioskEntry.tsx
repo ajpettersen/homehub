@@ -3,6 +3,7 @@ import { lazyPage } from "@/lib/lazyPage";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import { AvatarSourceContext } from "@/lib/memberAvatars";
 import { applyClockFont } from "@/lib/kioskClockFonts";
+import { cachedKioskRole, rememberKioskRole, type KioskRole } from "@/lib/kioskRole";
 
 // /kiosk opens the page for this screen's role (Settings → Wall screen →
 // Screens): the kitchen wall screen (Kiosk.tsx) or the gym's workout screen.
@@ -15,21 +16,10 @@ const loadKiosk = () => import("@/pages/Kiosk");
 const Kiosk = lazyPage(loadKiosk);
 const WorkoutScreen = lazyPage(() => import("@/pages/WorkoutScreen"));
 
-type Role = "home" | "workout";
-const ROLE_KEY = "homehub:kiosk-role";
 const RECHECK_MS = 60_000;
 
-function cachedRole(): Role | null {
-  try {
-    const value = window.localStorage.getItem(ROLE_KEY);
-    return value === "home" || value === "workout" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 export default function KioskEntry() {
-  const [role, setRole] = useState<Role | null>(cachedRole);
+  const [role, setRole] = useState<KioskRole | null>(cachedKioskRole);
   const [font, setFont] = useState<string | undefined>(undefined);
   useLayoutEffect(() => { applyClockFont(font); }, [font]);
 
@@ -41,13 +31,13 @@ export default function KioskEntry() {
         if (cancelled) return;
         if (response.ok) {
           const body = await response.json() as { role?: string; clockFont?: string };
-          const next: Role = body.role === "workout" ? "workout" : "home";
-          try { window.localStorage.setItem(ROLE_KEY, next); } catch { /* fine */ }
+          const next: KioskRole = body.role === "workout" ? "workout" : "home";
+          rememberKioskRole(next);
           setRole(next);
           if (typeof body.clockFont === "string") setFont(body.clockFont);
         } else if (response.status === 401 || response.status === 503) {
           // Not paired (or removed in Settings): the wall screen's own pairing screen.
-          try { window.localStorage.removeItem(ROLE_KEY); } catch { /* fine */ }
+          rememberKioskRole(null);
           setRole("home");
         } else {
           setRole(current => current ?? "home");
@@ -74,8 +64,9 @@ export default function KioskEntry() {
   if (role === null) return <BrandedSplash wall label="Getting the house ready…" />;
   // Photos on each screen come from its own kiosk route (the gym's: its own people's, while its workouts are open).
   // The gym screen wears the wall screen's lettering through this wrapper (no box of its own), its loading and
-  // problem screens included; the wall screen's roots carry their own mark.
+  // problem screens included; the wall screen's roots carry their own mark. data-kiosk-light: nothing on it is
+  // frosted (index.css), since blurring is most of what drawing it costs a small tablet.
   return role === "workout"
-    ? <AvatarSourceContext.Provider value="gym"><div data-kiosk-lettering className="contents"><WorkoutScreen /></div></AvatarSourceContext.Provider>
+    ? <AvatarSourceContext.Provider value="gym"><div data-kiosk-lettering data-kiosk-light className="contents"><WorkoutScreen /></div></AvatarSourceContext.Provider>
     : <AvatarSourceContext.Provider value="kiosk"><Kiosk /></AvatarSourceContext.Provider>;
 }

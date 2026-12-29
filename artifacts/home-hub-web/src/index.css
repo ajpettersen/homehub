@@ -212,6 +212,29 @@ html[data-density="compact"] { --phone-tab-bar: calc(3.5rem + 1px + env(safe-are
   font-synthesis: none;
 }
 
+/* The gym screen's light look (pages/KioskEntry.tsx, and its preview's route in SignedInApp.tsx): a small tablet's graphics chip pays
+   for every frosted card each time the screen changes, so nothing here is blurred. The cards and the panels over them
+   are nearly solid instead, solid enough that text reads on any photo behind them (test:themes checks these numbers).
+   Outside any layer, so it wins over the blur and fill utilities; !important only where the photo's glass is set on
+   the element itself (lib/kioskGlass.ts photoGlassVars). */
+[data-kiosk-light] [data-kiosk-root] {
+  --kiosk-glass: 0.92 !important;
+  --kiosk-glass-dark: 0.88 !important;
+  --kiosk-glass-filter: none !important;
+  --kiosk-glass-filter-dark: none !important;
+}
+/* A keypad or panel over the cards: fully solid, or the words behind it show between its keys. */
+[data-kiosk-light] [role="dialog"] { --kiosk-glass: 1; --kiosk-glass-dark: 1; }
+[data-kiosk-light] [class*="backdrop-blur"] { backdrop-filter: none; }
+[data-kiosk-light] [class*="backdrop-blur"][class*="bg-background/"] { background-color: hsl(var(--background) / 0.92); }
+[data-kiosk-light] [class*="backdrop-blur"][class*="bg-white/"] { background-color: rgb(255 255 255 / 0.92); }
+[data-kiosk-light] .dark [class*="backdrop-blur"][class*="bg-background/"] { background-color: hsl(var(--background) / 0.88); }
+[data-kiosk-light] .dark [class*="backdrop-blur"][class*="bg-white/"] { background-color: rgb(10 10 10 / 0.88); }
+/* What's playing over the covers, and a kid's celebration over the cards: solid too (last, so they win). */
+[data-kiosk-light] [role="dialog"][class*="backdrop-blur"][class*="bg-white/"] { background-color: rgb(255 255 255); }
+[data-kiosk-light] .dark [role="dialog"][class*="backdrop-blur"][class*="bg-white/"] { background-color: rgb(10 10 10); }
+[data-kiosk-light] [role="status"][class*="backdrop-blur"][class*="bg-background/"] { background-color: hsl(var(--background)); }
+
 /* The wall screen's clocks and countdowns (the clock face of the font picked in
    Settings → Wall screen → Font, lib/kioskClockFonts.ts). Outside any layer, so
    it wins over font-serif and tracking utilities, and after the lettering rule
