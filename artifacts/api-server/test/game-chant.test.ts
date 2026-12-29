@@ -328,7 +328,7 @@ const game = (family: FamilyEventLike[], schedules: FamilyEventLike[] = [], now 
   assert.deepEqual(gameToday({ teams: MINNESOTA, family: [], schedules: events, now: NOW, timeZone: ZONE }),
     { teamShort: "Wolves", sport: "basketball", startsAt: "2026-12-24T01:00:00.000Z" }, "tonight at 7, home vs the Lakers");
   assert.deepEqual(gameToday({ teams: MINNESOTA, family: [], schedules: events, now: new Date(at("2026-12-25T12:00:00")), timeZone: ZONE }),
-    { teamShort: "Wolves", sport: "basketball", startsAt: "2026-12-26T02:00:00.000Z" }, "away at Denver, 8 PM Christmas night");
+    { teamShort: "Wolves", sport: "basketball", startsAt: "2026-12-26T02:00:00.000Z", showAt: "2026-12-26T00:45:00.000Z", showUntil: "2026-12-26T01:30:00.000Z" }, "away at Denver, 8 PM Christmas night: its show opens at 6:45");
   assert.equal(gameToday({ teams: MINNESOTA, family: [], schedules: events, now: new Date(at("2026-12-27T12:00:00")), timeZone: ZONE })?.startsAt,
     "2026-12-28T02:30:00.000Z", "opponent named first");
   assert.equal(gameToday({ teams: MINNESOTA, family: [], schedules: events, now: new Date(at("2026-12-30T09:00:00")), timeZone: ZONE }), null,

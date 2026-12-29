@@ -13,14 +13,14 @@ registerHooks({
 });
 
 const {
-  CHANTS_PER_DAY, CHANT_KEEP_MS, CHANT_LEAD_MS, chantGame, chantKey, chantMemoryAfter, chantSaid, chantWindow, chantedLately, readChantMemory,
+  CHANTS_PER_DAY, CHANT_KEEP_MS, CHANT_LEAD_MS, chantGame, chantKey, chantMemoryAfter, chantSaid, chantWindow, chantedLately, readChantMemory, showEnd,
 } = await import("../src/lib/kioskGameChant.ts");
 const {
   GAME_HYPE_KEY, HYPE_LEAD_MS, HYPE_LINE_MAX, HYPE_PLAYS_PER_GAME, HYPE_POPUP_SHOW_MS, HYPE_QUIETS_CHANT_MS, HYPE_SCRIPTS,
   arrivedLately, gamePill, hypeArrived, hypeCardHidden, hypeCovered, hypeLines, hypeLostItsGame, hypeMemoryAfterArrival,
   hypeMemoryAfterPlay, hypePlaysLeft, hypePopup, hypeQuietsChant, hypeScript, hypeSentences, hypeWindow, hypeWords, hypedLately,
   hypedThisGame, readHypeMemory, LINEUP_CLOSERS, LINEUP_KIDS_MAX, LINEUP_OPENERS, LINEUP_POSITIONS, hypeFamily, hypeLineup, GAME_SPEECHES, SKOL_ROUNDS, gameSpeech, skolRounds,
-  CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeShowLines, networkLine, hypeSounds, hypeStepMs, nextShowLine, openingMs,
+  CLAPS_MS, CLOSING_CLAPS_MS, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, hypeLineMs, hypeOpens, hypeShowLines, networkLine, hypeSounds, hypeStepMs, nextShowLine, openingMs,
 } = await import("../src/lib/kioskGameHype.ts");
 const { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, popupMemoryReopened, popupShowing } = await import("../src/lib/kioskPopups.ts");
 const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
@@ -350,6 +350,65 @@ for (const sport of SPORTS) {
   assert.equal(popupMemoryReopened({}, item.key, at - 4 * min), null, "nor for one that never came");
 }
 
+// ── A show that opens early (the owner, 2026-12-29: 6:45 PM for a game at 7 PM or later) ──
+{
+  const early = (teamShort, sport, start, from = local(23, 18, 45), until = local(23, 19, 30), extra = {}) =>
+    gameOn(teamShort, sport, start, { showAt: from.toISOString(), showUntil: until.toISOString(), ...extra });
+  const late = early("Wolves", "basketball", local(23, 21, 30));
+  assert.equal(hypeOpens(late), local(23, 18, 45).getTime());
+  assert.equal(hypeOpens(wolves), at - HYPE_LEAD_MS);
+  assert.equal(hypeWindow(late, local(23, 18, 45).getTime() - 1), "before");
+  assert.equal(hypeWindow(late, local(23, 18, 45).getTime()), "open");
+  assert.equal(hypeWindow(late, local(23, 19, 30).getTime() - 1), "open");
+  for (const when of [local(23, 19, 30), local(23, 21, 15), local(23, 21, 25), local(23, 21, 30), local(23, 22)]) assert.equal(hypeWindow(late, when.getTime()), "over", "nothing at the real start");
+
+  // Through the evening, minute by minute, in the hook's own order, with a reload (memory read back) each minute: one
+  // pop-up at 6:45, no chant, whether or not it was played.
+  for (const played of [false, true]) {
+    let hypeMemory = JSON.stringify(null);
+    const arrivals = [];
+    const chants = [];
+    for (let now = local(23, 17).getTime(); now < local(23, 23).getTime(); now += min) {
+      const memory = readHypeMemory(hypeMemory);
+      if (now >= showEnd(late) || hypeWindow(late, now) !== "open") continue;
+      if (!hypeArrived(memory, late)) {
+        if (arrivedLately(memory, late, now)) continue;
+        arrivals.push(now);
+        hypeMemory = JSON.stringify(hypeMemoryAfterArrival(memory, late, now));
+      }
+      if (played && now === local(23, 18, 50).getTime()) hypeMemory = JSON.stringify(hypeMemoryAfterPlay(readHypeMemory(hypeMemory), late, now));
+      if (chantWindow(late, now) === "open") chants.push(now);
+    }
+    assert.deepEqual(arrivals, [local(23, 18, 45).getTime()]);
+    assert.deepEqual(chants, []);
+  }
+
+  const popup = hypePopup(late);
+  assert.equal(popup.title, "Wolves · tonight at 9:30");
+  assert.equal(popup.showMs, 48 * min, "up for all of its time, with the usual room to spare");
+  assert.equal(gamePill(late).text, "Wolves 9:30");
+  assert.match(gamePill(late).label, /^Wolves, tip-off tonight at 9:30\./);
+
+  // The usual scripts never say it's about to start: the real time instead, in every sport and script.
+  for (const sport of Object.keys(HYPE_SCRIPTS)) {
+    for (const [i] of HYPE_SCRIPTS[sport].entries()) {
+      const day = [local(23 + i, 18, 45), local(23 + i, 19, 30)];
+      const game = early("Wolves", sport, local(23 + i, 21, 30), ...day);
+      const script = hypeScript(game);
+      assert.doesNotMatch(script, /\bsoon\b|moments|minutes away|almost|coming up|right around|about to|game time, and|are (?:stretching|lacing|warming up, and)/i, `${sport} ${i}: ${script}`);
+      assert.ok(script.split("tonight at 9:30").length >= 3, `${sport} ${i}: says when, near both ends`);
+      assert.ok(!/[{}]/.test(script));
+      const words = hypeWords(script);
+      assert.ok(words >= 150 && words <= 190, `${sport} ${i}: ${words} words`);
+      for (const [pattern, what] of NOT_SAID) if (what !== "a digit") assert.ok(!pattern.test(script), `${sport} ${i} never says ${what}`);
+      for (const line of hypeLines(script)) assert.ok(line.length <= HYPE_LINE_MAX && /[.!?]$/.test(line), line);
+      assert.match(hypeScript(early("Wolves", sport, local(23 + i, 15), local(23 + i, 13), local(23 + i, 13, 45))), /today at 3:00/);
+      assert.doesNotMatch(hypeScript(gameOn("Wolves", sport, local(23 + i, 21, 30))), /tonight at/, "a usual one is as before");
+    }
+  }
+  assert.match(hypeScript(early("Vikings", "football", local(23, 19, 15), undefined, local(23, 19, 15), { skol: true })), /Skol!$/);
+}
+
 // ── What stops a hype by itself: whenever its Stop would go (security review of #301) ──
 // Its game leaving the summary (the pop-up, Stop, the X and Home's pill go with it).
 {
@@ -546,7 +605,7 @@ for (const sport of SPORTS) {
   assert.match(player, /if \(day\) return \{ key: NEWS_PLAYS_KEY, open: now => now < game\.at - NEWS_NEEDS_MS, left: raw => newsPlaysLeft\(raw, day\)/);
   // A camera view, any data-kiosk-overlay (the bus countdown, a ringing timer's overlay) or the night clock (10 PM)
   // stops it, looked at every half second while it plays.
-  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(Date\.now\(\) >= game\.at \|\| hypeCovered\(new Date\(\), overlayOverShow\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
+  assert.match(start, /setInterval\(\(\) => \{\s*if \(stopped\(\)\) window\.clearInterval\(watch\);\s*(?:\/\/[^\n]*\n\s*)*else if \(Date\.now\(\) >= showEnd\(game\) \|\| hypeCovered\(new Date\(\), overlayOverShow\(\), kioskCameraOpen\(\)\)\) stopGameHype\(\);\s*\}, WATCH_MS\);/);
   assert.match(player, /const WATCH_MS = 500;/);
   // Talk starting stops every line at once: that ends the hype too.
   assert.match(start, /const stopped = \(\) => run !== token \|\| kioskSpeechStoppedAll\(\) !== allStops;/);

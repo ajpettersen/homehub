@@ -16,6 +16,10 @@ import type { PopupItem } from "./kioskPopups.ts";
 // camera, a PIN pad or the bus countdown, never 10 PM–6 AM, only when sound
 // works). Our own lines, a few per sport, taking turns.
 //
+// A game whose show opens early (`early`; a game at 7 PM or later, or a time sent
+// with its show; api-server lib/gameChant.ts openWindows) has its pop-up and
+// button then, and nothing at all at its start: no pop-up, claps or chant.
+//
 // Pure (no React or browser), so test/kiosk-game-chant.test.mjs runs it as is.
 
 export type ChantSport = "basketball" | "football" | "hockey" | "baseball" | "soccer" | "other";
@@ -23,6 +27,8 @@ const SPORTS: readonly ChantSport[] = ["basketball", "football", "hockey", "base
 
 export interface ChantGame {
   teamShort: string; sport: ChantSport; startsAt: string; /** startsAt in ms */ at: number;
+  /** Its show opens early: on offer between these (ms), and nothing at the start. Only present then. */
+  early?: { from: number; until: number };
   /** A Vikings football game in the NFL's months (the server's rule): the game hype may end "Skol!". Only present when true. */
   skol?: true;
   /** A pregame show supplied for this game: the host's, the co-host's and the made-up rookie's lines. Only present when it's whole. */
@@ -68,7 +74,7 @@ export const CHANTS_PER_DAY = 3;
 /** summary.game, checked (it's the server's, but an odd one must never break the screen). */
 export function chantGame(value: unknown): ChantGame | null {
   if (!value || typeof value !== "object") return null;
-  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown; show?: unknown };
+  const game = value as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; showAt?: unknown; showUntil?: unknown; skol?: unknown; show?: unknown };
   const teamShort = typeof game.teamShort === "string" ? game.teamShort.replace(/\s+/g, " ").trim() : "";
   // No ":" (the server never sends one): chantedLately reads the team back out of "game:<team>:<start>".
   if (!teamShort || teamShort.length > 40 || teamShort.includes(":")) return null;
@@ -76,8 +82,11 @@ export function chantGame(value: unknown): ChantGame | null {
   if (!Number.isFinite(at)) return null;
   const sport = SPORTS.includes(game.sport as ChantSport) ? game.sport as ChantSport : "other";
   const show = showLines(game.show);
+  const from = typeof game.showAt === "string" ? Date.parse(game.showAt) : Number.NaN;
+  const until = typeof game.showUntil === "string" ? Date.parse(game.showUntil) : Number.NaN;
   return {
     teamShort, sport, startsAt: game.startsAt as string, at,
+    ...(from <= until && until <= at ? { early: { from, until } } : {}),
     ...(game.skol === true && sport === "football" ? { skol: true as const } : {}),
     ...(show ? { show } : {}),
   };
@@ -89,9 +98,14 @@ export function chantKey(game: ChantGame): string {
   return game.sample ? "sample:pregame-show" : `game:${game.teamShort}:${game.startsAt}`;
 }
 
-/** Before the five minutes, in them, or over (the game has started). */
+/** When its pop-up, button and pill go: the start, or the end of an early show's time. */
+export function showEnd(game: ChantGame): number {
+  return game.early?.until ?? game.at;
+}
+
+/** Before the five minutes, in them, or over (the game has started). A game whose show opened early has none. */
 export function chantWindow(game: ChantGame, now: number): "before" | "open" | "over" {
-  if (now >= game.at) return "over";
+  if (game.early || now >= game.at) return "over";
   return now >= game.at - CHANT_LEAD_MS ? "open" : "before";
 }
 
@@ -106,8 +120,14 @@ export function startClock(game: ChantGame): string {
   return clockText(`${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`);
 }
 
-/** "Wolves · tip-off at 7:00" */
+/** The real start, for a show hours ahead of it: "tonight at 9:30", "today at 3:00". */
+export function startWhen(game: ChantGame): string {
+  return `${new Date(game.at).getHours() >= 17 ? "tonight" : "today"} at ${startClock(game)}`;
+}
+
+/** "Wolves · tip-off at 7:00", or for an early show "Wolves · tonight at 9:30" */
 export function gamePopupTitle(game: ChantGame): string {
+  if (game.early) return `${game.teamShort} · ${startWhen(game)}`;
   return `${game.teamShort} · ${START_WORD[game.sport]} at ${startClock(game)}`;
 }
 

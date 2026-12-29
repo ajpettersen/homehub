@@ -85,10 +85,11 @@ import { moneyShown } from "../lib/walletBuckets";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
+import { reportSpotifyTrafficTo } from "../lib/spotifyLimit";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
-import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
+import { calmForScreen, getMusicState, knownPlaylistName, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
 import { reportStaleReadsTo } from "../lib/playbackHold";
 import { controlFailedMessage, controlPlayback, controlProblem, type ControlTrace, type PlaybackControl } from "../lib/musicControl";
@@ -97,6 +98,7 @@ import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosFavorites, playSonosFavorite, reportSpeakerEventsTo } from "../lib/kioskSonos";
 import { playIn } from "../lib/playInRooms";
 import { getPlaylistPeople } from "../lib/playlistTags";
+import { musicPoll } from "../lib/kioskMusicPoll";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
 import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
@@ -111,6 +113,8 @@ reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
 // A Pause or Play kept its state over a late report that said otherwise (lib/playbackHold.ts). Codes only:
 // source sonos_cloud / relay / spotify, and the state held. On real speakers this says which report was stale.
 reportStaleReadsTo(info => logger.info({ event: "playback_hold", ...info }, "Music control"));
+// How many requests go to Spotify (an hourly count by kind) and when it says to slow down. Numbers only.
+reportSpotifyTrafficTo(info => logger.info(info, "Spotify requests"));
 // Remembered Spotify speaker ids survive a deploy (migration 0061; memory alone until it's applied).
 storeSpotifySpeakersIn(spotifySpeakerStore);
 
@@ -268,9 +272,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // Recess time and school breakfast menus (Settings → Calendar & weather). Like
     // the photo, a problem here never takes the screen down.
     // The school calendar (lib/schoolCalendars.ts): only dates and kinds (no
-    // school, late start, early release), yesterday to two weeks ahead; never
-    // titles or the link. It decides school days; nothing of it is shown.
-    const schoolCalendar = loadSchoolCalendar(scope.householdId, timeZone, addMaintenanceDays(today, -1), addMaintenanceDays(today, 14))
+    // school and one fixed word for why, late start, early release), three weeks
+    // back (so the family news knows where in a break today is) to two weeks
+    // ahead; never titles or the link. It decides school days; nothing of it is shown.
+    const schoolCalendar = loadSchoolCalendar(scope.householdId, timeZone, addMaintenanceDays(today, -21), addMaintenanceDays(today, 14))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school calendar"); return { days: null, departureRules: {}, rotation: [] }; });
     // Today's school rotation day ("Day 3", 1–6): the school calendar's, else counted from a parent's anchor
     // (lib/schoolRotation.ts). A number only; null when there's nothing to go on.
@@ -620,7 +625,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...calendarCountdowns,
       ], today),
       // The game-time chant: today's next game the family will be home for, as a team's short name,
-      // its sport and the start (lib/gameChant.ts), and from 17 minutes before it a supplied pregame show's
+      // its sport, the start and, for a late one, when its show opens (lib/gameChant.ts), and from two minutes before that a supplied pregame show's
       // lines (lib/gameShows.ts). Never a title, a calendar, or a show's id.
       game: await gameForScreen(scope.householdId, await pickupSettings, calendar?.events ?? [], gameSchedule, timeZone),
       calendar: calendar === null
@@ -967,7 +972,7 @@ router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
     return;
   }
   const [{ error, ...state }, people, defaultPlace] = await Promise.all([
-    getMusicState(scope.householdId, config, spotifyTokenStore),
+    getMusicState(scope.householdId, config, spotifyTokenStore, musicPoll(req.query)).then(calmForScreen),
     musicExtras(scope.householdId).then(extras => extras.people),
     musicExtras(scope.householdId).then(extras => extras.defaultPlace),
   ]);
@@ -1103,7 +1108,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       // Spotify can't reach the room: the household's Sonos Favorite of the same name, if there is one
       // (never for a song while explicit is off: it could be the explicit original).
       const name = command.kind === "play" && command.playlistId
-        ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
+        ? knownPlaylistName(scope.householdId, command.playlistId)
         : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;
       const favorites = await getSonosFavorites(scope.householdId, sonos, sonosTokenStore).catch(() => []);
       const found = name ? matchFavorite(name, favorites) : { kind: "none" as const };
@@ -1137,7 +1142,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     logPlay("spotify", `spotify:${known}`);
-    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
+    // A database error's message holds the values it sent: only Spotify's own words are logged.
+    if (known === "unavailable") req.log.warn({ err: err instanceof SpotifyError ? err.message : err instanceof Error ? err.name : "error" }, "Spotify command failed");
     else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });
   }

@@ -12,6 +12,24 @@ export { tooFrequent };
 
 export type SchoolDayKind = "off" | "late" | "early";
 
+/** Why there's no school, as one of these words (never the title): the wall screen's family news picks lines that fit. The wall screen has the same rules for the family calendar (home-hub-web components/kiosk/kioskSchool.ts). */
+export type DayOffReason = "winter" | "spring" | "summer" | "break" | "holiday" | "teacher" | "snow";
+/** The reason a "no school" title gives, or null: only words that leave no doubt. */
+export function dayOffReason(title: string): DayOffReason | null {
+  // "Spring holiday" is one day; "spring holidays" are the break.
+  const time = String.raw`[- ]?(?:holiday )?(?:break|vacation|recess|holidays)\b`;
+  // A day kept in case of snow, or given back for one, isn't a snow day.
+  if (/\bsnow day\b/i.test(title) && !/\b(?:if|unless|built[- ]?in|make[- ]?up|potential|possible|possibly|tentative|maybe|may be|contingency|reserved?|bank(?:ed)?|unused|extra|backup)\b|\?/i.test(title)) return "snow";
+  if (new RegExp(String.raw`(?<!mid[- ]?)\b(?:winter|christmas)${time}`, "i").test(title)) return "winter";
+  if (new RegExp(String.raw`\b(?:spring|easter)${time}`, "i").test(title)) return "spring";
+  if (new RegExp(String.raw`\bsummer${time}`, "i").test(title)) return "summer";
+  if (new RegExp(String.raw`\b(?:mid-?winter|fall|autumn|thanksgiving|holiday|february|mid-?term|semester)${time}`, "i").test(title)) return "break";
+  if (/\bteachers?['’]? (?:work|prep|planning|in-?service|workshop|development|professional|duty|records|day)|\bstaff (?:development|work|in-?service)\b|\bprofessional (?:development|learning)\b|\b(?:pd|p\.d\.) day\b|\bworkshop day\b/i.test(title)) return "teacher";
+  if (/\b(?:labor|memorial|presidents'?|president's|independence|new year'?s|christmas|thanksgiving|veterans'?|indigenous peoples'?|columbus) day\b|\bmartin luther king\b|\bmlk\b|\bjuneteenth\b|\bgood friday\b|\b(?:school|winter|spring|easter|christmas|summer|fall|autumn|thanksgiving|february) holiday\b/i.test(title)) return "holiday";
+  return null;
+}
+const DAY_OFF_REASONS: readonly DayOffReason[] = ["winter", "spring", "summer", "break", "holiday", "teacher", "snow"];
+
 /**
  * One school calendar event that matters, with its title already dropped.
  * `first`/`last` are the first and last day of a school year (the summer
@@ -30,14 +48,17 @@ export interface SchoolMark {
   delayMinutes: number | null;
   /** A "rotation" mark's day, 1–6 ("Day 3"). Absent on every other kind. */
   rotationDay?: number;
+  /** An "off" mark's reason, when its title gives one. */
+  reason?: DayOffReason;
 }
 
-/** What the wall screen gets: a weekday with no school, a late start or an early release. Nothing else. */
+/** What the wall screen gets: a weekday with no school (and one fixed word for why, when known), a late start or an early release. Nothing else. */
 export interface SchoolDay {
   date: string;
   kind: SchoolDayKind;
   time: string | null;
   delayMinutes: number | null;
+  reason?: DayOffReason;
 }
 
 export const MAX_SCHOOL_MARKS = 600;
@@ -144,10 +165,10 @@ export function rotationDayInTitle(raw: string): number | null {
 }
 
 /** What a school calendar event's title says about the day (none, one or two of these). */
-export function classifySchoolTitle(raw: string): Array<{ kind: SchoolMark["kind"]; time: string | null; delayMinutes: number | null }> {
+export function classifySchoolTitle(raw: string): Array<Pick<SchoolMark, "kind" | "time" | "delayMinutes" | "reason">> {
   const title = raw.replace(/\s+/g, " ").trim();
   if (!title) return [];
-  const kinds: Array<{ kind: SchoolMark["kind"]; time: string | null; delayMinutes: number | null }> = [];
+  const kinds: Array<Pick<SchoolMark, "kind" | "time" | "delayMinutes" | "reason">> = [];
   const studentDay = !STAFF_ONLY.test(title) || /\bstudents?\b/i.test(title);
   if (FIRST.test(title) && studentDay) kinds.push({ kind: "first", time: null, delayMinutes: null });
   if (LAST.test(title) && studentDay) kinds.push({ kind: "last", time: null, delayMinutes: null });
@@ -158,7 +179,8 @@ export function classifySchoolTitle(raw: string): Array<{ kind: SchoolMark["kind
   } else if (EARLY.test(title)) {
     kinds.push({ kind: "early", time: timeInTitle(title), delayMinutes: null });
   } else if (OFF.test(title) && !NOT_OFF.test(title)) {
-    kinds.push({ kind: "off", time: null, delayMinutes: null });
+    const reason = dayOffReason(title);
+    kinds.push({ kind: "off", time: null, delayMinutes: null, ...(reason ? { reason } : {}) });
   }
   return kinds;
 }
@@ -241,6 +263,7 @@ export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[
           end: end ? (allDay ? localDateOnly(end) : end.toISOString()) : null,
           time: kind.time,
           delayMinutes: kind.delayMinutes,
+          ...(kind.reason ? { reason: kind.reason } : {}),
         });
       }
     }
@@ -264,6 +287,7 @@ export function cleanMark(value: unknown): SchoolMark | null {
     time: typeof mark.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(mark.time) ? mark.time : null,
     delayMinutes: Number.isInteger(mark.delayMinutes) && mark.delayMinutes! > 0 && mark.delayMinutes! <= 240 ? mark.delayMinutes! : null,
     ...(rotationDay !== undefined ? { rotationDay } : {}),
+    ...(mark.kind === "off" && DAY_OFF_REASONS.includes(mark.reason!) ? { reason: mark.reason } : {}),
   };
 }
 
@@ -312,7 +336,7 @@ export function schoolDaysFrom(marks: SchoolMark[], timeZone: string, from: stri
   const put = (date: string, day: SchoolDay) => {
     if (date < from || date > to || !isWeekday(date)) return;
     const current = byDate.get(date);
-    if (!current || rank[day.kind] > rank[current.kind]) byDate.set(date, day);
+    if (!current || rank[day.kind] > rank[current.kind] || (day.kind === current.kind && day.reason && !current.reason)) byDate.set(date, day);
   };
   const firsts: string[] = [];
   const lasts: string[] = [];
@@ -327,7 +351,7 @@ export function schoolDaysFrom(marks: SchoolMark[], timeZone: string, from: stri
     const time = mark.time ?? (!mark.allDay && mark.kind !== "off" ? timeIn(timeZone, mark.start) : null);
     for (let date = dates.first; date <= last; date = addMaintenanceDays(date, 1)) {
       if (date > to) break;
-      put(date, { date, kind: mark.kind, time: mark.kind === "off" ? null : time, delayMinutes: mark.kind === "late" ? mark.delayMinutes : null });
+      put(date, { date, kind: mark.kind, time: mark.kind === "off" ? null : time, delayMinutes: mark.kind === "late" ? mark.delayMinutes : null, ...(mark.kind === "off" && mark.reason ? { reason: mark.reason } : {}) });
     }
   }
   firsts.sort();
@@ -338,7 +362,7 @@ export function schoolDaysFrom(marks: SchoolMark[], timeZone: string, from: stri
     if (next > limit) continue;
     for (let date = addMaintenanceDays(lastDay, 1); date < next; date = addMaintenanceDays(date, 1)) {
       if (date > to) break;
-      if (date >= from) put(date, { date, kind: "off", time: null, delayMinutes: null });
+      if (date >= from) put(date, { date, kind: "off", time: null, delayMinutes: null, reason: "summer" });
     }
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
@@ -358,7 +382,11 @@ export function combineSchoolDays(calendars: SchoolDay[][]): SchoolDay[] {
     const entries = maps.map(map => map.get(date));
     if (entries.some(entry => !entry)) return [];
     const list = entries as SchoolDay[];
-    if (list.every(entry => entry.kind === "off")) return [list[0]];
+    if (list.every(entry => entry.kind === "off")) {
+      // Two schools can be off for two reasons: then it's just a day off.
+      const { reason, ...off } = list[0];
+      return [reason && list.every(entry => entry.reason === reason) ? { ...off, reason } : off];
+    }
     return [list.find(entry => entry.kind === "late") ?? list.find(entry => entry.kind !== "off")!];
   });
 }

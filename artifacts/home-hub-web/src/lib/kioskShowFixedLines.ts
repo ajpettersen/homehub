@@ -1,4 +1,3 @@
-import { CORRECTIONS, GROANS, THINKING } from "./kioskNewsBits.ts";
 import { HYPE_SCRIPTS, hypeSentences, networkLine, HYPE_LINE_MAX } from "./kioskGameHype.ts";
 import { NEWS_FIXED_LINES, newsOpening } from "./kioskNewsShow.ts";
 
@@ -14,7 +13,7 @@ import { NEWS_FIXED_LINES, newsOpening } from "./kioskNewsShow.ts";
 // - any line with a gap that is filled in (a name, an event, the weather, a
 //   meal, a chore, a team, a date), and anything supplied or sent in;
 // - the news's own lines that say something about the day even without a gap
-//   ("There is no school today!", "Nothing else is on the family calendar");
+//   ("There's no school today!", "The Calendar page has the full list.");
 // - jokes, trivia, stories, interviews, challenges and Bo's forecasts: each
 //   list is walked whole before anything returns, which takes longer than a
 //   line is kept, so keeping one would never save anything.
@@ -38,8 +37,6 @@ function scriptLines(script: string): string[] {
 
 const FIXED: ReadonlySet<string> = new Set([
   ...NEWS_FIXED_LINES,
-  ...CORRECTIONS,
-  ...[...GROANS, ...THINKING].map(([, text]) => text),
   // The Vikings' closing chant.
   "Skol!",
   ...Object.values(HYPE_SCRIPTS).flat().flatMap(scriptLines),

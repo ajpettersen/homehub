@@ -17,6 +17,7 @@ const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl) throw new Error("DATABASE_URL must point at a development database");
 const schema = `game_shows_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0159_game_shows.sql"), "utf8");
+const showAtMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0163_game_show_at.sql"), "utf8");
 
 let moderation: "ok" | "down" = "ok";
 let moderationCalls = 0;
@@ -39,7 +40,7 @@ await admin.connect();
 let server: http.Server | null = null;
 let closePool: (() => Promise<void>) | null = null;
 try {
-  await admin.query(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}"; CREATE TABLE households (id serial PRIMARY KEY); INSERT INTO households (id) VALUES (1), (2);`);
+  await admin.query(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}"; CREATE TABLE households (id serial PRIMARY KEY); INSERT INTO households (id) VALUES (1), (2); CREATE TABLE household_notification_preferences (household_id integer, timezone text); CREATE TABLE workout_preferences (household_id integer, timezone text); INSERT INTO household_notification_preferences VALUES (1, 'America/Chicago');`);
   const url = new URL(baseUrl);
   url.searchParams.set("options", `-c search_path=${schema}`);
   process.env.DATABASE_URL = url.toString();
@@ -90,6 +91,36 @@ try {
   assert.deepEqual([result.status, result.body.changed, result.body.lines[1].text], [200, true, "One more win, and they're in!"]);
   assert.equal((await call("GET")).body.length, 1);
   assert.equal((await call("GET", "vikings-1")).body.lines[1].text, "One more win, and they're in!");
+
+  // Before 0163 (rows without the column): everything above works, showAt reads as null, and sending one is a 503 that saves nothing.
+  const evening = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+  const late = (showAt?: unknown) => ({ ...show(`${evening}T21:30:00-06:00`), ...(showAt === undefined ? {} : { showAt }) });
+  assert.equal(result.body.showAt, null);
+  result = await call("PUT", "late", late(`${evening}T18:00:00-06:00`));
+  assert.equal(result.status, 503);
+  assert.match(result.body.error, /showAt/);
+  assert.equal((await call("GET", "late")).status, 404);
+  assert.equal((await gameShowsForScreen(1))[0]?.showAt, null);
+  assert.equal((await call("PUT", "late", late(null))).status, 201, "without one it saves as before");
+  await admin.query(showAtMigration);
+  await admin.query(showAtMigration);
+  assert.equal((await call("GET", "late")).body.showAt, null, "an old row has none");
+  assert.equal((await call("PUT", "late", late())).body.changed, false, "and is the same show");
+  result = await call("PUT", "late", late(`${evening}T18:00:00-06:00`));
+  const opens = new Date(`${evening}T18:00:00-06:00`).toISOString();
+  assert.deepEqual([result.status, result.body.changed, result.body.showAt], [200, true, opens]);
+  assert.equal((await call("GET", "late")).body.showAt, opens);
+  assert.equal((await call("GET")).body.find((entry: { id: string }) => entry.id === "late").showAt, opens);
+  assert.equal((await call("PUT", "late", late(`${evening}T18:00:00-06:00`))).body.changed, false);
+  assert.equal((await gameShowsForScreen(1, new Date(`${evening}T12:00:00-06:00`)))[0]?.showAt, opens, "the screen's read has it");
+  assert.equal((await call("PUT", "late", late(`${evening}T22:00:00-06:00`))).status, 400);
+  result = await call("PUT", "late", { ...late(`${evening}T03:00:00-06:00`) });
+  assert.equal(result.status, 400);
+  assert.match(result.body.error, /10 PM and 6 AM/, "by the household's clock");
+  result = await call("PUT", "late", late());
+  assert.deepEqual([result.body.changed, result.body.showAt], [true, null], "a PUT without it clears it");
+  assert.equal((await call("GET", "late")).body.showAt, null);
+  assert.equal((await call("DELETE", "late")).status, 204);
 
   // One show per game; moderation decides before anything is saved; mistakes are 400s.
   result = await call("PUT", "other-id", show(inHours(6)));

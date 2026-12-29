@@ -19,6 +19,7 @@ import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/Kiosk
 import { choresWaitUntil, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
 import { HomePillButton, reopenPopup, usePopupsShowing } from "@/components/kiosk/KioskPopups";
 import { useGameHype } from "@/components/kiosk/kioskGameHypePlayer";
+import { showEnd } from "@/lib/kioskGameChant";
 import { gamePill } from "@/lib/kioskGameHype";
 import { leavePill, routinePill, thermostatPill, vacuumPill } from "@/lib/kioskPopups";
 import { useKioskVacuums } from "@/components/kiosk/useKioskVacuum";
@@ -195,7 +196,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const thermostatPillItem = thermostatPill(thermostats);
   // The game pop-up, closed before the start: its pill brings it (and the hype button) back.
   const gameHype = useGameHype();
-  const gamePillItem = gameHype.game && now.getTime() < gameHype.game.at ? gamePill(gameHype.game) : null;
+  const gamePillItem = gameHype.game && now.getTime() < showEnd(gameHype.game) ? gamePill(gameHype.game) : null;
   // Two on the same morning (the news, then the one-day sample): each has its way back.
   const alsoPillItem = gameHype.also && now.getTime() < gameHype.also.at ? gamePill(gameHype.also) : null;
   // The vacuum while it's going (GET /api/kiosk/vacuum): a tap brings its pop-up (and its buttons) back.

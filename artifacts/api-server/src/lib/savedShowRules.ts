@@ -12,6 +12,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 export const SHOW_KEEP_DAYS = 14;
 export const SHOWS_MAX = 30;
+/** New pregame shows saved per household and day, deleted ones included: a paired screen's made-up requests can't crowd out the real ones. */
+export const GAME_SHOWS_PER_DAY = 3;
 /** A saved show's sound, together: about 5½ minutes. Lines past it are kept as captions. */
 export const SHOW_AUDIO_MAX = 4 * 1024 * 1024;
 /** One line's sound: about 20 seconds. Longer is kept as words only. */
@@ -26,6 +28,8 @@ export const SHARE_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 const SHOW_MS_MAX = 10 * 60_000;
+/** A show opens on the day of its game, never before 6 AM (lib/gameShowRules.ts parseGameShow). */
+const EARLIEST_SHOW_MS = 18 * 60 * 60_000;
 const LINES_MAX = 80;
 
 // ── Names for lines ─────────────────────────────────────────────────────────
@@ -71,8 +75,9 @@ export function parsePlayedShow(body: unknown, now: number): PlayedShow | null {
   if (raw.kind === "game") {
     if (typeof raw.team !== "string" || raw.team.length > 40 || typeof raw.startsAt !== "string" || raw.startsAt.length > 40) return null;
     const at = Date.parse(raw.startsAt);
-    // The show plays in the quarter hour before the start and is told about right after.
-    if (!Number.isFinite(at) || Math.abs(at - now) > 60 * 60_000) return null;
+    // The show plays in the quarter hour before the start, or earlier the same day for a late game
+    // (lib/gameChant.ts earlyShowAt), and is told about right after.
+    if (!Number.isFinite(at) || at < now - 60 * 60_000 || at > now + EARLIEST_SHOW_MS) return null;
     team = raw.team;
     startsAt = new Date(at);
   }

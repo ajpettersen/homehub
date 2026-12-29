@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import { SpotifyError, dropSpotifyAccessToken, getSpotifyAccessToken, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { getSpotifyConnectionInfo, spotifyTokenStore } from "../lib/spotifyConnection";
-import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
+import { calmForScreen, getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { listPlaceRooms, playInRoomsFromApp } from "../lib/musicPlaceRooms";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, findMusic } from "../lib/musicSearch";
@@ -56,7 +56,7 @@ router.get("/spotify/player", async (req: Request, res: Response) => {
       res.json({ problem: refusal?.problem ?? "not_set_up", message: refusal?.error ?? null, playerReady: false, ...empty });
       return;
     }
-    const { error, ...state } = await getMusicState(householdId, config, spotifyTokenStore);
+    const { error, ...state } = calmForScreen(await getMusicState(householdId, config, spotifyTokenStore));
     res.json({
       problem: error?.problem ?? null,
       message: error ? problemMessage(error.problem) : null,

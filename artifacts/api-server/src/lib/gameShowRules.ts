@@ -13,7 +13,8 @@
  * Pure: no database, no fetching, so tests run it as is.
  */
 import type { GameShowLine } from "@workspace/db";
-import { SAME_GAME_MS, householdTeam, teamShorts, type GameSport, type GameToday, type SuppliedGame } from "./gameChant";
+import { SAME_GAME_MS, USUAL_LEAD_MS, householdTeam, minuteOfDay, teamShorts, type GameSport, type GameToday, type SuppliedGame } from "./gameChant";
+import { dateInMaintenanceTimeZone } from "./maintenanceDates";
 import { LINKISH, listenedForWord, plainText, tidyText } from "./showWords";
 import { isOwnLine } from "./voiceOwnLines";
 
@@ -37,14 +38,23 @@ export const SHOW_LINE_CHARS = 180;
 export const SHOW_TOTAL_CHARS = 2_200;
 /** How far ahead a show may be written: facts go stale. */
 export const SHOW_AHEAD_DAYS = 14;
-/** The screen gets a show from this long before the start: the button's fifteen minutes, and room for its once-a-minute read. */
-export const SHOW_SEND_MS = 17 * 60_000;
+/** The screen gets a show's lines this long before its button opens: room for its once-a-minute read. */
+const SEND_AHEAD_MS = 2 * 60_000;
+/** So, for a game with the usual fifteen minutes, this long before the start. */
+export const SHOW_SEND_MS = USUAL_LEAD_MS + SEND_AHEAD_MS;
 /** The announcers' pace, for the length shown to whoever writes one (about 15 characters a second). */
 const CHARS_PER_SECOND = 15;
 
 const SPORTS: readonly GameSport[] = ["basketball", "football", "hockey", "baseball", "soccer", "other"];
 
-export interface GameShowInput { team: string; sport: GameSport; startsAt: string; lines: GameShowLine[] }
+export interface GameShowInput {
+  team: string; sport: GameSport;
+  /** The real start of the game. */
+  startsAt: string;
+  /** When the button and pop-up open, if the writer chose; null lets HomeHub decide (lib/gameChant.ts earlyShowAt). */
+  showAt: string | null;
+  lines: GameShowLine[];
+}
 export interface GameShow extends GameShowInput { id: string; updatedAt: string }
 
 /** One line's words, tidied, or why it can't be said. */
@@ -75,11 +85,20 @@ export function cleanShowId(value: unknown): string | null {
 }
 export const SHOW_ID_RULE = "The id is yours to pick: 1 to 80 letters, numbers, dots, dashes or underscores, like game-2027-01-03. Leave names out of it: request logs keep the path.";
 
-/** A PUT's body, checked against the household's Sports teams. Errors say which line and what to change. */
-export function parseGameShow(body: unknown, teams: Array<{ league: string; name: string; id?: string }>, now: Date): { ok: true; value: GameShowInput } | { ok: false; error: string } {
+const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+function isoTime(value: unknown): number {
+  return typeof value === "string" && ISO_WITH_ZONE.test(value) ? Date.parse(value) : Number.NaN;
+}
+
+/**
+ * A PUT's body, checked against the household's Sports teams. Errors say which line and what to change.
+ * `timeZone` is the household's, or null when HomeHub doesn't know it: showAt's day and hours then aren't
+ * checked here (the screen never opens a show on another day or in quiet hours anyway).
+ */
+export function parseGameShow(body: unknown, teams: Array<{ league: string; name: string; id?: string }>, now: Date, timeZone: string | null = null): { ok: true; value: GameShowInput } | { ok: false; error: string } {
   const no = (error: string) => ({ ok: false as const, error });
   if (!body || typeof body !== "object" || Array.isArray(body)) return no("Send { team, startsAt, lines }.");
-  const { team: name, sport: wanted, startsAt, lines } = body as Record<string, unknown>;
+  const { team: name, sport: wanted, startsAt, showAt, lines } = body as Record<string, unknown>;
 
   const team = typeof name === "string" && name.length <= 80 ? householdTeam(teams, name) : null;
   if (!team) return no(`team must be one of the household's Sports teams (Settings → Wall screen → Verse of the day → Teams): ${teamShorts(teams).join(", ") || "none are set"}.`);
@@ -90,14 +109,27 @@ export function parseGameShow(body: unknown, teams: Array<{ league: string; name
   } else if (team.sports.length > 1) return no(`The ${team.short} play more than one sport: add sport (${team.sports.join(" or ")}).`);
   else sport = team.sports[0] ?? "other";
 
-  const at = typeof startsAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(startsAt) ? Date.parse(startsAt) : Number.NaN;
+  const at = isoTime(startsAt);
   if (!Number.isFinite(at)) return no("startsAt must be the game's start with its zone, like 2027-01-02T19:15:00-06:00.");
   if (at <= now.getTime()) return no("startsAt has passed: a show is for a game still ahead.");
   if (at > now.getTime() + SHOW_AHEAD_DAYS * 86_400_000) return no(`startsAt can be up to ${SHOW_AHEAD_DAYS} days ahead, so the facts are still current when it plays.`);
 
+  // Left out or null: HomeHub decides. One that has passed is fine: the show may be sent again while it's on offer.
+  let opens: number | null = null;
+  if (showAt !== undefined && showAt !== null) {
+    opens = isoTime(showAt);
+    if (!Number.isFinite(opens)) return no("showAt must be a time with its zone, like 2027-01-02T18:45:00-06:00, or left out.");
+    if (opens > at) return no("showAt is when the show opens, so it can't be after startsAt, the real start of the game.");
+    if (timeZone) {
+      if (dateInMaintenanceTimeZone(timeZone, new Date(opens)) !== dateInMaintenanceTimeZone(timeZone, new Date(at))) return no("showAt must be on the day of the game, on the household's clock.");
+      const minute = minuteOfDay(timeZone, opens);
+      if (minute >= 22 * 60 || minute < 6 * 60) return no("showAt can't be between 10 PM and 6 AM on the household's clock: the wall screen is quiet then.");
+    } else if (at - opens >= 86_400_000) return no("showAt must be on the day of the game.");
+  }
+
   const checked = checkShowLines(lines);
   if (!checked.ok) return checked;
-  return { ok: true, value: { team: team.short, sport, startsAt: new Date(at).toISOString(), lines: checked.lines } };
+  return { ok: true, value: { team: team.short, sport, startsAt: new Date(at).toISOString(), showAt: opens === null ? null : new Date(opens).toISOString(), lines: checked.lines } };
 }
 
 export function checkShowLines(lines: unknown): { ok: true; lines: GameShowLine[] } | { ok: false; error: string } {
@@ -134,23 +166,24 @@ export function showSeconds(lines: readonly GameShowLine[]): number {
 
 /** Whether a PUT would change nothing. */
 export function sameShow(a: GameShowInput, b: GameShowInput): boolean {
-  return a.team === b.team && a.sport === b.sport && a.startsAt === b.startsAt
+  return a.team === b.team && a.sport === b.sport && a.startsAt === b.startsAt && a.showAt === b.showAt
     && a.lines.length === b.lines.length && a.lines.every((line, i) => line.role === b.lines[i].role && line.text === b.lines[i].text);
 }
 
-/** One game: the same team within two hours, the rule the calendars' copies are merged by. */
+/** One game: the same team within two hours of the real start (never the show's time), the rule the calendars' copies are merged by. */
 export function isSameGame(a: { team: string; startsAt: string }, b: { team: string; startsAt: string }): boolean {
   return a.team === b.team && Math.abs(Date.parse(a.startsAt) - Date.parse(b.startsAt)) < SAME_GAME_MS;
 }
 
 /**
- * summary.game with its show's lines, once the game is close enough to be
- * hyped: nothing about a show leaves the server earlier, and only the lines do
+ * summary.game with its show's lines, once its button is about to open: nothing about a show leaves the server earlier, and only the lines do
  * (no id, no dates). Stored lines are checked again; a show that no longer
  * passes is left out whole, and the game keeps its usual script.
  */
 export function gameWithShow(game: GameToday | null, shows: ReadonlyArray<SuppliedGame & { lines: unknown }>, now: Date): (GameToday & { show?: GameShowLine[] }) | null {
-  if (!game || Date.parse(game.startsAt) - now.getTime() > SHOW_SEND_MS) return game;
+  if (!game) return game;
+  const opens = game.showAt ? Date.parse(game.showAt) : Date.parse(game.startsAt) - USUAL_LEAD_MS;
+  if (opens - now.getTime() > SEND_AHEAD_MS) return game;
   const show = shows.find(entry => isSameGame(entry, { team: game.teamShort, startsAt: game.startsAt }));
   const checked = show ? checkShowLines(show.lines) : null;
   return checked?.ok ? { ...game, show: checked.lines } : game;

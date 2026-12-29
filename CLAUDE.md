@@ -764,6 +764,22 @@ swallowed for
       `test:game-shows` (rules, then Postgres and HTTP),
       `test:kiosk-game-hype`, `test:kiosk-game-sounds`,
       `test:kiosk-tablet-voice`.
+- **When a pregame show opens** (owner, 2026-12-29; `openWindows` /
+  `earlyShowAt` in `lib/gameChant.ts`, migration 0163 `game_shows.show_at`): a
+  game at 7 PM or later on the household's clock opens at 6:45 PM, or at the
+  show's own `showAt`; anything else 15 minutes before the start. `startsAt`
+  is always the real start: merging copies and "is the family home" use it,
+  never the show's time. More than 15 minutes ahead is an "early" show:
+  `summary.game` then carries `showAt` / `showUntil` (45 minutes at most, two
+  late games take turns), and the screen (`ChantGame.early`, `showEnd`) shows
+  nothing at the start: no pop-up, claps or chant. A script line that says
+  "soon" needs an entry in `EARLY_WORDS` (`lib/kioskGameHype.ts`;
+  `test:kiosk-game-hype` fails otherwise). `show_at` is not in the Drizzle
+  table on purpose, so every read works before 0163. Try it with
+  `window.__kioskFakeGame = "early"`.
+- Saved shows: a household saves at most three new pregame shows a day,
+  deleted ones included (`GAME_SHOWS_PER_DAY`, `lib/savedShowRules.ts`),
+  because a paired screen may now name a game up to 18 hours ahead.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
@@ -1225,6 +1241,20 @@ no "Yahweh"/"Yah"). The older line sources were removed (2026-12-15);
 Their stored settings (kinds, garbage night) are kept; garbage night still
 feeds Home's Tomorrow tile. Never log a line.
 
+- **Family news wording** (`lib/kioskNewsPhrases.ts`,
+  `lib/kioskNewsDaysOff.ts`; owner, 2026-12-29: "too repetitive"). Lines are
+  picked by `turn(list, n)` in `kioskNewsShow.ts`: a fixed shuffle walked by
+  the date, never stored. A list heard any day needs 14+ entries, one heard
+  every other day 7+ (`test:kiosk-news-fresh` fails otherwise). One shoutout a
+  day in total, by turns; a kid's sent-in result has the day's cheer instead.
+  `eachOnce` in `kioskNewsFacts.ts` keeps one thing to one segment: a new
+  source of facts goes through it, and it drops something only when what stays
+  says all of it (same thing, day, people and time). Unsure = say both. An
+  empty segment is left out, never filled. Day-off lines must be true whenever
+  they can be picked, and never hint the family is away.
+  `summary.school.days[].reason` is one fixed word (`dayOffReason`, the same
+  function in `schoolCalendar.ts` and `kioskSchool.ts`, compared by the test),
+  never a title.
 - **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
   `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
   top five headlines (headline and description, words only) for up to three
@@ -2774,6 +2804,40 @@ sees a token. Things to know:
   testing and are ignored in production. Test: `test:spotify-client`.
 - Pairing cookies are per host, not per port: two local HomeHub servers on
   `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
+- **How often Spotify is asked** (`MUSIC_POLL` in `lib/kioskMusic.ts`):
+  everyone shares one look per household through `getMusicState`. Polling
+  passes `{ poll: true }` (10 s playing, 20 s not, 30/60 s when the screen
+  says `idle=1`); anything a person is about to act on doesn't. The speaker
+  list is its own, slower read. Whatever changes the music calls
+  `noteMusicChanged` (`lib/musicChanged.ts`). Don't add a second poller or
+  read `/me/player` directly for display.
+- **Spotify's limit is per app** (`lib/spotifyLimit.ts`): Retry-After is kept
+  in full for every household, in memory. `spotifySession`'s last argument
+  says who is asking: `background` (the default) waits, `command` and `search`
+  may try carefully. Tries are per household and lane, plus a small
+  server-wide cap (12 per 30 s, 6 per household). People's requests working
+  for 3 minutes end the limit early, at the slow pace (`spotifyEasingIn`);
+  never add a probe. A 429 with reason `RATE_LIMITED` on a command is that
+  account's own (held 5 minutes at most) and doesn't stop reads.
+  `rate_limited` is never an outage on screen (`calmForScreen`, `limited`).
+- **While limited, what's on isn't known.** `getMusicState` then answers with
+  `nowPlaying` null, no speakers and `error`, and keeps the last look apart in
+  `lastLook`: to show (`calmForScreen` does), never to decide by. No volume
+  lowering from it, a Pause is sent anyway, and it never outranks Sonos or
+  refuses a Play. `runMusicCommand` keeps it in step for pause, resume,
+  volume, shuffle and repeat; every other change drops it through
+  `noteMusicChanged`. `spotifyPausedHere`: after HomeHub's own Pause on
+  Spotify, the next control goes there while limited.
+- **Rotated Spotify tokens** are saved only while the row still holds the
+  login the refresh loaded (`version`, the sealed token;
+  `lib/spotifyConnection.ts`). A failed save is retried once, then held in
+  memory (`unsaved`). Never log or pass on a non-Spotify error's message
+  (`plainError`): it can hold the sealed token. Test:
+  `test:spotify-connection`.
+- **Screens poll through `components/kiosk/musicPolling.ts`** (`useMusicPoll`;
+  `noteMusicCommand` after a control or voice). Hourly "Spotify requests" log
+  lines carry the counts. Tests: `test:spotify-calm`, web
+  `test:kiosk-music-polling`.
 - **"This computer"** (the wall screen opened on a signed-in computer,
   `components/music/useWebPlayback.ts`, `routes/spotifyPlayer.ts`; the
   signed-in app's Music page, music bar and its "Play on this computer" were

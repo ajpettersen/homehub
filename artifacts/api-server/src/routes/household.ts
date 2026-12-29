@@ -502,7 +502,7 @@ router.post("/household/playlists", async (req, res) => {
     if (music.error && (music.error.problem === "not_connected" || music.error.problem === "reconnect")) return spotifyFailure(res, music.error);
     let details;
     try {
-      details = await lookupPlaylist(spotifySession(scope.householdId, spotify, spotifyTokenStore), parsed.id);
+      details = await lookupPlaylist(spotifySession(scope.householdId, spotify, spotifyTokenStore, "search"), parsed.id);
     } catch (err) {
       return spotifyFailure(res, err);
     }
@@ -538,7 +538,7 @@ router.get("/household/playlists/search", async (req, res) => {
     }
     if (!takePlaylistLookup(scope.householdId)) return playlistProblem(res, 429, "busy");
     try {
-      res.json({ results: await searchPlaylistsForSettings(spotifySession(scope.householdId, spotify, spotifyTokenStore), query) });
+      res.json({ results: await searchPlaylistsForSettings(spotifySession(scope.householdId, spotify, spotifyTokenStore, "search"), query) });
     } catch (err) {
       spotifyFailure(res, err);
     }

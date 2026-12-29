@@ -28,6 +28,7 @@ import {
   sonosRequestsToday,
 } from "./sonosClient";
 import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
+import { noteMusicChanged } from "./musicChanged";
 import { spotifySpeakerForRoom } from "./musicPlaces";
 import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
@@ -420,7 +421,7 @@ function activeGroup(groups: SonosGroup[], exceptRoom: string | null = null): So
 
 async function startSpotify(group: SonosGroup, rooms: SonosRoom[], spotify: SpotifyLink | null, householdId: number): Promise<void> {
   if (!spotify) throw new SonosError("spotify_problem", "Spotify isn't connected");
-  const session = spotifySession(householdId, spotify.config, spotify.store);
+  const session = spotifySession(householdId, spotify.config, spotify.store, "command");
   try {
     const speakers = parseSpeakers(await session.request("GET", "/me/player/devices"));
     const coordinator = rooms.find(room => room.id === group.coordinatorId)?.name ?? "";
@@ -598,6 +599,8 @@ export async function runSonosCommand(
   } finally {
     // The next look should show the change, not a cached copy.
     forgetLook(householdId);
+    // Spotify may be what's playing on it: the shared player look goes too (not for a volume, which is Sonos's own).
+    if (command.kind !== "volume") noteMusicChanged(householdId);
   }
 }
 
@@ -695,7 +698,7 @@ async function releaseHelper(householdId: number, session: SonosSession, helperI
 
 async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number, beforeChange: BeforeChange, options: { wake?: boolean }): Promise<ReadyRooms> {
   // Sonos's groups and Spotify's device list at the same time: neither changes anything.
-  const devices = spotifySession(householdId, spotify.config, spotify.store).request("GET", "/me/player/devices")
+  const devices = spotifySession(householdId, spotify.config, spotify.store, "command").request("GET", "/me/player/devices")
     .then(parseSpeakers, error => { throw new SonosError("spotify_problem", error instanceof SpotifyError ? error.problem : "Spotify request failed"); });
   devices.catch(() => undefined);
   const { rooms, groups } = await loadGroups(session);
@@ -903,7 +906,7 @@ async function wakeForSpotify(
       if (known) break;
     }
     if (known) {
-      const api = spotifySession(householdId, spotify.config, spotify.store);
+      const api = spotifySession(householdId, spotify.config, spotify.store, "command");
       // Never move music someone is listening to on another device (a phone, the car): only when nothing plays.
       const now = await api.request("GET", "/me/player").catch(() => ({ is_playing: true })) as { is_playing?: boolean } | null;
       const moved = !now?.is_playing
@@ -1135,5 +1138,6 @@ export async function playSonosFavorite(
     return { item, roomNames: await playFavoriteOnce(ids, item, session) };
   } finally {
     forgetLook(householdId);
+    noteMusicChanged(householdId);
   }
 }
