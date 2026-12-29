@@ -21,7 +21,8 @@ import { SpotifyError, problemMessage, spotifyConfig, type SpotifyProblem } from
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getMusicState } from "../lib/kioskMusic";
+import { calmForScreen, getMusicState } from "../lib/kioskMusic";
+import { musicPoll } from "../lib/kioskMusicPoll";
 import { getSonosState } from "../lib/kioskSonos";
 import { controlFailedMessage, controlPlaybackIn, controlProblem, type PlaceControlTrace, type PlaybackPlace } from "../lib/musicControl";
 import { playIn } from "../lib/playInRooms";
@@ -266,7 +267,8 @@ router.get("/kiosk/gym/music", requireWorkoutScreen, withGymSettings, async (req
     return;
   }
   const [music, rooms, people] = await Promise.all([
-    spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore) : null,
+    // Its places are fixed, so the speaker list needn't be recent.
+    spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore, { ...musicPoll(req.query), choosing: false }).then(calmForScreen) : null,
     getSonosState(scope.householdId, sonos, sonosTokenStore, { poll: true }),
     playlistPeople(scope.householdId),
   ]);
@@ -277,13 +279,15 @@ router.get("/kiosk/gym/music", requireWorkoutScreen, withGymSettings, async (req
   const sonosError = kept ? null : rooms.error;
   const view = gymMusicView(place, music && !music.error ? music : null, sonosError ? null : rooms);
   // Spotify's problem (Premium, reconnect…) says the most; a Sonos one only when Spotify's fine.
-  const spotifyProblem = music?.error?.problem ?? (spotify ? null : "not_connected" as SpotifyProblem);
+  // Spotify asking for a break is none while the music plays on.
+  const spotifyProblem = (music?.limited && view.nowPlaying ? null : music?.error?.problem) ?? (spotify ? null : "not_connected" as SpotifyProblem);
   const problem = spotifyProblem ?? sonosError?.problem ?? null;
   const message = spotifyProblem ? problemMessage(spotifyProblem) : sonosError ? sonosProblemMessage(sonosError.problem) : null;
   res.json({
     place: { name: view.name },
     problem,
     message,
+    limited: music?.limited ?? false,
     nowPlaying: view.nowPlaying,
     speakers: view.speakers,
     // The household's own playlists (the kitchen's allow-list), with whose each is (first names only).

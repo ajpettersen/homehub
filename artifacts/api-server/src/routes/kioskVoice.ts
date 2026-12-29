@@ -1300,7 +1300,8 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     loadReminders(scope, today, timeZone).catch(() => []),
     loadReminders(scope, tomorrow, timeZone).catch(() => []),
     loadWeather(scope).catch(() => null),
-    config ? getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : Promise.resolve(null),
+    // The look the screens share, up to a few seconds old.
+    config ? getMusicState(scope.householdId, config, spotifyTokenStore, { poll: true }).catch(() => null) : Promise.resolve(null),
     getVoiceSettings(scope.householdId),
     // Read-only ESPN fantasy scores; an ESPN problem just leaves them out.
     loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
@@ -1718,10 +1719,11 @@ function duckOps(scope: KioskScope): DuckOps {
   return {
     async read() {
       const [music, rooms] = await Promise.all([
-        spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null,
+        spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore, { speakersMs: 60_000 }).catch(() => null) : null,
         sonos ? getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null) : null,
       ]);
-      const playing = music && !music.error ? music.nowPlaying : null;
+      // While Spotify asks for a break, its last look: music that was on is still on, and still worth lowering.
+      const playing = music && (!music.error || music.error.problem === "rate_limited") ? music.nowPlaying : null;
       return {
         spotify: playing ? {
           isPlaying: playing.isPlaying,

@@ -1,5 +1,6 @@
 import { SpotifyError, problemMessage, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
 import { getMusicState, precheckMusicCommand, runMusicCommand, spotifyLinksFor, type MusicCommand } from "./kioskMusic";
+import { noteMusicChanged } from "./musicChanged";
 import { relayProblemReply, relayRooms, sendToRelay } from "./sonosRelay";
 import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
 import { forgetSonosStateCache, getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed, takeCommandSlot } from "./kioskSonos";
@@ -99,7 +100,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
     if (command.kind === "play" && !command.playlistId) {
       // A plain "play music here". Never takes over the household's Spotify playing somewhere else (a phone,
       // the car): that isn't the wall screen's to cut off.
-      const music = await getMusicState(householdId, spotify.config, spotify.store).catch(() => null);
+      const music = await getMusicState(householdId, spotify.config, spotify.store, { speakersMs: 60_000 }).catch(() => null);
       const elsewhere = music?.nowPlaying?.isPlaying ? music.nowPlaying.speaker?.name ?? "another device" : null;
       if (elsewhere && !names.includes(elsewhere)) {
         return done({ ok: false, problem: "playing_elsewhere", from: "sonos", reply: `Spotify is playing on ${cleanPlaceName(elsewhere)}. Move it from there, or tell me what to play here.` });
@@ -123,7 +124,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
         // Otherwise (nothing queued there after all, or the relay just went away) start the household's music.
       }
       // Never a silent nothing: the playlist HomeHub last played, else the first of the household's playlists.
-      if (!music || music.error) return done(spotifyProblem(music?.error ?? new SpotifyError("unavailable", "Spotify unavailable")));
+      if (!music || (music.error && !(music.error.problem === "rate_limited" && music.playlists.length > 0))) return done(spotifyProblem(music?.error ?? new SpotifyError("unavailable", "Spotify unavailable")));
       const pick = music?.playlists.find(item => item.id === lastPlaylist.get(householdId)) ?? music?.playlists[0];
       if (!pick) {
         return done({ ok: false, problem: "nothing_to_play", from: "sonos", reply: `Nothing is queued in ${place}. Say what to play, like "play the Beatles".` });
@@ -143,6 +144,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
     if (result.ok) {
       // The rooms may be grouped differently now: the next look asks Sonos.
       forgetSonosStateCache(householdId);
+      noteMusicChanged(householdId);
       notePlayedIn(householdId, roomIds);
       if (command.kind === "play" && command.playlistId) lastPlaylist.set(householdId, command.playlistId);
       return done({ ok: true, roomNames: names, how: "relay", playing });

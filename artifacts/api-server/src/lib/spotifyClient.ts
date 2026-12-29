@@ -8,6 +8,15 @@
 // take the rest of the screen down.
 
 import { createHash, randomBytes } from "node:crypto";
+import {
+  countSpotifyRequest,
+  noteSpotifyAnswered,
+  noteSpotifyLimited,
+  parseRetryAfter,
+  spotifyRequestKind,
+  spotifyWaitMs,
+  type SpotifyLane,
+} from "./spotifyLimit";
 
 // SPOTIFY_ACCOUNTS_URL / SPOTIFY_API_URL let local tests point at a pretend
 // Spotify; they are ignored in production.
@@ -18,8 +27,6 @@ const DEFAULT_APP_URL = "https://homehub-production-5db0.up.railway.app";
 const REQUEST_TIMEOUT_MS = 8_000;
 /** Refresh this long before Spotify says the access token expires. */
 const EXPIRY_MARGIN_MS = 60_000;
-const DEFAULT_RATE_PAUSE_MS = 30_000;
-const MAX_RATE_PAUSE_MS = 10 * 60_000;
 
 /** What the wall screen's remote needs: see and control playback, list the household's playlists. */
 export const REMOTE_SCOPES = [
@@ -108,15 +115,9 @@ export function problemMessage(problem: SpotifyProblem): string {
     case "explicit": return "That's marked explicit, and explicit music is off. A parent can change that in HomeHub's Settings → Music → Music search & explicit songs.";
     case "cant_filter": return "Spotify doesn't let HomeHub look inside that playlist to skip explicit songs, so it can't play while explicit music is off. A parent can fix that in Settings → Music → Playlists.";
     case "not_found": return "Spotify couldn't find that anymore. Try searching again.";
-    case "rate_limited": return "Spotify asked us to slow down. Try again in a moment.";
+    case "rate_limited": return "Spotify needs a short break. Try again in a minute.";
     case "unavailable": return "Spotify isn't available right now.";
   }
-}
-
-function retryAfterMs(header: string | null): number {
-  const seconds = Number(header);
-  if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_RATE_PAUSE_MS;
-  return Math.min(MAX_RATE_PAUSE_MS, Math.ceil(seconds) * 1000);
 }
 
 /**
@@ -127,7 +128,7 @@ export function classifyApiError(status: number, body: unknown, retryAfter: stri
   const error = (body as { error?: { message?: unknown; reason?: unknown } } | null)?.error;
   const reason = typeof error?.reason === "string" ? error.reason : "";
   const message = typeof error?.message === "string" ? error.message : `Spotify said ${status}`;
-  if (status === 429) return new SpotifyError("rate_limited", message, retryAfterMs(retryAfter));
+  if (status === 429) return new SpotifyError("rate_limited", message, parseRetryAfter(retryAfter) ?? undefined);
   if (status === 401) return new SpotifyError("reconnect", message);
   if (status === 403) {
     if (reason === "PREMIUM_REQUIRED" || /premium/i.test(message)) return new SpotifyError("premium", message);
@@ -199,7 +200,8 @@ async function timedFetch(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
-async function tokenRequest(config: SpotifyAppConfig, params: Record<string, string>): Promise<SpotifyTokens> {
+async function tokenRequest(config: SpotifyAppConfig, params: Record<string, string>, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
+  countSpotifyRequest("token");
   const response = await timedFetch(`${ACCOUNTS_URL}/api/token`, {
     method: "POST",
     headers: {
@@ -210,7 +212,11 @@ async function tokenRequest(config: SpotifyAppConfig, params: Record<string, str
   });
   const body = await response.json().catch(() => null) as { error?: unknown } | null;
   if (response.ok) return parseTokenResponse(body);
-  if (response.status === 429) throw new SpotifyError("rate_limited", "Spotify rate-limited a token request", retryAfterMs(response.headers.get("retry-after")));
+  if (response.status === 429) {
+    const wait = parseRetryAfter(response.headers.get("retry-after"));
+    noteSpotifyLimited(lane, wait);
+    throw new SpotifyError("rate_limited", "Spotify rate-limited a token request", wait ?? undefined);
+  }
   // invalid_grant: the refresh token was revoked or already used, or the code expired.
   if (response.status === 400 && body?.error === "invalid_grant") throw new SpotifyError("reconnect", "Spotify no longer accepts this login");
   throw new SpotifyError("unavailable", `Spotify's token endpoint said ${response.status}${typeof body?.error === "string" ? ` (${body.error})` : ""}`);
@@ -220,8 +226,8 @@ export function exchangeCode(config: SpotifyAppConfig, code: string, verifier: s
   return tokenRequest(config, { grant_type: "authorization_code", code, redirect_uri: config.redirectUri, code_verifier: verifier });
 }
 
-export function refreshAccessToken(config: SpotifyAppConfig, refreshToken: string): Promise<SpotifyTokens> {
-  return tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken });
+export function refreshAccessToken(config: SpotifyAppConfig, refreshToken: string, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
+  return tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken }, lane);
 }
 
 /** Who just connected, for "Connected as …" in Settings. */
@@ -400,19 +406,17 @@ export interface SpotifyTokenStore {
 
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();
 const refreshing = new Map<number, Promise<string>>();
-const pausedUntil = new Map<number, number>();
 
 /** Drops everything cached for a household, e.g. after it connects a different account or disconnects. */
 export function forgetSpotifySession(householdId: number): void {
   accessTokens.delete(householdId);
   refreshing.delete(householdId);
-  pausedUntil.delete(householdId);
 }
 
-function notePause(householdId: number, error: unknown): void {
-  if (error instanceof SpotifyError && error.problem === "rate_limited") {
-    pausedUntil.set(householdId, Date.now() + (error.retryAfterMs ?? DEFAULT_RATE_PAUSE_MS));
-  }
+/** Spotify's limit is on (lib/spotifyLimit.ts, app-wide): nothing is sent, unless this request may try anyway. */
+function waitOutLimit(lane: SpotifyLane): void {
+  const wait = spotifyWaitMs(lane);
+  if (wait > 0) throw new SpotifyError("rate_limited", "Waiting out Spotify's rate limit", wait);
 }
 
 export interface SpotifyAccessToken { token: string; expiresAt: number }
@@ -428,15 +432,13 @@ export function dropSpotifyAccessToken(householdId: number): void {
  * rotated refresh token is never used twice.
  */
 export async function getSpotifyAccessToken(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<SpotifyAccessToken> {
-  const pause = pausedUntil.get(householdId) ?? 0;
-  if (pause > Date.now()) throw new SpotifyError("rate_limited", "Waiting out Spotify's rate limit", pause - Date.now());
-  await accessTokenFor(householdId, config, store);
+  await accessTokenFor(householdId, config, store, "command");
   const cached = accessTokens.get(householdId);
   if (!cached) throw new SpotifyError("unavailable", "No access token");
   return { token: cached.token, expiresAt: cached.expiresAt };
 }
 
-async function accessTokenFor(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<string> {
+async function accessTokenFor(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore, lane: SpotifyLane): Promise<string> {
   const cached = accessTokens.get(householdId);
   if (cached && cached.expiresAt - EXPIRY_MARGIN_MS > Date.now()) return cached.token;
   // One refresh at a time per household: Spotify may rotate the refresh token,
@@ -448,7 +450,8 @@ async function accessTokenFor(householdId: number, config: SpotifyAppConfig, sto
     if (!stored) throw new SpotifyError("not_connected", "Spotify isn't connected");
     if (stored.needsReconnect) throw new SpotifyError("reconnect", "Spotify needs reconnecting");
     try {
-      const tokens = await refreshAccessToken(config, stored.refreshToken);
+      waitOutLimit(lane);
+      const tokens = await refreshAccessToken(config, stored.refreshToken, lane);
       if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
         await store.saveRefreshToken(householdId, tokens.refreshToken);
       }
@@ -472,27 +475,29 @@ export interface SpotifySession {
   request(method: "GET" | "PUT" | "POST", path: string, body?: unknown): Promise<unknown>;
 }
 
-export function spotifySession(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): SpotifySession {
-  const send = async (method: string, path: string, body: unknown, token: string) => timedFetch(`${API_URL}${path}`, {
+/** `lane`: who is asking, for when Spotify's limit is on (lib/spotifyLimit.ts). Anything nobody asked for is "background". */
+export function spotifySession(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore, lane: SpotifyLane = "background"): SpotifySession {
+  const send = async (method: string, path: string, body: unknown, token: string) => (countSpotifyRequest(spotifyRequestKind(method, path)), timedFetch(`${API_URL}${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? (method === "GET" ? undefined : "") : JSON.stringify(body),
-  });
+  }));
 
   return {
     async request(method, path, body) {
-      const pause = pausedUntil.get(householdId) ?? 0;
-      if (pause > Date.now()) throw new SpotifyError("rate_limited", "Waiting out Spotify's rate limit", pause - Date.now());
+      waitOutLimit(lane);
       try {
-        let response = await send(method, path, body, await accessTokenFor(householdId, config, store));
+        let response = await send(method, path, body, await accessTokenFor(householdId, config, store, lane));
         if (response.status === 401) {
           // The access token expired early or was revoked: get a fresh one and try once more.
           accessTokens.delete(householdId);
-          response = await send(method, path, body, await accessTokenFor(householdId, config, store));
+          response = await send(method, path, body, await accessTokenFor(householdId, config, store, lane));
         }
+        if (response.status === 429) noteSpotifyLimited(lane, parseRetryAfter(response.headers.get("retry-after")));
+        else noteSpotifyAnswered(lane);
         const raw = await response.text();
         let parsed: unknown = null;
         if (raw) {
@@ -501,7 +506,6 @@ export function spotifySession(householdId: number, config: SpotifyAppConfig, st
         if (response.ok) return parsed;
         throw classifyApiError(response.status, parsed, response.headers.get("retry-after"));
       } catch (error) {
-        notePause(householdId, error);
         if (error instanceof SpotifyError) throw error;
         throw new SpotifyError("unavailable", error instanceof Error ? error.message : "Spotify request failed");
       }

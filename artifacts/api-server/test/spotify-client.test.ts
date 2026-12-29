@@ -19,6 +19,7 @@ import {
   spotifySession,
   type SpotifyTokenStore,
 } from "../src/lib/spotifyClient";
+import { resetSpotifyLimit } from "../src/lib/spotifyLimit";
 import { forgetMusicCache, getMusicState, parseMusicCommand, runMusicCommand } from "../src/lib/kioskMusic";
 import { SPOTIFY_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "../src/lib/hatchCrypto";
 
@@ -69,7 +70,8 @@ assert.equal(classifyApiError(403, { error: { status: 403, message: "Check setti
 const limited = classifyApiError(429, null, "7");
 assert.equal(limited.problem, "rate_limited");
 assert.equal(limited.retryAfterMs, 7_000);
-assert.equal(classifyApiError(429, null, "99999").retryAfterMs, 600_000, "a huge Retry-After is capped");
+assert.equal(classifyApiError(429, null, "20000").retryAfterMs, 20_000_000, "hours of Retry-After are honoured in full");
+assert.equal(classifyApiError(429, null, "9999999").retryAfterMs, 24 * 60 * 60_000, "more than a day is taken for a mistake");
 assert.equal(classifyApiError(502, "<html>").problem, "unavailable");
 assert.match(problemMessage("premium"), /Spotify Premium/);
 assert.match(problemMessage("unavailable"), /Spotify isn't available right now/);
@@ -286,13 +288,14 @@ assert.equal(down.nowPlaying, null);
 assert.deepEqual(down.speakers, []);
 assert.deepEqual(down.playlists.map(playlist => playlist.name), ["Dinner"], "cached playlists survive an outage");
 
-// Spotify's rate limit pauses this household's calls instead of hammering it.
+// Spotify's rate limit pauses everyone's calls instead of hammering it (more in spotify-calm.test.ts).
 forgetMusicCache(1);
 playerAnswer = () => json({ error: { status: 429, message: "API rate limit exceeded" } }, 429, { "Retry-After": "30" });
 assert.equal((await getMusicState(1, config, store)).error?.problem, "rate_limited");
 calls.length = 0;
 await assert.rejects(spotifySession(1, config, store).request("GET", "/me/player"), (error: unknown) => error instanceof SpotifyError && error.problem === "rate_limited");
 assert.equal(calls.length, 0, "no calls while paused");
+resetSpotifyLimit();
 
 // A revoked login is flagged for a parent to reconnect, and not retried.
 forgetSpotifySession(2);

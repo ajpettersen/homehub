@@ -2,6 +2,7 @@
 // scripted Spotify, one per way playing used to fail, each checking that HomeHub
 // recovers on its own where it can, and otherwise says a plain reason with what to do.
 import assert from "node:assert/strict";
+import { resetSpotifyLimit } from "../src/lib/spotifyLimit";
 import { PLAY_RETRY, forgetMusicCache, getMusicState, runMusicCommand } from "../src/lib/kioskMusic";
 import { pickBestResult } from "../src/lib/musicSearch";
 import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
@@ -68,6 +69,8 @@ const spotifyConfig = { clientId: "s", clientSecret: "s", redirectUri: "https://
 let household = 100;
 const fresh = (answers: Record<string, Answer[]> = {}) => {
   household++;
+  // Spotify's limit is the app's, not a household's: one test's 429 mustn't hold up the next.
+  resetSpotifyLimit();
   script = answers;
   calls.length = 0;
 };

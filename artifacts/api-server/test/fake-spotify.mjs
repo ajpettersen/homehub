@@ -31,6 +31,16 @@ export function createFakeSpotifyState() {
     /** Lowercased query → tracks, in order. */
     searches: new Map(),
     devices: [{ id: "sp-kitchen", name: "Kitchen", type: "Speaker", is_active: true, volume_percent: 30 }],
+    /** What GET /me/player answers; null = nothing playing (204). */
+    player: null,
+    playlists: [],
+    /** Answer 429 while > 0 (counted down per call; Infinity = always), with this Retry-After (seconds; null = none). */
+    refuse: 0,
+    retryAfter: null,
+    /** Which calls `refuse` is about: every one, unless set. */
+    refuseOnly: null,
+    /** Answer this HTTP status to everything instead (an outage). */
+    down: null,
     /** "METHOD /path?query" for every API call. */
     calls: [],
     /** The body of every play. */
@@ -73,6 +83,12 @@ export function handleFakeSpotify(state) {
       if (url.pathname === "/api/token") return json(res, 200, { access_token: "fake-access", expires_in: 3600 });
       const path = url.pathname.replace(/^\/v1/, "");
       state.calls.push(`${req.method} ${path}${url.search}`);
+      if (state.down) return json(res, state.down, { error: { status: state.down, message: "Service unavailable" } });
+      if (state.refuse > 0 && (!state.refuseOnly || state.refuseOnly(req.method, path))) {
+        state.refuse--;
+        res.writeHead(429, { "Content-Type": "application/json", ...(state.retryAfter === null ? {} : { "Retry-After": String(state.retryAfter) }) });
+        return res.end(JSON.stringify({ error: { status: 429, message: "API rate limit exceeded" } }));
+      }
       if (req.method === "GET" && path === "/search") {
         return json(res, 200, search(state, url.searchParams.get("q") ?? "", (url.searchParams.get("type") ?? "").split(",")));
       }
@@ -81,15 +97,17 @@ export function handleFakeSpotify(state) {
         const track = state.catalogue.get(song[1]);
         return track ? json(res, 200, track) : json(res, 404, { error: { status: 404, message: "Non existing id" } });
       }
+      if (req.method === "GET" && path === "/me/player" && state.player) return json(res, 200, state.player);
       if (req.method === "GET" && path === "/me/player") { res.writeHead(204); return res.end(); }
       if (req.method === "GET" && path === "/me/player/devices") return json(res, 200, { devices: state.devices });
-      if (req.method === "GET" && path === "/me/playlists") return json(res, 200, { items: [] });
+      if (req.method === "GET" && path === "/me/playlists") return json(res, 200, { items: state.playlists });
       if (req.method === "PUT" && path === "/me/player/play") {
         const raw = Buffer.concat(chunks).toString("utf8");
         state.plays.push({ query: url.search, body: raw ? JSON.parse(raw) : null });
         res.writeHead(204);
         return res.end();
       }
+      if (/^\/me\/player\/(pause|next|previous|volume|shuffle|repeat)$/.test(path) && req.method !== "GET") { res.writeHead(204); return res.end(); }
       if (req.method === "PUT" && path === "/me/player") { res.writeHead(204); return res.end(); }
       return json(res, 404, { error: { status: 404, message: "Not found" } });
     });

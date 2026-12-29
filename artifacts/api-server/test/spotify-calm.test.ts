@@ -1,0 +1,227 @@
+// How often HomeHub asks Spotify, and what it does when Spotify says to slow down
+// (src/lib/spotifyLimit.ts, src/lib/kioskMusic.ts). Dec 29, 2026: the kitchen screen asked
+// every 4 s all day and Spotify answered 429. Against the fake Spotify over real HTTP, with
+// a clock this test moves by hand.
+import assert from "node:assert/strict";
+import { fakeTrack, startFakeSpotify } from "./fake-spotify.mjs";
+
+const fake = await startFakeSpotify();
+process.env.SPOTIFY_ACCOUNTS_URL = fake.url;
+process.env.SPOTIFY_API_URL = fake.apiUrl;
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+const pass = (ms: number) => { ahead += ms; };
+
+const { MUSIC_POLL, calmForScreen, forgetMusicCache, getMusicState, runMusicCommand } = await import("../src/lib/kioskMusic");
+const { musicPoll } = await import("../src/lib/kioskMusicPoll");
+const { controlPlayback } = await import("../src/lib/musicControl");
+const { cleanRelayGroups, forgetRelayGroups, noteRelayGroups } = await import("../src/lib/sonosRelayNowPlaying");
+const { forgetPlaybackHolds, PLAYBACK_HOLD } = await import("../src/lib/playbackHold");
+const { SpotifyError, forgetSpotifySession, spotifySession } = await import("../src/lib/spotifyClient");
+const { parseRetryAfter, reportSpotifyTrafficTo, resetSpotifyLimit, spotifyLimited, spotifyWaitMs } = await import("../src/lib/spotifyLimit");
+const { noteMusicChanged } = await import("../src/lib/musicChanged");
+
+const config = { clientId: "id", clientSecret: "secret", redirectUri: "https://home.test/api/spotify/callback" };
+const store = { async load() { return { refreshToken: "rt", needsReconnect: false }; }, async saveRefreshToken() {}, async markNeedsReconnect() {} } as never;
+const deps = { spotify: { config, store }, sonos: null };
+const { state } = fake;
+const events: Array<Record<string, unknown>> = [];
+reportSpotifyTrafficTo(info => events.push(info));
+
+const song = (id: string, progress = 10_000, isPlaying = true) => ({
+  is_playing: isPlaying, progress_ms: progress, currently_playing_type: "track",
+  device: { id: "sp-kitchen", name: "Kitchen", type: "Speaker", is_active: true, volume_percent: 30, supports_volume: true },
+  item: { ...fakeTrack(id, `Title ${id}`, false, [["a1", "Band"]]), duration_ms: 200_000 },
+});
+const kitchen = () => getMusicState(1, config, store, musicPoll({}));
+const gym = () => getMusicState(1, config, store, musicPoll({ idle: "1" }));
+const count = (path: string) => state.calls.filter((call: string) => call.split("?")[0] === path).length;
+const fresh = () => {
+  for (const id of [1, 2]) { forgetMusicCache(id); forgetSpotifySession(id); }
+  forgetPlaybackHolds(); forgetRelayGroups(); resetSpotifyLimit();
+  Object.assign(state, { player: song("one"), playlists: [{ id: "abc", name: "Dinner", images: [], tracks: { total: 5 } }], refuse: 0, retryAfter: null, refuseOnly: null, down: null });
+  state.calls.length = 0; events.length = 0;
+};
+let failed = 0;
+async function test(name: string, body: () => Promise<void> | void) {
+  fresh();
+  try { await body(); console.log(`ok - ${name}`); } catch (error) { failed++; console.error(`not ok - ${name}\n`, error); }
+}
+const isLimited = (error: unknown) => error instanceof SpotifyError && error.problem === "rate_limited";
+/** An hour of a screen asking every `everyMs`: the calls that reached Spotify. */
+async function hour(ask: () => Promise<unknown>, everyMs: number): Promise<number> {
+  state.calls.length = 0;
+  for (let at = 0; at < 3_600_000; at += everyMs) { await ask(); pass(everyMs); }
+  return state.calls.length;
+}
+
+await test("two screens asking at once, and voice's warm-up, share one read", async () => {
+  await Promise.all([kitchen(), gym(), kitchen(), getMusicState(1, config, store, { poll: true })]);
+  assert.deepEqual([count("GET /me/player"), count("GET /me/player/devices"), count("GET /me/playlists")], [1, 1, 1]);
+  pass(4_000);
+  const seen = await gym();
+  assert.equal(state.calls.length, 3, "a few seconds later the same look still serves");
+  assert.ok(seen.nowPlaying!.progressMs! >= 14_000, "with the song moved on");
+});
+
+await test("an hour of polling, before: about 1,800 calls; now a fraction", async () => {
+  state.player = song("long"); (state.player as { item: { duration_ms: number } }).item.duration_ms = 9e6;
+  const playing = await hour(kitchen, 5_000);
+  const playingIdle = await hour(gym, 30_000);
+  const both = await hour(async () => { await kitchen(); await gym(); }, 5_000);
+  state.player = null; fresh(); state.player = null;
+  const stopped = await hour(kitchen, 10_000);
+  const resting = await hour(gym, 60_000);
+  console.log(`   calls an hour: in use, playing ${playing}; resting, playing ${playingIdle}; two screens ${both}; in use, nothing on ${stopped}; resting, nothing on ${resting}`);
+  assert.ok(playing <= 400 && playingIdle <= 135 && stopped <= 215 && resting <= 75, "slower when nothing plays or nobody's there");
+  assert.ok(both <= playing + 5, "a second screen costs nothing");
+});
+
+await test("Retry-After is kept in full, for every household, across polls and a reconnect", async () => {
+  assert.equal(parseRetryAfter("7"), 7_000);
+  assert.equal(parseRetryAfter("nonsense"), null);
+  assert.ok(Math.abs(parseRetryAfter(new Date(Date.now() + 90_000).toUTCString())! - 90_000) <= 1_000, "a date works too");
+  await kitchen();
+  state.refuse = Infinity; state.retryAfter = 7_200;
+  pass(60_000);
+  await kitchen();
+  assert.ok(spotifyLimited());
+  assert.equal(events.filter(event => event.event === "spotify_limited").length, 1);
+  assert.equal(events[0].waitSeconds, 7_200);
+  state.calls.length = 0;
+  forgetSpotifySession(1);
+  for (let i = 0; i < 100; i++) { pass(60_000); await kitchen(); await getMusicState(2, config, store, { poll: true }); await getMusicState(1, config, store); }
+  assert.equal(state.calls.length, 0, "100 minutes of a two-hour wait: not one call");
+  state.refuse = 0;
+  pass(21 * 60_000);
+  assert.equal((await kitchen()).error, null, "and then it asks again");
+  assert.equal(spotifyWaitMs("background"), 0);
+});
+
+await test("no Retry-After: half a minute, doubling while Spotify goes on refusing", async () => {
+  state.refuse = Infinity;
+  await kitchen();
+  assert.equal(Math.round(spotifyWaitMs("background") / 1000), 30);
+  pass(31_000); await kitchen();
+  assert.equal(Math.round(spotifyWaitMs("background") / 1000), 60);
+});
+
+await test("while limited the last look stays up, with no problem to show", async () => {
+  await kitchen();
+  state.refuse = Infinity; state.retryAfter = 3_600;
+  pass(20_000);
+  const raw = await kitchen();
+  assert.equal(raw.error?.problem, "rate_limited");
+  const shown = calmForScreen(raw);
+  assert.equal(shown.error, null);
+  assert.equal(shown.limited, true);
+  assert.equal(shown.nowPlaying?.title, "Title one");
+  assert.ok(shown.nowPlaying!.progressMs! >= 30_000);
+  assert.deepEqual([shown.speakers.map(speaker => speaker.name), shown.playlists.map(playlist => playlist.name)], [["Kitchen"], ["Dinner"]]);
+  // Long after the song ended it isn't claimed to be on; places and playlists stay.
+  pass(10 * 60_000);
+  const later = calmForScreen(await kitchen());
+  assert.equal(later.nowPlaying, null);
+  assert.equal(later.error, null);
+  assert.equal(later.speakers.length, 1);
+  // Nothing at all to show (just restarted): the screen is told.
+  forgetMusicCache(1);
+  assert.equal(calmForScreen(await kitchen()).error?.problem, "rate_limited");
+});
+
+await test("a tap may still try while limited, carefully, and polling goes on waiting", async () => {
+  await kitchen();
+  state.refuse = Infinity; state.retryAfter = 600; state.refuseOnly = (method: string) => method === "GET";
+  pass(20_000); await kitchen();
+  state.calls.length = 0;
+  const went = await controlPlayback(1, { kind: "pause" }, deps);
+  assert.equal(went.via, "spotify");
+  assert.deepEqual(state.calls, ["PUT /me/player/pause"], "the pause goes by the last look; only the command is sent");
+  assert.equal((await kitchen()).nowPlaying?.isPlaying, false, "and shows at once");
+  assert.ok(spotifyLimited(), "polling still waits");
+  // Refused too: each next try waits longer.
+  state.refuseOnly = null; state.calls.length = 0;
+  for (let i = 0; i < 60; i++) { await runMusicCommand(1, { kind: "next" }, config, store).then(() => assert.fail("refused"), error => assert.ok(isLimited(error))); pass(2_000); }
+  assert.ok(state.calls.length <= 5, `${state.calls.length} tries in two minutes`);
+  // A search doesn't use up a tap's tries.
+  assert.equal(spotifyWaitMs("search"), 0);
+});
+
+await test("Pause while limited with nothing known: sent, not 'paused already'", async () => {
+  state.refuse = Infinity; state.retryAfter = 600; state.refuseOnly = (method: string) => method === "GET";
+  await kitchen();
+  await controlPlayback(1, { kind: "pause" }, deps);
+  assert.equal(count("PUT /me/player/pause"), 1);
+});
+
+await test("a Pause sticks, and what really happened shows within seconds of a change", async () => {
+  await kitchen();
+  await controlPlayback(1, { kind: "pause" }, deps);
+  // Spotify hasn't noticed yet.
+  assert.equal((await gym()).nowPlaying?.isPlaying, false);
+  state.player = song("one", 12_000, false);
+  pass(PLAYBACK_HOLD.ms + 500);
+  assert.equal((await gym()).nowPlaying?.isPlaying, false, "past the hold: read again meanwhile, though this screen is idle");
+  // A Sonos or relay command tells the shared look too.
+  pass(60_000); await gym(); state.player = song("two");
+  noteMusicChanged(1);
+  assert.equal((await gym()).nowPlaying?.title, "Title two");
+});
+
+await test("the relay seeing another song or a stop: looked at again, even by an idle screen", async () => {
+  const report = (playing: boolean, id: string) => noteRelayGroups(1, cleanRelayGroups([{ uuid: "RINCON_AAAAAAAAAAAA01400", state: playing ? "PLAYING" : "PAUSED_PLAYBACK", trackUri: `x-sonos-spotify:spotify%3atrack%3a${id}?sid=12`, title: "T", artist: "A" }])!, null, Date.now());
+  await report(true, "A".repeat(22)); await gym();
+  state.calls.length = 0;
+  pass(5_000); await report(true, "A".repeat(22)); await gym();
+  assert.equal(state.calls.length, 0);
+  pass(5_000); await report(true, "B".repeat(22)); state.player = song("two");
+  assert.equal((await gym()).nowPlaying?.title, "Title two");
+});
+
+await test("an outage isn't retried by every poll; a tap or voice still asks", async () => {
+  state.down = 503;
+  for (let i = 0; i < 5; i++) { assert.equal((await kitchen()).error?.problem, "unavailable"); pass(2_000); }
+  assert.equal(state.calls.length, 1);
+  state.down = null;
+  assert.equal((await getMusicState(1, config, store)).error, null);
+});
+
+await test("a track Spotify can't say isn't looked up on every relay report", async () => {
+  const groups = cleanRelayGroups([{ uuid: "RINCON_AAAAAAAAAAAA01400", state: "PLAYING", trackUri: `x-sonos-spotify:spotify%3atrack%3a${"C".repeat(22)}?sid=12` }])!;
+  let looks = 0;
+  for (let i = 0; i < 24; i++) { await noteRelayGroups(1, groups, async () => { looks++; throw new Error("no"); }, Date.now()); pass(5_000); }
+  assert.equal(looks, 1, "two minutes of reports, one look");
+});
+
+await test("the speaker list is read again while someone picks a place", async () => {
+  await kitchen(); state.devices = [...state.devices, { id: "sp-den", name: "Den", type: "Speaker", is_active: false, volume_percent: 20 }];
+  pass(MUSIC_POLL.speakersLookMs + 1_000);
+  assert.equal((await kitchen()).speakers.length, 1);
+  assert.equal((await getMusicState(1, config, store, musicPoll({ choosing: "1" }))).speakers.length, 2);
+});
+
+await test("the hourly count is numbers only", async () => {
+  await kitchen(); pass(61 * 60_000); await kitchen();
+  const line = events.find(event => event.event === "spotify_requests")!;
+  assert.ok(line);
+  assert.ok(Object.entries(line).every(([key, value]) => key === "event" || typeof value === "number"));
+  assert.equal(line.player, 1);
+});
+
+// A search's own lane still stops at a refusal.
+await test("lanes: background waits, a command and a search each get their own tries", async () => {
+  state.refuse = 1; state.retryAfter = 60;
+  await assert.rejects(spotifySession(1, config, store).request("GET", "/me/player"), isLimited);
+  await assert.rejects(spotifySession(1, config, store).request("GET", "/me/player"), isLimited);
+  assert.equal(state.calls.length, 1);
+  await spotifySession(1, config, store, "search").request("GET", "/search?q=x&type=track");
+  await spotifySession(1, config, store, "command").request("PUT", "/me/player/pause");
+  assert.equal(state.calls.length, 3);
+});
+
+await fake.close();
+Date.now = realNow;
+if (failed) { console.error(`${failed} test(s) failed`); process.exit(1); }
+console.log("spotify calm tests passed");
+process.exit(0);

@@ -136,9 +136,14 @@ function spotifyMayTry(control: PlaybackControl, error: unknown): boolean {
   return control.kind !== "next" && control.kind !== "previous" && isPassing(error) && !(error as SonosError).ownLimit;
 }
 
+/** A control goes by what's playing and where; the speaker list may be a little old. */
+const SPEAKERS_OK_MS = 60_000;
+
 async function readStates(householdId: number, deps: ControlDeps) {
   return Promise.all([
-    deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store).then(state => (state.error ? null : state), () => null) : null,
+    deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store, { speakersMs: SPEAKERS_OK_MS })
+      // Spotify asked for a break: its last look stands in (lib/kioskMusic.ts), and the control itself may still try.
+      .then(state => (state.error && state.error.problem !== "rate_limited" ? null : state), () => null) : null,
     deps.sonos ? getSonosState(householdId, deps.sonos.config, deps.sonos.store).then(state => (state.error && !standsIn(state) ? null : state), () => null) : null,
   ] as const);
 }
@@ -166,7 +171,9 @@ export async function controlPlayback(householdId: number, control: PlaybackCont
   trace.why = why;
   // Pause with nothing playing anywhere: it's paused already. Saying so beats sending a pause that
   // Sonos or Spotify refuses ("Pick some music first" for a pause was the old answer).
-  if (control.kind === "pause" && nothingPlaying(spotify, sonos)) {
+  // Unless Spotify couldn't be asked and nothing is known: then the Pause is worth sending to it.
+  const cantTell = source.via === "spotify" && spotify?.error?.problem === "rate_limited" && !spotify.nowPlaying;
+  if (control.kind === "pause" && nothingPlaying(spotify, sonos) && !cantTell) {
     trace.outcome = "already_paused";
     return source;
   }

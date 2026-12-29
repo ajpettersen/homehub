@@ -13,12 +13,16 @@ import {
   type MusicPlaylist,
   type MusicSpeaker,
   type SpotifyAppConfig,
+  type SpotifySession,
   type SpotifyTokenStore,
 } from "./spotifyClient";
+import { forgetMusicChanges, lastMusicChange, noteMusicChanged } from "./musicChanged";
+import { relayGroups } from "./sonosRelayNowPlaying";
 import { noteVoiceNames } from "./voiceVocabulary";
 import { heldSpotifyNow, holdSpotifyPlayback } from "./playbackHold";
 import { getHouseholdPlaylists, mergeHouseholdPlaylists } from "./householdPlaylists";
 import { getPlaylistPeople } from "./playlistTags";
+import type { SpotifyLane } from "./spotifyLimit";
 import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType, type PlayBody } from "./musicSearch";
 
 const PLAYER_FRESH_MS = 2_500;
@@ -114,7 +118,6 @@ export interface MusicState {
   playlists: MusicPlaylist[];
 }
 
-const playerCache = new Map<number, { at: number; value: Promise<Pick<MusicState, "nowPlaying" | "speakers">> }>();
 const playlistCache = new Map<number, { at: number; playlists: MusicPlaylist[] }>();
 const commandTimes = new Map<number, number[]>();
 /** What a picked result plays, remembered briefly so tapping it again doesn't re-read it from Spotify. */
@@ -143,73 +146,257 @@ const bumpPlaylists = (householdId: number) => playlistGeneration.set(householdI
 export function forgetPlaylistList(householdId: number): void {
   bumpPlaylists(householdId);
   playlistCache.delete(householdId);
+  playlistFailures.delete(householdId);
+  playlistLoads.delete(householdId);
 }
 
 /** Drops only what's-playing's short cache, so the next look asks Spotify. */
 export function forgetPlayerCache(householdId: number): void {
-  playerCache.delete(householdId);
+  playerLooks.delete(householdId);
 }
 
 export function forgetMusicCache(householdId: number): void {
   bumpPlaylists(householdId);
-  playerCache.delete(householdId);
   playlistCache.delete(householdId);
+  playlistFailures.delete(householdId);
+  playlistLoads.delete(householdId);
+  for (const kept of [playerLooks, speakerLooks, lastPlayer, lastSpeakers]) kept.delete(householdId);
+  forgetMusicChanges(householdId);
   commandTimes.delete(householdId);
   for (const key of playBodyCache.keys()) if (key.startsWith(`${householdId}|`)) playBodyCache.delete(key);
 }
 
-async function loadPlaylists(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicPlaylist[]> {
+async function loadPlaylists(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore, lane: SpotifyLane = "background"): Promise<MusicPlaylist[]> {
   const cached = playlistCache.get(householdId);
   if (cached && Date.now() - cached.at < PLAYLISTS_FRESH_MS) return cached.playlists;
   const generation = playlistGeneration.get(householdId) ?? 0;
   try {
-    const body = await spotifySession(householdId, config, store).request("GET", `/me/playlists?limit=${PLAYLIST_LIMIT * 2}`);
+    const body = await spotifySession(householdId, config, store, lane).request("GET", `/me/playlists?limit=${PLAYLIST_LIMIT * 2}`);
     // Plus the ones a parent added by link, with spoken names and whose each is (Settings → Music → Playlists).
     const [rows, people] = await Promise.all([getHouseholdPlaylists(householdId), getPlaylistPeople(householdId)]);
     const playlists = mergeHouseholdPlaylists(parsePlaylists(body, PLAYLIST_LIMIT), rows, people);
-    if ((playlistGeneration.get(householdId) ?? 0) === generation) playlistCache.set(householdId, { at: Date.now(), playlists });
+    if ((playlistGeneration.get(householdId) ?? 0) === generation) {
+      playlistCache.set(householdId, { at: Date.now(), playlists });
+      playlistFailures.delete(householdId);
+    }
     return playlists;
   } catch (error) {
+    if ((playlistGeneration.get(householdId) ?? 0) === generation) playlistFailures.set(householdId, { at: Date.now(), error });
     // Playlists are a nice-to-have; keep showing the last list we had.
     if (cached) return cached.playlists;
     throw error;
   }
 }
 
+/** A failed read of the list isn't tried again by a screen's polling for this long. */
+const PLAYLISTS_RETRY_MS = 60_000;
+const playlistFailures = new Map<number, { at: number; error: unknown }>();
+const playlistLoads = new Map<number, Promise<MusicPlaylist[]>>();
+
+/** The list for showing: one read at a time per household, and a failure is left alone for a minute. */
+function playlistsToShow(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicPlaylist[]> {
+  const failed = playlistFailures.get(householdId);
+  if (failed && Date.now() - failed.at < PLAYLISTS_RETRY_MS) {
+    const known = playlistCache.get(householdId)?.playlists;
+    return known ? Promise.resolve(known) : Promise.reject(failed.error);
+  }
+  const running = playlistLoads.get(householdId);
+  if (running) return running;
+  const load = loadPlaylists(householdId, config, store).finally(() => { if (playlistLoads.get(householdId) === load) playlistLoads.delete(householdId); });
+  playlistLoads.set(householdId, load);
+  return load;
+}
+
+/** The household's name for a playlist it already read; never asks Spotify. */
+export function knownPlaylistName(householdId: number, playlistId: string): string | null {
+  return playlistCache.get(householdId)?.playlists.find(item => item.id === playlistId)?.name ?? null;
+}
+
+// ── One shared look at the player ────────────────────────────────────────────
+// Every screen, voice and Settings read the same look, one request at a time
+// per household. Until 2026-12-29 the screens asked every 4 s, day and night,
+// and each time cost two Spotify calls (the player and the speaker list):
+// about 1,800 an hour for the kitchen alone, and Spotify answered 429. How old
+// a look may be now depends on who asks and what's going on; anything HomeHub
+// itself changes, and anything the wall screen app's relay sees change on the
+// speakers, is looked at again right away.
+
+export const MUSIC_POLL = {
+  /** A person or voice is about to act on it. */
+  freshMs: PLAYER_FRESH_MS,
+  /** A screen in use, while Spotify plays / while it doesn't. */
+  playingMs: 10_000,
+  stoppedMs: 20_000,
+  /** A screen nobody has touched for a while. */
+  playingIdleMs: 30_000,
+  stoppedIdleMs: 60_000,
+  /** Just after something changed: Spotify takes a moment to notice, so look again soon, for this long. */
+  settleMs: 3_000,
+  settleForMs: 12_000,
+  /** The speaker list changes far less often than the song. */
+  speakersMs: 3 * 60_000,
+  speakersIdleMs: 15 * 60_000,
+  /** The Music tab was just opened, or its places are being picked. */
+  speakersLookMs: 15_000,
+  /** A failed read isn't repeated by polling for this long (a rate limit: for as long as Spotify said). */
+  failedMs: 15_000,
+};
+/** While Spotify can't be asked, the last look stands in: a paused or silent player this long, speakers an hour. */
+const STAND_IN_MS = 15 * 60_000;
+const STAND_IN_SPEAKERS_MS = 60 * 60_000;
+/** A playing song stands in until it would have ended, and this long after. */
+const STAND_IN_AFTER_SONG_MS = 60_000;
+
+export interface MusicLook {
+  /** A screen refreshing by itself: an older look will do. */
+  poll?: boolean;
+  /** With `poll`: nobody has touched that screen for a while. */
+  idle?: boolean;
+  /** With `poll`: someone is choosing a speaker, so the list should be recent. */
+  choosing?: boolean;
+  /** How old the speaker list may be, when it isn't what's asked about (a Pause, lowering the music). */
+  speakersMs?: number;
+}
+
+interface PlayerLook { at: number; value: Promise<MusicNowPlaying | null>; done: boolean; failedAt?: number; settling: boolean; relay: string; change: number }
+interface SpeakersLook { at: number; change: number; value: Promise<MusicSpeaker[]>; failedAt?: number }
+const playerLooks = new Map<number, PlayerLook>();
+const speakerLooks = new Map<number, SpeakersLook>();
+const lastPlayer = new Map<number, { at: number; nowPlaying: MusicNowPlaying | null }>();
+const lastSpeakers = new Map<number, { at: number; speakers: MusicSpeaker[] }>();
+
+/** What the relay sees playing, in short: when it differs from when the player was last looked at, look again. */
+function relaySees(householdId: number): string {
+  return [...relayGroups(householdId)].filter(([, group]) => group.playback === "playing")
+    .map(([leader, group]) => `${leader}=${group.spotifyTrackId ?? ""}`).sort().join("|");
+}
+
+function playerMaxAge(householdId: number, look: PlayerLook, options: MusicLook): number {
+  if (!options.poll) return MUSIC_POLL.freshMs;
+  if (look.settling || look.relay !== relaySees(householdId)) return MUSIC_POLL.settleMs;
+  const now = lastPlayer.get(householdId)?.nowPlaying;
+  if (!now?.isPlaying) return options.idle ? MUSIC_POLL.stoppedIdleMs : MUSIC_POLL.stoppedMs;
+  if (options.idle) return MUSIC_POLL.playingIdleMs;
+  // The next song shows about when it starts, not up to ten seconds in.
+  const left = now.durationMs !== null && now.progressMs !== null ? now.durationMs - now.progressMs : Infinity;
+  return Math.max(MUSIC_POLL.settleMs, Math.min(MUSIC_POLL.playingMs, left + 500));
+}
+
+function lookAtPlayer(householdId: number, session: SpotifySession, options: MusicLook): Promise<MusicNowPlaying | null> {
+  const now = Date.now();
+  const change = lastMusicChange(householdId);
+  const kept = playerLooks.get(householdId);
+  if (kept && kept.change === change.count) {
+    if (kept.failedAt !== undefined ? !!options.poll && now - kept.failedAt < MUSIC_POLL.failedMs : !kept.done || now - kept.at <= playerMaxAge(householdId, kept, options)) return kept.value;
+  }
+  const look: PlayerLook = {
+    at: now, done: false, change: change.count, settling: now - change.at < MUSIC_POLL.settleForMs, relay: relaySees(householdId),
+    value: session.request("GET", "/me/player?additional_types=episode").then(parsePlayer),
+  };
+  playerLooks.set(householdId, look);
+  look.value.then(nowPlaying => {
+    look.done = true;
+    if ((lastPlayer.get(householdId)?.at ?? 0) <= look.at) lastPlayer.set(householdId, { at: look.at, nowPlaying });
+  }, error => {
+    look.done = true;
+    if (error instanceof SpotifyError && error.problem === "unavailable") look.failedAt = Date.now();
+    // Anything else asks nothing of Spotify until it's sorted out (not connected, reconnect), or waits by itself (a limit).
+    else if (playerLooks.get(householdId) === look) playerLooks.delete(householdId);
+  });
+  return look.value;
+}
+
+function lookAtSpeakers(householdId: number, session: SpotifySession, options: MusicLook, playingOn: string | null): Promise<MusicSpeaker[]> {
+  const now = Date.now();
+  const change = lastMusicChange(householdId).speakers;
+  const kept = speakerLooks.get(householdId);
+  if (kept && kept.change === change) {
+    // Playing on a speaker the list doesn't have: something new appeared.
+    const missing = !!playingOn && !!lastSpeakers.get(householdId) && !lastSpeakers.get(householdId)!.speakers.some(speaker => speaker.id === playingOn);
+    const maxAge = !options.poll ? options.speakersMs ?? MUSIC_POLL.freshMs
+      : options.choosing ? MUSIC_POLL.speakersLookMs
+      : missing ? MUSIC_POLL.playingIdleMs
+      : options.idle ? MUSIC_POLL.speakersIdleMs : MUSIC_POLL.speakersMs;
+    if (kept.failedAt !== undefined ? !!options.poll && now - kept.failedAt < MUSIC_POLL.failedMs : now - kept.at <= maxAge) return kept.value;
+  }
+  const look: SpeakersLook = { at: now, change, value: session.request("GET", "/me/player/devices").then(parseSpeakers) };
+  speakerLooks.set(householdId, look);
+  look.value.then(speakers => {
+    // Each speaker's Spotify id, for when a Sonos room later drops out of this list (lib/spotifySpeakerMemory.ts).
+    rememberSpotifySpeakers(householdId, speakers);
+    lastSpeakers.set(householdId, { at: look.at, speakers });
+  }, error => {
+    if (error instanceof SpotifyError && error.problem === "unavailable") look.failedAt = Date.now();
+    else if (speakerLooks.get(householdId) === look) speakerLooks.delete(householdId);
+  });
+  return look.value;
+}
+
+/** The song as it stands now: how far in it is moves on while a look is reused. */
+function movedOn(nowPlaying: MusicNowPlaying | null, at: number): MusicNowPlaying | null {
+  const age = Date.now() - at;
+  if (!nowPlaying?.isPlaying || nowPlaying.progressMs === null || age < 1_000) return nowPlaying;
+  return { ...nowPlaying, progressMs: Math.min(nowPlaying.progressMs + age, nowPlaying.durationMs ?? Infinity) };
+}
+
+/** The list with the player's own word on which speaker is active and how loud (it's the newer of the two). */
+function withActive(speakers: MusicSpeaker[], nowPlaying: MusicNowPlaying | null, playerIsNewer: boolean): MusicSpeaker[] {
+  const active = nowPlaying?.speaker;
+  if (!playerIsNewer || !active || !speakers.some(speaker => speaker.id === active.id)) return speakers;
+  return speakers.map(speaker => (speaker.id === active.id ? { ...speaker, isActive: true, volumePercent: active.volumePercent ?? speaker.volumePercent }
+    : speaker.isActive ? { ...speaker, isActive: false } : speaker));
+}
+
+/** The last look, while Spotify asked for a break and it's still worth showing. */
+function standIn(householdId: number): Pick<MusicState, "nowPlaying" | "speakers"> {
+  const now = Date.now();
+  const player = lastPlayer.get(householdId);
+  const listed = lastSpeakers.get(householdId);
+  const song = player?.nowPlaying;
+  const keep = !song?.isPlaying ? STAND_IN_MS
+    : song.durationMs !== null && song.progressMs !== null ? song.durationMs - song.progressMs + STAND_IN_AFTER_SONG_MS : STAND_IN_AFTER_SONG_MS * 3;
+  return {
+    nowPlaying: player && song && now - player.at < keep ? heldSpotifyNow(householdId, movedOn(song, player.at)) : null,
+    speakers: listed && now - listed.at < STAND_IN_SPEAKERS_MS ? listed.speakers : [],
+  };
+}
+
 /**
  * What the Music tab shows. Never throws: a Spotify problem comes back as
- * `error`, alongside whatever is still worth showing (the last playlists).
+ * `error`, alongside whatever is still worth showing (the last playlists, and
+ * while Spotify's limit is on, the last look). See MusicLook for how recent.
  */
-export async function getMusicState(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicState & { error: SpotifyError | null }> {
-  let cached = playerCache.get(householdId);
-  if (!cached || Date.now() - cached.at > PLAYER_FRESH_MS) {
-    const session = spotifySession(householdId, config, store);
-    const value = (async () => {
-      // Sequential, not parallel: the first call may refresh the token, and the second then reuses it.
-      const player = parsePlayer(await session.request("GET", "/me/player?additional_types=episode"));
-      const speakers = parseSpeakers(await session.request("GET", "/me/player/devices"));
-      // Each speaker's Spotify id, for when a Sonos room later drops out of this list (lib/spotifySpeakerMemory.ts).
-      rememberSpotifySpeakers(householdId, speakers);
-      return { nowPlaying: player, speakers };
-    })();
-    cached = { at: Date.now(), value };
-    playerCache.set(householdId, cached);
-    value.catch(() => { if (playerCache.get(householdId) === cached) playerCache.delete(householdId); });
-  }
+export async function getMusicState(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore, options: MusicLook = {}): Promise<MusicState & { error: SpotifyError | null }> {
+  const session = spotifySession(householdId, config, store);
   try {
-    const { nowPlaying, speakers } = await cached.value;
-    const playlists = await loadPlaylists(householdId, config, store).catch(() => []);
+    // One after the other: the first call may refresh the token, and the second then reuses it.
+    const nowPlaying = await lookAtPlayer(householdId, session, options);
+    const playerAt = lastPlayer.get(householdId)?.at ?? Date.now();
+    const listed = await lookAtSpeakers(householdId, session, options, nowPlaying?.speaker?.id ?? null);
+    const speakers = withActive(listed, nowPlaying, playerAt > (lastSpeakers.get(householdId)?.at ?? 0));
+    const playlists = await playlistsToShow(householdId, config, store).catch(() => []);
     // Words for the next voice transcription to expect (lib/voiceVocabulary.ts).
     noteVoiceNames(householdId, "speakers", speakers.map(speaker => speaker.name));
     if (playlists.length) noteVoiceNames(householdId, "playlists", playlists.flatMap(playlist => [playlist.name, ...(playlist.aliases ?? [])]));
     // A Pause or Play that just worked here stays shown for a few seconds: Spotify takes a moment to notice its own
     // pause, and its answer from before would flip the Music tab back (lib/playbackHold.ts).
-    return { nowPlaying: heldSpotifyNow(householdId, nowPlaying), speakers, playlists, error: null };
+    return { nowPlaying: heldSpotifyNow(householdId, movedOn(nowPlaying, playerAt)), speakers, playlists, error: null };
   } catch (err) {
     const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", err instanceof Error ? err.message : "Spotify request failed");
     // Don't call Spotify again while it's failing; the last list we had is still useful.
-    return { nowPlaying: null, speakers: [], playlists: playlistCache.get(householdId)?.playlists ?? [], error };
+    const known = error.problem === "rate_limited" ? standIn(householdId) : { nowPlaying: null, speakers: [] };
+    return { ...known, playlists: playlistCache.get(householdId)?.playlists ?? [], error };
   }
+}
+
+/**
+ * For a screen: Spotify asking for a break is no problem to show while there's something to show meanwhile.
+ * `limited` says it's on; `problem` stays for everything a person has to know or do.
+ */
+export function calmForScreen<T extends MusicState & { error: SpotifyError | null }>(state: T): T & { limited: boolean } {
+  const limited = state.error?.problem === "rate_limited";
+  const enough = limited && (!!state.nowPlaying || state.speakers.length > 0 || state.playlists.length > 0);
+  return { ...state, error: enough ? null : state.error, limited };
 }
 
 /**
@@ -224,9 +411,9 @@ export async function precheckMusicCommand(householdId: number, command: MusicCo
   if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
     throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
   }
-  const session = spotifySession(householdId, config, store);
+  const session = spotifySession(householdId, config, store, "command");
   if (command.kind === "play" && command.playlistId) {
-    const playlists = await loadPlaylists(householdId, config, store);
+    const playlists = await loadPlaylists(householdId, config, store, "command");
     if (!playlists.some(playlist => playlist.id === command.playlistId)) {
       throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
     }
@@ -248,12 +435,12 @@ export async function spotifyLinksFor(householdId: number, command: RoomPlay, co
     throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
   }
   commandTimes.set(householdId, [...recent, now]);
-  const session = spotifySession(householdId, config, store);
+  const session = spotifySession(householdId, config, store, "command");
   let body: PlayBody;
   if (command.kind === "play") {
     // Resume isn't a thing a speaker's queue can do from nothing: a play here always names a playlist.
     if (!command.playlistId) throw new SpotifyError("not_found", "Nothing to play");
-    const playlists = await loadPlaylists(householdId, config, store);
+    const playlists = await loadPlaylists(householdId, config, store, "command");
     if (!playlists.some(playlist => playlist.id === command.playlistId)) {
       throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
     }
@@ -311,7 +498,7 @@ async function playOn(householdId: number, session: { request: (method: string, 
   } catch (error) {
     if (!(error instanceof SpotifyError) || error.problem !== "no_device") throw error;
     // No speaker named (the screen's current speaker, or a plain Play): the one Spotify last showed, paused.
-    const target = deviceId ?? (await playerCache.get(householdId)?.value.catch(() => null))?.nowPlaying?.speaker?.id ?? null;
+    const target = deviceId ?? lastPlayer.get(householdId)?.nowPlaying?.speaker?.id ?? null;
     if (!target) throw error;
     // The wake and second play cost a command of their own, so a made-up speaker can't double the calls.
     takeCommandSlot(householdId);
@@ -346,13 +533,13 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
   takeCommandSlot(householdId);
   const now = Date.now();
 
-  const session = spotifySession(householdId, config, store);
+  const session = spotifySession(householdId, config, store, "command");
   switch (command.kind) {
     case "play": {
       let body: PlayBody | undefined;
       if (command.playlistId) {
         // Only the household's own playlists, as listed on the screen.
-        const playlists = await loadPlaylists(householdId, config, store);
+        const playlists = await loadPlaylists(householdId, config, store, "command");
         if (!playlists.some(playlist => playlist.id === command.playlistId)) {
           throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
         }
@@ -400,5 +587,5 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
   if (command.kind === "pause") holdSpotifyPlayback(householdId, false);
   else if (command.kind === "play" || command.kind === "play_item" || command.kind === "transfer") holdSpotifyPlayback(householdId, true);
   // The next look at the player should show the change, not a cached copy.
-  playerCache.delete(householdId);
+  noteMusicChanged(householdId, { speakers: command.kind === "play" || command.kind === "play_item" || command.kind === "transfer" });
 }
