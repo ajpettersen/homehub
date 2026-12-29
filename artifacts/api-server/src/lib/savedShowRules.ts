@@ -12,6 +12,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 export const SHOW_KEEP_DAYS = 14;
 export const SHOWS_MAX = 30;
+/** New pregame shows saved per household and day, deleted ones included: a paired screen's made-up requests can't crowd out the real ones. */
+export const GAME_SHOWS_PER_DAY = 3;
 /** A saved show's sound, together: about 5½ minutes. Lines past it are kept as captions. */
 export const SHOW_AUDIO_MAX = 4 * 1024 * 1024;
 /** One line's sound: about 20 seconds. Longer is kept as words only. */
