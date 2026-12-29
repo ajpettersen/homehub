@@ -1,3 +1,4 @@
+import { gymIdleAt } from "../lib/gymHours";
 import { Router } from "express";
 import { eq } from "drizzle-orm";
 import { db, kioskPhotosTable, kioskSettingsTable } from "@workspace/db";
@@ -133,7 +134,8 @@ router.post("/kiosk/gym/unlock", requireWorkoutScreen, async (req, res) => {
     const result = await unlockGymScreen(screen.id, scope.householdId, req.body?.pin);
     req.log.info({ event: "gym_unlock", outcome: result }, "Gym screen unlock");
     if (result === "ok") {
-      res.json({ ok: true, remainingMs: GYM_UNLOCK_MS });
+      const now = Date.now();
+      res.json({ ok: true, remainingMs: gymIdleAt(now) - now });
       return;
     }
     if (result === "locked") { res.status(429).json({ error: "Too many wrong PINs. Try again in 15 minutes." }); return; }
