@@ -86,6 +86,19 @@ for (const theme of THEMES) {
   }
 }
 assert.ok(PHOTO_GLASS.light.blurPx < 40 && PHOTO_GLASS.dark.blurPx < 40 && PHOTO_GLASS.light.alpha <= 0.78, "over a photo the cards blur it far less than the ordinary glass (40 px), so the photo shows");
+// The gym screen's light look (index.css [data-kiosk-light]): nothing blurs or tones down the photo behind a card, so
+// its cards must be solid enough to read on pure black and pure white.
+const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+const lightLook = css.slice(css.indexOf("[data-kiosk-light] [data-kiosk-root]"));
+for (const [mode, name] of [["light", "--kiosk-glass"], ["dark", "--kiosk-glass-dark"]]) {
+  const alpha = Number(new RegExp(`${name}: ([\\d.]+) !important`).exec(lightLook)?.[1]);
+  assert.ok(alpha > 0.5 && alpha <= 1, `the light look sets ${name}`);
+  for (const theme of THEMES) for (const gray of [0, 1]) {
+    const card = overGray(theme[mode].background, alpha, gray);
+    for (const color of ["foreground", "mutedForeground", "primary"]) check(`${theme.name} ${mode} ${color} on a light-look card over ${gray ? "white" : "black"}`, theme[mode][color], card);
+  }
+}
+assert.match(lightLook, /\[class\*="backdrop-blur"\] \{ backdrop-filter: none; \}/, "the light look blurs nothing");
 assert.deepEqual(failures, [], `Too little contrast:\n${failures.join("\n")}`);
 
 assert.equal(hslTriple("#FF0000"), "0 100% 50%");

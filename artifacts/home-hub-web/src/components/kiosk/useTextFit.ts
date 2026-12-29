@@ -52,21 +52,23 @@ export function useMeasured(ref: React.RefObject<HTMLElement | null>, key: strin
 /**
  * useMeasured for lists drawn at several widths at once (the gym screen's workout cards and their headers, each
  * measured at a ladder of widths it may be drawn at): each measurer's children's heights, by its id
- * (`boxes.current[id]`), read after layout. Null until every one has been read for this `key`.
+ * (`boxes.current[id]`), read after layout. Null until every one has been read for this `key`, then not read again
+ * until the key changes: it must name everything the boxes are drawn from. (There can be thousands of rows, and
+ * reading them on every tap is what made the gym tablet slow to answer one.)
  */
 export function useMeasuredLists(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, number[]> | null {
   const fonts = useFontsReady();
   const fullKey = `${key}|${ids.join(",")}|${fonts}`;
   const [read, setRead] = useState<{ key: string; heights: Record<number, number[]> } | null>(null);
   useLayoutEffect(() => {
+    if (read?.key === fullKey) return;
     const heights: Record<number, number[]> = {};
     for (const id of ids) {
       const box = boxes.current?.[id];
       if (!box) return;
       heights[id] = [...box.children].map(child => (child as HTMLElement).offsetHeight);
     }
-    setRead(old => old && old.key === fullKey && ids.every(id => old.heights[id]?.length === heights[id].length && old.heights[id].every((height, i) => height === heights[id][i]))
-      ? old : { key: fullKey, heights });
+    setRead({ key: fullKey, heights });
   });
   return read && read.key === fullKey ? read.heights : null;
 }
@@ -75,20 +77,21 @@ export function useMeasuredLists(boxes: React.RefObject<Record<number, HTMLEleme
  * Whether a word is too wide for its line in each box (`ids` in `boxes`): true where some text's longest word is
  * wider than the room its element has, so the browser breaks it in the middle (the boxes wrap with break-words, so
  * their heights stay true; the words are measured with a canvas in each element's own font). Null until measured
- * for `key`.
+ * for `key`, then not measured again until it changes, as useMeasuredLists.
  */
 export function useMeasuredOverflow(boxes: React.RefObject<Record<number, HTMLElement | null>>, ids: number[], key: string): Record<number, boolean> | null {
   const fonts = useFontsReady();
   const fullKey = `${key}|${ids.join(",")}|${fonts}`;
   const [read, setRead] = useState<{ key: string; over: Record<number, boolean> } | null>(null);
   useLayoutEffect(() => {
+    if (read?.key === fullKey) return;
     const over: Record<number, boolean> = {};
     for (const id of ids) {
       const box = boxes.current?.[id];
       if (!box) return;
       over[id] = wordTooWide(box);
     }
-    setRead(old => old && old.key === fullKey && ids.every(id => old.over[id] === over[id]) ? old : { key: fullKey, over });
+    setRead({ key: fullKey, over });
   });
   return read && read.key === fullKey ? read.over : null;
 }

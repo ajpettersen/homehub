@@ -115,20 +115,23 @@ export default function GymPreviewFrame() {
     return withBest(list, workoutId, exerciseId, best);
   }, data.kids.map(workout => kidSets[workout.id] ?? workout));
   return (
-    <KioskGymScreen
-      state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, kids, problem: null, weather: sampleWeather(night) }}
-      music={sampleMusic(data.room)}
-      photoPath="/api/household/kiosk-photo"
-      preview
-      startResting={view === "rest"}
-      onUnlock={onUnlock}
-      onLock={lockNow}
-      onToggle={onToggle}
-      onKidSet={onKidSet}
-      onKidScore={onKidScore}
-      onUndoScore={onUndoScore}
-      onTouch={nothing}
-      onRest={nothing}
-    />
+    // The tablet's own light look (pages/KioskEntry.tsx), so the preview shows what the gym sees.
+    <div data-kiosk-light className="contents">
+      <KioskGymScreen
+        state={{ look: data.look, pinSet: data.pinSet || view === "locked", locked, today: locked ? null : today, kids, problem: null, weather: sampleWeather(night) }}
+        music={sampleMusic(data.room)}
+        photoPath="/api/household/kiosk-photo"
+        preview
+        startResting={view === "rest"}
+        onUnlock={onUnlock}
+        onLock={lockNow}
+        onToggle={onToggle}
+        onKidSet={onKidSet}
+        onKidScore={onKidScore}
+        onUndoScore={onUndoScore}
+        onTouch={nothing}
+        onRest={nothing}
+      />
+    </div>
   );
 }

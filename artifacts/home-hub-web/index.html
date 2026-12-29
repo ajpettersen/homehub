@@ -30,9 +30,14 @@
         document.getElementById("apple-status-bar").setAttribute("content", "black-translucent");
       }
     </script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+      // The app's Inter, from Google. The wall and gym screens wear their own bundled fonts (lib/kioskClockFonts.ts),
+      // so they don't hold their first paint for a stylesheet from another site.
+      if (!/\/kiosk\/?$/.test(location.pathname)) {
+        document.write('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+          + '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">');
+      }
+    </script>
   </head>
   <body>
     <!-- HomeHub's splash before any script runs (React replaces it; components/brand/BrandedSplash.tsx

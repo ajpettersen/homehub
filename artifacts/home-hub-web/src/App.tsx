@@ -9,6 +9,7 @@ import { themeBackdropStyle } from '@/lib/kioskBackgrounds';
 import { cachedThemeId, themeById } from '@/lib/themes';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
 import { setConnectionsClient } from '@/lib/connectionHealth';
+import { cachedKioskRole } from '@/lib/kioskRole';
 
 // Each entry point is its own chunk: the wall screen (/kiosk) downloads only
 // itself, and the signed-in app never downloads the wall screen. A chunk that
@@ -18,10 +19,14 @@ import { setConnectionsClient } from '@/lib/connectionHealth';
 // kitchen wall screen, or a gym's workout screen.
 const loadKiosk = () => import('@/pages/KioskEntry');
 const isWallScreenPath = /\/kiosk\/?$/.test(window.location.pathname);
-// Start the wall screen's download at once, not when React first draws it.
+// Start the wall screen's download at once, not when React first draws it: only the page this screen showed last
+// time. The kitchen's is about 700 kB of script, which a small gym tablet would spend seconds running for nothing.
+// A screen that doesn't know its role yet (just paired, or never) loads its page once the server has said.
 if (isWallScreenPath) {
   void loadKiosk().catch(() => undefined);
-  void import('@/pages/Kiosk').catch(() => undefined);
+  const role = cachedKioskRole();
+  if (role === 'workout') void import('@/pages/WorkoutScreen').catch(() => undefined);
+  else if (role === 'home') void import('@/pages/Kiosk').catch(() => undefined);
 }
 const Kiosk = lazyPage(loadKiosk);
 const SignedInApp = lazyPage(() => import('@/SignedInApp'));
