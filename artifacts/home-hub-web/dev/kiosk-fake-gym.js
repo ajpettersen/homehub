@@ -30,6 +30,7 @@
 //                      workouts end in one scored game (basketball, baseball, a beanbag toss)
 //                      · "sections-many" the same with 9 exercises in Weights, mixed sets and reps, long names
 //   window.__gymFakeSections = {"101:warmup": "2026-01-05T12:00:00Z"}  parts that start checked off
+//   window.__gymFakeBuild = "a"  the server's web build: change it and an untouched screen reloads (lib/gymPlace.ts)
 //   window.__gymFakeCheckFails = true  a check can't be saved (503): "Not saved yet. Trying again…"
 //   window.__gymFakeScores = false  no exercise keeps score (to compare "bests" without its chips)
 //   window.__gymFakeScores = true   every kid's exercise keeps score (highest, fastest or longest), in any mode; scores save in
@@ -422,7 +423,7 @@
     // ── the screen (/kiosk) ──
     if (path === "/api/kiosk/screen") return json(200, { id: "fake-gym", name: "Sport Court", role: "workout" });
     if (path === "/api/kiosk/gym/lock" && method === "GET") {
-      return json(200, { pinSet: pinSet(), locked: pinSet() && state.locked, remainingMs: pinSet() && !state.locked ? 600_000 : null, unlockMs: 600_000, ...look() });
+      return json(200, { pinSet: pinSet(), locked: pinSet() && state.locked, remainingMs: pinSet() && !state.locked ? 600_000 : null, unlockMs: 600_000, buildId: window.__gymFakeBuild ?? null, ...look() });
     }
     if (path === "/api/kiosk/gym/unlock") {
       if (!pinSet()) return json(200, { ok: true, remainingMs: null });

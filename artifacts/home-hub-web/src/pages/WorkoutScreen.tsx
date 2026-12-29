@@ -6,9 +6,12 @@ import { memberAvatarsKey } from "@/lib/memberAvatars";
 import { isWallScreenApp, signedInToApp } from "@/lib/wallScreen";
 import { gymWeatherOf, stillHereWhen, type GymLook, type GymToday, type GymWeather, type GymWorkout, type GymExercise } from "@/lib/gymScreen";
 import {
-  afterTap, scoreAnswerOf, setAnswerOf, withAnswer, withBest,
+  afterTap, onKidBest, onKidFinished, scoreAnswerOf, setAnswerOf, withAnswer, withBest,
   type GymKidExercise, type GymKidWorkout, type GymKidsToday, type ScoreAnswer, type SetAnswer,
 } from "@/lib/gymKids";
+import { PLACE_KEY, gymPlace, gymReloadDue, placeText } from "@/lib/gymPlace";
+import { overlayUp } from "@/lib/kioskCelebrate";
+import { RELOADED_AT_KEY, runningBuild } from "@/lib/kioskVersionReload";
 import { KioskGymScreen, type GymScreenState } from "@/components/kiosk/KioskGymScreen";
 import { ExitContext } from "@/components/kiosk/KioskHoldToExit";
 import type { MusicSource } from "@/components/kiosk/KioskMusic";
@@ -33,7 +36,7 @@ const WEATHER_MS = 15 * 60_000;
 const DEFAULT_LOOK: GymLook = { background: null, photoVersion: null, theme: null, clockFont: null, display: null };
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-interface LockAnswer extends GymLook { pinSet: boolean; locked: boolean; remainingMs: number | null }
+interface LockAnswer extends GymLook { pinSet: boolean; locked: boolean; remainingMs: number | null; buildId?: string | null }
 
 /** Tells /kiosk (KioskEntry) to check this screen's role again now. */
 function roleMayHaveChanged() {
@@ -74,6 +77,32 @@ export default function WorkoutScreen() {
     setToday(null);
   }, []);
 
+  // A new version of HomeHub: this page reloads for it, on an answer that names it (so the server is there), when
+  // nobody is using the screen (lib/gymPlace.ts). Music plays on the speakers, so it goes on.
+  const build = useRef<string | null>(null);
+  const unsaved = useRef(false);
+  const cheeredAt = useRef<number | null>(null);
+  useEffect(() => {
+    const cheered = () => { cheeredAt.current = Date.now(); };
+    const stops = [onKidFinished(cheered), onKidBest(cheered)];
+    return () => stops.forEach(stop => stop());
+  }, []);
+  const pickUpVersion = useCallback((latest: string | null | undefined) => {
+    build.current = runningBuild(build.current, latest);
+    const now = Date.now();
+    let lastReloadAt: number | null = null;
+    try { lastReloadAt = Number(localStorage.getItem(RELOADED_AT_KEY)) || null; } catch { /* blocked */ }
+    if (!gymReloadDue({
+      running: build.current, latest, now, lastTouch: gymPlace.lastTouch, lastReloadAt,
+      padUp: overlayUp(), unsaved: unsaved.current, cheeredAt: cheeredAt.current,
+    })) return;
+    try {
+      localStorage.setItem(RELOADED_AT_KEY, String(now));
+      sessionStorage.setItem(PLACE_KEY, placeText(gymPlace, now));
+    } catch { return; /* nothing kept: a reload could loop, and would lose the place */ }
+    window.location.reload();
+  }, []);
+
   const loadLock = useCallback(async () => {
     try {
       const response = await fetch("/api/kiosk/gym/lock", { cache: "no-store", credentials: "include" });
@@ -83,11 +112,12 @@ export default function WorkoutScreen() {
       setLock(answer);
       setLockProblem(null);
       if (answer.locked) setToday(null);
+      pickUpVersion(answer.buildId);
     } catch {
       // Keep what we had; with nothing yet, the workouts say so.
       setLockProblem("Couldn't reach HomeHub. Trying again in a minute.");
     }
-  }, []);
+  }, [pickUpVersion]);
 
   const open = !!lock && !lock.locked;
   // Checks saved so far: a reading that left before one was saved is out of date, and asked again.
@@ -213,6 +243,8 @@ export default function WorkoutScreen() {
       setToday(current => current && savedToday(current, workoutId, saved));
     }, []),
   });
+
+  unsaved.current = checks.unsaved;
 
   // A kid's set: shown done (or not) at once, then as the server has it. Only the last set waits for the server,
   // since it pays the stars; the card says "Great job!" once the server says it did (components/kiosk/KioskGymKidParts.tsx).

@@ -10,6 +10,7 @@ import { Check, Dumbbell, Lock } from "lucide-react";
 import { GHOST_TAP_MS, swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { defaultKind, peopleText, workoutsOfKind, type GymToday, type GymWorkoutKind } from "@/lib/gymScreen";
 import { sectioned, unsectioned } from "@/lib/gymChecks";
+import { gymPlace, type GymPlace } from "@/lib/gymPlace";
 import type { GymSection } from "@/lib/gymSections";
 import type { GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymCards } from "./KioskGymCards";
@@ -24,13 +25,15 @@ const QUIET = "text-foreground/75";
 /** A part's check is seen this long before the next part comes: laying that out takes a slow tablet a moment. */
 const MOVE_ON_MS = 250;
 
-export function KioskGymWorkouts({ today, kids, kind, onCheck, checkLine = null, onKidSet, onOpenLock }: {
+export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, checkLine = null, onKidSet, onOpenLock }: {
   /** Today's workouts for the screen's people (Settings → Wall screen → Screens), in the server's order; null while locked. */
   today: GymToday | null;
   /** The kids' workouts today, oldest first (open while locked). */
   kids: GymKidWorkout[];
   /** The tab on screen; null: the one the workouts open to. */
   kind: GymWorkoutKind | null;
+  /** The part that was picked before a reload. */
+  startAt?: GymPlace["picked"];
   /** Checks a part of a parents' workout off, or takes it back. */
   onCheck: OnCheck;
   /** What to say about saving the checks, if anything. */
@@ -42,7 +45,11 @@ export function KioskGymWorkouts({ today, kids, kind, onCheck, checkLine = null,
 }) {
   const [areaRef, area] = useBoxSize<HTMLDivElement>();
   // What someone picked: a workout (when there are several) and a part of it. Nothing: the next to do.
-  const [picked, setPicked] = useState<{ workoutId: string; section: GymSection | null } | null>(null);
+  const [picked, setPicked] = useState<GymPlace["picked"]>(startAt);
+  useEffect(() => {
+    gymPlace.picked = picked;
+    return () => { gymPlace.picked = null; };
+  }, [picked]);
   const shown = kind ?? (today ? defaultKind(today.workouts) : null) ?? "workout";
   const shownKids = shown === "workout" ? kids : [];
   const parents = useMemo(() => (today && today.people.length > 0 ? workoutsOfKind(today.workouts, shown).map(shown === "run" ? unsectioned : sectioned) : []), [today, shown]);

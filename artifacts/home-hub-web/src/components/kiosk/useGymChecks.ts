@@ -168,6 +168,8 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
   return {
     today: today && withPending(today, pending),
     onCheck,
+    /** A check is still to be saved (not one the server can't keep yet: that would hold a new version off for good). */
+    unsaved: Object.values(pending?.items ?? {}).some(item => !item.quiet),
     /** What to say about saving, if anything. */
     line: notSavedYet(pending) ? "Not saved yet. Trying again." : refused ? "That workout changed, so that check wasn't saved."
       : missed ? "An earlier day's check didn't save. Mark it in the app." : null,

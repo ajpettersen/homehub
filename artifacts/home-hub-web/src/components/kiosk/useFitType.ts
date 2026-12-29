@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useFontsReady } from "./useTextFit";
 
 /** A way to lay the box out, set on it directly. `weight`: how much its type counts for (1 unless given). */
-export interface Arrangement { apply: (box: HTMLElement) => void; weight?: number }
+export interface Arrangement { apply: (box: HTMLElement) => void; weight?: number; /** No larger type than this can hold (worked out, not looked at), px. */ most?: number }
 
 /** Changing the layout has to earn it: the one on screen counts this much more. */
 const STAY = 1.05;
@@ -73,7 +73,7 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
         for (const at of order) {
           const weight = (tries[at].weight ?? 1) * (at === stay ? STAY : 1);
           // The least that beats the best so far: most ways are out after one look.
-          let low = Math.max(min, Math.floor(best.score / weight) + 1), high = max;
+          let low = Math.max(min, Math.floor(best.score / weight) + 1), high = Math.min(max, tries[at].most ?? max);
           if (low > high) continue;
           tries[at].apply(box);
           if (!holds(low)) continue;

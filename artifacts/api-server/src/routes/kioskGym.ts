@@ -13,6 +13,7 @@ import {
   unlockGymScreen,
   withGymSettings,
 } from "../lib/gymScreen";
+import { webBuildId } from "../lib/webBuildId";
 import { gymMusicView, gymPlaceName, parseGymMusicAction } from "../lib/gymMusic";
 import { SlidingWindowLimiter } from "../lib/voiceLimits";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
@@ -93,7 +94,10 @@ async function wallBackground(householdId: number): Promise<{ background: string
   return { background: resolveKioskBackground(background, !!photo), photoVersion: photo ? String(photo.updatedAt.getTime()) : null };
 }
 
-/** Whether the screen is locked, and how it looks (light/dark, theme, clock font, background). No workouts, no music. */
+/**
+ * Whether the screen is locked, how it looks (light/dark, theme, clock font, background), and which web build this
+ * server hands out (lib/webBuildId.ts): when that changes the screen reloads once idle. No workouts, no music.
+ */
 router.get("/kiosk/gym/lock", requireWorkoutScreen, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const scope = getKioskScope(res);
@@ -111,7 +115,7 @@ router.get("/kiosk/gym/lock", requireWorkoutScreen, async (req, res) => {
       wallBackground(scope.householdId),
     ]);
     const state = gymLockState(screen.id, settings);
-    res.json({ ...state, unlockMs: GYM_UNLOCK_MS, display, theme, clockFont, ...look });
+    res.json({ ...state, unlockMs: GYM_UNLOCK_MS, buildId: webBuildId(), display, theme, clockFont, ...look });
   } catch (err) {
     req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to read the gym screen's lock");
     res.status(500).json({ error: "Internal server error" });

@@ -241,7 +241,10 @@ try {
 
   // --- Locked: no workouts (nor their people's photos); the music stays open ---------------
   {
+    const { setWebBuildIdForTest } = await import("../src/lib/webBuildId");
+    setWebBuildIdForTest("build-1");
     const lock = ok(await call("GET", "/kiosk/gym/lock", undefined, gym), 200, "lock state");
+    assert.equal(lock.buildId, "build-1", "the web build, so the screen can pick up a new one");
     assert.deepEqual([lock.pinSet, lock.locked], [true, true]);
     assert.equal("workouts" in lock || "people" in lock, false, "the lock view carries no workout data");
     for (const url of ["/kiosk/workout/today?timezone=America/Chicago", "/kiosk/gym/avatars", "/kiosk/gym/avatars/1"]) {

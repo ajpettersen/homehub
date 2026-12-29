@@ -47,6 +47,7 @@ import { GymScoreContext, type OnKidSet } from "./KioskGymKidParts";
 import { KioskGymNumberPad } from "./KioskGymNumberPad";
 import { GymWeightContext } from "./KioskGymWeights";
 import { personStyle } from "@/lib/personColors";
+import { PLACE_KEY, gymPlace, placeFrom } from "@/lib/gymPlace";
 import { KioskAvatar } from "./KioskAvatar";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
@@ -132,13 +133,20 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   // Leaving, only where the page offers it (a browser signed in to HomeHub): Exit in the tab bar, or holding the
   // date on the resting screen. Never on the paired tablet.
   const exit = useContext(ExitContext);
-  const [tab, setTab] = useState<GymTab>("workouts");
+  // Reloaded for a new version a moment ago: back where it was (lib/gymPlace.ts), a picked part until the first touch.
+  const [back] = useState(() => {
+    if (preview) return null;
+    try { return placeFrom(sessionStorage.getItem(PLACE_KEY), Date.now()); } catch { return null; }
+  });
+  const backAt = useRef(back?.picked ?? null);
+  useEffect(() => { if (!preview) try { sessionStorage.removeItem(PLACE_KEY); } catch { /* it's old in 2 minutes */ } }, [preview]);
+  const [tab, setTab] = useState<GymTab>(back?.tab ?? "workouts");
   // Tapping the tab you're on draws it again from the top (its pagers back to the first page), like the kitchen.
   const [tabReset, setTabReset] = useState(0);
   // The kind picked by its tab; none: the kind of the first workout not done yet.
-  const [picked, setPicked] = useState<GymWorkoutKind | null>(null);
-  const [resting, setResting] = useState(startResting);
-  const lastTouch = useRef(Date.now());
+  const [picked, setPicked] = useState<GymWorkoutKind | null>(back?.kind ?? null);
+  const [resting, setResting] = useState(back?.resting ?? startResting);
+  const lastTouch = useRef(back?.lastTouch ?? Date.now());
   const isDark = useDark(state.look);
   const keyboardUp = useKeyboardUp();
   const quickMusic = useQuickMusic(resting, music);
@@ -217,9 +225,14 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   }, [state.locked]);
   // The tab on screen stays picked across the minute's reloads, checked off or not; if Harper took its last
   // workout away, the default.
+  // (Not before the parents' workouts have loaded: a kid's would take the place of the tab that was picked.)
+  const settled = state.locked || !!state.today;
   useEffect(() => {
-    if (shown && shown !== picked) setPicked(shown);
-  }, [shown, picked]);
+    if (settled && shown && shown !== picked) setPicked(shown);
+  }, [settled, shown, picked]);
+  useEffect(() => {
+    if (!preview) Object.assign(gymPlace, { tab, kind: picked, resting, lastTouch: lastTouch.current });
+  });
   const tabs: Array<KioskTabItem<GymPlaceId>> = gymBarPlaces(kinds).map(place => ({ ...place, Icon: PLACE_ICONS[place.id] }));
   const active = gymActivePlace(tab, kinds, shown);
 
@@ -259,6 +272,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   };
   const touch = () => {
     lastTouch.current = Date.now();
+    gymPlace.lastTouch = lastTouch.current;
+    backAt.current = null;
     if (!resting) onTouch();
   };
 
@@ -308,7 +323,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
                       ? <KioskGymWorkouts today={null} kids={kids} kind="workout" onCheck={onCheck} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
                       : <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
+                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} startAt={backAt.current} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}

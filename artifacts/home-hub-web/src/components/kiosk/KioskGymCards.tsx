@@ -34,6 +34,8 @@ const TWO_COLUMNS = 0.8;
 /** Lists longer than this may go in two columns, in a card with room for them. */
 const LONG_LIST = 6;
 const TWO_COLUMNS_MIN_WIDTH = 330;
+/** The least an exercise takes, em: one line (leading-snug) and its padding. */
+const ROW_EM = 1.93;
 
 /** The ways `cards` cards may share the page: every number of columns, spare places going to the first card, and the first a bit bigger. */
 function cardLayouts(cards: number, parents: boolean, longest: number) {
@@ -44,9 +46,13 @@ function cardLayouts(cards: number, parents: boolean, longest: number) {
       const spare = rows * columns - cards;
       if (spare >= columns || (columns > 1 && width / columns < CARD_MIN_WIDTH) || (rows > 1 && height / rows < CARD_MIN_HEIGHT)) continue;
       for (const first of parents && cards > 1 ? [1, 1.25, 1.5] : [1]) {
-        for (const lines of longest > LONG_LIST ? [1, 2] : [1]) {
+        const tallest = height * (rows > 1 ? first / (first + rows - 1) : 1);
+        // Two columns only where the widest card has room for them: elsewhere it's the same layout, looked at twice.
+        const widest = width * (rows === 1 ? first / (first + columns - 1) : (spare + 1) / columns);
+        for (const lines of longest > LONG_LIST && widest >= TWO_COLUMNS_MIN_WIDTH ? [1, 2] : [1]) {
           for (const oneLine of [false, true]) {
             ways.push({
+              most: Math.floor(tallest / (Math.ceil(longest / lines) * ROW_EM)),
               weight: (oneLine ? ONE_LINE : 1) * (lines > 1 ? TWO_COLUMNS : 1) * (rows === 1 && width > height ? SIDE_BY_SIDE : 1),
               apply: box => {
                 const share = (count: number, grows: boolean) => Array.from({ length: count }, (_, i) => `minmax(0,${grows && i === 0 ? first : 1}fr)`).join(" ");
@@ -54,8 +60,11 @@ function cardLayouts(cards: number, parents: boolean, longest: number) {
                 box.style.gridTemplateRows = share(rows, rows > 1);
                 (box.firstElementChild as HTMLElement).style.gridColumn = `span ${spare + 1}`;
                 box.style.setProperty("--gym-wrap", oneLine ? "nowrap" : "normal");
-                for (const list of box.querySelectorAll<HTMLElement>("[data-testid=gym-exercises]")) {
-                  const across = lines > 1 && list.childElementCount > LONG_LIST && list.clientWidth >= TWO_COLUMNS_MIN_WIDTH ? 2 : 1;
+                // Every width read before anything is written: reading one after a write lays the whole page out again.
+                const lists = [...box.querySelectorAll<HTMLElement>("[data-testid=gym-exercises]")];
+                const across2 = lists.map(list => lines > 1 && list.childElementCount > LONG_LIST && list.clientWidth >= TWO_COLUMNS_MIN_WIDTH);
+                for (const [i, list] of lists.entries()) {
+                  const across = across2[i] ? 2 : 1;
                   list.style.gridTemplateColumns = `repeat(${across},minmax(0,1fr))`;
                   list.style.gridTemplateRows = `repeat(${Math.max(1, Math.ceil(list.childElementCount / across))},minmax(min-content,3.2em))`;
                 }
