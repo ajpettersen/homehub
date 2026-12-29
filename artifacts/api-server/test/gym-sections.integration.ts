@@ -60,6 +60,7 @@ try {
   for (const sql of before) await admin.query(sql);
   await admin.query(`
     ALTER TABLE workout_exercises DROP COLUMN IF EXISTS section, DROP COLUMN IF EXISTS per_side;
+    ALTER TABLE workouts DROP COLUMN IF EXISTS session_status_changed_at, DROP COLUMN IF EXISTS session_status_tap;
     ALTER TABLE kid_routine_steps DROP COLUMN IF EXISTS once_at_end;
     ALTER TABLE kiosk_gym_settings DROP COLUMN IF EXISTS unlocked_until;
   `);
@@ -98,7 +99,9 @@ try {
   const { default: app } = await import("../src/app");
   const { pool } = await import("@workspace/db");
   const { workoutToday } = await import("../src/lib/workoutReminders");
-  const { forgetGymLocks, unlocksStored } = await import("../src/lib/gymScreen");
+  const { forgetGymLocks, touchGymUnlock, unlockGymScreen, unlocksStored } = await import("../src/lib/gymScreen");
+  const { markSection, tapOf } = await import("../src/lib/workoutSections");
+  const { db } = await import("@workspace/db");
   const { dateInMaintenanceTimeZone } = await import("../src/lib/maintenanceDates");
   closePool = () => pool.end();
   server = app.listen(0);
@@ -177,7 +180,12 @@ try {
     const refused = ok(await check(workout.id, "warmup", true), 503, "a check before 0162");
     assert.equal(refused.code, "not_ready");
     assert.equal(ok(await check(workout.id, "stretch", true), 200, "the last part still completes it").done, true);
+    assert.equal((await rowOf(workout.id)).session_status, "completed", "really saved, not only said");
     assert.equal(ok(await check(workout.id, "stretch", false), 200, "and puts it back").done, false);
+    assert.equal((await rowOf(workout.id)).session_status, "scheduled");
+    // A lost check resent after somebody changed the workout.
+    assert.equal(ok(await check(workout.id, "stretch", true, { ageMs: 60_000, resend: true }), 200, "an old resend").stale, true);
+    assert.equal((await rowOf(workout.id)).session_status, "scheduled");
     ok(await kidPut("early-hoops", hoops), 503, "an end game before 0162");
     ok(await progress(), 503, "progress before 0162");
     for (const set of [1, 2]) ok(await tap(oldKid.id, set), 200, `set ${set} before 0162`);
@@ -214,12 +222,12 @@ try {
     assert.equal(ok(await check(id, "warmup", false), 200, "uncheck").sections[0].checkedAt, null);
     assert.equal((await rowOf(id)).session_status, "scheduled");
     // Stretching completes it with the time of the tap, whatever the others say.
-    const tapped = new Date(Date.now() - 20 * 60_000).toISOString();
-    const last = ok(await check(id, "stretch", true, { at: tapped }), 200, "stretching");
+    const last = ok(await check(id, "stretch", true, { at: "2031-01-01T00:00:00.000Z", ageMs: 20 * 60_000 }), 200, "stretching");
     assert.equal(last.done, true);
     const row = await rowOf(id);
     assert.equal(row.session_status, "completed");
-    assert.equal(row.completed_at?.toISOString(), tapped, "completed when it was tapped");
+    const tapped = row.completed_at!.toISOString();
+    assert.ok(Math.abs(Date.now() - 20 * 60_000 - Date.parse(tapped)) < 10_000, "completed when it was tapped, on the server's clock");
     const api = ok(await call("GET", "/workout-sessions/by-external-id/lift", undefined, "agent"), 200, "the agent reads the checks");
     assert.deepEqual(api.sections, [{ section: "warmup", checkedAt: null }, { section: "weights", checkedAt: null }, { section: "stretch", checkedAt: tapped }]);
     assert.equal(ok(await check(id, "stretch", false), 200, "uncheck stretching").done, false);
@@ -240,6 +248,77 @@ try {
     ok(await check(tomorrow.id, "warmup", true), 404, "only today's");
   }
 
+  // --- A late tap never undoes what someone did after it ---------------------------------------------
+  {
+    const minutes = (n: number) => n * 60_000;
+    /** A tap as the screen sends it, straight to the rule (the screen's daily allowance isn't what's tested). */
+    const late = async (section: "warmup" | "weights" | "stretch" | null, done: boolean, body: object, screenId = "gym") => {
+      const result = await markSection(db, { workoutId: id, section, done, tap: tapOf(body, screenId) });
+      assert.equal(result.kind, "ok");
+      return result as Extract<typeof result, { kind: "ok" }>;
+    };
+    /** When the workout and its parts last changed, moved back: as if time had passed since. */
+    const age = async (n: number) => {
+      await admin.query(`UPDATE "${schema}".workouts SET session_status_changed_at = now() - $2 * interval '1 minute' WHERE id = $1`, [id, n]);
+      await admin.query(`UPDATE "${schema}".workout_section_checks SET changed_at = now() - $2 * interval '1 minute' WHERE workout_id = $1`, [id, n]);
+    };
+    const at = new Date().toISOString();
+    // The check was saved but its answer was lost; a parent reopened it in the app; the screen tries again.
+    await age(60);
+    assert.equal((await late("stretch", true, { at, ageMs: minutes(30) })).stale, false);
+    ok(await call("POST", `/kiosk/workout/${id}/reopen`, { timezone: ZONE }, gym), 200, "back to scheduled");
+    await admin.query(`UPDATE "${schema}".workouts SET session_status = 'completed', completed_at = now() WHERE id = $1`, [id]);
+    await admin.query(`UPDATE "${schema}".workouts SET session_status = 'scheduled', completed_at = NULL WHERE id = $1`, [id]);
+    for (const body of [{ at, ageMs: minutes(31), resend: true }, { at, ageMs: -minutes(90), resend: true }, { at, resend: true }]) {
+      const again = await late("stretch", true, body);
+      assert.deepEqual([again.stale, again.done], [true, false], "the retry changes nothing and says how it is");
+      assert.equal((await rowOf(id)).session_status, "scheduled");
+    }
+    assert.equal((await late(null, true, { at, ageMs: minutes(31), resend: true })).stale, true, "the whole workout's button too");
+    // A new tap still works, and a check that never arrived does when nobody changed anything since.
+    assert.equal((await late("stretch", true, { at: new Date().toISOString(), ageMs: 0 })).done, true);
+    // An uncheck from before the app completed it.
+    ok(await call("POST", `/kiosk/workout/${id}/reopen`, { timezone: ZONE }, gym), 200, "reopen");
+    ok(await call("POST", `/workout-sessions/${id}/complete`, {}), 200, "completed in the app");
+    const undo = await late("stretch", false, { at, ageMs: minutes(5) });
+    assert.deepEqual([undo.stale, undo.done], [true, true]);
+    assert.equal((await late(null, false, { at, ageMs: minutes(5) })).stale, true);
+    assert.equal((await rowOf(id)).session_status, "completed", "the app's completion stands");
+    ok(await call("POST", `/kiosk/workout/${id}/reopen`, { timezone: ZONE }, gym), 200, "reopen again");
+    // Over the network it says so, with the state to show.
+    const answer = ok(await call("POST", `/kiosk/workout/${id}/complete`, { timezone: ZONE, at, ageMs: minutes(5), resend: true }, gym), 200, "a stale complete");
+    assert.deepEqual([answer.stale, answer.done], [true, false]);
+
+    // A part's own check: checked, unchecked by another screen, then the first one's retry.
+    await age(60);
+    assert.equal((await late("weights", true, { at, ageMs: minutes(30) })).sections[1].checkedAt !== null, true);
+    assert.equal((await late("weights", false, { at, ageMs: minutes(10) }, "other")).sections[1].checkedAt, null);
+    const part = await late("weights", true, { at, ageMs: minutes(30), resend: true });
+    assert.deepEqual([part.stale, part.sections[1].checkedAt], [true, null]);
+    assert.equal((await late("weights", true, { at, ageMs: minutes(2), resend: true })).stale, false, "tapped after it: saved late");
+    // Check and uncheck in a row on a slow network: the second isn't taken for older.
+    const t = Date.now();
+    await late("warmup", true, { at: new Date(t).toISOString(), ageMs: 0 });
+    assert.equal((await late("warmup", false, { at: new Date(t + 800).toISOString(), ageMs: 5_000 })).stale, false);
+    // The whole workout saved late (a run) keeps its own time.
+    await age(600);
+    await late(null, true, { at, ageMs: minutes(90), resend: true });
+    assert.ok(Math.abs((await rowOf(id)).completed_at!.valueOf() - (Date.now() - minutes(90))) < 10_000);
+    await late(null, false, { at: new Date().toISOString(), ageMs: 0 });
+
+    // Moved to another day (the app, a push's Tomorrow, the key's PUT): it starts over there.
+    await late("warmup", true, { at: new Date().toISOString(), ageMs: 0 });
+    const day = new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const moved = ok(await put("lift", { ...lift, workoutDate: day }), 200, "the key moves it");
+    assert.equal(moved.id, id);
+    const back = ok(await put("lift", lift), 200, "and back");
+    assert.deepEqual(back.sections.map((state: Section) => state.checkedAt), [null, null, null]);
+    assert.equal((await late("warmup", true, { at, ageMs: minutes(5), resend: true })).stale, true, "a check from before the move stays gone");
+    // The same day again keeps them.
+    await late("warmup", true, { at: new Date().toISOString(), ageMs: 0 });
+    assert.ok(ok(await put("lift", { ...lift, title: "Lower body, again" }), 200, "changed, not moved").sections[0].checkedAt);
+  }
+
   // --- The unlock outlives a restart; locking ends it ----------------------------------------------
   {
     await unlock();
@@ -249,7 +328,28 @@ try {
     ok(await call("POST", "/kiosk/gym/lock", {}, gym), 200, "lock");
     await unlocksStored();
     forgetGymLocks();
-    ok(await check(id, "warmup", true), 423, "locked, after a restart too");
+    ok(await call("GET", `/kiosk/workout/today?timezone=${ZONE}`, undefined, gym), 423, "locked, after a restart too");
+    // A new PIN takes the kept unlock with it, in its own update; one opened with the old PIN is never kept for the new.
+    const until = async () => (await admin.query(`SELECT unlocked_until FROM "${schema}".kiosk_gym_settings WHERE unlocked_until IS NOT NULL`)).rowCount;
+    await unlock();
+    await unlocksStored();
+    assert.equal(await until(), 1);
+    const { rows: [{ pin_hash: old, screen_id: screenId }] } = await admin.query(`SELECT pin_hash, screen_id FROM "${schema}".kiosk_gym_settings WHERE unlocked_until IS NOT NULL`);
+    await admin.query(`UPDATE "${schema}".kiosk_gym_settings SET pin_hash = 'another' WHERE screen_id = $1`, [screenId]);
+    assert.equal(await until(), 0, "cleared by the update that changed the PIN");
+    forgetGymLocks();
+    assert.equal(await unlockGymScreen(screenId, 1, "2468", async () => ({ pinHash: old, place: null })), "ok", "checked against the PIN as it was a moment ago");
+    await unlocksStored();
+    assert.equal(await until(), 0, "not kept: the PIN has changed");
+    await admin.query(`UPDATE "${schema}".kiosk_gym_settings SET pin_hash = $2 WHERE screen_id = $1`, [screenId, old]);
+    // A touch after a lock elsewhere doesn't open it again.
+    forgetGymLocks();
+    await unlock();
+    await unlocksStored();
+    await admin.query(`UPDATE "${schema}".kiosk_gym_settings SET unlocked_until = NULL`);
+    touchGymUnlock(screenId, { pinHash: old, place: null }, Date.now() + 61_000);
+    await unlocksStored();
+    assert.equal(await until(), 0);
   }
 
   // --- Once at the end: the game alone after the last set, the star once ----------------------------
@@ -266,6 +366,11 @@ try {
     // The replace the assistant does each day leaves the setting alone when it isn't said.
     ok(await kidPut("hoops", { ...hoops, exercises: hoops.exercises.map(({ onceAtEnd: _, ...item }) => item) }), 200, "replaced without the flag");
     assert.equal((await kidCard(routine.id)).exercises.some(item => item.atEnd), true, "kept");
+    // Left out, but the only one left in the workout had it: refused, and nothing is changed.
+    ok(await kidPut("hoops", { ...hoops, exercises: [{ text: "Free throws in a minute", icon: "hoop" }] }), 400, "nothing left in the sets");
+    const { steps: _s, exercises: _e, ...rest } = ok(await call("GET", "/routines"), 200, "the app's list").find((item: any) => String(item.id) === String(routine.id));
+    ok(await call("PUT", `/routines/${routine.id}`, { ...rest, steps: [{ text: "Free throws in a minute", icon: "hoop" }] }), 400, "nor through the app");
+    assert.deepEqual((await kidCard(routine.id)).exercises.map(item => !!item.atEnd), [false, true], "still as it was");
     const [one, two] = await Promise.all([tap(routine.id, 3), tap(routine.id, 3)]);
     assert.deepEqual([one.status, two.status], [200, 200]);
     assert.deepEqual([one.body.justFinished, two.body.justFinished].sort(), [false, true], "two taps at once finish it once");

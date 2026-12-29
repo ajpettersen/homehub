@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import { db } from "@workspace/db";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import {
-  ROUTINES_MAX, ROUTINE_KIDS_MAX, copyRoutine, deleteRoutine, listRoutines, parseRoutineInput, saveRoutine, type SaveResult,
+  ONLY_END_GAMES, ROUTINES_MAX, ROUTINE_KIDS_MAX, copyRoutine, deleteRoutine, listRoutines, parseRoutineInput, saveRoutine, type SaveResult,
 } from "../lib/kidRoutines";
 import { deleteScore, listBests } from "../lib/kidExerciseScores";
 import { householdZones } from "../lib/householdClock";
@@ -30,6 +30,7 @@ function sendSave(res: Response, result: SaveResult, created: boolean) {
   else if (result.kind === "noKid") res.status(400).json({ error: "Pick one of this household's kids." });
   else if (result.kind === "tooMany") res.status(400).json({ error: `You can have up to ${ROUTINES_MAX} routines.` });
   else if (result.kind === "needsMigration") res.status(503).json({ error: GYM_NOT_READY });
+  else if (result.kind === "onlyEndGames") res.status(400).json({ error: ONLY_END_GAMES });
   else res.status(404).json({ error: "That routine is gone." });
 }
 

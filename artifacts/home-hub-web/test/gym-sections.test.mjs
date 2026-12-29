@@ -2,7 +2,7 @@
 // tapped, kept in the browser until it's saved, and what each refusal means. And the kids' game at the end
 // (src/lib/gymKids.ts). The parts' own rules are tested in api-server test/gym-sections.test.ts.
 import assert from "node:assert/strict";
-import { checkKey, checkRefusal, noChecks, notSavedYet, retryAfterMs, sectioned, storedChecks, unsectioned, withCheck, withPending } from "../src/lib/gymChecks.ts";
+import { checkKey, checkRefusal, leftUnsaved, noChecks, notSavedYet, retryAfterMs, sectioned, storedChecks, tapFields, unsectioned, withCheck, withPending } from "../src/lib/gymChecks.ts";
 import { afterTap, answerHere, atEndGame, cardWorkout, endGameSet, exercisesNow, setTap, withAnswer } from "../src/lib/gymKids.ts";
 import { GYM_WEIGHTS_SHOWN, restDue } from "../src/lib/gymScreen.ts";
 
@@ -39,6 +39,21 @@ for (const junk of [null, "", "{", "[]", '{"date":"2026-01-15"}', JSON.stringify
   assert.deepEqual(storedChecks(junk, junk && junk.length > 30 ? "2026-01-16" : "2026-01-15"), noChecks(junk && junk.length > 30 ? "2026-01-16" : "2026-01-15"), String(junk));
 }
 assert.deepEqual(storedChecks(JSON.stringify({ date: "2026-01-15", items: { x: { workoutId: "1", section: "legs", done: true, at: AT } } }), "2026-01-15").items, {});
+
+const sent = { ...pending, items: { "1:stretch": { ...item, sent: true } } };
+assert.equal(storedChecks(JSON.stringify(sent), "2026-01-15").items["1:stretch"].sent, true, "a resend is still one after a reload");
+
+// ── what it's sent with: how long ago, by the clock that can't be set when it says longer ──
+const tapMs = Date.parse(AT);
+assert.deepEqual(tapFields(item, tapMs + 5_000), { at: AT, ageMs: 5_000, resend: false });
+assert.deepEqual(tapFields({ ...item, sent: true }, tapMs - 3_600_000, 9_000), { at: AT, ageMs: 9_000, resend: true }, "the tablet's clock was put back");
+assert.equal(tapFields(item, tapMs + 60_000, 9_000).ageMs, 60_000, "asleep, the other one stops");
+
+// ── a check still unsaved when its day ends is said, not dropped without a word ──
+assert.equal(leftUnsaved(JSON.stringify(pending), "2026-01-16"), true);
+assert.equal(leftUnsaved(JSON.stringify(pending), "2026-01-15"), false, "today's is still being tried");
+assert.equal(leftUnsaved(JSON.stringify({ ...pending, items: { a: { ...item, quiet: true } } }), "2026-01-16"), false, "the server wasn't ready for it");
+for (const junk of [null, "{", "[]", '{"date":"2026-01-15"}']) assert.equal(leftUnsaved(junk, "2026-01-16"), false);
 
 // ── a refusal ──
 assert.deepEqual([400, 404, 409].map(status => checkRefusal(status)), ["drop", "drop", "drop"], "it can never be saved");

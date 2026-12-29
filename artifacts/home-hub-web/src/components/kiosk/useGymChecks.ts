@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { playChime } from "@/lib/kioskAudio";
 import {
-  checkKey, checkRefusal, noChecks, notSavedYet, retryAfterMs, storedChecks, withCheck, withPending, type PendingCheck, type PendingChecks,
+  checkKey, checkRefusal, leftUnsaved, noChecks, notSavedYet, retryAfterMs, storedChecks, tapFields, withCheck, withPending, type PendingCheck, type PendingChecks,
 } from "@/lib/gymChecks";
 import type { GymSectionState, GymToday } from "@/lib/gymScreen";
 import type { GymSection } from "@/lib/gymSections";
 
 const STORE = "homehub.gym.checks";
+/** The day (its date) it was noticed that an earlier day's check never saved: said until the next check. */
+const MISSED = "homehub.gym.checks.missed";
 const TIMEOUT_MS = 10_000;
+
+const store = (next: PendingChecks) => {
+  try {
+    if (Object.keys(next.items).length) localStorage.setItem(STORE, JSON.stringify(next));
+    else localStorage.removeItem(STORE);
+  } catch { /* memory still has it */ }
+};
+
+/** The day it is here, as the server writes one. */
+const dayOf = (at: number | string) => new Date(at).toLocaleDateString("en-CA");
 
 /**
  * The parents' checks on the gym screen: shown at once, then saved one at a time. One that can't be saved stays checked,
@@ -28,7 +40,10 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
 }) {
   const [pending, setPending] = useState<PendingChecks | null>(null);
   const [refused, setRefused] = useState(false);
+  const [missed, setMissed] = useState(false);
   const now = useRef<PendingChecks | null>(null);
+  /** When each was tapped, by a clock nobody can set. */
+  const tapped = useRef(new Map<string, number>());
   const sending = useRef(false);
   const due = useRef(new Map<string, number>());
   const timer = useRef<number | undefined>(undefined);
@@ -38,10 +53,7 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
   const keep = useCallback((next: PendingChecks) => {
     now.current = next;
     setPending(next);
-    try {
-      if (Object.keys(next.items).length) localStorage.setItem(STORE, JSON.stringify(next));
-      else localStorage.removeItem(STORE);
-    } catch { /* memory still has it */ }
+    store(next);
   }, []);
 
   const send = useCallback(async (): Promise<void> => {
@@ -57,11 +69,18 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
     sending.current = true;
     const path = item.section ? `sections/${item.section}` : item.done ? "complete" : "reopen";
     let status: number | null = null;
-    let body: { done?: boolean; sections?: GymSectionState[]; code?: string } | null = null;
+    let body: { done?: boolean; sections?: GymSectionState[]; code?: string; stale?: boolean } | null = null;
+    const since = tapped.current.get(item.at);
+    const tap = tapFields(item, Date.now(), since === undefined ? undefined : performance.now() - since);
+    if (!item.sent) {
+      // Marked before it goes, so a reload in the middle still knows.
+      now.current = { ...now.current, items: { ...now.current.items, [key]: { ...item, sent: true } } };
+      store(now.current);
+    }
     try {
       const response = await fetch(`/api/kiosk/workout/${encodeURIComponent(item.workoutId)}/${path}`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ timezone: latest.current.timezone(), done: item.done, at: item.at }), signal: AbortSignal.timeout(TIMEOUT_MS),
+        body: JSON.stringify({ timezone: latest.current.timezone(), done: item.done, ...tap }), signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       status = response.status;
       body = await response.json().catch(() => null);
@@ -76,14 +95,18 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
     };
     if (status !== null && status >= 200 && status < 300) {
       due.current.delete(key);
-      const done = item.section ? body?.done === true : item.done;
+      const done = typeof body?.done === "boolean" ? body.done : item.done;
       latest.current.onSaved(item.workoutId, { done, sections: Array.isArray(body?.sections) ? body.sections : null });
       settle(null);
-      if (item.done && done) void playChime("reminder");
+      // Someone changed it since (in the app, on another screen): theirs stands, and the screen shows it.
+      if (body?.stale) setRefused(true);
+      else if (item.done && done) void playChime("reminder");
     } else {
       const refusal = checkRefusal(status, body?.code);
       if (refusal === "drop") {
         due.current.delete(key);
+        // Its day ended before it could be saved: said on the new day too.
+        if (dayOf(item.at) !== dayOf(Date.now())) try { localStorage.setItem(MISSED, dayOf(Date.now())); } catch { /* said now at least */ }
         settle(null);
         setRefused(true);
         latest.current.reload();
@@ -95,7 +118,7 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
         if (status === 401 || status === 403) latest.current.onUnpaired();
         const quiet = refusal === "quiet";
         due.current.set(key, Date.now() + retryAfterMs(item.tries + 1, quiet));
-        settle({ ...item, tries: item.tries + 1, quiet });
+        settle({ ...item, sent: true, tries: item.tries + 1, quiet });
       }
     }
     void send();
@@ -106,8 +129,13 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
   useEffect(() => {
     if (!date || now.current?.date === date) return;
     let raw: string | null = null;
-    try { raw = localStorage.getItem(STORE); } catch { /* none kept */ }
+    try {
+      raw = localStorage.getItem(STORE);
+      if (leftUnsaved(raw, date)) localStorage.setItem(MISSED, date);
+      setMissed(localStorage.getItem(MISSED) === date);
+    } catch { /* none kept */ }
     due.current.clear();
+    tapped.current.clear();
     keep(storedChecks(raw, date));
   }, [date, keep]);
   useEffect(() => {
@@ -129,7 +157,10 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
     const item: PendingCheck = { workoutId, section, done, at: new Date().toISOString(), tries: 0 };
     const key = checkKey(item);
     due.current.delete(key);
+    tapped.current.set(item.at, performance.now());
     setRefused(false);
+    setMissed(false);
+    try { localStorage.removeItem(MISSED); } catch { /* it goes with the day */ }
     keep({ date, items: { ...(now.current?.date === date ? now.current : noChecks(date)).items, [key]: item } });
     void send();
   }, [date, keep, send]);
@@ -138,7 +169,8 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
     today: today && withPending(today, pending),
     onCheck,
     /** What to say about saving, if anything. */
-    line: notSavedYet(pending) ? "Not saved yet. Trying again." : refused ? "That workout changed, so that check wasn't saved." : null,
+    line: notSavedYet(pending) ? "Not saved yet. Trying again." : refused ? "That workout changed, so that check wasn't saved."
+      : missed ? "An earlier day's check didn't save. Mark it in the app." : null,
   };
 }
 

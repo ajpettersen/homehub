@@ -30,6 +30,8 @@ export interface PendingCheck {
   at: string;
   /** Tries that failed. */
   tries: number;
+  /** It was sent, so the server may have it although no answer came: said with every later try, after a reload too. */
+  sent?: boolean;
   /** The server isn't ready to keep it (before migration 0162): kept here, and nothing said about it. */
   quiet?: boolean;
 }
@@ -47,12 +49,31 @@ export function storedChecks(raw: string | null, date: string): PendingChecks {
     const items: PendingChecks["items"] = {};
     for (const item of Object.values(value.items)) {
       if (typeof item?.workoutId !== "string" || (item.section !== null && !isGymSection(item.section)) || typeof item.done !== "boolean" || typeof item.at !== "string") continue;
-      items[checkKey(item)] = { workoutId: item.workoutId, section: item.section, done: item.done, at: item.at, tries: 0 };
+      items[checkKey(item)] = { workoutId: item.workoutId, section: item.section, done: item.done, at: item.at, tries: 0, ...(item.sent ? { sent: true } : {}), ...(item.quiet ? { quiet: true } : {}) };
     }
     return { date, items };
   } catch {
     return noChecks(date);
   }
+}
+
+/** Whether what was kept is from another day and holds a check that was never saved (one the server wasn't ready for doesn't count). */
+export function leftUnsaved(raw: string | null, date: string): boolean {
+  try {
+    const value = JSON.parse(raw ?? "null") as PendingChecks | null;
+    return !!value && value.date !== date && Object.values(value.items ?? {}).some(item => typeof item?.workoutId === "string" && !item.quiet);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a check is sent with: the tablet's time for it, how long ago that was, and whether it was sent before. The server
+ * works out the real time from the age on its own clock. `since`: ms since the tap by a clock that can't be set
+ * (performance.now), while this page has been open; the longer of the two, so a retry never looks newer than it is.
+ */
+export function tapFields(item: PendingCheck, now: number, since?: number): { at: string; ageMs: number; resend: boolean } {
+  return { at: item.at, ageMs: Math.round(Math.max(now - Date.parse(item.at), since ?? -Infinity)), resend: item.sent === true };
 }
 
 /** A workout with one check made (or taken back): the last part's, or the whole workout's, is its done. */

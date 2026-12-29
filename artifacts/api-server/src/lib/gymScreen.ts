@@ -157,23 +157,32 @@ const known = new Set<string>();
 const storedAt = new Map<string, number>();
 const STORE_EVERY_MS = 60_000;
 
-/** Keeps the unlock in the screen's row, for after a restart. Never throws: before 0162, or on a database hiccup, memory still holds. */
-function storeUnlock(screenId: string, until: number | null): void {
+/**
+ * Keeps the unlock in the screen's row, for after a restart: only while the row still has the PIN it was opened with
+ * (a new or removed PIN clears it in the same update, 0162's trigger), and a touch only while nothing has locked it.
+ * Null closes it. Never throws: before 0162, or on a database hiccup, memory still holds.
+ */
+function storeUnlock(screenId: string, open: { until: number; pinHash: string; touch: boolean } | null): Promise<void> {
   // One at a time, so a "Lock" can't be overtaken by the unlock before it.
-  storing = storing.then(async () => {
-    await db.execute(sql`UPDATE kiosk_gym_settings SET unlocked_until = ${until === null ? null : new Date(until).toISOString()}::timestamptz WHERE screen_id = ${screenId}`);
+  const stored = storing.then(async () => {
+    await db.execute(open
+      ? sql`UPDATE kiosk_gym_settings SET unlocked_until = ${new Date(open.until).toISOString()}::timestamptz
+          WHERE screen_id = ${screenId} AND pin_hash = ${open.pinHash}${open.touch ? sql` AND unlocked_until IS NOT NULL` : sql``}`
+      : sql`UPDATE kiosk_gym_settings SET unlocked_until = NULL WHERE screen_id = ${screenId}`);
   }).catch(() => undefined);
+  storing = stored;
+  return stored;
 }
 let storing: Promise<unknown> = Promise.resolve();
 /** For tests: once every unlock so far is stored. */
 export const unlocksStored = () => storing;
 
-/** Closes an unlock here and in the row. */
-function closeUnlock(screenId: string): void {
+/** Closes an unlock here at once, then in the row (the promise). */
+function closeUnlock(screenId: string): Promise<void> {
   unlocks.delete(screenId);
   storedAt.delete(screenId);
   known.add(screenId);
-  storeUnlock(screenId, null);
+  return storeUnlock(screenId, null);
 }
 const misses = new Map<string, { count: number; lockedUntil: number }>();
 
@@ -183,7 +192,7 @@ const misses = new Map<string, { count: number; lockedUntil: number }>();
  * locks it (lockGymScreen): its PIN and misses are kept.
  */
 export function forgetGymScreen(screenId: string): void {
-  closeUnlock(screenId);
+  void closeUnlock(screenId);
   misses.delete(screenId);
 }
 
@@ -225,16 +234,16 @@ export function touchGymUnlock(screenId: string, settings: GymSettings | null, n
     open.until = gymIdleAt(now);
     if (now - (storedAt.get(screenId) ?? 0) >= STORE_EVERY_MS) {
       storedAt.set(screenId, now);
-      storeUnlock(screenId, open.until);
+      void storeUnlock(screenId, { ...open, touch: true });
     }
     return { ...state, remainingMs: open.until - now };
   }
   return state;
 }
 
-/** "Lock" on the screen: closed at once. */
-export function lockGymScreen(screenId: string): void {
-  closeUnlock(screenId);
+/** "Lock" on the screen: closed at once; the promise is the row's, for after a restart. */
+export function lockGymScreen(screenId: string): Promise<void> {
+  return closeUnlock(screenId);
 }
 
 export function gymPinLocked(screenId: string, now = Date.now()): boolean {
@@ -283,7 +292,7 @@ export async function unlockGymScreen(
     unlocks.set(screenId, { until, pinHash: stored });
     known.add(screenId);
     storedAt.set(screenId, at);
-    storeUnlock(screenId, until);
+    void storeUnlock(screenId, { until, pinHash: stored, touch: false });
     return "ok";
   }
   return gymPinLocked(screenId, now()) ? "locked" : "wrong";
