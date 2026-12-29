@@ -99,7 +99,7 @@ export function KioskGymNumberPad({ label, heading, aside, format, initial = "",
   };
 
   const keyHeight = compact ? "h-14" : "h-16";
-  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 text-3xl font-medium tabular-nums active:bg-muted disabled:opacity-50`;
+  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 ring-1 ring-inset ring-foreground/10 text-3xl font-medium tabular-nums active:bg-muted disabled:opacity-50`;
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/60 p-4 backdrop-blur-md"
       role="dialog" aria-modal="true" aria-label={label} data-kiosk-overlay data-testid="gym-number-pad"

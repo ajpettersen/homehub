@@ -86,7 +86,7 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
         <div className="mb-1.5 flex shrink-0 flex-wrap gap-1.5" role="group" aria-label="Today's workouts">
           {others.map(other => (
             <button key={other.id} type="button" aria-label={`${other.title}${other.done ? ", done" : ""}`} aria-pressed={other.id === workout.id} onClick={() => onPick(other.id, null)}
-              className={`relative flex min-h-12 min-w-0 flex-[1_1_max(4rem,20%)] items-center justify-center rounded-2xl px-1 py-1 text-sm font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60"}`}>
+              className={`relative flex min-h-12 min-w-0 flex-[1_1_max(4rem,20%)] items-center justify-center rounded-2xl px-1 py-1 text-sm font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60 ring-1 ring-inset ring-foreground/20"}`}>
               {other.done && <DoneMark />}
               <span className="min-w-0 break-words">{other.title}</span>
             </button>
@@ -101,7 +101,7 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
             return (
               <button key={state.section} type="button" role="tab" aria-selected={on} onClick={() => onPick(workout.id, state.section)}
                 aria-label={`${SECTION_NAMES[state.section]}${state.checkedAt ? ", done" : ""}`}
-                className={`relative flex h-11 min-w-0 flex-[1_1_clamp(20%,calc((370px_-_100%)*999),45%)] items-center justify-center rounded-xl font-semibold ${big ? "text-lg" : "text-[15px]"} ${on ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground/80 active:bg-muted"}`}>
+                className={`relative flex h-11 min-w-0 flex-[1_1_clamp(20%,calc((370px_-_100%)*999),45%)] items-center justify-center rounded-xl font-semibold ${big ? "text-lg" : "text-[15px]"} ${on ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground/80 ring-1 ring-inset ring-foreground/20 active:bg-muted"}`}>
                 {SECTION_NAMES[state.section]}
                 {state.checkedAt && <DoneMark />}
               </button>

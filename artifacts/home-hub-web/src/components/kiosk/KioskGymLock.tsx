@@ -61,7 +61,7 @@ export function KioskGymLock({ onUnlock, wide, compact, preview = false, parents
   };
 
   const keyHeight = compact ? "h-14" : "h-16";
-  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 text-3xl font-medium tabular-nums active:bg-muted disabled:opacity-50`;
+  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 ring-1 ring-inset ring-foreground/10 text-3xl font-medium tabular-nums active:bg-muted disabled:opacity-50`;
   return (
     <div className="flex h-full min-h-0 items-center justify-center" data-testid="gym-lock">
       <section
