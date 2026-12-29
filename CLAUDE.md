@@ -2502,19 +2502,13 @@ screen) or `workout` (a tablet in the gym). Things to know:
   `lib/gymScreen.ts`: run, jog, treadmill, mile, 5K… in the title, else
   mostly running exercises), never AI. Workouts are today's (the workout
   timezone) for the parents picked for the screen, ordered by scheduled
-  time, else as added. A tab shows every workout of its kind side by side,
-  each whole, with no tapping (AJ doesn't want a tab per person): a glass
-  card with whose, title and every exercise (sets × reps, weight, time,
-  notes). Cards are measured unseen at a ladder of column widths
-  (`columnLadder`), `planCards` gives each the narrowest width at which it's
-  whole, and the tab's type steps down evenly from 20 to 11 px
-  (`GYM_ROW_TYPE`; AJ: "we will be walking right up to it"). Only a workout
-  too long at 11 px pages inside its card; more than five cards across page
-  as groups (`cardGroups`). It opens on the tab of the first workout not
-  done. `gymBarPlaces` is the one place the tabs are built. Done
-  ("Sure?") and Undo work for a planned workout dated today (30 changes a day
-  per screen). There's no timer or set tracking (Harper sets the cadence),
-  and workout notes stay in the app. Nothing is logged about workout contents.
+  time, else as added. A tab shows everyone's workout at once as equal cards
+  (AJ doesn't want a tab per person); see "The parents' workout is in parts"
+  and "Equal cards" below. It opens on the tab of the first workout not
+  done. `gymBarPlaces` is the one place the tabs are built. Checks work for a
+  planned workout dated today, one tap, no "Sure?" (120 changes a day per
+  screen). There's no timer or set tracking for parents (Harper sets the
+  cadence); an exercise's notes are a tap away. Nothing is logged about workout contents.
   **No clock bar** (AJ, 2026-12-24: the gym has a wall clock): the tabs
   start at the top and the "Kiosk mode" label shows in the gap just above the
   tab bar, never over a card. On a browser
@@ -2523,12 +2517,66 @@ screen) or `workout` (a tablet in the gym). Things to know:
   **Resting screen:** the date big, then the weather now and today's high and
   low (`GET /api/kiosk/gym/weather`, workout screens only, open while locked,
   from the cached forecast; only temperature, code, day/night, high and low,
-  never the place, hours or alerts), and the music tile. **Parents' rows** put
-  sets × reps and a short note (≤ 24 letters) after the exercise name when
-  they fit. **A kid's stars** go after their sets, else beside the name, never
-  on their own row. Fakes: `gym=real` / `gym=real-split`, `__gymFakeWeather`.
+  never the place, hours or alerts), and the music tile. **A kid's stars** sit beside the name. Fakes: `gym=real` / `gym=real-split`, `__gymFakeWeather`.
   Every forecast read (`getKioskWeather`) is shared per place and waits a
   minute after a failure (`test:weather-cache`).
+- **The parents' workout is in parts** (owner, 2026-12-29; migration 0162,
+  `lib/gymSections.ts` the same file on both sides, `lib/workoutSections.ts`,
+  `KioskGymSections.tsx`): warmup, weights, finisher, stretch, one at a time,
+  one check each, sets x reps said once (`sectionAmounts`). `section` /
+  `per_side` on `workout_exercises` are read through `to_jsonb`, and worked
+  out by fixed rules when missing (never AI; alternating is not per side).
+  Checks are `workout_section_checks`. The last part's check completes the
+  workout and unchecking reopens it (`markSection`, `POST
+  /api/kiosk/workout/:id/sections/:section`), at the time of the tap. **A late
+  tap never undoes a later change** (`tapOf`, `staleTap`): the screen sends
+  `{at, ageMs, resend}`, and the server compares it with
+  `workouts.session_status_changed_at` (a trigger; other writers need do
+  nothing) or the section row's `changed_at`, and answers `stale` with the
+  current state. A trigger also clears the checks when `scheduled_date`
+  changes.
+- **Checks are never lost quietly** (`lib/gymChecks.ts`, `useGymChecks.ts`):
+  shown at once, kept in localStorage, retried until saved, with a line on the
+  card, and said the next day if the day ended first.
+- **Equal cards, one type size** (owner, 2026-12-29: "I dont want the kids to
+  get squeezed out"; `KioskGymCards.tsx`, `useFitType.ts`): the grid's one
+  font size is searched for on the real cards, before paint. `most` caps each
+  arrangement by arithmetic so fewer sizes are laid out; keep it a true upper
+  bound (`ROW_EM` is a row's line height plus its padding). Read every width
+  before writing any style. Words break only when nothing fits otherwise
+  (`--gym-break`). Set buttons are finger-size, and a second tap on something
+  that just moved lands on nothing. Never add unseen measuring copies back:
+  they were 96% of the page.
+- **6 to 10 AM Central** (`lib/gymHours.ts`, the same file on both sides): the
+  screen doesn't rest or lock; every idle rule asks `gymIdleAt`. An unlock is
+  also kept in `kiosk_gym_settings.unlocked_until`, only for the PIN it was
+  opened with (a trigger clears it when `pin_hash` changes).
+- **New version pickup** (`lib/gymPlace.ts`, `pages/WorkoutScreen.tsx`):
+  `/api/kiosk/gym/lock` carries `buildId` (`lib/webBuildId.ts`), and the page
+  reloads through `shouldReloadForBuild` with the gym's own rule
+  (`gymReloadDue`): 2 untouched minutes, 10 from 6 to 10 AM Central, never the
+  kitchen's 30-second shortcut; not with a `data-kiosk-overlay` up, an unsaved
+  check, or within a minute of a kid's cheer. The tab, picked part and resting
+  state are kept in sessionStorage for that reload only. Mark any new pad
+  `data-kiosk-overlay`. The Settings preview never reloads.
+- **Weights are hidden** by `GYM_WEIGHTS_SHOWN`; flip it to bring them back.
+- **Once at the end** (`kid_routine_steps.once_at_end`): the game is one place
+  after the last set, and finishing it pays the star. Days are kept in
+  `gym_kid_workout_log` for `GET /api/gym-kid-workouts/progress`, never under
+  `/api/kiosk`.
+- **Workouts' time zone "UTC" means not set**: use `workoutToday` /
+  `workoutTimezone` in `lib/workoutReminders.ts`.
+- Tests: `test:gym-sections` (api-server and web), web
+  `test:gym-version-reload`. Try a reload with `window.__gymFakeBuild`.
+- Gym screen: `KioskEntry` wraps it in `data-kiosk-light` (so does
+  `/gym-preview/frame`): no `backdrop-filter`, cards at 0.92 / 0.88. New glass
+  there must follow it. `App.tsx` preloads only the page for the remembered
+  role (`lib/kioskRole.ts`); never preload `pages/Kiosk` for every screen.
+- `Backdrop still` (gym only) shrinks the photo to the screen's size
+  (`KioskBackdrop.tsx`).
+- `node dev/gym-speed.mjs <build>` (usage at its top) compares builds; its
+  numbers are a slowed-down Mac's.
+- Tests: `test:kiosk-gym-light`, `test:themes`.
 - **Kids' workouts on the gym screen** (AJ, 2026-12-24; migration 0151,
   `kid_routines.shows_on` / `sets`, `kid_routine_sets`;
   `routes/kioskGymKids.ts`, `gymKidWorkouts` / `markGymSet` in
@@ -2546,12 +2594,10 @@ screen) or `workout` (a tablet in the gym). Things to know:
   kids' columns work while the parents' are locked (then one small locked
   card opens the keypad). Set taps have their own allowance
   (`allowGymSetTap`, 300 an hour per household). `workout.kid_done` shows to
-  every family account, like `chore.done`. Two parents on 9 exercises and
-  three kids fit whole at 962×601 at 11 px; at 853×533 or in portrait the
-  parents' cards page. `planCards` skips a width where a card's longest word
-  won't fit. Before 0151 every routine is a kitchen one and gym saves answer
+  every family account, like `chore.done`. Before 0151 every routine is a kitchen one and gym saves answer
   503. Tests: `test:kiosk-gym-kids` (api and web), `test:kid-routines`.
-- **Weights on the shared card** (AJ, 2026-12-24; `lib/workoutWeights.ts`,
+- **Weights on the shared card** (hidden on the gym screen since 2026-12-29,
+  `GYM_WEIGHTS_SHOWN`; AJ, 2026-12-24; `lib/workoutWeights.ts`,
   `routes/workoutWeights.ts`, `components/kiosk/KioskGymWeights.tsx`,
   `components/workouts/WorkoutWeights.tsx`, migration 0156): a weight is a
   person's for an exercise's words (`exerciseKey`), never the shared
@@ -2642,13 +2688,13 @@ screen) or `workout` (a tablet in the gym). Things to know:
   lock it 15 minutes, counted before the check) and rate limits, never the
   exit PIN's. **It guards the workouts only.** While locked,
   `/api/kiosk/workout/*` and the people's photos answer 423
-  (`requireGymUnlocked`) and Workouts is a keypad. An unlock is held in
-  server memory per screen (a deploy relocks) until 10 minutes after the last
+  (`requireGymUnlocked`) and Workouts is a keypad. An unlock is held per
+  screen (memory, and `unlocked_until` so a deploy doesn't relock) until 10 minutes after the last
   touch (a command such as `/kiosk/gym/still-here`, at most every 20 s; a GET
   or HEAD never counts) or Lock. No PIN means always open. After 10 minutes
   untouched the screen rests on the resting clock (with the Music tile while
   something plays); a tap goes to Workouts when there's one today and they're
-  open, else Music.
+  open, else Music. From 6 to 10 AM Central it neither locks nor rests.
 - **Gym music is open to anyone at the screen, PIN or not** (AJ,
   2026-12-23). It's the kitchen's `MusicTab` with a fixed `source`
   (`/api/kiosk/gym/music*`, `lib/gymMusic.ts`), playing in the Sonos rooms
