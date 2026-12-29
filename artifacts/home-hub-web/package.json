@@ -60,6 +60,7 @@
     "test:kiosk-game-chant": "node ./test/kiosk-game-chant.test.mjs",
     "test:kiosk-game-stage": "node ./test/kiosk-game-stage.test.mjs",
     "test:kiosk-news": "node ./test/kiosk-news.test.mjs",
+    "test:kiosk-news-fresh": "node ./test/kiosk-news-fresh.test.mjs",
     "test:kiosk-game-hype": "node ./test/kiosk-game-hype.test.mjs",
     "test:kiosk-game-sounds": "node ./test/kiosk-game-sounds.test.mjs",
     "test:kiosk-routine-window": "node ./test/kiosk-routine-window.test.mjs",

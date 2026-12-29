@@ -1,7 +1,9 @@
 import type { ChantGame, ShowLine, ShowRole } from "./kioskGameChant.ts";
 import { hypeStepMs, networkLine } from "./kioskGameHype.ts";
-import { CHALLENGES, CORRECTIONS, GROANS, INTERVIEWS, JOKES, PREDICTIONS, TALES, THINKING, TRIVIA } from "./kioskNewsBits.ts";
-import { joinWords, lineOk, type NewsEvent, type NewsFacts, type NewsItem, type Shout, type Sky } from "./kioskNewsFacts.ts";
+import { CHALLENGES, INTERVIEWS, JOKES, PREDICTIONS, TALES, TRIVIA } from "./kioskNewsBits.ts";
+import { DAY_OFF_IDEAS, SCHOOL_AHEAD, SCHOOL_CHANGES_TOMORROW, SCHOOL_TOMORROW, breakLines } from "./kioskNewsDaysOff.ts";
+import { OCCASIONS_MAX, TODAY_MAX, TOMORROW_MAX, joinWords, lineOk, type NewsEvent, type NewsFacts, type NewsItem, type Shout, type Sky } from "./kioskNewsFacts.ts";
+import * as words from "./kioskNewsPhrases.ts";
 import { saysName } from "./kioskWakeName.ts";
 import { isMorningRoutine, routineMinutes } from "./routineWindow.ts";
 import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
@@ -20,9 +22,12 @@ import { isQuietHour, type HomePill, type PopupItem } from "./kioskPopups.ts";
 // with another script: the same cartoon stage, voices, Stop and interruptions
 // (components/kiosk/kioskGameHypePlayer.ts), as a `ChantGame` with `news` set.
 //
-// The words are ours, fixed here, many of each, picked by the date so the day's
-// show is the same each time it's played (a second play costs nothing new) and
-// tomorrow's is different. Only checked facts go in the gaps
+// The words are ours, fixed (kioskNewsPhrases.ts, kioskNewsDaysOff.ts), many of
+// each, and picked by the date alone (`turn`), so the day's show is the same
+// each time it's played, after a reload or a deploy too, and none comes back
+// for two weeks or more (the owner, 2026-12-29: "too repetitive"). One shoutout
+// a day, nothing covered twice (kioskNewsFacts.ts eachOnce), and a segment with
+// nothing in it is left out, never filled. Only checked facts go in the gaps
 // (lib/kioskNewsFacts.ts); no model writes anything. Our own lines never say
 // "stop", "top", "turn", "home" or words like them: the wake listener hears the
 // room. No real broadcaster's catchphrases, no song lyrics.
@@ -173,11 +178,8 @@ export function newsSeconds(lines: ReadonlyArray<{ text: string; pauseMs?: numbe
 }
 /** Bonus chores named in one show at most. */
 const GRABS_MAX = { school: 2, dayOff: 3 } as const;
-/** Family headlines read out for one day at most. */
-const TODAY_MAX = 12;
 /** A kid's big day tomorrow. */
 const SPECIAL = /(?<!\p{L})(?:concert|recital|performance|play|show|games?|match|meet|tournament|field trip|(?:spirit|picture|pajama|field) day|science fair|book fair|parade|birthday|party)(?!\p{L})/iu;
-const TOMORROW_MAX = 3;
 /** On a school day, events from here are "after school", and from 5 PM "tonight". Minutes since midnight. */
 const AFTER_SCHOOL_MIN = 14 * 60 + 30;
 const TONIGHT_MIN = 17 * 60;
@@ -207,7 +209,7 @@ const SILLY_BITS: readonly Bit[] = ["challenge", "interview", "tale"];
  */
 export function newsFormat(kind: "school" | "dayOff", day: number): { lead: "host" | "cohost"; bits: readonly Bit[] } {
   const lead = day % 2 ? "cohost" : "host";
-  if (kind === "school") return { lead, bits: day % 2 ? ["trivia", SILLY_BITS[((day - 1) / 2) % 3]!, "joke"] : ["joke", "trivia"] };
+  if (kind === "school") return { lead, bits: day % 2 ? ["trivia", SILLY_BITS[day % 3]!, "joke"] : ["joke", "trivia"] };
   const three: Bit[] = ["joke", "trivia", SILLY_BITS[day % 3]!];
   const first = Math.floor(day / 3) % 3;
   return { lead, bits: [...three.slice(first), ...three.slice(0, first), day % 2 ? "trivia" : "joke"] };
@@ -223,155 +225,56 @@ const ANSWER_MS = 4_000;
 /** While the kitchen does the challenge. */
 const CHALLENGE_MS = 7_000;
 
-const HELLOS: readonly string[] = [
-  "And I'm Big Walt, with a warm mug and a cold nose. Let's see the news!",
-  "Big Walt here. I've had my oatmeal, and I'm ready for the big stories.",
-  "I'm Big Walt. My tie is straight and my toast is buttered. Let's go!",
-  "Big Walt here. They say the news never sleeps. I sure did!",
-  "I'm Big Walt, and I read every page while my waffles were toasting.",
-  "Big Walt here, in my lucky news socks. One is blue. One is not.",
-  "I'm Big Walt. I polished this desk twice, so today had better be good.",
-  "Big Walt here, wide awake, mostly. Tell us what you've got, Penny!",
-];
-
-/** Days off: no hurry. */
-const SLOW_HELLOS: readonly string[] = [
-  "Big Walt here, and I'm still in my slippers. Nobody tell the boss.",
-  "I'm Big Walt. I slept in, I stretched, and I had two waffles. What a morning!",
-  "Big Walt here. I'm reading the news slowly today, the way it was meant to be read.",
-  "I'm Big Walt. No rush today, folks. Pull up a chair and a bowl of cereal.",
-  "Big Walt here, with a blanket on my lap and a big mug of cocoa.",
-];
-
-/** Penny's hello on the days Big Walt opens. */
-const PENNY_HELLOS: readonly string[] = [
-  "And I'm Penny Playbook. My pencil is sharp and my cocoa is hot. Let's do this!",
-  "Penny Playbook here. I've already checked every story twice, and they're good ones!",
-  "I'm Penny Playbook, and I ran all the way to this desk. Let's see the news!",
-  "Penny Playbook here, with a stack of papers and a very big smile.",
-  "And I'm Penny Playbook. I heard a rumor that today is going to be a good one!",
-];
-
-const SKY: Readonly<Record<NonNullable<NewsFacts["weather"]>["sky"], readonly string[]>> = {
-  sun: ["Plenty of sunshine today", "Look for sunny skies today", "It's a sunny one today"],
-  partly: ["A bit of sun and a few clouds today", "Sun and clouds are sharing the sky today"],
-  cloud: ["Look for clouds today", "It's a cloudy one today", "The clouds have the day shift"],
-  fog: ["It's a foggy one today", "Look for fog today"],
-  rain: ["Rain is on the way today", "Look for rain today"],
-  snow: ["Snow is on the way today", "Look for snow today"],
-  storm: ["Look for thunderstorms today", "Thunderstorms are in the forecast today"],
-};
-const MAYBE = { rain: "There's a small chance of rain today", snow: "There's a small chance of snow today", storm: "There's a small chance of a thunderstorm today" } as const;
-
-const SCHOOL_LEADS: readonly string[] = ["Now, today's family headlines!", "Here's what's on during the day!", "To the family calendar we go!", "Hold on to your cereal, here come the family headlines!"];
-const AFTER_SCHOOL_LEADS: readonly string[] = ["And when that last bell rings, here's what's next!", "Now the after-school report!", "School's out, and the action begins!"];
-const DAY_OFF_LEADS: readonly string[] = ["Now for the biggest story of all: your day!", "Let's stroll over to the family calendar.", "Here's what's happening today, whenever you're ready.", "And now, the stories you'll be living today!"];
-const TONIGHT_LEADS: readonly string[] = ["Now, a look at tonight!", "And this evening?", "Tonight on the family calendar!"];
-const BUS: readonly string[] = ["Bus watch! {name}, at {time}. Shoes on, zippers up!", "On your marks! {name}, at {time}. Let's be ready early!", "Traffic report from the front door: {name}, at {time}!"];
-const REMINDERS: readonly string[] = ["Don't forget, {who}: {title}!", "A note for {who}: {title}."];
-const BACKPACK: readonly string[] = ["Backpack check! {who}: {title}.", "Don't forget, {who}: {title}!", "A note for {who}: {title}."];
-const EVENT_TIMED: readonly string[] = ["{who}: {title}, at {time}.", "Mark it down, {name}: {title}, at {time}.", "At {time} for {whom}: {title}!"];
-const EVENT_ALL_DAY: readonly string[] = ["{who}: {title}, and it's all day.", "All day today for {whom}: {title}!"];
-/** A kid's own game, after or before its own line. */
-const GAME_DAY: readonly string[] = ["It's game day! {line} Go get them!", "Big game alert! {line} The whole newsroom is cheering!"];
 const KID_GAME = /(?<!\p{L})(?:games?|match|meet|tournament|scrimmage|vs)(?!\p{L})(?! night)/iu;
 const NOT_KID_GAME = /(?:board|video|card|family) games?|game (?:night|day)/iu;
-const OPEN_TIMED: readonly string[] = ["At {time}: {title}!", "On the calendar at {time}: {title}.", "Set your clocks for {time}: {title}!"];
-const OPEN_ALL_DAY: readonly string[] = ["All day today: {title}!", "And on the calendar all day: {title}."];
-
-const CLEAR: readonly string[] = [
-  "The rest of today is wide open on the family calendar. That's a headline too!",
-  "Our reporters looked high and low. Nothing else is on the family calendar today!",
-];
-/** True whatever is on the calendar: something is there that the news doesn't read out. */
-const SOME: readonly string[] = ["No family headlines from this desk today. The Calendar page always has the full list!"];
-/** The calendar isn't loaded, connected or whole: never "nothing on". */
-const UNKNOWN: readonly string[] = ["Our calendar desk is still sorting its papers, so check the Calendar page for today's plans."];
-
-/** Some are said and some aren't: never which, or how many. */
-const MORE: readonly string[] = ["That's not everything! The Calendar page has the full list.", "And there's more! The Calendar page has the full list.", "For the rest of today's plans, check the Calendar page!"];
-
-const DINNER: readonly string[] = ["Food news! On the dinner menu tonight: {meal}. I already have my fork!", "This just in to my tummy: {meal} for dinner!", "Dinner report: {meal}! I'll be early. Very early.", "Breaking food news! For dinner tonight: {meal}!"];
-const BREAKFAST: readonly string[] = ["Breakfast bulletin: {meal}! Save me a plate!", "I smell a story! On the breakfast menu: {meal}!"];
-const COUNTDOWN: readonly string[] = ["Countdown clock! {name}: {days} to go!", "Get your calendars out! {name}: only {days} to go!", "And on the big countdown: {name}, {days} to go!"];
-const GAME: readonly string[] = ["Sports desk! The {team} play {when}. Get your loudest voices ready!", "Over at the sports desk, the {team} play {when}. Let's go, {team}!"];
-const HEADLINE: readonly string[] = ["From the ESPN sports wire: {headline}.", "And from the ESPN sports page: {headline}."];
-
-/** A kid's own result, sent in by a parent or the assistant. A loss is never called one: it gets the kindest line. */
-const RESULT_LEADS: readonly string[] = ["Drumroll, please! It's highlight time for {kid}!", "Now, the biggest sports story in town, and it's about {kid}!", "Roll the highlights, starring our very own {kid}!"];
-const RESULT_CHEERS: Readonly<Record<"win" | "loss" | "tie" | "none", readonly string[]>> = {
-  win: ["Way to go, {kid}! The whole newsroom is on its feet!", "Hooray for {kid}! I'm throwing confetti. It's cereal, but still!", "{kid}, can I have your autograph? I brought my own crayon!"],
-  loss: ["{kid}, you played hard, and we're so proud of you. High five from the whole team!", "Heads up high, {kid}! Trying your best is what makes a star, and you're one of ours.", "I love how you never quit, {kid}. I want to be on your team!"],
-  tie: ["What a battle! Great work, {kid}!", "Nobody could beat {kid} today! High five from the whole team!"],
-  none: ["Great work, {kid}! We're your biggest fans!", "Three cheers for {kid}! Hip hip hooray!"],
-};
-const SCHOOL_NEWS_LEADS: readonly string[] = ["Now, a report from the school desk!", "Fresh from the hallways, it's school news!"];
-const TOWN_LEADS: readonly string[] = ["And around town!", "Here's the local report!"];
-const JOKE_LEADS: readonly string[] = ["Joke of the day time! Take it away, Bo.", "It's time for the joke of the day. Everybody brace yourselves.", "Bo has the joke of the day. I'm so sorry, everyone.", "And now, our most serious segment: the joke of the day!"];
-const MORE_JOKES: readonly string[] = ["Wait, wait! I have one more!", "Extra joke! It was in my other pocket!", "Bonus joke, because I love you all!"];
-const TALE_LEADS: readonly string[] = ["It's story time with Big Walt! Is this one true, Walt?", "Everybody get comfy. Big Walt has a story.", "And now, a completely unchecked report from Big Walt."];
-const CHALLENGE_LEADS: readonly string[] = ["It's the kitchen challenge!", "Everybody up for the kitchen challenge!"];
-const CHALLENGE_DONE: readonly string[] = ["Wow! I give that a ten, and I only have numbers up to nine!", "Did you see that? Somebody call the record book!", "Amazing! I tried it, too, and now I'm stuck in my helmet!", "Yes! That was the best one in kitchen history!"];
-const TRIVIA_LEADS: readonly string[] = ["Trivia time!", "Get your thinking caps on! It's trivia time.", "Here's the big trivia question."];
-const MORE_TRIVIA: readonly string[] = ["Bonus trivia!", "One more question for the champions!", "Double or nothing trivia!"];
-
-/** Cheers for each kid, one true thing at a time (NewsFacts.shoutouts). */
-const SHOUTOUT_LEADS: readonly string[] = ["Shoutout time!", "And now, the shoutouts!", "It's time for today's shoutouts!"];
-const MORE_SHOUTOUTS: readonly string[] = ["One more round of shoutouts!", "We have more cheering to do!"];
-/** Claims nothing, so it's right for anyone. */
-export const WARM: readonly string[] = [
-  "{kid}, this whole newsroom is happy you're here!", "{kid}, we saved you a seat at the news desk!", "A big good morning wave to {kid}!", "{kid}, we think you're terrific!",
-  "Three cheers for {kid}, just for being you!", "{kid}, you make this kitchen a brighter place!", "Hello to {kid}, one of our very favorite people!", "{kid}, a high five from all three of us!",
-];
 const ROUTINE = (morning: boolean) => (morning ? "morning routine" : "whole routine");
-const CHORE_LEADS: readonly string[] = ["Help wanted!", "Now, the bonus chore report!", "Calling all helpers!"];
 
-const GOODBYES: readonly string[] = [
-  "That's the news from your very own network. I'm Penny Playbook. Take it away, Bo!",
-  "And that's your family news. Be kind, be brave, and brush your teeth. Bo, the last word is yours!",
-  "That's all from the news desk. Go have a great day, everybody! Bo, say goodbye!",
-  "That's our show! Thanks for having us in your kitchen. Bo, wrap it up!",
-];
-/** Big Walt's, when he opened. */
-const WALT_GOODBYES: readonly string[] = [
-  "That's all the news that fits, folks. I'm Big Walt. Bo, take us out!",
-  "And that's the news. Look after each other out there. Bo, the last word is yours!",
-  "That's our show, everybody. I'm off to find a waffle. Bo, say goodbye!",
-];
-/** Bo's silly sign-off: always the last line, whatever else didn't fit. */
-export const SIGN_OFFS: readonly string[] = [
-  "This is Bo Biscuit, reporting live from under the table. I found a crumb!",
-  "I'm Bo Biscuit, and I approve this breakfast!",
-  "Bo Biscuit, signing off! Now, how do I get out of this chair?",
-  "I'm Bo Biscuit. If you see my other shoe, call the news!",
-  "Goodbye, kitchen! Goodbye, spoons! Goodbye, very handsome toaster!",
-  "This is Bo Biscuit. Stay crunchy, everybody!",
-  "I'm Bo Biscuit. High five a grown-up on your way out!",
-  "Bo Biscuit, over and out! Wait, is it out and over?",
-  "That's the news, and I'm still hungry! Bye, everybody!",
-  "I'm Bo Biscuit. Remember, every day is cookie day if you believe!",
-  "This is Bo Biscuit, waving with both hands! It's hard to eat a cookie like this!",
-];
+// ── Whose turn it is ────────────────────────────────────────────────────────
+
+const shuffles = new WeakMap<readonly unknown[], readonly unknown[]>();
+/** A list in an order of its own that never changes, so lists side by side here aren't heard side by side. */
+function shuffled<T>(list: readonly T[]): readonly T[] {
+  const known = shuffles.get(list) as readonly T[] | undefined;
+  if (known) return known;
+  let seed = [...JSON.stringify(list[0] ?? "")].reduce((sum, letter) => (Math.imul(sum, 31) + letter.charCodeAt(0)) >>> 0, list.length);
+  const mixed = [...list];
+  for (let i = mixed.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = Math.floor((seed / 4294967296) * (i + 1));
+    [mixed[i], mixed[j]] = [mixed[j]!, mixed[i]!];
+  }
+  shuffles.set(list, mixed);
+  return mixed;
+}
+/**
+ * The list's entry for its `n`th turn: every entry once before any comes back.
+ * `n` is a count worked out from the date (the day itself; half of it for what
+ * is heard every other day), so nothing has to be remembered. Entries with the
+ * wake name in them are never in the running.
+ */
+export function turn<T>(list: readonly T[], n: number, wakeName: string | null = null): T {
+  const all = shuffled(list);
+  const fine = wakeName ? all.filter(entry => !saysName(JSON.stringify(entry), wakeName)) : all;
+  const from = fine.length ? fine : all;
+  return from[((n % from.length) + from.length) % from.length]!;
+}
 
 /** The first line of every news show: the family's network (networkLine), or the kitchen's without a plain name. */
 export function newsOpening(familyName: string | undefined): string {
   return `${networkLine(familyName, "News") ?? "Live from your very own kitchen!"} It's the family news!`;
 }
 
-/** An encore story's lead. */
-const MORE_TALE = "Walt, one more story before we go?";
-
 /**
  * The show's own whole lines that say nothing about this household or its day,
  * for lib/kioskShowFixedLines.ts. A list that isn't named here is never kept:
  * leave out any with a gap, and any that says something about today even
- * without one (CLEAR, SOME, UNKNOWN, MORE).
+ * without one (the days off, MORE, the shoutouts).
  */
 export const NEWS_FIXED_LINES: readonly string[] = [
-  ...HELLOS, ...SLOW_HELLOS, ...PENNY_HELLOS,
-  ...SCHOOL_LEADS, ...AFTER_SCHOOL_LEADS, ...DAY_OFF_LEADS, ...TONIGHT_LEADS, ...SCHOOL_NEWS_LEADS, ...TOWN_LEADS, ...SHOUTOUT_LEADS, ...MORE_SHOUTOUTS,
-  ...JOKE_LEADS, ...TALE_LEADS, MORE_TALE, ...CHALLENGE_DONE,
-  ...GOODBYES, ...WALT_GOODBYES, ...SIGN_OFFS,
+  ...words.HELLOS, ...words.SLOW_HELLOS, ...words.PENNY_HELLOS, ...words.CALENDAR_LEADS,
+  ...words.JOKE_LEADS, ...words.TALE_LEADS, ...words.CHALLENGE_DONE, ...words.CORRECTIONS,
+  ...[...words.GROANS, ...words.MORE_GROANS, ...words.THINKING, ...words.MORE_THINKING].map(([, text]) => text),
+  ...words.GOODBYES, ...words.WALT_GOODBYES, ...words.SIGN_OFFS,
 ];
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -431,18 +334,18 @@ export function hasLine(event: Pick<NewsEvent, "title" | "who" | "family" | "nam
   return HAS.test(title) ? `${has} ${title}` : null;
 }
 
-function eventLine(event: NewsEvent, pick: <T>(list: readonly T[]) => T): string {
+/** Plainly: a fact said the same way twice isn't a line said twice. `cheer`: the day's one GAME_DAY line. */
+function eventLine(event: NewsEvent, cheer: string | null): string {
   const names = event.family ? "the whole family" : joinWords(event.who);
-  const words = { who: capital(names), whom: names, name: event.family ? "everybody" : names, title: event.title, time: event.time ?? "" };
   const has = hasLine(event);
-  const line = has && event.time ? `${has} ${whenWords(event.time).replace(/^today /, "")}!` : null;
-  if (event.who.length && event.time && KID_GAME.test(event.title) && !NOT_KID_GAME.test(event.title)) {
-    return fill(pick(GAME_DAY), { line: line ?? fill(event.named ? "{title}, at {time}!" : "{who}: {title}, at {time}!", words) });
-  }
-  if (line) return line;
-  if (!event.time && event.who.length && !event.named && ITS_DAY.test(event.title)) return `Today is ${event.title.toLowerCase()} for ${names}!`;
-  return fill(pick(names && !event.named && !(event.family && /\bfamily\b/i.test(event.title)) ? (event.time ? EVENT_TIMED : EVENT_ALL_DAY) : event.time ? OPEN_TIMED : OPEN_ALL_DAY), words);
+  const whose = names && !event.named && !(event.family && /\bfamily\b/i.test(event.title));
+  const line = has && event.time ? `${has} ${whenWords(event.time).replace(/^today /, "")}!`
+    : !event.time && event.who.length && !event.named && ITS_DAY.test(event.title) ? `Today is ${event.title.toLowerCase()} for ${names}!`
+    : event.time ? (whose ? `${capital(names)}: ${event.title}, at ${event.time}.` : `At ${event.time}: ${event.title}!`)
+    : whose ? `All day today for ${names}: ${event.title}!` : `All day today: ${event.title}!`;
+  return cheer && kidGame(event) ? fill(cheer, { line }) : line;
 }
+const kidGame = (event: NewsEvent) => event.who.length > 0 && event.time !== null && KID_GAME.test(event.title) && !NOT_KID_GAME.test(event.title);
 function tomorrowLine(event: NewsEvent, also: boolean): string {
   const has = hasLine(event);
   if (has) return `${also ? "Also tomorrow" : "Coming up tomorrow"}, ${has}${event.time ? ` at ${event.time}` : ""}.`;
@@ -456,46 +359,41 @@ function tomorrowEvent(event: NewsEvent): string {
 /** "$1.20", "35 cents". */
 const moneyWords = (cents: number) => (cents < 100 ? `${cents} ${cents === 1 ? "cent" : "cents"}` : `$${Math.floor(cents / 100)}${cents % 100 ? `.${String(cents % 100).padStart(2, "0")}` : ""}`);
 const starWords = (stars: number) => `${stars} ${stars === 1 ? "star" : "stars"}`;
-/** `again`: another kid's amount of the same kind was just said, so this one goes without: never one kid's number next to another's. */
-function shoutLine(kid: string, shout: Shout, again = false): string {
+/** Said to the kid, right after their name. */
+function shoutLine(shout: Shout): string {
   switch (shout.kind) {
-    case "earned": return again ? `${kid} has been earning stars this past week, and it shows!` : `${kid} earned ${starWords(shout.stars)} in the last seven days! Way to shine!`;
-    case "goal": return `${kid} has enough stars for a big goal${shout.title ? `: ${shout.title}` : ""}! Way to go!`;
-    case "toGo": return again ? `${kid} is saving stars for a goal${shout.title ? `: ${shout.title}` : ""}! Keep shining!` : `${kid} is ${starWords(shout.stars)} away from a goal${shout.title ? `: ${shout.title}` : ""}! Keep shining!`;
-    case "enough": return `${kid} has earned enough stars for a reward! Nice work!`;
-    case "done": return `${kid} already finished the ${ROUTINE(shout.morning)} today! High five!`;
-    case "streak": return again ? `${kid} is on a streak with the ${ROUTINE(shout.morning)}! Keep it going!` : `${kid} has finished the ${ROUTINE(shout.morning)} ${shout.times} times in a row! What a streak!`;
-    case "grew": return again ? `${kid}'s Invest money is growing! Hooray for being patient!` : `${kid}'s Invest money has grown by ${moneyWords(shout.cents)}! Hooray for being patient!`;
-    case "give": return `${kid} has money set aside in the Give jar to help others. What a big heart!`;
+    case "earned": return `You earned ${starWords(shout.stars)} in the last seven days!`;
+    case "goal": return `You have enough stars for a big goal${shout.title ? `: ${shout.title}` : ""}!`;
+    case "toGo": return `You're ${starWords(shout.stars)} away from a goal${shout.title ? `: ${shout.title}` : ""}! Keep shining!`;
+    case "enough": return "You've earned enough stars for a reward!";
+    case "done": return `You already finished the ${ROUTINE(shout.morning)} today!`;
+    case "streak": return `You've finished the ${ROUTINE(shout.morning)} ${shout.times} times in a row! What a streak!`;
+    case "grew": return `Your Invest money has grown by ${moneyWords(shout.cents)}! Hooray for being patient!`;
+    case "give": return "You have money set aside in the Give jar to help others. What a big heart!";
   }
 }
+/** What a kid's shoutouts are about, by turns; "done" isn't in it, since a routine finished between two plays would change the day's shoutout. */
+const SHOUT_TURNS: ReadonlyArray<readonly Shout["kind"][] | null> = [["earned"], ["goal", "toGo", "enough"], null, ["streak"], ["grew"], ["give"], null];
 /**
- * Up to `rounds` rounds of shoutouts. A round is one line for every kid or
- * nothing, so nobody hears a brother's or a sister's name and not their own;
- * who goes first changes daily, and one round has as many different kinds of
- * news as it can, so two kids are seldom heard side by side on the same thing.
- * An amount of one kind is said for one kid a show.
+ * The day's one shoutout (the owner, 2026-12-29: "only one shoutout per day in
+ * total"). Kids take turns by the date, then a day for all of them together, so
+ * each has as many as the others; nothing says whose turn it isn't.
  */
-function shoutRounds(kids: NewsFacts["shoutouts"], day: number, rounds: number): string[][] {
+function shoutout(kids: NewsFacts["shoutouts"], day: number, wakeName: string | null): string[] {
   if (kids.length === 0) return [];
-  const order = [...kids.slice(day % kids.length), ...kids.slice(0, day % kids.length)].map(kid => ({ who: kid.who, left: [...kid.facts] }));
-  let warm = day * 3;
-  const amounts = new Set<Shout["kind"]>();
-  return Array.from({ length: rounds }, (_, round) => {
-    // A second one only when it's news for at least half of them.
-    if (round > 0 && order.filter(kid => kid.left.length > 0).length * 2 < order.length) return [];
-    const used = new Map<Shout["kind"], number>();
-    return order.map(kid => {
-      const facts = kid.left.map((fact, i) => ({ fact, times: used.get(fact.kind) ?? 0, turn: (i + day) % kid.left.length })).sort((a, b) => a.times - b.times || a.turn - b.turn);
-      const next = facts[0]?.fact;
-      if (!next) return fill(WARM[warm++ % WARM.length]!, { kid: kid.who });
-      kid.left.splice(kid.left.indexOf(next), 1);
-      used.set(next.kind, (used.get(next.kind) ?? 0) + 1);
-      const again = amounts.has(next.kind);
-      amounts.add(next.kind);
-      return shoutLine(kid.who, next, again);
-    });
-  }).filter(lines => lines.length > 0);
+  const turns = kids.length > 1 ? kids.length + 1 : 1;
+  const round = Math.floor(day / turns);
+  const open = (who: string) => fill(turn(words.SHOUT_OPENS, day, wakeName), { kid: who });
+  const kid = kids[day % turns];
+  if (!kid) return [open(joinWords(kids.map(one => one.who))), turn(words.TEAM_SHOUTS, round, wakeName)];
+  let about: Shout | undefined;
+  // This round's kind, or the nearest after it there's something true for.
+  for (let i = 0; i < SHOUT_TURNS.length && !about; i++) {
+    const kinds = SHOUT_TURNS[(round + i) % SHOUT_TURNS.length];
+    if (!kinds) break;
+    about = kid.facts.find(fact => kinds.includes(fact.kind));
+  }
+  return [open(kid.who), about ? shoutLine(about) : turn(words.WARM, day, wakeName)];
 }
 
 /** Bonus chores anyone may take, as an invitation; ones whose title isn't said go together in one line. */
@@ -521,78 +419,91 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
   const second = lead === "host" ? "cohost" : "host";
   const flip = lead === "host" ? 0 : 1;
   const date = new Date(`${facts.date}T12:00:00Z`);
-  /** By the date, each list out of step with the others; the same all day. */
-  const pick = (salt: number) => <T,>(list: readonly T[]): T => {
-    const fine = facts.wakeName ? list.filter(entry => !saysName(JSON.stringify(entry), facts.wakeName)) : list;
-    return (fine.length ? fine : list)[(day + salt * 7) % (fine.length || list.length)];
-  };
+  /** Today's entry of a list that may be heard on any day; `half`: one heard only every other day, by who opens; `third`: every third. */
+  const daily = <T,>(list: readonly T[]): T => turn(list, day, facts.wakeName);
+  const half = <T,>(list: readonly T[]): T => turn(list, Math.floor(day / 2), facts.wakeName);
+  const third = <T,>(list: readonly T[]): T => turn(list, Math.floor(day / 3), facts.wakeName);
   const piece = (need: number, ...lines: Say[]): Piece & { uses: (list: BitList, n: number) => Piece } => ({ need, lines, uses: (list, n) => ({ need, lines, used: [list, n], silly: list !== "forecast" }) });
   const school = facts.kind === "school";
-  const { weather, schoolHours, alert } = facts;
+  const { weather, schoolHours, alert, dayOff } = facts;
+
+  // A day off: why, and one idea that fits the weather. Summer says it on its first and last day only.
+  const offLines = dayOff ? breakLines(dayOff.reason, dayOff.place) : null;
+  const raining = !!weather && weather.sky === "rain" && !weather.maybe;
+  const ideas = DAY_OFF_IDEAS[alert || !weather ? "any" : facts.snowOutside && weather.high >= 10 ? "snow" : raining ? "wet" : weather.high <= 35 ? "cold" : weather.high >= 60 && (weather.sky === "sun" || weather.sky === "partly") ? "warm" : "any"];
 
   const weatherPieces: Piece[] = [];
   // Bo's prediction only with the real forecast right behind it, and never on a day with a warning.
   if (weather && !alert && (!school || schoolHours)) {
-    weatherPieces.push(piece(NEED.weather + 0.4, ["rookie", PREDICTIONS[from.forecast % PREDICTIONS.length]], ["cohost", pick(3)(CORRECTIONS)]).uses("forecast", from.forecast));
+    weatherPieces.push(piece(NEED.weather + 0.4, ["rookie", PREDICTIONS[from.forecast % PREDICTIONS.length]], ["cohost", daily(words.CORRECTIONS)]).uses("forecast", from.forecast));
   }
   const begins = facts.wetFrom ? `The ${NAMED_SKY[facts.wetFrom.sky]} should begin around ${facts.wetFrom.from}.` : "";
+  const gear = (cold: boolean, snow: boolean, rain: boolean) => {
+    const things = [...(cold ? ["hats", "mittens"] : []), ...(snow ? ["boots", "snow pants"] : rain ? ["a raincoat"] : [])];
+    return things.length ? fill(daily(words.GEAR), { gear: joinWords(things) }) : "";
+  };
   if (school && schoolHours) {
     const { high, low, feels, wet, snowOnGround } = schoolHours;
     const range = high === low ? `about ${degrees(high)} degrees` : `${degrees(low)} to ${degrees(high)} degrees`;
-    weatherPieces.push(piece(NEED.weather, ["cohost", `During school hours: ${range}${wet ? `, with ${NAMED_SKY[wet.sky]} in the forecast from ${wet.from}` : ""}.`]));
-    const cold = feels <= 32 ? `It could feel like ${degrees(feels)}, so hats and mittens, team!` : "";
-    const gear = wet?.sky === "snow" || snowOnGround ? "Boots and snow pants, too!" : wet?.sky === "rain" ? "Pack a raincoat!" : "";
-    if (cold || gear) weatherPieces.push(piece(NEED.weather + 0.1, ["host", cold && gear ? `${cold} ${gear}` : cold || gear.replace(", too", "")]));
+    weatherPieces.push(piece(NEED.weather, ["cohost", fill(daily(words.SCHOOL_HOURS), { range, wet: wet ? `, with ${NAMED_SKY[wet.sky]} in the forecast from ${wet.from}` : "" })]));
+    const wear = gear(feels <= 32, wet?.sky === "snow" || snowOnGround, wet?.sky === "rain");
+    if (wear) weatherPieces.push(piece(NEED.weather + 0.1, ["host", feels <= 32 ? `It could feel like ${degrees(feels)}. ${wear}` : wear]));
     // After school, then.
     if (begins && !wet) weatherPieces.push(piece(NEED.weather + 0.2, ["cohost", begins]));
   } else if (weather) {
     const { sky, maybe, high, low } = weather;
-    weatherPieces.push(piece(NEED.weather, ["cohost", `${maybe && sky in MAYBE ? MAYBE[sky as keyof typeof MAYBE] : pick(2)(SKY[sky])}, with a high of ${degrees(high)} and a low of ${degrees(low)}.${high <= 32 ? " Hats, mittens and coats if you're heading out!" : high >= 85 ? " Drink plenty of water, team!" : ""}`]));
+    const what = sky === "storm" ? "a thunderstorm" : sky;
+    weatherPieces.push(piece(NEED.weather, ["cohost", `${maybe ? fill(daily(words.MAYBE), { what }) : daily(words.SKY[sky])}, with a high of ${degrees(high)} and a low of ${degrees(low)}.`]));
     if (begins) weatherPieces.push(piece(NEED.weather + 0.2, ["host", begins]));
-    if (facts.snowOutside) weatherPieces.push(piece(NEED.weather + 0.3, ["host", "There's snow on the ground, so wear your boots to play outside!"]));
+    // On a day off Bo's idea has the weather in it already.
+    const wear = high >= 85 ? daily(words.HOT) : offLines ? "" : gear(high <= 32, facts.snowOutside, raining);
+    if (wear) weatherPieces.push(piece(NEED.weather + 0.3, ["host", wear]));
   }
   if (facts.recess.length) {
     const outside = ({ temp, feels, sky }: NewsFacts["recess"][number]) => `about ${degrees(temp)} degrees${Math.abs(feels - temp) >= 5 ? `, feeling like ${degrees(feels)}` : ""}, with ${NAMED_SKY[sky]}`;
     const when = ({ time, who }: NewsFacts["recess"][number]) => `${time}${who ? ` for ${joinWords(who)}` : ""}`;
     const [first, next] = facts.recess as [NewsFacts["recess"][number], NewsFacts["recess"][number]?];
     const same = next && outside(first) === outside(next);
-    weatherPieces.push(piece(NEED.weather + 0.3, ["host", `Recess report! At ${when(first)}${same ? ` and ${when(next)}` : ""}: ${outside(first)}.${next && !same ? ` At ${when(next)}: ${outside(next)}.` : ""}`]));
+    weatherPieces.push(piece(NEED.weather + 0.3, ["host", `Recess at ${when(first)}${same ? ` and ${when(next)}` : ""}: ${outside(first)}.${next && !same ? ` At ${when(next)}: ${outside(next)}.` : ""}`]));
   }
-  if (facts.tomorrowWeather) {
-    const { sky, maybe, high } = facts.tomorrowWeather;
-    weatherPieces.push(piece(DETAIL, ["cohost", `Tomorrow's weather: ${maybe ? "a small chance of " : ""}${NAMED_SKY[sky]}, with a high of ${degrees(high)}.${sky === "snow" && !maybe ? " Get those boots ready tonight!" : (sky === "rain" || sky === "storm") && !maybe ? " Find your raincoat tonight!" : high <= 32 ? " Another day for hats and mittens!" : ""}`]));
+  // Only when there's something to get ready for tonight.
+  if (facts.tomorrowWeather && !facts.tomorrowWeather.maybe && ["rain", "snow", "storm"].includes(facts.tomorrowWeather.sky)) {
+    weatherPieces.push(piece(DETAIL, ["cohost", `Tomorrow's weather: ${NAMED_SKY[facts.tomorrowWeather.sky]}, with a high of ${degrees(facts.tomorrowWeather.high)}.`]));
   }
+
   const schoolPieces: Piece[] = [];
-  if (facts.school?.kind === "off") schoolPieces.push(piece(NEED.school, ["host", "School news! There is no school today!"]));
-  else if (facts.school) {
+  if (offLines) {
+    schoolPieces.push(piece(NEED.school, ["host", daily(offLines)]), piece(NEED.dinner + 0.1, ["rookie", daily(ideas)]));
+  } else if (facts.school && facts.school.kind !== "off") {
     const { kind, delay, time, rotationDay } = facts.school;
     const which = rotationDay ? ` It's Day ${rotationDay}.` : "";
     if (kind === "late") schoolPieces.push(piece(NEED.school, ["host", `School news! There's a late start today${delay ? `, ${delay} later than usual` : time ? `. School starts at ${time}` : ""}.${which}`]));
     else if (kind === "early") schoolPieces.push(piece(NEED.school, ["host", `School news! There's an early release today${time ? `, at ${time}` : ""}.${which}`]));
-    else schoolPieces.push(piece(NEED.school, ["host", `School report! School is on today.${which}`]));
+    else schoolPieces.push(piece(NEED.school, ["host", `${daily(words.SCHOOL_ON)}${which}`]));
   }
 
   const schoolAhead: Piece[] = [];
-  if (facts.tomorrowSchool) schoolAhead.push(piece(NEED.school + 0.2, ["host", facts.tomorrowSchool === "off" ? "And here's a scoop: there's no school tomorrow!" : facts.tomorrowSchool === "late" ? "Heads up for tomorrow: school has a late start!" : "Heads up for tomorrow: school lets out early!"]));
-  facts.schoolAhead.forEach((ahead, i) => schoolAhead.push({ ...piece(ahead.day.includes(",") ? DETAIL : NEED.school + 0.4, [i ? "host" : "cohost",
-    `${i ? "Also on the school calendar" : "Mark your calendars"}: ${ahead.kind === "off" ? "there's no school" : ahead.kind === "late" ? "school has a late start" : "school lets out early"} ${ahead.day}!`]), after: "ahead" }));
-  // "A late start tomorrow" already says school is back.
-  if (facts.schoolBack && (!facts.tomorrowSchool || facts.tomorrowSchool === "off")) schoolAhead.push(piece(NEED.school + 0.3, ["host", `On the school calendar, school is back ${facts.schoolBack}.`]));
-
-  // The day in order, split where it helps; each part's lead goes with its first event (a school morning is short: only the first part has one).
-  const events = facts.today.slice(0, TODAY_MAX);
-  const block = (list: NewsEvent[], leads: readonly string[], salt: number, led = true): Piece[] => list.map((event, i) => {
-    const line: Say = [(i + salt + flip) % 2 ? "host" : "cohost", eventLine(event, pick(salt + i))];
-    return { ...(i === 0 && led ? piece(NEED.events, [lead, pick(salt)(leads)], line) : piece(NEED.events, line)), event: true };
+  // In the middle of a break nobody needs telling there's none tomorrow either.
+  if (facts.tomorrowSchool && !(facts.tomorrowSchool === "off" && dayOff)) schoolAhead.push(piece(NEED.school + 0.2, ["host", daily(SCHOOL_CHANGES_TOMORROW[facts.tomorrowSchool])]));
+  facts.schoolAhead.forEach((ahead, i) => {
+    const what = ahead.kind === "off" ? "there's no school" : ahead.kind === "late" ? "school has a late start" : "school lets out early";
+    schoolAhead.push({ ...piece(NEED.school + 0.4, [i ? "host" : "cohost", i ? `Also, ${what} ${ahead.day}.` : fill(daily(SCHOOL_AHEAD), { what, day: ahead.day })]), after: "ahead" });
   });
-  const at = (event: NewsEvent) => event.minutes ?? 0;
-  const today = block(events.filter(event => at(event) < (school ? AFTER_SCHOOL_MIN : TONIGHT_MIN)), school ? SCHOOL_LEADS : DAY_OFF_LEADS, 6);
-  const afterSchool = school ? block(events.filter(event => at(event) >= AFTER_SCHOOL_MIN && at(event) < TONIGHT_MIN), AFTER_SCHOOL_LEADS, 10, today.length === 0) : [];
-  const tonight = block(events.filter(event => at(event) >= TONIGHT_MIN), TONIGHT_LEADS, 14, !school || today.length + afterSchool.length === 0);
-  if (facts.today.length > TODAY_MAX || facts.moreToday) tonight.push(piece(NEED.events - 0.1, ["host", pick(38)(MORE)]));
-  if (events.length === 0) {
-    today.push(piece(NEED.events, ["host", pick(6)(facts.calendar === "clear" ? CLEAR : facts.calendar === "some" ? SOME : UNKNOWN)]));
-  }
+  if (facts.schoolBack && facts.schoolBack !== "tomorrow" && dayOff?.place === "first") schoolAhead.push(piece(NEED.school + 0.3, ["cohost", `School is back ${facts.schoolBack}.`]));
+  // An ordinary Sunday; "a late start tomorrow" says it already.
+  if (facts.schoolBack === "tomorrow" && !dayOff && !facts.tomorrowSchool) schoolAhead.push(piece(NEED.school + 0.3, ["host", turn(SCHOOL_TOMORROW, Math.floor(day / 7), facts.wakeName)]));
+
+  // The day in order; one lead before the first of it, one cheer for a kid's game. Nothing on it: nothing said.
+  const events = facts.today.slice(0, TODAY_MAX);
+  const firstGame = events.find(kidGame);
+  const told = events.map((event, i): Piece & { at: number } => {
+    const line: Say = [(i + flip) % 2 ? "host" : "cohost", eventLine(event, event === firstGame ? daily(words.GAME_DAY) : null)];
+    return { ...(i === 0 ? piece(NEED.events, [lead, daily(words.CALENDAR_LEADS)], line) : piece(NEED.events, line)), event: true, at: event.minutes ?? 0 };
+  });
+  const today = told.filter(event => event.at < (school ? AFTER_SCHOOL_MIN : TONIGHT_MIN));
+  const afterSchool = school ? told.filter(event => event.at >= AFTER_SCHOOL_MIN && event.at < TONIGHT_MIN) : [];
+  const tonight: Piece[] = told.filter(event => event.at >= TONIGHT_MIN);
+  if (facts.today.length > TODAY_MAX || facts.moreToday) tonight.push(piece(NEED.events - 0.1, ["host", daily(words.MORE)]));
 
   const entry = <T,>(list: readonly T[], n: number, stride = 1): T => list[(n * stride) % list.length];
   /** The next one from `n` that doesn't have the wake name in it. */
@@ -600,26 +511,22 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
     for (let i = n; facts.wakeName && i < n + list.length; i++) if (!saysName(JSON.stringify(entry(list, i, stride)), facts.wakeName)) return i;
     return n;
   };
-  // `i` is 1 for an encore: the list's next entry.
-  // Never the one asking, and the encore's question gets another one.
-  const thinking = (i: number): Say => {
-    const first = pick(25)(THINKING.filter(([role]) => role !== lead));
-    return i ? pick(26)(THINKING.filter(line => line[0] !== second && line[1] !== first[1])) : first;
-  };
+  // `i` is 1 for an encore, every other day off: the list's next entry, and phrases of its own.
   const bit: Record<Bit, (i: number, need: number) => Piece> = {
     joke: (i, need) => {
       // Neighbours in the list are often about the same animal: walk it in long steps.
       const n = fine(JOKES, from.joke + i, 62);
       const [setup, punchline] = entry(JOKES, n, 62);
-      const opening: Say[] = i ? [["rookie", `${pick(22)(MORE_JOKES)} ${setup}`]] : [[lead, pick(22)(JOKE_LEADS)], ["rookie", setup]];
-      return piece(need, ...opening, ["rookie", punchline, PUNCHLINE_MS, PUNCHLINE_HOLD_MS], pick(23 + i)(GROANS)).uses("joke", n);
+      const opening: Say[] = i ? [["rookie", `${half(words.MORE_JOKES)} ${setup}`]] : [[lead, daily(words.JOKE_LEADS)], ["rookie", setup]];
+      return piece(need, ...opening, ["rookie", punchline, PUNCHLINE_MS, PUNCHLINE_HOLD_MS], i ? half(words.MORE_GROANS) : daily(words.GROANS)).uses("joke", n);
     },
     trivia: (i, need) => {
       const n = fine(TRIVIA, from.trivia + i, Math.floor(TRIVIA.length / 2));
       // Half a list on each time: one show's two questions are never on the same subject.
       const [question, answer] = entry(TRIVIA, n, Math.floor(TRIVIA.length / 2));
       const asks = i ? second : lead;
-      return piece(need, [asks, `${pick(24)(i ? MORE_TRIVIA : TRIVIA_LEADS)} ${question}`], thinking(i), [asks, `The answer? ${answer}`, ANSWER_MS]).uses("trivia", n);
+      // Never the one asking.
+      return piece(need, [asks, `${i ? half(words.MORE_TRIVIA) : daily(words.TRIVIA_LEADS)} ${question}`], i ? half(words.MORE_THINKING) : half(lead === "host" ? WALT_THINKING : BO_THINKING), [asks, `The answer? ${answer}`, ANSWER_MS]).uses("trivia", n);
     },
     interview: (i, need) => {
       const n = fine(INTERVIEWS, from.interview + i);
@@ -627,11 +534,11 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
     },
     tale: (i, need) => {
       const n = fine(TALES, from.tale + i);
-      return piece(need, ["host", i ? MORE_TALE : pick(27)(TALE_LEADS)], ...entry(TALES, n).map(text => ["cohost", text] as const)).uses("tale", n);
+      return piece(need, ["host", third(words.TALE_LEADS)], ...entry(TALES, n).map(text => ["cohost", text] as const)).uses("tale", n);
     },
     challenge: (i, need) => {
       const n = fine(CHALLENGES, from.challenge + i);
-      return piece(need, [second, `${pick(28)(CHALLENGE_LEADS)} ${entry(CHALLENGES, n)}`], ["rookie", pick(29)(CHALLENGE_DONE), CHALLENGE_MS]).uses("challenge", n);
+      return piece(need, [second, `${third(words.CHALLENGE_LEADS)} ${entry(CHALLENGES, n)}`], ["rookie", third(words.CHALLENGE_DONE), CHALLENGE_MS]).uses("challenge", n);
     },
   };
   // Never "bonus trivia" without the trivia: each waits for the ones before it, and the joke has its place already.
@@ -640,56 +547,64 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
     const again = bits.slice(0, i).filter(other => other === kind).length;
     return kind === "joke" && !again ? bit.joke(0, 0) : { ...bit[kind](again, NEED.silly + (again ? 0.2 : kind === "trivia" ? 0 : 0.1)), after: "silly" };
   });
-  const kindOfDay = school ? "school" : "dayOff";
 
   // What a parent or the assistant sent in (NewsFacts.items), each sentence a line of its own.
   const items = (kind: NewsItem["kind"], kid = false) => facts.items.filter(item => item.kind === kind && !!item.kid === kid);
-  const told = (item: NewsItem, first: "host" | "cohost"): Say[] => item.text.map((text, i) => [i % 2 ? (first === "host" ? "cohost" : "host") : first, text] as const);
-  const results = items("score", true).slice(0, 3).map((item, i) => {
-    const words = { kid: item.kid! };
-    // The drumroll is for the first; the next kid's goes straight to the news.
-    return piece(NEED.results, ...(i ? [] : [[lead, fill(pick(30)(RESULT_LEADS), words)] as const]), ...told(item, i % 2 ? lead : second), ["rookie", fill(pick(33 + i)(RESULT_CHEERS[item.outcome ?? "none"]), words)]);
-  });
-  const desk = (list: NewsItem[], leads: readonly string[], salt: number, need: number) => list.slice(0, 2).map((item, i) => ({ ...(i ? piece(need + 0.1, ...told(item, second)) : piece(need, [lead, pick(salt)(leads)], ...told(item, second))), after: leads[0] }));
+  const sent = (item: NewsItem, first: "host" | "cohost"): Say[] => item.text.map((text, i) => [i % 2 ? (first === "host" ? "cohost" : "host") : first, text] as const);
+  // The kids' own results: a drumroll for the first and one cheer after the last, which is the day's shoutout.
+  const scores = items("score", true).slice(0, 3);
+  const stars = [...new Set(scores.map(item => item.kid!))];
+  const cheer = stars.length > 1 ? words.RESULT_CHEERS_ALL : words.RESULT_CHEERS[scores.some(item => item.outcome === "loss") ? "loss" : scores.at(-1)?.outcome ?? "none"];
+  const results: Piece[] = scores.length === 0 ? [] : [piece(NEED.results,
+    [lead, fill(daily(words.RESULT_LEADS), { kid: joinWords(stars) })],
+    ...scores.flatMap((item, i) => sent(item, i % 2 ? lead : second)),
+    ["rookie", fill(daily(cheer), { kid: joinWords(stars) })])];
+  const desk = (list: NewsItem[], need: number, after: string) => list.slice(0, 2).map((item, i) => ({ ...piece(need + i * 0.1, ...sent(item, i ? lead : second)), after }));
+  const cheered = scores.length > 0 ? [] : shoutout(facts.shoutouts, day, facts.wakeName);
 
   // A game or a recital tomorrow before the rest, and the third only when there's plenty of time.
   const tomorrow = facts.tomorrow.slice(0, TOMORROW_MAX).map((event, i): Piece => ({ ...piece(SPECIAL.test(event.title) && i < 2 ? NEED.results + 0.5 : DETAIL + 0.1, ["host", tomorrowLine(event, i > 0)]), after: "tomorrow" }));
+  // The same chores wait for days: every third morning, and not always the same ones first.
+  const chores = day % 3 === 0 ? facts.grabs.map((_, i, all) => all[(i + Math.floor(day / 3)) % all.length]!) : [];
 
   return {
+    // Kept to itself, like the goodbye: a set opening the kids can learn would go here.
     hello: [piece(0,
       [lead, newsOpening(facts.familyName ?? undefined)],
       [lead, `Good morning! It's ${DAY_NAMES[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()]} ${ordinal(date.getUTCDate())}. I'm ${lead === "host" ? "Penny Playbook" : "Big Walt"}.`]),
       // The other one's hello is only for fun.
-      { ...piece(NEED.silly - 0.1, [second, pick(1)(lead === "cohost" ? PENNY_HELLOS : facts.kind === "weekend" || facts.kind === "noSchool" ? SLOW_HELLOS : HELLOS)]), silly: true }],
+      { ...piece(NEED.silly - 0.1, [second, half(lead === "cohost" ? words.PENNY_HELLOS : facts.kind === "weekend" || facts.kind === "noSchool" ? words.SLOW_HELLOS : words.HELLOS)]), silly: true }],
     // First, and plainly.
     alert: alert ? [piece(0.5, [lead, `First, a weather alert. ${alert.event}${alert.until ? `, ${alert.until}` : ""}. Grown-ups, please check the details.`])] : [],
     weather: weatherPieces,
     school: schoolPieces,
     schoolAhead,
-    leaving: facts.leaving.map((bus, i) => piece(NEED.school, [i ? "cohost" : "host", fill(pick(16 + i)(BUS), { name: bus.name, time: bus.time })])),
-    reminders: facts.reminders.map((reminder, i) => piece(NEED.reminders, [i % 2 ? "host" : "cohost", fill(pick(18 + i)(school ? BACKPACK : REMINDERS), reminder)])),
-    breakfast: school ? (facts.school?.breakfast ? [piece(DETAIL, ["rookie", `On the school breakfast menu: ${facts.school.breakfast}! May I please go to school?`])] : [])
-      : facts.breakfast ? [piece(NEED.dinner + 0.1, ["rookie", fill(pick(19)(BREAKFAST), { meal: facts.breakfast })])] : [],
-    occasions: facts.occasions.slice(0, 3).map((occasion, i) => piece(NEED.weather - 0.1, [i % 2 ? "cohost" : "host", `${occasion.daysAway === 0 ? "Stand up and cheer!" : "Special bulletin!"} ${occasion.text}`])),
+    leaving: facts.leaving.map((bus, i) => piece(NEED.school, i ? ["cohost", `And ${bus.name}, at ${bus.time}.`] : ["host", fill(daily(words.BUS), { name: bus.name, time: bus.time })])),
+    reminders: facts.reminders.map((reminder, i) => piece(NEED.reminders, i % 2 ? ["host", `${reminder.who}: ${reminder.title}.`] : ["cohost", i ? `${reminder.who}: ${reminder.title}.` : fill(daily(words.REMINDERS), reminder)])),
+    breakfast: school ? (facts.school?.breakfast ? [piece(DETAIL, ["rookie", fill(daily(words.SCHOOL_BREAKFAST), { meal: facts.school.breakfast })])] : [])
+      : facts.breakfast ? [piece(NEED.dinner + 0.1, ["rookie", fill(daily(words.BREAKFAST), { meal: facts.breakfast })])] : [],
+    occasions: facts.occasions.slice(0, OCCASIONS_MAX).map((occasion, i) => piece(NEED.weather - 0.1, i ? [i % 2 ? "cohost" : "host", occasion.text] : ["host", `${daily(words.OCCASION_LEADS[occasion.daysAway === 0 ? "today" : "tomorrow"])} ${occasion.text}`])),
     today, afterSchool, tonight,
-    dinner: facts.dinner ? [piece(NEED.dinner, ["rookie", fill(pick(8)(DINNER), { meal: facts.dinner })])] : [],
+    dinner: facts.dinner ? [piece(NEED.dinner, ["rookie", fill(daily(words.DINNER), { meal: facts.dinner })])] : [],
     results,
-    schoolNews: desk(items("school"), SCHOOL_NEWS_LEADS, 36, NEED.school),
-    townNews: desk(items("local"), TOWN_LEADS, 37, NEED.sports + 0.3),
-    shoutouts: shoutRounds(facts.shoutouts, day, school ? 1 : 2).map((round, n) => ({ ...piece(NEED.shoutouts + (n ? 0.9 : 0), [lead, pick(40 + n)(n ? MORE_SHOUTOUTS : SHOUTOUT_LEADS)], ...round.map((line, i) => [i % 2 ? lead : second, line] as const)), after: "shoutouts" })),
-    grabs: grabLines(facts.grabs.slice(0, GRABS_MAX[kindOfDay]), pick(42)(CHORE_LEADS)).map((line, i) => ({ ...piece(NEED.reminders + 0.1, [i % 2 ? "cohost" : "host", line]), after: "grabs" })),
+    schoolNews: desk(items("school"), NEED.school, "schoolNews"),
+    townNews: desk(items("local"), NEED.sports + 0.3, "townNews"),
+    shoutouts: cheered.length ? [piece(NEED.shoutouts, ...cheered.map((line, i) => [i ? lead : second, line] as const))] : [],
+    grabs: grabLines(chores.slice(0, GRABS_MAX[school ? "school" : "dayOff"]), third(words.CHORE_LEADS)).map((line, i) => ({ ...piece(NEED.reminders + 0.1, [i % 2 ? "cohost" : "host", line]), after: "grabs" })),
     history: facts.history ? [piece(NEED.history, [second, facts.history])] : [],
     bits: fun,
     sports: [
-      ...(facts.game ? [piece(NEED.sports, ["cohost", fill(pick(9)(GAME), { team: facts.game.team, when: whenWords(facts.game.time) })])] : []),
-      ...[...items("score"), ...items("team")].slice(0, 2).map((item, i) => piece(NEED.sports + 0.1, ...told(item, i ? "host" : "cohost"))),
-      ...facts.headlines.slice(0, school ? 1 : 2).map((headline, i) => piece(NEED.sports + 0.2, [i ? "host" : "cohost", fill(HEADLINE[i], { headline })])),
+      ...(facts.game ? [piece(NEED.sports, ["cohost", fill(daily(words.GAME), { team: facts.game.team, when: whenWords(facts.game.time) })])] : []),
+      ...[...items("score"), ...items("team")].slice(0, 2).map((item, i) => piece(NEED.sports + 0.1, ...sent(item, i ? "host" : "cohost"))),
+      ...facts.headlines.slice(0, school ? 1 : 2).map((headline, i) => piece(NEED.sports + 0.2, [i ? "host" : "cohost", fill(words.HEADLINE[i], { headline })])),
     ],
     tomorrow,
-    countdown: facts.countdowns.map(({ name, days }, i) => piece(NEED.dinner + 0.2, [i ? "host" : "cohost", days === 0 ? `The big countdown says today is the day: ${name}!` : fill(pick(13 + i)(COUNTDOWN), { days: days === 1 ? "just one day" : `${days} days`, name })])),
-    goodbye: [piece(0, [lead, pick(14)(lead === "host" ? GOODBYES : WALT_GOODBYES)], ["rookie", pick(15)(SIGN_OFFS)])],
+    countdown: facts.countdowns.map(({ name, days }, i) => piece(NEED.dinner + 0.2, [i ? "host" : "cohost", days === 0 ? `The big countdown says today is the day: ${name}!` : i ? `And ${name}: ${days === 1 ? "one day" : `${days} days`} to go!` : fill(daily(words.COUNTDOWN), { days: days === 1 ? "just one day" : `${days} days`, name })])),
+    goodbye: [piece(0, [lead, half(lead === "host" ? words.GOODBYES : words.WALT_GOODBYES)], ["rookie", daily(words.SIGN_OFFS)])],
   };
 }
+const WALT_THINKING = words.THINKING.filter(([role]) => role === "cohost");
+const BO_THINKING = words.THINKING.filter(([role]) => role === "rookie");
 
 /** A minute old at most when it's tapped (useKioskNews.ts), and the two sounds. */
 const NEWS_SPARE_MS = 60_000 + NEWS_SOUNDS_MS;

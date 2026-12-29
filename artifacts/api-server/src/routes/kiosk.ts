@@ -272,9 +272,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // Recess time and school breakfast menus (Settings → Calendar & weather). Like
     // the photo, a problem here never takes the screen down.
     // The school calendar (lib/schoolCalendars.ts): only dates and kinds (no
-    // school, late start, early release), yesterday to two weeks ahead; never
-    // titles or the link. It decides school days; nothing of it is shown.
-    const schoolCalendar = loadSchoolCalendar(scope.householdId, timeZone, addMaintenanceDays(today, -1), addMaintenanceDays(today, 14))
+    // school and one fixed word for why, late start, early release), three weeks
+    // back (so the family news knows where in a break today is) to two weeks
+    // ahead; never titles or the link. It decides school days; nothing of it is shown.
+    const schoolCalendar = loadSchoolCalendar(scope.householdId, timeZone, addMaintenanceDays(today, -21), addMaintenanceDays(today, 14))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school calendar"); return { days: null, departureRules: {}, rotation: [] }; });
     // Today's school rotation day ("Day 3", 1–6): the school calendar's, else counted from a parent's anchor
     // (lib/schoolRotation.ts). A number only; null when there's nothing to go on.

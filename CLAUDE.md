@@ -1241,6 +1241,20 @@ no "Yahweh"/"Yah"). The older line sources were removed (2026-12-15);
 Their stored settings (kinds, garbage night) are kept; garbage night still
 feeds Home's Tomorrow tile. Never log a line.
 
+- **Family news wording** (`lib/kioskNewsPhrases.ts`,
+  `lib/kioskNewsDaysOff.ts`; owner, 2026-12-29: "too repetitive"). Lines are
+  picked by `turn(list, n)` in `kioskNewsShow.ts`: a fixed shuffle walked by
+  the date, never stored. A list heard any day needs 14+ entries, one heard
+  every other day 7+ (`test:kiosk-news-fresh` fails otherwise). One shoutout a
+  day in total, by turns; a kid's sent-in result has the day's cheer instead.
+  `eachOnce` in `kioskNewsFacts.ts` keeps one thing to one segment: a new
+  source of facts goes through it, and it drops something only when what stays
+  says all of it (same thing, day, people and time). Unsure = say both. An
+  empty segment is left out, never filled. Day-off lines must be true whenever
+  they can be picked, and never hint the family is away.
+  `summary.school.days[].reason` is one fixed word (`dayOffReason`, the same
+  function in `schoolCalendar.ts` and `kioskSchool.ts`, compared by the test),
+  never a title.
 - **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
   `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
   top five headlines (headline and description, words only) for up to three
