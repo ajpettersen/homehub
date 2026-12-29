@@ -272,7 +272,10 @@ async function memory(page) {
       if (top && mb(size) >= 0.3) it.parts[name] = round((it.parts[name] ?? 0) + mb(size), 1);
     }
   }
-  const pictures = await evaluate(page, `[...document.images].filter(i => i.naturalWidth).map(i => { const r = i.getBoundingClientRect(); return { of: i.src.includes("photo") ? "photo" : "cover", real: i.naturalWidth + "x" + i.naturalHeight, shown: Math.round(r.width * devicePixelRatio) + "x" + Math.round(r.height * devicePixelRatio) }; })`);
+  // Chrome keeps a few pages of its own open; the gym's is the biggest by far.
+  const [own] = Object.entries(out).filter(([k]) => k.startsWith("renderer")).sort((a, b) => b[1].privateMB - a[1].privateMB);
+  for (const k of Object.keys(out)) if (k.startsWith("renderer") && k !== own?.[0]) delete out[k];
+  const pictures = await evaluate(page, `[...document.images].filter(i => i.naturalWidth).map(i => { const r = i.getBoundingClientRect(); return { of: i.src.includes("cover") ? "cover" : "photo", real: i.naturalWidth + "x" + i.naturalHeight, shown: Math.round(r.width * devicePixelRatio) + "x" + Math.round(r.height * devicePixelRatio) }; })`);
   const m = await metricsOf(page);
   return { processes: out, heapMB: round(m.JSHeapUsedSize / 1048576, 1), nodes: m.Nodes, listeners: m.JSEventListeners, elements: await evaluate(page, "document.querySelectorAll('body *').length"), pictures: Object.entries(pictures.reduce((n, p) => { const k = `${p.of} ${p.real} shown ${p.shown}`; n[k] = (n[k] || 0) + 1; return n; }, {})).map(([k, n]) => `${n} x ${k}`) };
 }
@@ -283,7 +286,9 @@ async function memoryReport() {
   if (w) pictures.photo = await jpeg(blank, w, h);
   pictures.cover = await jpeg(blank, 300, 300); blank.close();
   const out = {}; const opened = await open(true); const { page } = opened;
-  await sleep(2000); out.workout = await memory(page);
+  await sleep(2000);
+  if (opt.shot) fs.writeFileSync(opt.shot, Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  out.workout = await memory(page);
   await tap(page, "open Music", byLabel("Music"), "true"); await sleep(1500); out.music = await memory(page);
   await tap(page, "Workout", byLabel("Workout"), "true"); out.backOnWorkout = await memory(page);
   // An hour of polls and ticks in two minutes, on each tab.
