@@ -109,6 +109,13 @@ assert.deepEqual(cleanMark({ kind: "late", allDay: true, start: "2027-01-01", en
   assert.deepEqual(combineSchoolDays([a, []]), [], "one kid has school");
 }
 
+// A day kept in case of snow is a school day until the school says otherwise (2026-12-29).
+{
+  const off = (title: string) => classifySchoolTitle(title).some(kind => kind.kind === "off");
+  for (const title of ["Snow Day if needed", "Snow Day (if needed)", "Possible Snow Day", "Potential Snow Day", "Snow Day?", "Snow Make-up Day if needed", "Snow Day Makeup", "E-Learning Day if needed", "Weather Day (as needed)"]) assert.equal(off(title), false, title);
+  for (const title of ["Snow Day", "Snow Day - No School", "No School - Snow Day if needed", "No School (snow make-up day if needed)", "Winter Break (snow day if needed)", "Built-in Snow Day", "Snow Day: email your teacher if you have questions", "E-Learning Day"]) assert.equal(off(title), true, title);
+}
+
 // Why a day is off: one fixed word, never the title, and only when the title leaves no doubt.
 {
   const reason = (title: string) => classifySchoolTitle(title).find(kind => kind.kind === "off")?.reason ?? null;

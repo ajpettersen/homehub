@@ -81,7 +81,10 @@ const ALL_GRADES = /\bk ?[-–] ?12\b|\ball (grades|students|schools)\b/i;
 // (Rotation days are read by rotationDayInTitle below, never by these.)
 const NOT_OFF = /\bmake[- ]?up\b|\b(school|classes) (is |are )?in session\b/i;
 
-const OFF = new RegExp([
+/** "No School (snow make-up day if needed)": off, unless the school says it needs the day. */
+const OFF_UNLESS_NEEDED = /\bno (school|classes)\b.*\b(if|as|when) (needed|necessary|required|used)\b/i;
+
+const DAY_OFF = new RegExp([
   String.raw`\bno school\b`, String.raw`\bno classes\b`, String.raw`\bno students\b`, String.raw`\bnon[- ]?student day\b`,
   String.raw`\bschools? (is |are )?closed\b`, String.raw`\bschool closure\b`, String.raw`\bclosed for\b`,
   String.raw`\b(winter|spring|christmas|holiday|thanksgiving|fall|autumn|mid-?winter|summer|february|mid-?term|easter|semester) (break|vacation|recess|holidays?)\b`,
@@ -92,6 +95,15 @@ const OFF = new RegExp([
   String.raw`\b(labor|memorial|presidents'?|president's|independence|new year'?s|christmas|thanksgiving) day\b`,
   String.raw`\bmartin luther king\b`, String.raw`\bmlk\b`, String.raw`\bjuneteenth\b`, String.raw`\bgood friday\b`,
 ].join("|"), "i");
+
+/**
+ * Whether a title really says there's no school. A day kept in case of snow ("Snow Day if needed", "Possible
+ * Snow Day") is a school day until the school says otherwise; "No School - Snow Day if needed" is still off.
+ */
+export function saysDayOff(title: string): boolean {
+  const incase = /\b(?:if|as|when) (?:needed|necessary|required|used)\b|\b(?:possible|possibly|potential|potentially|tentative|tentatively|maybe|may be|contingency|make[- ]?up)\b|\bday\s*\?/i.test(title);
+  return DAY_OFF.test(incase ? title.replace(/\b(?:snow|weather|e-?learning|distance learning) days?\b/gi, " ") : title);
+}
 
 const LATE = /\blate[- ]?start\b|\bdelayed (start|opening)\b|\blate arrival\b|\b(\d+(\.\d+)?|one|two|three)[- ]?(hours?|hrs?)[- ]?(late|delay(ed)?)\b/i;
 const EARLY = /\bearly (release|dismissal|out|out day)\b|\bhalf[- ]?day\b|\b(1\/2|½)[- ]?day\b|\bshortened day\b|\bearly (school )?closing\b/i;
@@ -178,7 +190,7 @@ export function classifySchoolTitle(raw: string): Array<Pick<SchoolMark, "kind" 
     kinds.push({ kind: "late", time: timeInTitle(title), delayMinutes: delayInTitle(title) });
   } else if (EARLY.test(title)) {
     kinds.push({ kind: "early", time: timeInTitle(title), delayMinutes: null });
-  } else if (OFF.test(title) && !NOT_OFF.test(title)) {
+  } else if (saysDayOff(title) && (!NOT_OFF.test(title) || OFF_UNLESS_NEEDED.test(title))) {
     const reason = dayOffReason(title);
     kinds.push({ kind: "off", time: null, delayMinutes: null, ...(reason ? { reason } : {}) });
   }
