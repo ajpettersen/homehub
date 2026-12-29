@@ -11,6 +11,7 @@ import { TURN_END, TurnListener, UNFINISHED_SILENCE_MS, type TurnEndWhy } from "
 import { LIVE_FALLBACK, liveStreamsOpened, liveTranscribeWanted, openLiveStream, type LiveStream } from "@/lib/kioskLiveTranscribe";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
+import { noteMusicCommand } from "@/components/kiosk/musicPolling";
 import { closesConversation, notForScreen, replyExpectsAnswer, restAfterSaid } from "@/lib/kioskConversation";
 import { wakeTurnWas } from "@/lib/kioskWakeBurst";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
@@ -187,6 +188,8 @@ async function postMusic(action: "pause" | "play"): Promise<boolean> {
     return response.ok && body?.ok === true;
   } catch {
     return false;
+  } finally {
+    noteMusicCommand();
   }
 }
 
@@ -341,6 +344,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     if (next.kind === "result" && next.ok) pendingTab.current = voiceTab(actions) ?? pendingTab.current;
     const music = musicAfter(actions);
     if (music !== null) noteMusicPlaying(music);
+    // Music changed by voice: the Music tab and Home's tile look again soon (./musicPolling.ts).
+    if (actions.some(action => action.type.startsWith("music.") || action.type.startsWith("rooms."))) noteMusicCommand();
     const myRun = run.current;
     // Queued after anything already being said (a reminder, say), not over it.
     const endedAt = turnEndedAt.current;

@@ -1,6 +1,7 @@
 import { FitText } from "./KioskFitText";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Cast, ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Plus, Repeat2, SkipForward, Speaker, Waves, X } from "lucide-react";
+import { MUSIC_POLL_TIMEOUT_MS, noteMusicCommand, useMusicPoll } from "@/components/kiosk/musicPolling";
 import { heldGroups, holdPlayback } from "@/components/kiosk/musicHold";
 
 // The wall screen's Rooms: where the music plays, through the household's
@@ -25,7 +26,6 @@ export interface SonosGroup {
 export interface SonosFavorite { id: string; name: string; kind: "favorite" | "playlist"; source: string | null; imageUrl: string | null }
 export interface SonosState { problem: string | null; message: string | null; rooms: SonosRoom[]; groups: SonosGroup[]; favorites?: SonosFavorite[]; lastRoomIds?: string[] }
 
-const POLL_MS = 4_000;
 const NOTE_MS = 6_000;
 const VOLUME_STEP = 5;
 /** Problems that mean there's no Sonos to control at all. */
@@ -59,7 +59,7 @@ export function useSonosRooms(enabled = true) {
   const load = useCallback(async () => {
     if (!enabled) return;
     try {
-      const response = await fetch("/api/kiosk/sonos", { cache: "no-store" });
+      const response = await fetch("/api/kiosk/sonos", { cache: "no-store", signal: AbortSignal.timeout(MUSIC_POLL_TIMEOUT_MS) });
       if (!response.ok) throw new Error(String(response.status));
       const answer = await response.json() as SonosState;
       // A Pause or Play just confirmed stays shown, even if this answer left before it (./musicHold.ts).
@@ -70,12 +70,7 @@ export function useSonosRooms(enabled = true) {
     }
   }, [enabled]);
 
-  useEffect(() => {
-    if (!enabled) return;
-    void load();
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [enabled, load]);
+  useMusicPoll(load, enabled, (state?.groups ?? []).some(group => group.playback === "playing"));
 
   /** Sends one command; resolves to null when it worked, else what to tell the family. */
   const send = useCallback(async (action: string, body: object = {}): Promise<string | null> => {
@@ -92,9 +87,9 @@ export function useSonosRooms(enabled = true) {
       return "No connection. Try again in a moment.";
     } finally {
       // Sonos takes a moment to regroup.
-      window.setTimeout(() => void load(), 600);
+      noteMusicCommand();
     }
-  }, [enabled, load]);
+  }, [enabled]);
 
   const available = !!state && !(state.problem && BLOCKING.has(state.problem)) && state.rooms.length > 0;
   return { state, offline, available, setState, send, reload: load };

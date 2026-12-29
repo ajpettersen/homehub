@@ -76,7 +76,9 @@ await test("Spotify's own answer for the track id is shown (only its image host)
   };
   await noteRelayGroups(1, cleanRelayGroups([report()])!, resolve);
   assert.equal(relayGroups(1).get(SPORT)?.track, null, "a failed look isn't cached");
-  await noteRelayGroups(1, cleanRelayGroups([report()])!, resolve);
+  await noteRelayGroups(1, cleanRelayGroups([report()])!, resolve, Date.now() + 5_000);
+  assert.equal(calls, 1, "nor tried again on the very next report");
+  await noteRelayGroups(1, cleanRelayGroups([report()])!, resolve, Date.now() + 121_000);
   assert.equal(relayGroups(1).get(SPORT)?.track?.imageUrl, "https://i.scdn.co/image/rick");
   await noteRelayGroups(1, cleanRelayGroups([report()])!, resolve);
   assert.equal(calls, 2, "a known track isn't looked up again");

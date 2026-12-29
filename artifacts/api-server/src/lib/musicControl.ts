@@ -1,4 +1,4 @@
-import { forgetPlayerCache, getMusicState, runMusicCommand, type MusicCommand, type MusicState } from "./kioskMusic";
+import { forgetPlayerCache, getMusicState, runMusicCommand, spotifyPausedHere, type LastLook, type MusicCommand, type MusicState } from "./kioskMusic";
 import { lastSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosStateCache, getSonosState, runSonosCommand, type SonosCommand, type SonosGroupState, type SonosState } from "./kioskSonos";
 import { SonosError, type PlayModes, type SonosAppConfig, type SonosRoom, type SonosTokenStore } from "./sonosClient";
@@ -35,7 +35,11 @@ export type ControlResult = PlaybackSource & { playModes?: PlayModes };
 
 const NO_MODES: PlayModes = { shuffle: false, repeat: "off" };
 
-type SpotifyView = Pick<MusicState, "nowPlaying" | "speakers"> | null;
+/**
+ * `lastLook` set: Spotify couldn't be asked (its limit is on), so whether it plays, and where, isn't known.
+ * `pausedHere`: HomeHub paused Spotify itself, and nothing else was played or controlled since.
+ */
+type SpotifyView = (Pick<MusicState, "nowPlaying" | "speakers"> & { lastLook?: LastLook | null; pausedHere?: boolean }) | null;
 type SonosView = Pick<SonosState, "rooms" | "groups"> | null;
 
 /** "Kitchen + 1" is Spotify's name for the Kitchen leading a Sonos group. */
@@ -88,6 +92,10 @@ export function pickPlaybackSourceWhy(control: PlaybackControl, spotify: Spotify
     return toSonos(group, "playing_group");
   }
 
+  // Nothing playing on Sonos, and Spotify can't be asked: if anything plays, it's Spotify, so a Pause goes there. And after
+  // HomeHub's own Pause there, so does what follows: not to some group on Sonos that was paused before it.
+  if (spotify?.lastLook && (control.kind === "pause" || spotify.pausedHere)) return toSpotify("spotify");
+
   // Nothing playing on Sonos. The group last played or paused here wins over a paused Spotify session on another
   // device (that session is often hours old); with no such group, a session paused elsewhere is resumed there.
   if (last?.playback === "paused") return toSonos(last, "last_group");
@@ -136,9 +144,14 @@ function spotifyMayTry(control: PlaybackControl, error: unknown): boolean {
   return control.kind !== "next" && control.kind !== "previous" && isPassing(error) && !(error as SonosError).ownLimit;
 }
 
+/** A control goes by what's playing and where; the speaker list may be a little old. */
+const SPEAKERS_OK_MS = 60_000;
+
 async function readStates(householdId: number, deps: ControlDeps) {
   return Promise.all([
-    deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store).then(state => (state.error ? null : state), () => null) : null,
+    deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store, { speakersMs: SPEAKERS_OK_MS })
+      // Spotify asked for a break: what's on isn't known (`lastLook`), and the control itself may still try.
+      .then(state => (state.error && state.error.problem !== "rate_limited" ? null : { ...state, pausedHere: spotifyPausedHere(householdId) }), () => null) : null,
     deps.sonos ? getSonosState(householdId, deps.sonos.config, deps.sonos.store).then(state => (state.error && !standsIn(state) ? null : state), () => null) : null,
   ] as const);
 }
@@ -166,7 +179,9 @@ export async function controlPlayback(householdId: number, control: PlaybackCont
   trace.why = why;
   // Pause with nothing playing anywhere: it's paused already. Saying so beats sending a pause that
   // Sonos or Spotify refuses ("Pick some music first" for a pause was the old answer).
-  if (control.kind === "pause" && nothingPlaying(spotify, sonos)) {
+  // Unless Spotify couldn't be asked: then the Pause is always sent to it, whatever its last look said.
+  const cantTell = source.via === "spotify" && !!spotify?.lastLook;
+  if (control.kind === "pause" && nothingPlaying(spotify, sonos) && !cantTell) {
     trace.outcome = "already_paused";
     return source;
   }
@@ -195,10 +210,15 @@ export async function controlPlayback(householdId: number, control: PlaybackCont
   if (!deps.spotify) throw new SpotifyError("not_connected", "Spotify isn't set up");
   try {
     await runMusicCommand(householdId, spotifyCommand(control), deps.spotify.config, deps.spotify.store);
-    const playModes = modesAfter(control, spotify?.nowPlaying?.playModes ?? NO_MODES);
+    const playModes = modesAfter(control, (spotify?.nowPlaying ?? spotify?.lastLook?.nowPlaying)?.playModes ?? NO_MODES);
     trace.outcome = "ok";
     return playModes ? { via: "spotify", playModes } : { via: "spotify" };
   } catch (error) {
+    // A Pause sent without knowing what's on, and Spotify has no speaker on at all: paused already.
+    if (control.kind === "pause" && cantTell && error instanceof SpotifyError && error.problem === "no_device") {
+      trace.outcome = "already_paused";
+      return source;
+    }
     // Spotify can't control it (a restricted speaker, or no speaker of its own): a Sonos group with music on it can.
     const fallback = deps.sonos && error instanceof SpotifyError && (error.problem === "restricted" || error.problem === "no_device")
       ? (sonos?.groups ?? []).find(group => (control.kind === "play" ? group.playback === "paused" && group.nowPlaying : group.playback === "playing"))
@@ -338,7 +358,7 @@ export function pickPlaceSourceWhy(control: PlaybackControl, spotify: SpotifyVie
 function playingIn(place: PlaybackPlace, spotify: SpotifyView, sonos: SonosView): boolean {
   const { groups, spotify: here } = placeNow(place, spotify, sonos);
   if (groups.some(group => group.playback === "playing")) return true;
-  return !!spotify?.nowPlaying?.isPlaying && !!here;
+  return !spotify?.lastLook && !!spotify?.nowPlaying?.isPlaying && !!here;
 }
 
 /**
@@ -349,9 +369,14 @@ function ownRoomIn(place: PlaybackPlace, group: SonosGroupState | undefined): st
   return place.roomIds.find(id => group?.roomIds.includes(id));
 }
 
-/** readStates for one place. While the groups may be old, Spotify counts only on one of the place's own rooms by name. */
+/**
+ * readStates for one place. While Spotify can't be asked, its last look only says which speaker a command is for:
+ * it's sent to that one speaker, so it can't reach music anywhere else. While the groups may be old, Spotify counts only on one of the
+ * place's own rooms by name.
+ */
 async function readPlaceStates(householdId: number, place: PlaybackPlace, deps: ControlDeps) {
-  const [spotify, sonos] = await readStates(householdId, deps);
+  const [read, sonos] = await readStates(householdId, deps);
+  const spotify: SpotifyView = read?.lastLook ? { ...read, ...read.lastLook } : read;
   const speaker = spotify?.nowPlaying?.speaker;
   if (!sonos?.error || !speaker) return [spotify, sonos] as const;
   const names = [...place.roomNames, ...sonos.rooms.filter(room => place.roomIds.includes(room.id)).map(room => room.name)];
@@ -377,11 +402,12 @@ export async function controlPlaybackIn(householdId: number, place: PlaybackPlac
     if (deps.sonos) forgetSonosStateCache(householdId);
     [spotify, sonos] = await readPlaceStates(householdId, place, deps);
   }
-  if (control.kind === "pause" && !playingIn(place, spotify, sonos)) {
+  const { source, onDevice, why } = pickPlaceSourceWhy(control, spotify, sonos, place);
+  // Spotify's to pause here, but it couldn't be asked: sent, as controlPlayback does.
+  if (control.kind === "pause" && !playingIn(place, spotify, sonos) && !(source?.via === "spotify" && spotify?.lastLook)) {
     trace.outcome = "already_paused";
     return null;
   }
-  const { source, onDevice, why } = pickPlaceSourceWhy(control, spotify, sonos, place);
   trace.why = why;
   if (!source) {
     trace.outcome = "nothing_here";
@@ -397,7 +423,7 @@ export async function controlPlaybackIn(householdId: number, place: PlaybackPlac
     } catch (error) {
       // As controlPlayback, but only for Spotify playing in this place, on its speaker.
       const here = placeNow(place, spotify, sonos).spotify;
-      if (!spotifyMayTry(control, error) || !deps.spotify || !here || !spotify?.nowPlaying?.isPlaying) throw error;
+      if (!spotifyMayTry(control, error) || !deps.spotify || !here || spotify?.lastLook || !spotify?.nowPlaying?.isPlaying) throw error;
       await runMusicCommand(householdId, spotifyCommand(control, here.id), deps.spotify.config, deps.spotify.store).catch(() => { throw error; });
       trace.via = "spotify";
       trace.why = "fallback";
@@ -410,10 +436,15 @@ export async function controlPlaybackIn(householdId: number, place: PlaybackPlac
   if (!deps.spotify) throw new SpotifyError("not_connected", "Spotify isn't set up");
   try {
     await runMusicCommand(householdId, spotifyCommand(control, onDevice ?? undefined), deps.spotify.config, deps.spotify.store);
-    const playModes = modesAfter(control, spotify?.nowPlaying?.playModes ?? NO_MODES);
+    const playModes = modesAfter(control, (spotify?.nowPlaying ?? spotify?.lastLook?.nowPlaying)?.playModes ?? NO_MODES);
     trace.outcome = "ok";
     return playModes ? { via: "spotify", playModes } : { via: "spotify" };
   } catch (error) {
+    // As controlPlayback: no speaker on at all is paused already.
+    if (control.kind === "pause" && spotify?.lastLook && error instanceof SpotifyError && error.problem === "no_device") {
+      trace.outcome = "already_paused";
+      return null;
+    }
     // Spotify can't control it (a restricted speaker): the place's Sonos group can, if it has music on it.
     const { group } = placeNow(place, spotify, sonos);
     const fallback = deps.sonos && group && error instanceof SpotifyError && (error.problem === "restricted" || error.problem === "no_device")

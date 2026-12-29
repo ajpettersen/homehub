@@ -342,7 +342,7 @@ export const PREDICTIONS: readonly string[] = [
   "I see a volcano of mashed potatoes, and I brought my own gravy!",
   "It's going to rain umbrellas! You won't need an umbrella!",
   "Bananas will blow in from the east. Mind the peels!",
-  "I predict a snow day on the sun!",
+  "I predict a snowball fight on the sun!",
   "The clouds are doing laundry, so look for falling mittens!",
   "Today will be windy enough to fly a couch. I call the middle seat!",
   "I checked my crystal ball. It's a snow globe, so I think it's snowing in a tiny village!",
@@ -353,31 +353,6 @@ export const PREDICTIONS: readonly string[] = [
   "The thermometer says hello, and I don't know what that means!",
   "I predict that yesterday it will be sunny!",
   "There's a ketchup storm coming, so please dress like a hot dog!",
-];
-
-/** Said by Big Walt, just before the real forecast. */
-export const CORRECTIONS: readonly string[] = [
-  "Not even close, Bo. Here's the real forecast.",
-  "Bo, that is not a thing. Folks, here's the real weather.",
-  "I checked with the actual weather people, son. Here's what they say.",
-  "Somebody take away his crystal ball. Now, the real forecast.",
-  "Zero for one hundred, Bo, but I admire the confidence. Here's the true forecast.",
-  "That's the wrongest one yet. Here's the real weather, everybody.",
-  "Son, you were holding the map upside down. The real forecast, please.",
-];
-
-/** After the punchline: a groan, from Penny or Walt. */
-export const GROANS: ReadonlyArray<readonly [ShowRole, string]> = [
-  ["host", "Oh, Bo. That was so bad, it was good!"], ["cohost", "I laughed. I'm not proud of it."], ["host", "Somebody take that joke's microphone away!"], ["cohost", "My grandpa told me that one, and he was groaning too."],
-  ["host", "I walked right into that one."], ["cohost", "I'm going to need a minute. And a snack."], ["host", "Ten out of ten. For volume."], ["cohost", "Son, that one belongs in a museum."],
-  ["host", "The camera crew is groaning, Bo!"], ["cohost", "That joke is older than my mustache."], ["host", "Okay, that one got me!"],
-];
-
-/** While everybody thinks; the answer waits a few seconds after it. */
-export const THINKING: ReadonlyArray<readonly [ShowRole, string]> = [
-  ["cohost", "Ooh, don't tell me. Think it over, everybody."], ["rookie", "I know this one! No, I don't! Help me, kitchen!"], ["cohost", "Shout it out if you know it!"], ["rookie", "Is it cheese? I always say cheese!"],
-  ["cohost", "Talk it over with your team. You've got a few seconds."], ["rookie", "Quick, somebody whisper it to me!"], ["cohost", "Hmm. I'm rubbing my mustache for luck."],
-  ["rookie", "My brain is warming up. It's making a popcorn noise!"],
 ];
 
 /** Days off: Penny or Walt interviews Bo about his very important work. */

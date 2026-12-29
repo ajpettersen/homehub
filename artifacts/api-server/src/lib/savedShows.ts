@@ -22,7 +22,7 @@ import { getClockFont } from "./kioskClockFont";
 import { getTickerSettings } from "./kioskTickerSettings";
 import { dateInMaintenanceTimeZone } from "./maintenanceDates";
 import {
-  FIXED_LINE_KEEP_MS, LINE_SAMPLES_MAX, LINE_WAIT_MS, SHOWS_MAX, SHOW_AUDIO_MAX, SPARE_LINES_MAX,
+  FIXED_LINE_KEEP_MS, LINE_SAMPLES_MAX, LINE_WAIT_MS, GAME_SHOWS_PER_DAY, SHOWS_MAX, SHOW_AUDIO_MAX, SPARE_LINES_MAX,
   encodeAdpcm, keptSince, newShareToken, shareTokenHash, shareUntil, showLineId, trimQuiet, type PlayedShow,
 } from "./savedShowRules";
 
@@ -121,7 +121,7 @@ async function dropSpareLines(tx: Tx, householdId: number, now: Date): Promise<v
 // ── Saving a show that played ───────────────────────────────────────────────
 
 export type SaveOutcome = {
-  saved: "saved" | "already" | "unknown-team" | "nothing";
+  saved: "saved" | "already" | "unknown-team" | "nothing" | "day-full";
   /** Lines the server has no copy of: the tablet forgets its own, so they're asked for (and kept here) next time. */
   missing: string[];
 };
@@ -166,11 +166,13 @@ export async function saveShow(householdId: number, played: PlayedShow, timeZone
       .map(line => [line.lineId, line]));
     const missing = names.filter(name => !lines.has(name));
     // One copy a show, however often it's played, and none again of one a parent deleted.
-    const same = await tx.select({ showKey: savedShowsTable.showKey, team: savedShowsTable.team, startsAt: savedShowsTable.startsAt }).from(savedShowsTable)
+    const same = await tx.select({ showKey: savedShowsTable.showKey, day: savedShowsTable.day, team: savedShowsTable.team, startsAt: savedShowsTable.startsAt }).from(savedShowsTable)
       .where(and(eq(savedShowsTable.householdId, householdId), eq(savedShowsTable.kind, played.kind)));
     if (same.some(row => row.showKey === showKey || (team !== null && row.team === team && row.startsAt !== null && Math.abs(row.startsAt.getTime() - played.startsAt!.getTime()) < SAME_GAME_MS))) {
       return { saved: "already" as const, missing };
     }
+    // `same` has the ones a parent deleted too, so deleting doesn't make room for more.
+    if (played.kind === "game" && same.filter(row => row.day === day).length >= GAME_SHOWS_PER_DAY) return { saved: "day-full" as const, missing };
     let bytes = 0;
     const used = new Set<string>();
     const timeline: SavedShowTimeline = { lines: [], cues: played.cues, jumps: played.jumps };

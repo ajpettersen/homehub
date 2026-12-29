@@ -7,6 +7,10 @@ export interface GameShowLine { role: "host" | "cohost" | "rookie"; text: string
 /**
  * A pregame show for one game of one of the household's Sports teams (migration
  * 0159; api-server lib/gameShows.ts). `showId` is the writer's own id for it.
+ *
+ * Migration 0163's `show_at` is left out here on purpose: a column in this list
+ * is in every query, and would break them all until it's applied.
+ * lib/gameShows.ts reads and writes it by itself.
  */
 export const gameShowsTable = pgTable("game_shows", {
   id: serial("id").primaryKey(),

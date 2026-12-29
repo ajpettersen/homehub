@@ -4,7 +4,7 @@ import { overlayOverShow } from "@/lib/kioskCelebrate";
 import { GAME_SOUND_MS, SKOL_CLAP_AT_MS, playGameSound, prepareGameSounds, startCrowdBed, stopGameSounds } from "@/lib/kioskGameSounds";
 import { tabletVoiceInUse } from "@/lib/deviceSpeech";
 import { stageDown, stageJump, stageLine, stageQuiet, stageUp } from "@/lib/kioskGameStage";
-import { chantKey, type ChantGame } from "@/lib/kioskGameChant";
+import { chantKey, showEnd, type ChantGame } from "@/lib/kioskGameChant";
 import {
   CLAPS_MS, GAME_HYPE_KEY, SKOL_SAY_AT_MS, TALK_OVER_MS, closingMs, holdLeftMs, hypeCovered, hypeMemoryAfterPlay, hypePlaysLeft, hypeShowLines, hypeSounds,
   hypeStepMs, hypeWindow, nextShowLine, openingMs, readHypeMemory, skolRounds, type HypeCue, type HypeFamily, type HypeLine, type HypeMemory,
@@ -47,7 +47,7 @@ export const HYPE_OWNER = "hype";
 const WATCH_MS = 500;
 
 export interface GameHypeState {
-  /** Today's game while its pop-up is up (it arrived and the game hasn't started), else null. */
+  /** Today's game while its pop-up is up (it arrived and its time isn't over: showEnd), else null. */
   game: ChantGame | null;
   /** Talk, a ringing timer, cooking or a PIN pad: a hype doesn't start. */
   busy: boolean;
@@ -116,7 +116,7 @@ function countPlay(game: ChantGame): void {
 }
 
 function sameShow(a: ChantGame, b: ChantGame | null): boolean {
-  return b !== null && chantKey(a) === chantKey(b) && a.skol === b.skol && a.at === b.at && JSON.stringify(a.show) === JSON.stringify(b.show);
+  return b !== null && chantKey(a) === chantKey(b) && a.skol === b.skol && a.at === b.at && a.early?.from === b.early?.from && a.early?.until === b.early?.until && JSON.stringify(a.show) === JSON.stringify(b.show);
 }
 /** The hook's word on which game's pop-up is up (and the second show beside it), and whether the screen is busy. */
 export function publishGameHype(game: ChantGame | null, busy: boolean, also: ChantGame | null = null): void {
@@ -185,7 +185,7 @@ export function stopGameHype(): void {
  * line asked for while the ones before play, then a big finish; over by the
  * time the game starts. Call it in the tap, so sound that was held back until a touch can start. A play counts
  * when it starts (so a stop or a reload still counts it); none starts while
- * the screen is busy, outside the fifteen minutes, in quiet hours or with no
+ * the screen is busy, outside its time (hypeWindow), in quiet hours or with no
  * plays left. With two shows on offer, `popupKey` says which; starting one
  * ends the other.
  */
@@ -219,8 +219,8 @@ export async function startGameHype(popupKey?: string): Promise<void> {
   const unlisten = onKioskSpeechStoppedAll(() => { if (run === token) stopGameHype(); });
   const watch = window.setInterval(() => {
     if (stopped()) window.clearInterval(watch);
-    // Anything that covers Stop (an overlay, a camera, the night clock from 10 PM), and the game's start, ends it at once.
-    else if (Date.now() >= game.at || hypeCovered(new Date(), overlayOverShow(), kioskCameraOpen())) stopGameHype();
+    // Anything that covers Stop (an overlay, a camera, the night clock from 10 PM), and the end of its time (the game's start, or sooner for an early show), ends it at once.
+    else if (Date.now() >= showEnd(game) || hypeCovered(new Date(), overlayOverShow(), kioskCameraOpen())) stopGameHype();
   }, WATCH_MS);
   // What it does and when, so a parent can watch it again (lib/kioskShowRecord.ts).
   const record = createShowRecord(game);
@@ -274,7 +274,7 @@ async function playHype(game: ChantGame, stopped: () => boolean, record: ShowRec
   const sounds = hypeSounds(game);
   const skols = skolRounds(game);
   const closing = closingMs(game);
-  const msLeft = () => game.at - Date.now();
+  const msLeft = () => showEnd(game) - Date.now();
   const beganAt = Date.now();
   let openerOver = false;
   /** Queued and not yet over: how long each takes, and when it began. */

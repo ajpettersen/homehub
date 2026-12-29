@@ -4,10 +4,10 @@ import { overlayUp } from "@/lib/kioskCelebrate";
 import { isQuietHour, type PopupItem } from "@/lib/kioskPopups";
 import {
   CHANT_LEAD_MS, GAME_CHANT_KEY, chantGame, chantKey, chantLine, chantMemoryAfter, chantSaid, chantWindow, chantedLately,
-  readChantMemory, type ChantGame, type ChantMemory,
+  readChantMemory, showEnd, type ChantGame, type ChantMemory,
 } from "@/lib/kioskGameChant";
 import {
-  HYPE_LEAD_MS, arrivedLately, hypeArrived, hypeLostItsGame, hypeMemoryAfterArrival, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame,
+  arrivedLately, hypeArrived, hypeLostItsGame, hypeMemoryAfterArrival, hypeOpens, hypePopup, hypeQuietsChant, hypeWindow, hypedThisGame,
 } from "@/lib/kioskGameHype";
 import { HYPE_SAMPLE, hypeSampleOpen, samplePopup } from "@/lib/kioskHypeSample";
 import { newsPopup } from "@/lib/kioskNewsShow";
@@ -48,7 +48,8 @@ function writeMemory(memory: ChantMemory): void {
  * game (the server sends only games still ahead), which stops the hype too;
  * closed, Home's pill brings it back. Five minutes before the start the chant
  * plays once (only when sound works), unless a hype played for this game or
- * in the last ten minutes. Returns the pop-ups to show and `stop` (a pop-up's
+ * in the last ten minutes. A game whose show opens early (`early`, a late
+ * game's 6:45) has the pop-up for that time instead, and nothing at its start. Returns the pop-ups to show and `stop` (a pop-up's
  * X, and anything that makes the screen busy): it stops the chant and the
  * hype.
  *
@@ -58,12 +59,12 @@ function writeMemory(memory: ChantMemory): void {
  * first, and starting one ends the other.
  */
 export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean, news: ChantGame | null = null): { popups: readonly PopupItem[]; stop: (popupKey?: string) => void } {
-  const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; skol?: unknown; show?: unknown } | null | undefined;
+  const raw = game as { teamShort?: unknown; sport?: unknown; startsAt?: unknown; showAt?: unknown; showUntil?: unknown; skol?: unknown; show?: unknown } | null | undefined;
   // The lines as one string: each minute's summary brings a new array of the same show.
   const show = raw?.show ? JSON.stringify(raw.show) : "";
   const parsed = useMemo(
-    () => chantGame(raw ? { teamShort: raw.teamShort, sport: raw.sport, startsAt: raw.startsAt, skol: raw.skol, show: show ? JSON.parse(show) : undefined } : null),
-    [raw?.teamShort, raw?.sport, raw?.startsAt, raw?.skol, show], // eslint-disable-line react-hooks/exhaustive-deps
+    () => chantGame(raw ? { teamShort: raw.teamShort, sport: raw.sport, startsAt: raw.startsAt, showAt: raw.showAt, showUntil: raw.showUntil, skol: raw.skol, show: show ? JSON.parse(show) : undefined } : null),
+    [raw?.teamShort, raw?.sport, raw?.startsAt, raw?.showAt, raw?.showUntil, raw?.skol, show], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const item = useMemo(() => (parsed ? hypePopup(parsed) : null), [parsed]);
   const busyRef = useRef(busy);
@@ -89,11 +90,11 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
   // Talk, a ringing timer, cooking or a PIN pad starting mid-chant or mid-hype: it stops there (no closing claps).
   useEffect(() => { if (busy) stop(); }, [busy, stop]);
 
-  // Up from its arrival until the start; a hype started before the start keeps it up (with its Stop) until it ends
+  // Up from its arrival until the start, or an early show's end (showEnd); a hype started before the start keeps it up (with its Stop) until it ends
   // or the game leaves the summary (below). (useGameHype draws this again when the hype ends.)
   const playingHere = !!item && hype.playing === item.key;
-  const upNow = !!(enabled && parsed && item && arrived === item.key && (Date.now() < parsed.at || playingHere));
-  const shown = upNow && Date.now() < parsed!.at ? parsed : null;
+  const upNow = !!(enabled && parsed && item && arrived === item.key && (Date.now() < showEnd(parsed) || playingHere));
+  const shown = upNow && Date.now() < showEnd(parsed!) ? parsed : null;
   // The button and Home's pill read the game from here (kioskGameHypePlayer.ts).
   // The family news and the one-day sample (lib/kioskHypeSample.ts) stand in only while no real game's pop-up is up or
   // due; one that's playing finishes first (the game's pop-up waits for it, somethingElse below).
@@ -122,19 +123,22 @@ export function useKioskGameChant(game: unknown, enabled: boolean, busy: boolean
       timer = null;
       if (cancelled) return;
       const now = Date.now();
-      // Over: draw once more, so the pop-up goes as the game starts.
-      if (now >= parsed!.at) { setTick(n => n + 1); return; }
+      // Over: draw once more, so the pop-up goes as the game starts (or as an early show's time ends: nothing after that).
+      const end = showEnd(parsed!);
+      if (now >= end) { setTick(n => n + 1); return; }
       const hypeMemory = readHypeMemoryNow();
       if (!hypeArrived(hypeMemory, parsed!)) {
-        if (hypeWindow(parsed!, now) === "before") { later(parsed!.at - HYPE_LEAD_MS - now + 50); return; }
+        if (hypeWindow(parsed!, now) === "before") { later(hypeOpens(parsed!) - now + 50); return; }
         // The same team in the last two hours, or three games today already: no pop-up, button, pill or chant for this one.
-        if (arrivedLately(hypeMemory, parsed!, now)) { later(parsed!.at - now + 50); return; }
+        if (arrivedLately(hypeMemory, parsed!, now)) { later(end - now + 50); return; }
         if (somethingElse()) { later(RETRY_MS); return; }
         // Remembered as it arrives, so a reload shows it again but never counts it twice.
         writeHypeMemory(hypeMemoryAfterArrival(hypeMemory, parsed!, now));
       }
       setArrived(chantKey(parsed!));
 
+      // An early show has no chant: its pop-up was all of it, and the start passes quietly.
+      if (chantWindow(parsed!, now) === "over") { later(end - now + 50); return; }
       // The chant, five minutes before.
       const memory = readMemory();
       if (chantSaid(memory, parsed!)) { later(parsed!.at - now + 50); return; }

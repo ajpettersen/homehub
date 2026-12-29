@@ -93,6 +93,8 @@
     "test:kiosk-client-errors": "node ./test/run-test.mjs kiosk-client-errors.test.ts",
     "test:babysitter-info": "node ./test/run-test.mjs babysitter-info.test.ts && node ./test/run-test.mjs babysitter-tonight.integration.ts",
     "test:spotify-client": "node ./test/run-test.mjs spotify-client.test.ts",
+    "test:spotify-calm": "node ./test/run-test.mjs spotify-calm.test.ts",
+    "test:spotify-connection": "node ./test/run-test.mjs spotify-connection.integration.ts",
     "test:spotify-player": "node ./test/run-test.mjs spotify-player.test.ts",
     "test:espn-fantasy": "node ./test/run-test.mjs espn-fantasy.test.ts",
     "test:espn-fantasy-settings": "node ./test/run-test.mjs espn-fantasy-settings.integration.ts",

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
 import { lastRoomsFor, whatsPlaying } from "@/components/kiosk/musicNow";
+import { MUSIC_POLL_TIMEOUT_MS, musicPollQuery, noteMusicCommand, useMusicPoll } from "@/components/kiosk/musicPolling";
 import { heldGroups, heldSpotify, holdPlayback } from "@/components/kiosk/musicHold";
 import { SonosRooms, useSonosRooms, type PlayModes, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
@@ -46,6 +47,8 @@ export interface MusicPlaylist { id: string; name: string; imageUrl: string | nu
 export interface MusicState {
   problem: string | null;
   message: string | null;
+  /** Spotify asked HomeHub to slow down: this may be a few minutes old. Nothing is broken. */
+  limited?: boolean;
   nowPlaying: MusicNowPlaying | null;
   speakers: MusicSpeaker[];
   playlists: MusicPlaylist[];
@@ -68,7 +71,6 @@ export interface MusicSource {
 }
 const KITCHEN_MUSIC: MusicSource = { base: "/api/kiosk/music" };
 
-const POLL_MS = 4_000;
 const NO_SPEAKERS = "No speakers are on. Open Spotify on a speaker or phone first.";
 /** Problems that mean there's nothing to control at all; the tab just explains. */
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect"]);
@@ -799,6 +801,7 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   });
   const [section, setSection] = useState<Section>("home");
   const [picker, setPicker] = useState<Picker | null>(null);
+  const pickerOpen = useRef(false);
   /** The full now-playing view, opened by tapping the bar. */
   const [nowOpen, setNowOpen] = useState(false);
   // Something chosen with nowhere to play it yet: the place list plays it once a place is picked.
@@ -832,16 +835,21 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     if (section === "search" && !picker && focusSearch.current) { focusSearch.current = false; searchInput.current?.focus(); }
   }, [section, picker]);
 
+  // Just opened, or picking where to play: the list of speakers should be recent.
+  const choosing = useRef(true);
+  const misses = useRef(0);
   const load = useCallback(async () => {
     // The preview's sample never asks anything.
     if (sample) return;
     try {
-      const response = await fetch(source.base, { cache: "no-store" });
+      const response = await fetch(`${source.base}${musicPollQuery(choosing.current)}`, { cache: "no-store", signal: AbortSignal.timeout(MUSIC_POLL_TIMEOUT_MS) });
       if (!response.ok) throw new Error(String(response.status));
       const answer = await response.json() as MusicState;
       // A Pause or Play just confirmed stays shown, even if this answer left before it (./musicHold.ts).
       const next = { ...answer, nowPlaying: heldSpotify(answer.nowPlaying) };
       lastMusicStates.set(source.base, next);
+      choosing.current = pickerOpen.current;
+      misses.current = 0;
       setState(next);
       setOffline(false);
       if (!draggingVolume.current) {
@@ -849,16 +857,20 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
         setVolume(speaker?.volumePercent ?? null);
       }
     } catch {
-      setOffline(true);
+      // One missed answer (HomeHub restarting) isn't an outage while there's something to show.
+      misses.current += 1;
+      if (misses.current > 1 || !lastMusicStates.has(source.base)) setOffline(true);
     }
   }, [sample, source.base]);
 
+  useMusicPoll(load, !sample, !!state?.nowPlaying?.isPlaying);
+  // The list of places opened: look at once.
   useEffect(() => {
-    if (sample) return;
+    pickerOpen.current = picker === "places";
+    if (picker !== "places" || fixed) return;
+    choosing.current = true;
     void load();
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load, sample]);
+  }, [picker, fixed, load]);
 
   // "Playing on…" and problems clear themselves; "Connecting…" stays until the answer.
   const [slow, setSlow] = useState(false);
@@ -897,9 +909,9 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     } finally {
       setBusy(null);
       // Spotify takes a moment to reflect a change.
-      window.setTimeout(() => void load(), 700);
+      noteMusicCommand();
     }
-  }, [fixed, load, sample, source.base]);
+  }, [fixed, sample, source.base]);
 
   const spotifyNow = state?.nowPlaying ?? null;
   const progress = useProgress(spotifyNow);
@@ -930,8 +942,10 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
 
   const speakers = state.speakers;
   const activeSpeaker = spotifyNow?.speaker ?? speakers.find(speaker => speaker.isActive) ?? null;
-  // Spotify down or rate-limited: say so, and don't offer controls that can't work.
-  const outage = state.problem !== null || offline;
+  // Spotify down: say so, and don't offer controls that can't work. Only asking for a break isn't that: what we
+  // last saw stays up and everything can still be tapped.
+  const limited = state.limited === true || state.problem === "rate_limited";
+  const outage = (state.problem !== null && state.problem !== "rate_limited") || offline;
   const playingHere = !!webPlayback?.deviceId && activeSpeaker?.id === webPlayback.deviceId;
   const searching = search.query.trim().length >= 2;
   const webProblem = webPlayback?.problem ? WEB_PLAYBACK_MESSAGES[webPlayback.problem] : null;
@@ -951,7 +965,7 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
     .map((place, index) => ({ place, index }))
     .sort((a, b) => placeRank(a.place, failed) - placeRank(b.place, failed) || a.index - b.index)
     .map(({ place }) => place);
-  const noPlaces = !outage && places.length === 0 && !activeSpeaker;
+  const noPlaces = !outage && !limited && places.length === 0 && !activeSpeaker;
 
   // ── where the music is now ──
   // Spotify playing on a speaker that's a Sonos room means those Sonos rooms;
@@ -1187,7 +1201,6 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
       setState(current => current && { ...current, nowPlaying: heldSpotify(current.nowPlaying) });
     }
     // A Sonos group may have changed too.
-    window.setTimeout(() => void sonos.reload(), 600);
   };
 
   const togglePlay = () => {
@@ -1209,7 +1222,6 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
       ? { on: !current.shuffle }
       : { mode: current.repeat === "off" ? "one" : current.repeat === "one" ? "all" : "off" };
     const problem = await send(action, body);
-    window.setTimeout(() => void sonos.reload(), 600);
     if (problem) { setStatus({ kind: "problem", text: problem }); return; }
     if (lastModes.current) setModesShown({ modes: lastModes.current, at: Date.now() });
   };
@@ -1335,13 +1347,16 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
 
   const emptyMusic = outage
     ? <EmptyMusic text="Playlists will be back when Spotify is." />
+    : limited ? <EmptyMusic text="Playlists will be back in a few minutes." />
     : <EmptyMusic text="No playlists yet. Find something to play with Search." onSearch={() => goTo("search")} />;
 
   // The one line in the bar: what's happening, what went wrong (and what to do), or Spotify being down.
-  const statusLine: Status | null = status
-    ?? (outage ? { kind: "problem", text: offline ? "Spotify isn't available right now. Check the tablet's Wi-Fi." : state.message ?? "Spotify isn't available right now." } : null)
+  // Spotify asking for a break is never an alarm, and says nothing at all while music plays.
+  const statusLine: Status | null = (status?.kind === "problem" && lastProblem.current === "rate_limited" ? { ...status, kind: "info", retry: undefined } : status)
+    ?? (outage ? { kind: shown?.isPlaying && !offline ? "info" : "problem", text: offline ? "Spotify isn't available right now. Check the tablet's Wi-Fi." : state.message ?? "Spotify isn't available right now." } : null)
     ?? (webProblem ? { kind: "problem", text: webProblem } : null)
-    ?? (sample ? { kind: "info", text: sample.note } : null);
+    ?? (sample ? { kind: "info", text: sample.note } : null)
+    ?? (limited && !shown?.isPlaying ? { kind: "info", text: "Spotify is taking a short break, so this may be a few minutes behind." } : null);
   // The main area's height inside its padding (0 until measured).
   const mainRoom = Math.max(0, mainArea.height - MAIN_PAD_PX);
 
@@ -1651,8 +1666,8 @@ export function MusicTab({ webPlayback, source = KITCHEN_MUSIC }: { webPlayback?
   const playDisabled = (outage && !sonosOwn) || noPlaces || busy !== null || inert || (fixed && !shown);
   const prevDisabled = (outage && !sourceGroup) || !shown || inert;
   const nextDisabled = (outage && !sonosOwn) || !shown || !canSkip || inert;
-  const title = shown ? shown.title : outage ? "Can't see what's playing" : "Nothing playing";
-  const subtitle = shown ? shown.subtitle : outage ? "Try again in a moment." : noPlaces ? "Open Spotify on a speaker or phone first." : "Pick a playlist or search.";
+  const title = shown ? shown.title : outage || limited ? "Can't see what's playing" : "Nothing playing";
+  const subtitle = shown ? shown.subtitle : limited && !outage ? "Pick a playlist or search." : outage ? "Try again in a moment." : noPlaces ? "Open Spotify on a speaker or phone first." : "Pick a playlist or search.";
   // How far in: Spotify's clock, or the Sonos group's own when it plays something of its own.
   const ownClock = sonosOwn && clockGroup?.id === sonosOwn.id && groupProgress !== null && sonosOwn.nowPlaying?.durationMs
     ? { at: groupProgress, of: sonosOwn.nowPlaying.durationMs } : null;
@@ -1951,19 +1966,18 @@ export function useQuickMusic(enabled = true, source: MusicSource = KITCHEN_MUSI
   const load = useCallback(async () => {
     if (sample) return;
     try {
-      const response = await fetch(source.base, { cache: "no-store" });
+      const response = await fetch(`${source.base}${musicPollQuery()}`, { cache: "no-store", signal: AbortSignal.timeout(MUSIC_POLL_TIMEOUT_MS) });
       if (!response.ok) throw new Error(String(response.status));
       const answer = await response.json() as MusicState;
       setState({ ...answer, nowPlaying: heldSpotify(answer.nowPlaying) });
     } catch { /* keep what we had; the tile just doesn't change */ }
     setLoaded(true);
   }, [sample, source.base]);
-  useEffect(() => {
-    if (!enabled || sample) return;
-    void load();
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load, enabled, sample]);
+  useMusicPoll(load, enabled && !sample, !!state?.nowPlaying?.isPlaying);
+  // As the Music tab: whether music is on anywhere, for the numbers in the voice log.
+  const anythingPlaying = !enabled || sample || !state ? null
+    : !!state.nowPlaying?.isPlaying || (sonos.available ? sonos.state?.groups ?? [] : []).some(group => group.playback === "playing");
+  useEffect(() => { if (anythingPlaying !== null) noteMusicPlaying(anythingPlaying); }, [anythingPlaying]);
   useEffect(() => {
     if (!status) return;
     const timer = window.setTimeout(() => setStatus(null), status.ok ? OK_MS : PROBLEM_MS);
@@ -1981,9 +1995,9 @@ export function useQuickMusic(enabled = true, source: MusicSource = KITCHEN_MUSI
       return "No connection. Check the tablet's Wi-Fi, then try again.";
     } finally {
       setBusy(null);
-      window.setTimeout(() => void load(), 700);
+      noteMusicCommand();
     }
-  }, [fixed, load, sample, source.base]);
+  }, [fixed, sample, source.base]);
 
   const unavailable = !state || (!!state.problem && (fixed ? BLOCKING_FIXED : BLOCKING).has(state.problem));
   const rooms = sonos.available ? sonos.state?.rooms ?? [] : [];
@@ -1995,7 +2009,7 @@ export function useQuickMusic(enabled = true, source: MusicSource = KITCHEN_MUSI
   const fixedPlace: Place | null = fixed && state?.place
     ? { key: "fixed", name: state.place.name, detail: "", type: "Speaker", roomIds: null, deviceId: null, ready: true }
     : null;
-  const places = state && !state.problem ? (fixed ? (fixedPlace ? [fixedPlace] : []) : placesFrom(rooms, groups, speakers, false)) : [];
+  const places = state && (!state.problem || state.problem === "rate_limited") ? (fixed ? (fixedPlace ? [fixedPlace] : []) : placesFrom(rooms, groups, speakers, false)) : [];
   const failed = failedNow();
   const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
   // The Music tab's rule (./musicNow.ts): a paused Sonos group shows paused, so the button offers Play.
@@ -2037,7 +2051,6 @@ export function useQuickMusic(enabled = true, source: MusicSource = KITCHEN_MUSI
   const playingNow = !!nowPlaying?.isPlaying;
   const sourceRooms = sourceGroup?.roomIds.join(",") ?? null;
   const setSonos = sonos.setState;
-  const reloadSonos = sonos.reload;
   const toggle = useCallback(async () => {
     const after = !playingNow;
     const problem = await send(after ? "play" : "pause", after && !fixed ? { deviceId: null } : {});
@@ -2049,8 +2062,7 @@ export function useQuickMusic(enabled = true, source: MusicSource = KITCHEN_MUSI
       setSonos(prev => prev && { ...prev, groups: heldGroups(prev.groups) });
       setState(current => current && { ...current, nowPlaying: heldSpotify(current.nowPlaying) });
     }
-    if (!fixed) window.setTimeout(() => void reloadSonos(), 600);
-  }, [send, playingNow, sourceRooms, setSonos, reloadSonos, fixed]);
+  }, [send, playingNow, sourceRooms, setSonos, fixed]);
 
   const play = useCallback(async (playlist: QuickPlaylist) => {
     if (!target) return false;

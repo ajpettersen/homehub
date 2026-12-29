@@ -56,7 +56,8 @@
 // lib/kioskGameHype.ts): "soon" (the Wolves, tip-off 4 minutes from the first load: the pop-up, claps and chant once the
 // screen's sound works; a tap unlocks it), "hype" (the Wolves in 12 minutes: the pop-up and its "Hype us up!" button, no chant
 // yet), "vikings" (football in 10 minutes, with skol: the hype ends "Skol!"), "show" (the same with a supplied pregame show: two hosts and the rookie), "show-basketball" (that for the Wolves, tip-off in 12 minutes), "hockey" (the Wild, puck drop in 4 minutes),
-// "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet)
+// "long" (a 24-character team name, the most the server sends, in 12 minutes), "later" (tip-off in 20 minutes: nothing yet),
+// "early" (the Wolves in 3 hours, the show open now for 45 minutes: "tonight at …", no chant, nothing at the start)
 // or unset/"off" (no game). The start stays put across refreshes; games are remembered in localStorage
 // (homehub.kiosk.gameHype and homehub.kiosk.gameChant; clear them, and homehub.kiosk.popups, to see one again).
 // Until SAMPLE_ENDS_AT (lib/kioskHypeSample.ts), no game means the one-day sample card shows instead.
@@ -746,13 +747,15 @@
     if (!gameMode || gameMode === "off") window.__fakeGame = null;
     else if (!window.__fakeGame || window.__fakeGame.mode !== gameMode) {
       // On the minute, so the pop-up's "at 7:00" reads like a real start; the same start on every refresh.
-      const lead = { later: 20, hype: 12, long: 12, vikings: 10, show: 10, "show-basketball": 12 }[gameMode] ?? 4;
-      window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString() };
+      const lead = { early: 180, later: 20, hype: 12, long: 12, vikings: 10, show: 10, "show-basketball": 12 }[gameMode] ?? 4;
+      window.__fakeGame = { mode: gameMode, startsAt: new Date(Math.ceil((Date.now() + lead * 60_000) / 60_000) * 60_000).toISOString(),
+        ...(gameMode === "early" ? { showAt: new Date().toISOString(), showUntil: new Date(Date.now() + 45 * 60_000).toISOString() } : {}) };
     }
     const game = window.__fakeGame && {
       teamShort: gameMode === "long" ? "Minnesota Golden Gophers" : gameMode === "hockey" ? "Wild" : gameMode === "vikings" || gameMode === "show" ? "Vikings" : "Wolves",
       sport: gameMode === "long" ? "other" : gameMode === "hockey" ? "hockey" : gameMode === "vikings" || gameMode === "show" ? "football" : "basketball",
       startsAt: window.__fakeGame.startsAt,
+      ...(gameMode === "early" ? { showAt: window.__fakeGame.showAt, showUntil: window.__fakeGame.showUntil } : {}),
       ...(gameMode === "vikings" || gameMode === "show" ? { skol: true } : {}),
       ...(gameMode === "show-basketball" ? { show: [
         { role: "host", text: "Good evening, basketball fans, and welcome to the pregame show! Tip-off is just minutes away and this building is buzzing." },
