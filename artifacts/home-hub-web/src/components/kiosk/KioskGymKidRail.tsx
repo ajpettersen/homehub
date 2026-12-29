@@ -35,7 +35,7 @@ function KidRow({ workout, onKidSet, onOpen }: { workout: GymKidWorkout; onKidSe
   const game = atEndGame(workout);
   const now = exercisesNow(workout);
   const words = now.map(exercise => exercise.text).join(" · ");
-  const [ref, fits] = useFitType<HTMLParagraphElement>(words, 17, 12);
+  const [ref, fits] = useFitType<HTMLParagraphElement>(words, 22, 12);
   const next = (button: HTMLElement) => {
     if (Date.now() - tapped.current < NEXT_SETTLE_MS) return;
     tapped.current = Date.now();
@@ -71,8 +71,9 @@ function KidRow({ workout, onKidSet, onOpen }: { workout: GymKidWorkout; onKidSe
           </button>
         )}
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" onClick={onOpen}>
         <p ref={ref} data-fit-word aria-hidden={!fits || undefined} className={`h-full overflow-hidden px-1 leading-snug text-foreground/85 ${fits ? "" : "invisible"}`}>{words}</p>
+        {!fits && <p className="absolute inset-0 px-1 text-base leading-tight text-foreground/85">{now.length} exercises. Tap to read them.</p>}
       </div>
       {problem && <p role="alert" className="absolute inset-x-1 bottom-1 z-10 rounded-xl bg-destructive px-2 py-1 text-center text-sm font-semibold leading-tight text-destructive-foreground">{problem}</p>}
     </li>

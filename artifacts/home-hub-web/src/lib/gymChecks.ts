@@ -18,6 +18,9 @@ export function sectioned(workout: GymWorkout): SectionedGymWorkout {
   return { ...workout, exercises, sections: sectionList(exercises).map(section => ({ section, checkedAt: checked.get(section) ?? null })) };
 }
 
+/** A run is one list with one check (it has no weights to split off): the workout with no parts. */
+export const unsectioned = (workout: GymWorkout): SectionedGymWorkout => ({ ...sectioned(workout), sections: [] });
+
 /** A check tapped here and not saved yet. `section` null: the whole workout (one with no exercises listed). */
 export interface PendingCheck {
   workoutId: string;

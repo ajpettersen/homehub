@@ -17,12 +17,12 @@
 // across (cardGroupSizes) page as a group. They're open while the parents' are
 // locked: then one compact locked card opens the keypad (KioskGymScreen.tsx).
 
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Dumbbell, Lock } from "lucide-react";
 import {
   cardsGeometry, columnLadder, defaultKind, exerciseColumns, nextTypeStep, peopleText, planCards, workoutsOfKind, type GymToday, type GymWorkoutKind,
 } from "@/lib/gymScreen";
-import { sectioned } from "@/lib/gymChecks";
+import { sectioned, unsectioned } from "@/lib/gymChecks";
 import type { GymSection } from "@/lib/gymSections";
 import { SCORE_ROW_PX, atEndGame, cardGroupSizes, cardWorkout, scoreChipText, scoreRowMinPx, type GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymKidRail } from "./KioskGymKidRail";
@@ -103,8 +103,15 @@ export function KioskGymWorkouts({ today, kids, kind, compact, onCheck, checkLin
   const [openKid, setOpenKid] = useState<string | null>(null);
   const shown = kind ?? (today ? defaultKind(today.workouts) : null) ?? "workout";
   const shownKids = shown === "workout" ? kids : [];
-  const parents = useMemo(() => (today && today.people.length > 0 ? workoutsOfKind(today.workouts, shown).map(sectioned) : []), [today, shown]);
-  const cards = (list: GymKidWorkout[], onSet = onKidSet) => <CardGroups cards={list} compact={compact} onKidSet={onSet} />;
+  const parents = useMemo(() => (today && today.people.length > 0 ? workoutsOfKind(today.workouts, shown).map(shown === "run" ? unsectioned : sectioned) : []), [today, shown]);
+  const cards = (list: GymKidWorkout[]) => <CardGroups cards={list} compact={compact} onKidSet={onKidSet} />;
+  const open = shownKids.find(workout => workout.id === openKid);
+  // Finished on their open card (the last set, the game, its score): back to everyone, with their stars over it.
+  const openAs = useRef<{ id: string; finished: boolean } | null>(null);
+  useEffect(() => {
+    if (open?.finished && openAs.current?.id === open.id && !openAs.current.finished) setOpenKid(null);
+    openAs.current = open ? { id: open.id, finished: open.finished } : null;
+  }, [open]);
 
   if (!today) {
     // Locked: the parents' workout as one card that opens the keypad, then the kids'.
@@ -121,7 +128,6 @@ export function KioskGymWorkouts({ today, kids, kind, compact, onCheck, checkLin
       ? <Notice title="Whose workouts?" text="Pick whose workouts this screen shows in HomeHub: Settings → Wall screen → Screens." />
       : <Notice title="Rest day" text={`Nothing is planned today for ${peopleText(today.people)}.`} />;
   }
-  const open = shownKids.find(workout => workout.id === openKid);
   if (open) {
     return (
       <div className="flex h-full min-h-0 min-w-0 gap-2">
@@ -130,12 +136,7 @@ export function KioskGymWorkouts({ today, kids, kind, compact, onCheck, checkLin
           <ArrowLeft className="h-7 w-7" aria-hidden />Back
         </button>
         <div className="min-h-0 min-w-0 flex-1">
-          {cards([open], async (workout, set, done) => {
-            const answer = await onKidSet(workout, set, done);
-            // Finished: back to everyone, with their stars over it.
-            if (answer.ok && answer.justFinished) setOpenKid(null);
-            return answer;
-          })}
+          {cards([open])}
         </div>
       </div>
     );
@@ -313,7 +314,7 @@ function CardRow({ cards, width, height, compact, onKidSet }: {
         {cards.map((card, index) => {
           const placed = laidOut?.cards[index] ?? null;
           const rows = placed && measuredRows ? measuredRows[index * 100 + placed.at] ?? null : null;
-          const columns = placed?.columns ?? 1;
+          const columns = atEndGame(card) ? 1 : placed?.columns ?? 1;
           const pages = rows && placed ? exerciseColumns(rows, placed.room, columns) : [[[0, rowCount(card)] as [number, number]]];
           const key = cardKey(card);
           const page = Math.min(pageOf[key] ?? 0, pages.length - 1);

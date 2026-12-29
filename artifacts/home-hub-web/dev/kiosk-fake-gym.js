@@ -25,6 +25,12 @@
 //                      · "real-split" the same, but AJ and Emily each on their own 11-exercise workout
 //                      · "bests" personal bests: the real Together workout beside Holden, Brody and Daphne with 8
 //                      exercises each (__gymFakeKidExercises up to 12), every one keeping score, some with a best
+//                      · "sections" the four parts (2026-12-29), with made-up people: one Together workout of a
+//                      warm-up (2 plyos), weights (5), finishers (2) and stretching (3), beside three kids whose
+//                      workouts end in one scored game (basketball, baseball, a beanbag toss)
+//                      · "sections-many" the same with 9 exercises in Weights, mixed sets and reps, long names
+//   window.__gymFakeSections = {"101:warmup": "2026-01-05T12:00:00Z"}  parts that start checked off
+//   window.__gymFakeCheckFails = true  a check can't be saved (503): "Not saved yet. Trying again…"
 //   window.__gymFakeScores = false  no exercise keeps score (to compare "bests" without its chips)
 //   window.__gymFakeScores = true   every kid's exercise keeps score (highest, fastest or longest), in any mode; scores save in
 //                      this tab (a first score is the best, a tie isn't a new one) and Undo works for 15 s
@@ -60,8 +66,9 @@
   const mode = () => window.__gymFake || "today";
   const long = () => mode() === "long";
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-  const AJ = { id: "1", name: long() ? "Adam-Jonathan" : "AJ", color: "#1D4ED8" };
-  const EMILY = { id: "2", name: long() ? "Emily-Margaret" : "Emily", color: "#C2185B" };
+  const partsMode = () => mode() === "sections" || mode() === "sections-many";
+  const AJ = { id: "1", name: partsMode() ? "Sam" : long() ? "Adam-Jonathan" : "AJ", color: "#1D4ED8" };
+  const EMILY = { id: "2", name: partsMode() ? "Alex" : long() ? "Emily-Margaret" : "Emily", color: "#C2185B" };
   const ex = (id, name, sets, reps, weightLbs, durationSeconds, notes = null) => ({ id: String(id), name, sets, reps, weightLbs, durationSeconds, notes });
   const LONG_NOTE = "Keep your chest up and your core braced the whole time, breathe out on the way up, and rest a full two minutes between sets";
   // The strength workout's list at N exercises (`__gymFakeExercises`): again from the top, numbered, as long as needed.
@@ -143,6 +150,22 @@
       });
       return kind !== "real-split" ? [workout("101", [AJ, EMILY])] : [workout("101", [AJ]), workout("103", [EMILY])];
     }
+    if (partsMode()) {
+      const part = (section, list) => list.map(([name, sets, reps, seconds, notes, perSide]) => ({ ...ex(`101${name.replace(/\W/g, "")}`, name, sets, reps, null, seconds ?? null, notes ?? null), section, perSide: !!perSide }));
+      const many = kind === "sections-many";
+      return [{
+        id: "101", title: "Lower body day", scheduledTime: "06:30", planned: true, done: false, status: "scheduled", durationMinutes: 45, participants: [AJ, EMILY],
+        exercises: [
+          ...part("warmup", [["Box jump", 2, 6, null, "Land soft, step down"], ["Lateral bound", 2, 6, null, "Stick each landing for a second", true]]),
+          ...part("weights", many ? [
+            ["Barbell back squat with a pause at the bottom", 3, 8, null, "Chest up"], ["Single-leg Romanian deadlift", 3, 10, null, null, true], ["Dumbbell bench press", 3, 10], ["Single-arm dumbbell row", 3, 12, null, null, true],
+            ["Standing overhead press", 3, 8], ["Bulgarian split squat", 3, 8, null, null, true], ["Lat pulldown", 3, 12], ["Farmer's carry", 3, null, 40], ["Cable face pull", 2, 15],
+          ] : [["Goblet squat", 3, 10, null, "Three seconds down, one second at the bottom, then drive up through the whole foot. Rest 60 to 90 seconds between sets."], ["Romanian deadlift", 3, 10], ["Single-arm dumbbell row", 3, 10, null, "Pull to the hip", true], ["Bulgarian split squat", 3, 10, null, null, true], ["Glute bridge", 3, 10]]),
+          ...part("finisher", [["Pallof press", 2, 12, null, null, true], ["Side plank", 2, 12, null, null, true]]),
+          ...part("stretch", [["Hip flexor stretch", 1, null, 30, null, true], ["Hamstring stretch", 1, null, 30, null, true], ["Pigeon pose", 1, null, 30, null, true]]),
+        ],
+      }];
+    }
     if (kind === "five") {
       const card = (id, title, who, time, exercises) => ({ id, title, scheduledTime: time, planned: true, done: false, status: "scheduled", durationMinutes: 20, participants: [who], exercises });
       const upper = { ...card("103", "Upper body push", EMILY, "07:30", ["Push-up", "Dumbbell bench press", "Overhead press", "Triceps dip", "Lateral raise", "Face pull"].map((name, i) => ex(`103${i}`, name, 3, 10, i % 2 ? 20 : null, null))), durationMinutes: 35 };
@@ -216,6 +239,9 @@
     done: Object.fromEntries((window.__gymFakeDone || []).map(id => [String(id), true])),
     music: null,
   });
+  if (!state.sections) state.sections = { ...(window.__gymFakeSections || {}) };
+  const partsOf = w => ["warmup", "weights", "finisher", "stretch"].filter(section => w.exercises.some(exercise => exercise.section === section))
+    .map(section => ({ section, checkedAt: state.sections[`${w.id}:${section}`] ?? null }));
   const pinSet = () => window.__gymFakePin !== false;
   const display = () => ({ themeMode: window.__gymFakeTheme || "auto", darkFrom: null, darkUntil: null });
   const look = () => ({ display: display(), theme: "cotton-candy", clockFont: "block", background: window.__gymFakeBackground || "forest", photoVersion: "1" });
@@ -278,6 +304,7 @@
     { id: "5", name: "Daphne", color: "#C2185B", birthDate: "2020-04-02" },
     { id: "6", name: "Juniper", color: "#6A1B9A", birthDate: "2021-09-30" },
   ];
+  if (partsMode()) KIDS.forEach((kid, i) => { kid.name = ["Riley", "Jordan", "Casey", "Quinn"][i]; });
   if (window.__gymFakeKidName) KIDS[0].name = String(window.__gymFakeKidName);
   const KID_EXERCISES = [
     ["10 push-ups", "push-up"], ["20 jumping jacks", "jump"], ["10 squats", "squat"], ["30-second plank", "plank"], ["10 lunges each leg", "lunge"],
@@ -317,6 +344,17 @@
   const scoresOn = () => window.__gymFakeScores !== false && (mode() === "bests" || window.__gymFakeScores === true);
   if (!state.bests) state.bests = {};
   function kidRoutines() {
+    if (partsMode() && window.__gymFakeKids === undefined) {
+      const lists = [
+        [["Dribble with your left hand, 1 minute", "ball"], ["10 defensive slides", "run"], ["10 squat jumps", "jump"], ["Free throws made in 60 seconds", "hoop", "highest", 7]],
+        [["10 dry swings each side", "baseball"], ["10 ground balls", "baseball"], ["20-second plank", "plank"], ["Strikes out of 10 pitches", "baseball", "highest", null]],
+        [["10 jumping jacks", "jump"], ["5 frog jumps", "jump"], ["Bear crawl to the wall", "crawl"], ["Beanbags in the bucket", "star", "highest", 4]],
+      ];
+      return lists.map((list, k) => ({
+        id: String(201 + k), kid: KIDS[k], name: ["Hoops workout", "Baseball workout", "Wiggle workout"][k], points: 1, sets: 3,
+        steps: list.map(([text, icon, keepScore, best], i) => ({ id: String((201 + k) * 100 + i), text, icon, onlyWhen: null, keepScore: keepScore ?? null, best: best ?? null, onceAtEnd: i === list.length - 1 })),
+      }));
+    }
     if (mode() === "bests" && window.__gymFakeKids === undefined) {
       const count = Math.max(1, Math.min(12, Number(window.__gymFakeKidExercises) || 8));
       const routine = (k, name, offset) => ({
@@ -348,17 +386,19 @@
     if (window.__gymFakeKidsDone === "last") for (const r of kidRoutines()) state.kidSets[r.id] = r.sets - 1;
     if (window.__gymFakeKidsDone === "some") { state.kidSets["201"] = 1; state.kidSets["202"] = kidSets(); }
   }
+  const endsInGame = r => r.steps.some(step => step.onceAtEnd);
   const kidWorkouts = () => kidRoutines().map(r => {
     const done = state.kidSets[r.id] ?? 0;
     return {
       id: r.id, kidName: r.kid.name, kidColor: r.kid.color, name: r.name, points: r.points, sets: r.sets,
-      setsDone: done >= r.sets ? r.sets : done, finished: done >= r.sets,
+      setsDone: done >= r.sets ? r.sets : done, finished: done >= r.sets + (endsInGame(r) ? 1 : 0),
       exercises: r.steps.map((step, i) => {
-        const keepScore = !scoresOn() ? null : step.keepScore ?? (i % 3 === 1 ? "fastest" : "highest");
-        if (!keepScore) return { id: step.id, text: step.text, icon: step.icon };
+        const atEnd = step.onceAtEnd ? { atEnd: true } : {};
+        const keepScore = partsMode() ? step.keepScore : !scoresOn() ? null : step.keepScore ?? (i % 3 === 1 ? "fastest" : "highest");
+        if (!keepScore) return { id: step.id, text: step.text, icon: step.icon, ...atEnd };
         const key = `${r.id}|${step.id}`;
-        const best = key in state.bests ? state.bests[key] : step.best ?? (i % 2 === 0 ? (keepScore === "fastest" ? 45 : 12) : null);
-        return { id: step.id, text: step.text, icon: step.icon, score: { kind: keepScore, best } };
+        const best = key in state.bests ? state.bests[key] : partsMode() ? step.best : step.best ?? (i % 2 === 0 ? (keepScore === "fastest" ? 45 : 12) : null);
+        return { id: step.id, text: step.text, icon: step.icon, score: { kind: keepScore, best }, ...atEnd };
       }),
     };
   });
@@ -395,8 +435,22 @@
       const people = mode() === "nobody" ? [] : [AJ, EMILY];
       // In the server's order: by time of day where there is one, then the rest as added.
       const order = (a, b) => (!a.scheduledTime !== !b.scheduledTime ? (a.scheduledTime ? -1 : 1) : (a.scheduledTime ?? "").localeCompare(b.scheduledTime ?? "") || Number(a.id) - Number(b.id));
-      const workouts = workoutsFor(mode()).sort(order).map(w => (w.id in state.done ? { ...w, done: state.done[w.id], status: state.done[w.id] ? "completed" : "scheduled" } : w));
+      const workouts = workoutsFor(mode()).sort(order).map(w => (w.id in state.done ? { ...w, done: state.done[w.id], status: state.done[w.id] ? "completed" : "scheduled" } : w))
+        .map(w => (w.exercises.some(exercise => exercise.section) ? { ...w, sections: partsOf(w) } : w));
       return json(200, { screenName: "Sport Court", date: today(), people, workouts, ...look() });
+    }
+    const part = /^\/api\/kiosk\/workout\/(\d+)\/sections\/(warmup|weights|finisher|stretch)$/.exec(path);
+    if (part && method === "POST") {
+      if (pinSet() && state.locked) return json(423, { error: "Locked." });
+      if (window.__gymFakeCheckFails) return json(503, { error: "Not now." });
+      const w = workoutsFor(mode()).find(entry => entry.id === part[1]);
+      if (!w) return json(404, { error: "That workout is gone." });
+      const { done, at } = body();
+      state.sections[`${part[1]}:${part[2]}`] = done ? at || new Date().toISOString() : null;
+      // The last part's check is the workout's. Without sections in the data the screen works them out, so take its word.
+      const list = partsOf(w);
+      if (!list.length || list[list.length - 1].section === part[2]) state.done[w.id] = done === true;
+      return json(200, { done: !!state.done[w.id], ...(list.length ? { sections: list } : {}) });
     }
     const check = /^\/api\/kiosk\/workout\/(\d+)\/(complete|reopen)$/.exec(path);
     if (check) {
@@ -439,12 +493,13 @@
       if (!routine) return json(404, { error: "That workout is gone." });
       const set = Number(kidSet[2]), wanted = body().done === true;
       const done = state.kidSets[routine.id] ?? 0;
-      const reply = (setsDone, extra = {}) => json(200, { ok: true, sets: routine.sets, setsDone, finished: setsDone >= routine.sets, justFinished: false, pointsEarned: 0, ...extra });
-      if (done >= routine.sets) return wanted ? reply(routine.sets) : json(409, { code: "finished", error: "Already finished today." });
+      const total = routine.sets + (endsInGame(routine) ? 1 : 0);
+      const reply = (count, extra = {}) => json(200, { ok: true, sets: routine.sets, setsDone: Math.min(count, routine.sets), finished: count >= total, justFinished: false, pointsEarned: 0, ...extra });
+      if (done >= total) return wanted ? reply(total) : json(409, { code: "finished", error: "Already finished today." });
       if (wanted ? set <= done : set > done) return reply(done);
       if (set !== (wanted ? done + 1 : done)) return json(409, { code: "order", error: "Do the sets in order." });
       state.kidSets[routine.id] = wanted ? done + 1 : done - 1;
-      if (state.kidSets[routine.id] >= routine.sets) return reply(routine.sets, { justFinished: true, pointsEarned: routine.points });
+      if (state.kidSets[routine.id] >= total) return reply(total, { justFinished: true, pointsEarned: routine.points });
       return reply(state.kidSets[routine.id]);
     }
 

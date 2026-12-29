@@ -25,9 +25,10 @@ const CHECK_SETTLE_MS = 700;
 const PAGE = 16;
 const DONE_LOOK = "bg-emerald-600 text-white active:bg-emerald-700";
 
-/** The part to be on when nobody picked one: the next to do, else the last. */
+/** The part to be on when nobody picked one: the next to do, else the last (whose check is the workout's). */
 export function sectionNow(workout: SectionedGymWorkout): GymSection | null {
   const sections = workout.sections.map(state => state.section);
+  if (workout.done) return lastSection(sections);
   return currentSection(sections, workout.sections.filter(state => state.checkedAt).map(state => state.section)) ?? lastSection(sections);
 }
 
@@ -45,7 +46,7 @@ export function KioskGymSections({ workout, others, picked, onPick, onPickWorkou
   const sections = workout.sections.map(state => state.section);
   const section = picked && sections.includes(picked) ? picked : sectionNow(workout);
   const checked = section ? !!workout.sections.find(state => state.section === section)?.checkedAt : workout.done;
-  const exercises = workout.exercises.filter(exercise => exercise.section === section);
+  const exercises = section ? workout.exercises.filter(exercise => exercise.section === section) : workout.exercises;
   const amounts = sectionAmounts(exercises);
   const [noteId, setNoteId] = useState<string | null>(null);
   const note = exercises.find(exercise => exercise.id === noteId) ?? null;
@@ -96,11 +97,12 @@ export function KioskGymSections({ workout, others, picked, onPick, onPickWorkou
       )}
       <header className="flex shrink-0 items-center gap-3 border-b border-border/60 py-2">
         <div className="min-w-0 flex-1">
-          {!one && <p className="text-sm font-medium text-foreground/75"><FitText min={0.8}>{title}</FitText></p>}
-          <h2 className="text-[2rem] font-semibold leading-tight">
+          {line ? <p role="status" className="my-0.5 rounded-lg bg-foreground px-2 py-0.5 text-base font-semibold text-background" data-testid="gym-not-saved"><FitText min={0.7}>{line}</FitText></p>
+            : !one && <p className="text-sm font-medium text-foreground/75"><FitText min={0.8}>{title}</FitText></p>}
+          <h2 className="text-[clamp(2rem,5.5vh,3rem)] font-semibold leading-tight">
             <FitText min={0.6}>{name}{amounts.header && <span className="font-bold tabular-nums text-primary">{"\u2002"}{amounts.header}</span>}</FitText>
           </h2>
-          {one && title !== workout.title && <p className="text-sm font-medium text-foreground/75">{title.slice(workout.title.length + 3)}</p>}
+          {one && !line && title !== workout.title && <p className="text-sm font-medium text-foreground/75">{title.slice(workout.title.length + 3)}</p>}
         </div>
         <button type="button" onClick={check} disabled={!workout.planned} aria-pressed={checked}
           aria-label={checked ? `${name} done. Tap to uncheck` : `Check off ${name}`} data-testid="gym-section-check"
@@ -109,9 +111,6 @@ export function KioskGymSections({ workout, others, picked, onPick, onPickWorkou
         </button>
       </header>
       <ExerciseList key={`${workout.id}:${section}`} workout={workout} exercises={exercises} rows={amounts.rows} onNote={setNoteId} />
-      {line && (
-        <p role="status" className="absolute inset-x-3 bottom-2 z-10 rounded-xl bg-foreground px-3 py-2 text-center text-base font-semibold leading-tight text-background" data-testid="gym-not-saved">{line}</p>
-      )}
       {note && <Details exercise={note} onClose={() => setNoteId(null)} />}
     </section>
   );
@@ -122,15 +121,17 @@ function ExerciseList({ workout, exercises, rows, onNote }: { workout: Sectioned
   const pages = Math.max(1, Math.ceil(exercises.length / PAGE));
   const at = Math.min(page, pages - 1);
   const shown = exercises.slice(at * PAGE, (at + 1) * PAGE);
-  // A long list goes in two columns, down the first and then the second.
-  const columns = shown.length > 8 ? 2 : 1;
-  const lines = Math.ceil(shown.length / columns);
-  const [ref] = useFitType<HTMLOListElement>(JSON.stringify(shown.map((exercise, i) => [exercise.name, rows[at * PAGE + i], exercise.notes ? 1 : 0])), 46, 13);
+  // A long list goes in two columns, down the first and then the second, when that makes the words larger.
+  const inColumns = (columns: number) => (box: HTMLOListElement) => {
+    box.style.gridTemplateColumns = `repeat(${columns},minmax(0,1fr))`;
+    box.style.gridTemplateRows = `repeat(${Math.ceil(shown.length / columns)},minmax(min-content,1fr))`;
+  };
+  const [ref] = useFitType<HTMLOListElement>(JSON.stringify(shown.map((exercise, i) => [exercise.name, rows[at * PAGE + i], exercise.notes ? 1 : 0])), 64, 13,
+    shown.length > 5 ? [inColumns(1), inColumns(2)] : [inColumns(1)]);
   if (exercises.length === 0) return <p className="flex flex-1 items-center justify-center text-xl text-foreground/75">No exercises listed for this one.</p>;
   return (
     <>
-      <ol ref={ref} className="grid min-h-0 flex-1 grid-flow-col overflow-hidden leading-[1.15]" data-testid="gym-exercises"
-        style={{ gridTemplateColumns: `repeat(${columns},minmax(0,1fr))`, gridTemplateRows: `repeat(${lines},minmax(min-content,1fr))`, columnGap: 20 }}>
+      <ol ref={ref} className="grid min-h-0 flex-1 grid-flow-col overflow-hidden gap-x-5 leading-[1.15]" data-testid="gym-exercises">
         {shown.map((exercise, i) => {
           const more = !!exercise.notes || !!exercise.weightLbs || shortExerciseName(exercise.name) !== exercise.name;
           const amount = rows[at * PAGE + i];
@@ -141,7 +142,7 @@ function ExerciseList({ workout, exercises, rows, onNote }: { workout: Sectioned
             </span>
           );
           return (
-            <li key={exercise.id} className={`flex min-w-0 items-center gap-2 ${(i + 1) % lines && i + 1 < shown.length ? "border-b border-border/50" : ""}`}>
+            <li key={exercise.id} className="flex min-w-0 items-center gap-2 border-b border-border/50 last:border-b-0">
               {more ? (
                 <button type="button" onClick={() => onNote(exercise.id)} aria-label={`${exercise.name}: notes`}
                   className="flex h-full min-w-0 flex-1 items-center gap-2 py-[0.08em] text-left active:bg-muted/40">

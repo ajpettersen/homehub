@@ -62,10 +62,15 @@ export function perSideOf(exercise: { name: string; notes?: string | null; perSi
   return ONE_LIMB.test(exercise.name) || EACH_SIDE.test(`${exercise.name}\n${exercise.notes ?? ""}`);
 }
 
-/** The name as the gym screen says it: without a trailing aside ("Goblet squat (heels up)", "RDL - slow"). */
+/**
+ * The name as the gym screen says it: without a trailing aside ("Goblet squat (heels up)", "RDL - slow"). An aside
+ * with a number in it stays ("Easy run, 3 miles"): that's how much to do.
+ */
 export function shortExerciseName(name: string): string {
   const clean = name.replace(/\s+/g, " ").trim();
-  const short = clean.replace(/\s*[([][^)\]]*[)\]]?/g, " ").replace(/\s+/g, " ").trim().split(/ [-–—] |[:;,]\s/)[0].trim();
+  const bare = clean.replace(/\s*[([]([^)\]]*)[)\]]?/g, (aside, inside: string) => /\d/.test(inside) ? aside : " ").replace(/\s+/g, " ").trim();
+  const cut = / [-–—] |[:;,]\s/.exec(bare);
+  const short = cut && !/\d/.test(bare.slice(cut.index)) ? bare.slice(0, cut.index).trim() : bare;
   return short.length >= 3 ? short : clean;
 }
 
