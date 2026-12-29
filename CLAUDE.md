@@ -2774,6 +2774,40 @@ sees a token. Things to know:
   testing and are ignored in production. Test: `test:spotify-client`.
 - Pairing cookies are per host, not per port: two local HomeHub servers on
   `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
+- **How often Spotify is asked** (`MUSIC_POLL` in `lib/kioskMusic.ts`):
+  everyone shares one look per household through `getMusicState`. Polling
+  passes `{ poll: true }` (10 s playing, 20 s not, 30/60 s when the screen
+  says `idle=1`); anything a person is about to act on doesn't. The speaker
+  list is its own, slower read. Whatever changes the music calls
+  `noteMusicChanged` (`lib/musicChanged.ts`). Don't add a second poller or
+  read `/me/player` directly for display.
+- **Spotify's limit is per app** (`lib/spotifyLimit.ts`): Retry-After is kept
+  in full for every household, in memory. `spotifySession`'s last argument
+  says who is asking: `background` (the default) waits, `command` and `search`
+  may try carefully. Tries are per household and lane, plus a small
+  server-wide cap (12 per 30 s, 6 per household). People's requests working
+  for 3 minutes end the limit early, at the slow pace (`spotifyEasingIn`);
+  never add a probe. A 429 with reason `RATE_LIMITED` on a command is that
+  account's own (held 5 minutes at most) and doesn't stop reads.
+  `rate_limited` is never an outage on screen (`calmForScreen`, `limited`).
+- **While limited, what's on isn't known.** `getMusicState` then answers with
+  `nowPlaying` null, no speakers and `error`, and keeps the last look apart in
+  `lastLook`: to show (`calmForScreen` does), never to decide by. No volume
+  lowering from it, a Pause is sent anyway, and it never outranks Sonos or
+  refuses a Play. `runMusicCommand` keeps it in step for pause, resume,
+  volume, shuffle and repeat; every other change drops it through
+  `noteMusicChanged`. `spotifyPausedHere`: after HomeHub's own Pause on
+  Spotify, the next control goes there while limited.
+- **Rotated Spotify tokens** are saved only while the row still holds the
+  login the refresh loaded (`version`, the sealed token;
+  `lib/spotifyConnection.ts`). A failed save is retried once, then held in
+  memory (`unsaved`). Never log or pass on a non-Spotify error's message
+  (`plainError`): it can hold the sealed token. Test:
+  `test:spotify-connection`.
+- **Screens poll through `components/kiosk/musicPolling.ts`** (`useMusicPoll`;
+  `noteMusicCommand` after a control or voice). Hourly "Spotify requests" log
+  lines carry the counts. Tests: `test:spotify-calm`, web
+  `test:kiosk-music-polling`.
 - **"This computer"** (the wall screen opened on a signed-in computer,
   `components/music/useWebPlayback.ts`, `routes/spotifyPlayer.ts`; the
   signed-in app's Music page, music bar and its "Play on this computer" were
