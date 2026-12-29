@@ -9,14 +9,14 @@ const STAY = 1.05;
 /** Sizes that settled differently after a fit (a font, a wrapped header) fit again at most this many times. */
 const REFITS_MAX = 3;
 /** The latest fits, by what was fitted and the box's size: coming back to the same thing is a look or two, not a search. */
-const known = new Map<string, { at: number; px: number }>();
+const known = new Map<string, { at: number; px: number; breaks: boolean }>();
 const KNOWN_MAX = 12;
 
 /**
  * One type size for everything in a box of fixed size: the largest, `max` down to `min` px, at which each list in it
  * (data-fit-box) holds its rows and no word is wider than its line (data-fit-word). It's set on the box itself, in one
  * go before it's painted, so nothing is drawn twice while it's found and there are no unseen copies; what's inside
- * sizes itself in em. `arrangements(width, height)`: the ways the box may be laid out; the one with the largest type
+ * sizes itself in em. Words may only break in two (--gym-break) when even `min` can't keep them whole. `arrangements(width, height)`: the ways the box may be laid out; the one with the largest type
  * (times its weight) wins, the first when none
  * fits. `content` is what the words are: a change fits again, and so does the box
  * changing size. Answers whether it all fits even at `min`.
@@ -37,6 +37,9 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       box.style.fontSize = `${px}px`;
       return boxes.every(part => part.clientHeight > 0 && part.scrollHeight <= part.clientHeight + 1) && words.every(line => line.scrollWidth <= line.clientWidth + 1);
     };
+    // A word that breaks fits any line, so while looking they don't: one too wide sticks out and is seen.
+    let breaks = false;
+    const breakWords = (on: boolean) => { breaks = on; box.style.setProperty("--gym-break", on ? "break-word" : "normal"); };
     const sizes = () => [box, ...boxes].map(part => `${part.clientWidth}x${part.clientHeight}`).join();
     let settled = "", refits = 0, outer = "";
     const fit = () => {
@@ -49,7 +52,7 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       const key = `${now}|${max}|${min}|${content}`;
       const done = (at: number, px: number) => {
         known.delete(key);
-        known.set(key, { at, px });
+        known.set(key, { at, px, breaks });
         if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!);
         shown.current = { at, of: tries.length };
         const fits = holds(px);
@@ -58,6 +61,7 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       };
       const before = known.get(key);
       if (before && tries[before.at]) {
+        breakWords(before.breaks);
         tries[before.at].apply(box);
         // Still the largest it holds (a font may have arrived since).
         if ((before.px >= max || !holds(before.px + 1)) && holds(before.px)) return done(before.at, before.px);
@@ -65,19 +69,24 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       const stay = shown.current.of === tries.length ? shown.current.at : -1;
       let best = { score: 0, px: min, at: 0 };
       const order = tries.map((_, at) => at).sort((a, b) => Number(b === stay) - Number(a === stay) || a - b);
-      for (const at of order) {
-        const weight = (tries[at].weight ?? 1) * (at === stay ? STAY : 1);
-        // The least that beats the best so far: most ways are out after one look.
-        let low = Math.max(min, Math.floor(best.score / weight) + 1), high = max;
-        if (low > high) continue;
-        tries[at].apply(box);
-        if (!holds(low)) continue;
-        while (low < high) {
-          const middle = Math.ceil((low + high) / 2);
-          if (holds(middle)) low = middle; else high = middle - 1;
+      const look = () => {
+        for (const at of order) {
+          const weight = (tries[at].weight ?? 1) * (at === stay ? STAY : 1);
+          // The least that beats the best so far: most ways are out after one look.
+          let low = Math.max(min, Math.floor(best.score / weight) + 1), high = max;
+          if (low > high) continue;
+          tries[at].apply(box);
+          if (!holds(low)) continue;
+          while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (holds(middle)) low = middle; else high = middle - 1;
+          }
+          best = { score: low * weight, px: low, at };
         }
-        best = { score: low * weight, px: low, at };
-      }
+      };
+      breakWords(false);
+      look();
+      if (!best.score) { breakWords(true); look(); }
       tries[best.at]?.apply(box);
       done(best.at, best.px);
     };

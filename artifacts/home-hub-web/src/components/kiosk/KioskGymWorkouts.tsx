@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Dumbbell, Lock } from "lucide-react";
+import { GHOST_TAP_MS, swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { defaultKind, peopleText, workoutsOfKind, type GymToday, type GymWorkoutKind } from "@/lib/gymScreen";
 import { sectioned, unsectioned } from "@/lib/gymChecks";
 import type { GymSection } from "@/lib/gymSections";
@@ -53,7 +54,11 @@ export function KioskGymWorkouts({ today, kids, kind, onCheck, checkLine = null,
   }, []);
   const onMoveOn = useCallback((workoutId: string, section: GymSection | null, last: boolean) => {
     onPick(workoutId, section);
-    moving.current = window.setTimeout(() => onPick(last ? null : workoutId, null), MOVE_ON_MS);
+    moving.current = window.setTimeout(() => {
+      // The kids' cards take the space: the check's second tap must not land on one of their sets or scores.
+      if (last) swallowGhostTaps(document, GHOST_TAP_MS - MOVE_ON_MS);
+      onPick(last ? null : workoutId, null);
+    }, MOVE_ON_MS);
   }, [onPick]);
   const upright = area.height > area.width;
   /** One of the parents' small cards, with the kids' whole workouts taking the rest. */

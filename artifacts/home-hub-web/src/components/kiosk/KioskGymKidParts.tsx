@@ -28,8 +28,10 @@ export type OnKidSet = (workout: GymKidWorkout, set: number, done: boolean) => P
 
 /** The space between two set buttons, px. */
 const SET_GAP_PX = 6;
-/** A set button: a finger's height, whatever the type. */
-const SET_BUTTON = { width: 42, height: KIOSK_TAP } as const;
+/** A set button: a finger's size, whatever the type (a little narrower when four share a narrow card's line). */
+const SET_BUTTON = { width: KIOSK_TAP, height: KIOSK_TAP } as const;
+/** Each button takes the taps in the gap beside it too, so a tap between two sets is never lost. */
+const SET_TAP = "relative before:absolute before:-inset-x-[3px] before:inset-y-0 before:content-['']";
 /** A kid's card header, their sets beside their name when the card is wide enough. As tall in every state, so nothing moves under a finger when a set is done. */
 export function KidCardHeader({ workout, onSet }: { workout: GymKidWorkout; onSet: OnKidSet }) {
   return (
@@ -37,12 +39,13 @@ export function KidCardHeader({ workout, onSet }: { workout: GymKidWorkout; onSe
       <div className="flex min-w-0 flex-[1_1_170px] items-center gap-2">
         <KioskAvatar memberId={null} name={workout.kidName} initials={null} color={workout.kidColor} className="h-10 w-10 shrink-0 text-base font-bold" />
         <div className="min-w-0 flex-1">
-          <h2 className="text-[22px] font-semibold leading-tight"><FitText min={0.6} wordMin={0.45}>{workout.kidName}</FitText></h2>
-          <p className="break-words text-sm font-medium leading-snug text-foreground/75">
-            {workout.name}
+          {/* The stars beside the name, never on a line of their own: that's a line of exercises, and every card's sets line up. */}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="min-w-0 text-[22px] font-semibold leading-tight"><FitText min={0.6} wordMin={0.45}>{workout.kidName}</FitText></h2>
             {/* Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name). */}
-            {workout.points > 0 && <>{" "}<span className="inline-flex align-middle" data-kid-stars-name={starsChipName(workout.kidName)}><StarBadge stars={workout.points} size="fit" /></span></>}
-          </p>
+            {workout.points > 0 && <span className="flex shrink-0" data-kid-stars-name={starsChipName(workout.kidName)}><StarBadge stars={workout.points} size="fit" /></span>}
+          </div>
+          <p className="break-words text-sm font-medium leading-snug text-foreground/75">{workout.name}</p>
         </div>
       </div>
       <KidSets workout={workout} onSet={onSet} />
@@ -61,7 +64,7 @@ export function KidExerciseRow({ workout, exercise }: { workout: GymKidWorkout; 
     <li className="relative flex min-w-0 items-center gap-[0.4em] border-b border-border/50 py-[0.28em] last:border-b-0">
       <span className="flex h-[1.5em] w-[1.5em] shrink-0 items-center justify-center rounded-[0.4em] bg-primary/12 text-primary [&>svg]:h-[1.05em] [&>svg]:w-[1.05em]" aria-hidden="true"><Icon /></span>
       {/* flow-root: the chip floats to the right edge of the words' last line, or just under it when it can't fit there. */}
-      <p className="flow-root min-w-0 flex-1 break-words font-semibold leading-snug [text-wrap-mode:var(--gym-wrap)]" data-fit-word>
+      <p className="flow-root min-w-0 flex-1 [overflow-wrap:var(--gym-break,break-word)] font-semibold leading-snug [text-wrap-mode:var(--gym-wrap)]" data-fit-word>
         <span>{exercise.text}</span>
         {exercise.score && (
           <>{" "}<ScoreChip score={exercise.score} disabled={!openScore} label={`${workout.kidName}'s ${exercise.text}`}
@@ -146,11 +149,14 @@ function KidSets({ workout, onSet }: { workout: GymKidWorkout; onSet: OnKidSet }
   const buttons = useRef<Record<number, HTMLButtonElement | null>>({});
   const press = (set: number) => { void tap(set, buttons.current[set] ?? null); };
   const game = endGameSet(workout);
+  // On a line too narrow for them all at full size, they reach a little into the card's own edges (marginInline).
+  const across = looks.length + (hasEndGame(workout) ? 1 : 0);
   const gameLook: SetLook = workout.finished ? "done" : atEndGame(workout) ? "next" : "later";
 
   return (
     <div className="relative min-w-0 max-w-full pb-2 pt-1">
-      <div className={`flex items-center ${game > 4 ? "flex-wrap" : ""}`} style={{ gap: SET_GAP_PX }} role="group" aria-label={`${workout.kidName}'s sets`}>
+      <div className={`flex items-center ${across > 4 ? "flex-wrap" : ""}`} role="group" aria-label={`${workout.kidName}'s sets`}
+        style={{ gap: SET_GAP_PX, marginInline: `clamp(-6px, calc((100% - ${across * (KIOSK_TAP + SET_GAP_PX) - SET_GAP_PX}px) * 999), 0px)` }}>
         {looks.map((look, index) => (
           <SetButton key={index} set={index + 1} look={look} saving={busy === index + 1}
             buttonRef={element => { buttons.current[index + 1] = element; }} onTap={() => press(index + 1)} workout={workout} />
@@ -159,7 +165,7 @@ function KidSets({ workout, onSet }: { workout: GymKidWorkout; onSet: OnKidSet }
           <button ref={element => { buttons.current[game] = element; }} type="button" onClick={() => press(game)}
             disabled={gameLook !== "next" || busy === game} style={SET_BUTTON} data-testid="gym-game-done"
             aria-label={gameLook === "done" ? "Last game done" : gameLook === "next" ? "Last game: tap when it's done" : "Last game, after the sets"}
-            className={`flex min-w-8 items-center justify-center rounded-2xl transition-colors ${LOOKS[gameLook]}`}>
+            className={`${SET_TAP} flex min-w-8 items-center justify-center rounded-2xl transition-colors ${LOOKS[gameLook]}`}>
             {busy === game ? <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" /> : <Trophy className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />}
           </button>
         )}
@@ -190,7 +196,7 @@ function SetButton({ set, look, saving, buttonRef, onTap, workout }: {
   return (
     <button ref={buttonRef} type="button" onClick={onTap}
       disabled={look === "done" || look === "later" || saving} aria-label={label}
-      className={`flex min-w-8 flex-col items-center justify-center rounded-2xl leading-none transition-colors ${LOOKS[look]}`}
+      className={`${SET_TAP} flex min-w-8 flex-col items-center justify-center rounded-2xl leading-none transition-colors ${LOOKS[look]}`}
       style={SET_BUTTON} data-set-look={look}>
       <span className="text-[11px] font-semibold uppercase leading-none tracking-wide">Set</span>
       {saving

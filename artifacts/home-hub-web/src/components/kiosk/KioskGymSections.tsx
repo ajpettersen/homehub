@@ -64,7 +64,9 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
   const checkedAt = useRef(0);
   // One part only (an older workout, a run): the workout's own name says more than "Weights".
   const one = sections.length <= 1;
-  const title = [workout.title, workoutTimeText(workout.scheduledTime), workout.durationMinutes ? `${workout.durationMinutes} min` : null].filter(Boolean).join(" · ");
+  // "6:30 AM" and "45 min" never break across lines, and the title isn't said again under the workouts' own buttons.
+  const when = [workoutTimeText(workout.scheduledTime), workout.durationMinutes ? `${workout.durationMinutes} min` : null].filter(Boolean).map(words => words!.replace(/\s/g, "\u00a0"));
+  const title = [...(one || others.length > 1 ? [] : [workout.title]), ...when].join(" · ");
   const name = one || !section ? workout.title : SECTION_NAMES[section];
 
   const check = () => {
@@ -81,11 +83,11 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
     <section aria-label={workout.title} data-testid="gym-workout" data-section={section ?? ""}
       className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl px-2.5 pb-1.5 pt-2 ${GLASS}`}>
       {others.length > 1 && (
-        <div className="mb-1.5 flex shrink-0 gap-1.5" role="group" aria-label="Today's workouts">
+        <div className="mb-1.5 flex shrink-0 flex-wrap gap-1.5" role="group" aria-label="Today's workouts">
           {others.map(other => (
-            <button key={other.id} type="button" aria-pressed={other.id === workout.id} onClick={() => onPick(other.id, null)}
-              className={`flex min-h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl px-2 py-1 text-sm font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60"}`}>
-              {other.done && <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" strokeWidth={3} aria-label="Done" />}
+            <button key={other.id} type="button" aria-label={`${other.title}${other.done ? ", done" : ""}`} aria-pressed={other.id === workout.id} onClick={() => onPick(other.id, null)}
+              className={`relative flex min-h-12 min-w-0 flex-[1_1_max(4rem,20%)] items-center justify-center rounded-2xl px-1 py-1 text-sm font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60"}`}>
+              {other.done && <DoneMark />}
               <span className="min-w-0 break-words">{other.title}</span>
             </button>
           ))}
@@ -101,21 +103,20 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
                 aria-label={`${SECTION_NAMES[state.section]}${state.checkedAt ? ", done" : ""}`}
                 className={`relative flex h-11 min-w-0 flex-[1_1_clamp(20%,calc((370px_-_100%)*999),45%)] items-center justify-center rounded-xl font-semibold ${big ? "text-lg" : "text-[15px]"} ${on ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground/80 active:bg-muted"}`}>
                 {SECTION_NAMES[state.section]}
-                {state.checkedAt && (
-                  <span className="absolute -right-0.5 -top-1 flex h-[1.15rem] w-[1.15rem] items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-3 w-3" strokeWidth={4} aria-hidden /></span>
-                )}
+                {state.checkedAt && <DoneMark />}
               </button>
             );
           })}
         </div>
       )}
-      <header className="flex shrink-0 items-center gap-2 border-b border-border/60 py-1.5">
-        <div className="min-w-0 flex-1">
+      {/* The check keeps to the top, so a longer header in the next part doesn't move it under a finger. */}
+      <header className="flex shrink-0 items-start gap-2 border-b border-border/60 py-1.5">
+        <div className="min-w-0 flex-1 self-center">
           <h2 className={`font-semibold leading-tight ${big ? "text-[clamp(2rem,5.5vh,3rem)]" : "text-[22px]"}`}>
             {name}{amounts.header && <>{" "}<span className="inline-block font-bold tabular-nums text-primary">{amounts.header}</span></>}
           </h2>
           {line ? <p role="status" className="mt-0.5 rounded-lg bg-foreground px-2 py-0.5 text-sm font-semibold text-background" data-testid="gym-not-saved">{line}</p>
-            : (!one || title !== workout.title) && <p className="text-sm font-medium leading-snug text-foreground/75">{one ? title.slice(workout.title.length + 3) : title}</p>}
+            : title && <p className="text-sm font-medium leading-snug text-foreground/75">{title}</p>}
         </div>
         <button type="button" onClick={check} disabled={!workout.planned} aria-pressed={checked}
           aria-label={checked ? `${name} done. Tap to uncheck` : `Check off ${name}`} data-testid="gym-section-check"
@@ -134,11 +135,16 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
   && before.onPick === after.onPick && before.onMoveOn === after.onMoveOn && before.onCheck === after.onCheck
   && JSON.stringify([before.workout, before.others]) === JSON.stringify([after.workout, after.others]));
 
+/** The small check on the corner of a part (or a workout) that's done: it takes no room from the words. */
+const DoneMark = () => (
+  <span className="absolute -right-0.5 -top-1 flex h-[1.15rem] w-[1.15rem] items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-3 w-3" strokeWidth={4} aria-hidden /></span>
+);
+
 /** One exercise, in the kids' rows' look (KioskGymKidParts.tsx KidExerciseRow). */
 function ExerciseRow({ workout, exercise, amount, onNote }: { workout: SectionedGymWorkout; exercise: SectionedGymExercise; amount: string; onNote: (id: string) => void }) {
   const more = !!exercise.notes || !!exercise.weightLbs || shortExerciseName(exercise.name) !== exercise.name;
   const words = (
-    <span className="block min-w-0 flex-1 break-words leading-snug [text-wrap-mode:var(--gym-wrap)]" data-fit-word>
+    <span className="block min-w-0 flex-1 [overflow-wrap:var(--gym-break,break-word)] leading-snug [text-wrap-mode:var(--gym-wrap)]" data-fit-word>
       <span className="font-semibold">{shortExerciseName(exercise.name)}</span>
       {amount && <>{" "}<span className="inline-block text-[0.85em] font-medium tabular-nums text-foreground/75">{amount}</span></>}
     </span>

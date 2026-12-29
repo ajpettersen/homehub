@@ -182,6 +182,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     const { workout, exercise } = scoring;
     const answer = await onKidScore(workout, exercise, value);
     if (!answer.ok) return answer.problem;
+    // A second tap on the closing pad's Save lands on nothing underneath.
+    swallowGhostTaps(document);
     setScoring(null);
     setWeighing(null);
     const id = ++savedCount.current;
