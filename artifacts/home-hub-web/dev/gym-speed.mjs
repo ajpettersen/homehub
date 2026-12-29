@@ -236,7 +236,7 @@ async function look(page) {
     for (const e of document.querySelectorAll("body *")) { const s = getComputedStyle(e); const f = s.backdropFilter; const r = e.getBoundingClientRect();
       if (f && f !== "none" && r.width) { blurred++; area += r.width * r.height; } if (s.boxShadow !== "none" && /[1-9]\\d*px/.test(s.boxShadow.replace(/rgba?\\([^)]*\\)/g, "")) && r.width) shadows++; }
     const cards = document.querySelector("[data-testid=gym-cards]");
-    return { elements: document.querySelectorAll("body *").length, unseenCopies: cards ? [...cards.children].slice(0, -1).reduce((n, c) => n + 1 + c.querySelectorAll("*").length, 0) : 0, blurred, blurScreens: Math.round(area / innerWidth / innerHeight * 100) / 100, shadows, endlessAnimations: moving }; })()`);
+    return { elements: document.querySelectorAll("body *").length, unseenCopies: document.querySelectorAll(".invisible[aria-hidden=true] *").length, blurred, blurScreens: Math.round(area / innerWidth / innerHeight * 100) / 100, shadows, endlessAnimations: moving }; })()`);
   // Frames a second while the whole screen changes (a pad opening, a tab changing): what each full frame of this look costs to draw.
   const drawing = await drawingCpu();
   const fps = await evaluate(page, `new Promise(resolve => { const d = document.createElement("div"); d.style.cssText = "position:fixed;inset:-80px;background:#f002;z-index:9999;will-change:transform"; document.body.append(d);
