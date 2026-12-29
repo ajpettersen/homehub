@@ -8,6 +8,9 @@ export interface Arrangement { apply: (box: HTMLElement) => void; weight?: numbe
 const STAY = 1.05;
 /** Sizes that settled differently after a fit (a font, a wrapped header) fit again at most this many times. */
 const REFITS_MAX = 3;
+/** The latest fits, by what was fitted and the box's size: coming back to the same thing is a look or two, not a search. */
+const known = new Map<string, { at: number; px: number }>();
+const KNOWN_MAX = 12;
 
 /**
  * One type size for everything in a box of fixed size: the largest, `max` down to `min` px, at which each list in it
@@ -43,6 +46,22 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       if (refits > REFITS_MAX) return;
       outer = now;
       const tries = ways.current(box.clientWidth, box.clientHeight);
+      const key = `${now}|${max}|${min}|${content}`;
+      const done = (at: number, px: number) => {
+        known.delete(key);
+        known.set(key, { at, px });
+        if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!);
+        shown.current = { at, of: tries.length };
+        const fits = holds(px);
+        setFitted(old => (old.content === content && old.fits === fits ? old : { content, fits }));
+        settled = sizes();
+      };
+      const before = known.get(key);
+      if (before && tries[before.at]) {
+        tries[before.at].apply(box);
+        // Still the largest it holds (a font may have arrived since).
+        if ((before.px >= max || !holds(before.px + 1)) && holds(before.px)) return done(before.at, before.px);
+      }
       const stay = shown.current.of === tries.length ? shown.current.at : -1;
       let best = { score: 0, px: min, at: 0 };
       const order = tries.map((_, at) => at).sort((a, b) => Number(b === stay) - Number(a === stay) || a - b);
@@ -60,10 +79,7 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
         best = { score: low * weight, px: low, at };
       }
       tries[best.at]?.apply(box);
-      shown.current = { at: best.at, of: tries.length };
-      const fits = holds(best.px);
-      setFitted(old => (old.content === content && old.fits === fits ? old : { content, fits }));
-      settled = sizes();
+      done(best.at, best.px);
     };
     fit();
     const observer = new ResizeObserver(fit);

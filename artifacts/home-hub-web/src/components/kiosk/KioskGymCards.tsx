@@ -77,7 +77,8 @@ export function KioskGymCards({ parents, kids, onKidSet }: {
   /** The parents' workout on screen, if theirs is. */
   parents: {
     workout: SectionedGymWorkout; others: GymWorkout[]; picked: GymSection | null; line: string | null;
-    onPick: (workoutId: string | null, section: GymSection | null) => void; onCheck: OnCheck;
+    onPick: (workoutId: string | null, section: GymSection | null) => void;
+    onMoveOn: (workoutId: string, section: GymSection | null, last: boolean) => void; onCheck: OnCheck;
   } | null;
   kids: GymKidWorkout[];
   onKidSet: OnKidSet;

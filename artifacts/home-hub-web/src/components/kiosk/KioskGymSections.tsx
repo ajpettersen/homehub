@@ -38,13 +38,15 @@ export function sectionShown(workout: SectionedGymWorkout, picked: GymSection | 
 }
 
 /** Drawn again only when something of its own changes: not for a kid's set. */
-export const KioskGymSections = memo(function KioskGymSections({ workout, others, picked, onPick, onCheck, line, per, big }: {
+export const KioskGymSections = memo(function KioskGymSections({ workout, others, picked, onPick, onMoveOn, onCheck, line, per, big }: {
   workout: SectionedGymWorkout;
   /** Every one of the parents' workouts on this tab, when there's more than one. */
   others: GymWorkout[];
   picked: GymSection | null;
   /** Another workout, another part of one, or (null) whatever is next. */
   onPick: (workoutId: string | null, section: GymSection | null) => void;
+  /** Stays on the part just checked long enough to see its check, then goes on to whatever is next. */
+  onMoveOn: (workoutId: string, section: GymSection | null, last: boolean) => void;
   onCheck: OnCheck;
   /** What to say about saving, if anything. */
   line: string | null;
@@ -71,7 +73,8 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
     onCheck(workout.id, section, !checked);
     // Checked: on to the next part. Taken back: stay on it.
     // The last part's check finishes the workout.
-    onPick(!checked && section === lastSection(sections) ? null : workout.id, checked ? section : null);
+    if (checked) onPick(workout.id, section);
+    else onMoveOn(workout.id, section, section === lastSection(sections));
   };
 
   return (
@@ -128,7 +131,7 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
     </section>
   );
 }, (before, after) => before.per === after.per && before.big === after.big && before.picked === after.picked && before.line === after.line
-  && before.onPick === after.onPick && before.onCheck === after.onCheck
+  && before.onPick === after.onPick && before.onMoveOn === after.onMoveOn && before.onCheck === after.onCheck
   && JSON.stringify([before.workout, before.others]) === JSON.stringify([after.workout, after.others]));
 
 /** One exercise, in the kids' rows' look (KioskGymKidParts.tsx KidExerciseRow). */

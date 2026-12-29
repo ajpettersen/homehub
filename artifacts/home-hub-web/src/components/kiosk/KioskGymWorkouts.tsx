@@ -5,7 +5,7 @@
 // the kids' take the space; while the parents' are locked, one small card
 // opens the keypad and the kids' stay open (KioskGymScreen.tsx).
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Dumbbell, Lock } from "lucide-react";
 import { defaultKind, peopleText, workoutsOfKind, type GymToday, type GymWorkoutKind } from "@/lib/gymScreen";
 import { sectioned, unsectioned } from "@/lib/gymChecks";
@@ -20,6 +20,8 @@ import { useBoxSize } from "./useTextFit";
 
 /** A card's quiet words: stronger than the muted colour, which is too faint at the foot of a light card over a dark background. */
 const QUIET = "text-foreground/75";
+/** A part's check is seen this long before the next part comes: laying that out takes a slow tablet a moment. */
+const MOVE_ON_MS = 250;
 
 export function KioskGymWorkouts({ today, kids, kind, onCheck, checkLine = null, onKidSet, onOpenLock }: {
   /** Today's workouts for the screen's people (Settings → Wall screen → Screens), in the server's order; null while locked. */
@@ -43,7 +45,16 @@ export function KioskGymWorkouts({ today, kids, kind, onCheck, checkLine = null,
   const shown = kind ?? (today ? defaultKind(today.workouts) : null) ?? "workout";
   const shownKids = shown === "workout" ? kids : [];
   const parents = useMemo(() => (today && today.people.length > 0 ? workoutsOfKind(today.workouts, shown).map(shown === "run" ? unsectioned : sectioned) : []), [today, shown]);
-  const onPick = useCallback((workoutId: string | null, section: GymSection | null) => setPicked(workoutId ? { workoutId, section } : null), []);
+  const moving = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(moving.current), []);
+  const onPick = useCallback((workoutId: string | null, section: GymSection | null) => {
+    window.clearTimeout(moving.current);
+    setPicked(workoutId ? { workoutId, section } : null);
+  }, []);
+  const onMoveOn = useCallback((workoutId: string, section: GymSection | null, last: boolean) => {
+    onPick(workoutId, section);
+    moving.current = window.setTimeout(() => onPick(last ? null : workoutId, null), MOVE_ON_MS);
+  }, [onPick]);
   const upright = area.height > area.width;
   /** One of the parents' small cards, with the kids' whole workouts taking the rest. */
   const beside = (card: ReactNode) => (
@@ -76,7 +87,7 @@ export function KioskGymWorkouts({ today, kids, kind, onCheck, checkLine = null,
   return (
     <div ref={areaRef} className="flex h-full min-h-0 min-w-0">
       <KioskGymCards kids={shownKids} onKidSet={onKidSet}
-        parents={current ? { workout: current, others: parents, picked: picked?.workoutId === current.id ? picked.section : null, line: checkLine, onPick, onCheck } : null} />
+        parents={current ? { workout: current, others: parents, picked: picked?.workoutId === current.id ? picked.section : null, line: checkLine, onPick, onMoveOn, onCheck } : null} />
     </div>
   );
 }

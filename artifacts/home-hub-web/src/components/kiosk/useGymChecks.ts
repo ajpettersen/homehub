@@ -138,7 +138,7 @@ export function useGymChecks({ today, open, timezone, onSaved, onLocked, onUnpai
     today: today && withPending(today, pending),
     onCheck,
     /** What to say about saving, if anything. */
-    line: notSavedYet(pending) ? "Not saved yet. Trying again…" : refused ? "That workout changed, so that check wasn't saved." : null,
+    line: notSavedYet(pending) ? "Not saved yet. Trying again." : refused ? "That workout changed, so that check wasn't saved." : null,
   };
 }
 
