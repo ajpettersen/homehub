@@ -10,6 +10,14 @@
 // its own (AJ, 2026-12-23).
 
 import { pagesByHeight } from "../components/kiosk/kioskTextFit.ts";
+import { GYM_IDLE_MS, gymIdleAt } from "./gymHours.ts";
+import type { GymSection } from "./gymSections.ts";
+
+/**
+ * Weights on the parents' workout (each person's chip and its number pad) are put away for now (owner, 2026-12-29:
+ * "We aren't logging weights in the app right now"). The routes and what was logged stay; true brings it all back.
+ */
+export const GYM_WEIGHTS_SHOWN: boolean = false;
 
 export interface GymPerson { id: string; name: string; color: string | null }
 export interface GymExercise {
@@ -22,7 +30,12 @@ export interface GymExercise {
    * (duration only, or marked bodyweight).
    */
   weights?: GymWeight[];
+  /** Which part of the workout it's in, and whether its reps or time are for each side (lib/gymChecks.ts sectioned fills in what's missing). */
+  section?: GymSection;
+  perSide?: boolean;
 }
+/** A part of a workout and when it was checked off (null: it isn't). */
+export interface GymSectionState { section: GymSection; checkedAt: string | null }
 /** One person's weight on an exercise: today's, and the last one before today. */
 export interface GymWeight { memberId: string; today: number | null; last: number | null }
 export interface GymWorkout {
@@ -34,6 +47,8 @@ export interface GymWorkout {
   durationMinutes: number | null;
   participants: GymPerson[];
   exercises: GymExercise[];
+  /** Its parts in order. The last one's check is the workout's own done. */
+  sections?: GymSectionState[];
 }
 export interface GymToday { date: string; people: GymPerson[]; workouts: GymWorkout[] }
 
@@ -71,8 +86,8 @@ export interface GymLook {
 
 export type GymTab = "workouts" | "music";
 
-/** Ten minutes untouched: the workouts lock again (with a PIN) and the screen rests. Same as the server's GYM_UNLOCK_MS. */
-export const GYM_REST_AFTER_MS = 10 * 60_000;
+/** Ten minutes untouched, outside the morning hours: the workouts lock again (with a PIN) and the screen rests. Same as the server's GYM_UNLOCK_MS. */
+export const GYM_REST_AFTER_MS = GYM_IDLE_MS;
 /** A touch tells the server "still here" at most this often (and once more after the last touch). */
 export const STILL_HERE_EVERY_MS = 20_000;
 
@@ -487,9 +502,9 @@ export function wakeTab(kinds: GymWorkoutKind[]): { tab: GymTab; kind: GymWorkou
   return { tab: "music", kind: null };
 }
 
-/** Whether the screen should be resting: ten minutes since the last touch. */
+/** Whether the screen should be resting: ten minutes since the last touch, and never from 6 to 10 AM Central (lib/gymHours.ts). */
 export function restDue(lastTouch: number, now: number): boolean {
-  return now - lastTouch >= GYM_REST_AFTER_MS;
+  return now >= gymIdleAt(lastTouch);
 }
 
 /**
@@ -512,6 +527,7 @@ export interface AppWorkout {
   workoutDate: string | null; scheduledDate: string | null; scheduledTime: string | null;
   sessionStatus: string; durationMinutes: number | null; createdAt: string;
   exercises?: GymExercise[];
+  sections?: GymSectionState[];
 }
 
 /** "HH:MM" from a stored time ("06:15:00"), else null. The server's workoutClock. */
@@ -552,7 +568,9 @@ export function gymWorkoutOf(workout: AppWorkout): GymWorkout {
     exercises: (workout.exercises ?? []).map(exercise => ({
       id: String(exercise.id), name: exercise.name, sets: exercise.sets, reps: exercise.reps,
       weightLbs: exercise.weightLbs, durationSeconds: exercise.durationSeconds, notes: exercise.notes,
+      ...(exercise.section ? { section: exercise.section } : {}), ...(typeof exercise.perSide === "boolean" ? { perSide: exercise.perSide } : {}),
     })),
+    ...(workout.sections ? { sections: workout.sections } : {}),
   };
 }
 

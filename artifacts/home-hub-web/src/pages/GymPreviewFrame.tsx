@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { applyTheme } from "@/lib/themes";
 import { applyClockFont } from "@/lib/kioskClockFonts";
 import { GymPreviewNotAdmin, loadGymPreview, type GymPreviewData } from "@/lib/gymPreview";
-import type { GymToday, GymWeather, GymWorkout } from "@/lib/gymScreen";
+import { checkKey, withPending, type PendingChecks } from "@/lib/gymChecks";
+import type { GymWeather } from "@/lib/gymScreen";
 import { answerHere, scoreAnswerHere, withAnswer, withBest, type GymKidExercise, type GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymScreen } from "@/components/kiosk/KioskGymScreen";
+import type { OnCheck } from "@/components/kiosk/KioskGymSections";
 import type { MusicSource, MusicSpeaker } from "@/components/kiosk/KioskMusic";
 
 // The gym screen inside the preview (pages/GymPreview.tsx draws this page in a frame the tablet's size). It is
@@ -47,7 +49,7 @@ export default function GymPreviewFrame() {
   const night = params.get("time") === "night";
   const [data, setData] = useState<GymPreviewData | { problem: string } | null>(null);
   const [locked, setLocked] = useState(view === "locked");
-  const [done, setDone] = useState<Record<string, boolean>>({});
+  const [checks, setChecks] = useState<PendingChecks["items"]>({});
   // The kids' sets as tapped here, by workout; the next load starts them again.
   const [kidSets, setKidSets] = useState<Record<string, GymKidWorkout>>({});
 
@@ -81,9 +83,9 @@ export default function GymPreviewFrame() {
     setLocked(false);
     return null;
   }, []);
-  const onToggle = useCallback(async (workout: GymWorkout, value: boolean) => {
-    setDone(current => ({ ...current, [workout.id]: value }));
-    return null;
+  const onCheck = useCallback<OnCheck>((workoutId, section, done) => {
+    const check = { workoutId, section, done, at: new Date().toISOString(), tries: 0 };
+    setChecks(current => ({ ...current, [checkKey(check)]: check }));
   }, []);
   // A kid's set, answered here as the server would (in order, the last one done comes back); nothing is saved.
   const onKidSet = useCallback(async (workout: GymKidWorkout, set: number, value: boolean) => {
@@ -109,7 +111,7 @@ export default function GymPreviewFrame() {
   if ("problem" in data) {
     return <div role="alert" className="flex h-[100dvh] items-center justify-center bg-background px-8 text-center text-lg text-foreground">{data.problem}</div>;
   }
-  const today: GymToday = { ...data.today, workouts: data.today.workouts.map(workout => (workout.id in done ? { ...workout, done: done[workout.id] } : workout)) };
+  const today = withPending(data.today, { date: data.today.date, items: checks });
   const kids = Object.entries(bests).reduce((list, [at, best]) => {
     const [workoutId, exerciseId] = at.split("|");
     return withBest(list, workoutId, exerciseId, best);
@@ -123,7 +125,7 @@ export default function GymPreviewFrame() {
       startResting={view === "rest"}
       onUnlock={onUnlock}
       onLock={lockNow}
-      onToggle={onToggle}
+      onCheck={onCheck}
       onKidSet={onKidSet}
       onKidScore={onKidScore}
       onUndoScore={onUndoScore}

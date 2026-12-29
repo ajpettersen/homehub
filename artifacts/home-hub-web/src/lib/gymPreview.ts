@@ -17,7 +17,7 @@ interface Member { id: string | number; name: string; role: string; color: strin
 export interface AppRoutine {
   id: string | number; memberId: string | number; name: string; days: number; points: number;
   showsOn?: string; sets?: number;
-  steps: Array<{ id: string | number; text: string; icon: string; onlyWhen?: string | null; keepScore?: string | null }>;
+  steps: Array<{ id: string | number; text: string; icon: string; onlyWhen?: string | null; keepScore?: string | null; onceAtEnd?: boolean }>;
 }
 
 export interface GymPreviewData {
@@ -113,6 +113,7 @@ export function kidWorkoutsFromApp(routines: AppRoutine[], members: Member[], da
       exercises: routine.steps.map(step => ({
         id: String(step.id), text: step.text, icon: step.icon,
         ...(step.keepScore === "highest" || step.keepScore === "fastest" || step.keepScore === "longest" ? { score: { kind: step.keepScore, best: null } } : {}),
+        ...(step.onceAtEnd ? { atEnd: true } : {}),
       })),
     }));
 }

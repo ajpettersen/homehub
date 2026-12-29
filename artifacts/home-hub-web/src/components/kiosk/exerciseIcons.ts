@@ -82,6 +82,15 @@ export const BalanceFigure = createLucideIcon("balance-figure", [
   ["path", { d: "M5 9h14", key: "arms" }],
 ]);
 
+// A baseball: its two rows of stitches curving in from the sides.
+export const BaseballIcon = createLucideIcon("baseball-icon", [
+  ["circle", { cx: "12", cy: "12", r: "10", key: "ball" }],
+  ["path", { d: "M5.5 4.5c4 4 4 11 0 15", key: "left-seam" }],
+  ["path", { d: "M18.5 4.5c-4 4-4 11 0 15", key: "right-seam" }],
+  ["path", { d: "m6.5 9.5 3-1m-3 6 3 1", key: "left-stitches" }],
+  ["path", { d: "m17.5 9.5-3-1m3 6-3 1", key: "right-stitches" }],
+]);
+
 export const HoopIcon = createLucideIcon("hoop-icon", [
   ["path", { d: "M5 2h14v8H5z", key: "board" }],
   ["path", { d: "M8.5 10h7", key: "rim" }],

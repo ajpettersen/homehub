@@ -37,7 +37,7 @@ interface Routine {
   sets?: number;
   /** A gym workout for this one day only (migration 0154; the owner's assistant makes these). */
   date?: string | null;
-  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null }[];
+  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null; onceAtEnd?: boolean }[];
 }
 /** "snow_or_cold": the wall screen shows the step only on a snowy or cold day (snow, snow on the ground, or a low under 32°F). */
 type OnlyWhen = "snow_or_cold";
@@ -85,7 +85,7 @@ const KEEP_SCORE_CHOICES: Array<{ value: KeepScore | null; label: string }> = [
   { value: null, label: "No score" }, { value: "highest", label: "Highest score" }, { value: "fastest", label: "Fastest time" }, { value: "longest", label: "Longest time" },
 ];
 /** `auto`: the picture still follows the words (nobody picked one). */
-type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null; auto?: boolean };
+type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null; keepScore?: KeepScore | null; onceAtEnd?: boolean; auto?: boolean };
 type Draft = {
   memberId: string;
   /** Who a new routine is for: one routine each. A change is for `memberId` alone. */
@@ -243,7 +243,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     setDraft({
       memberId: routine.memberId, memberIds: [routine.memberId], name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt,
       points: String(routine.points), pointsSet: true, showsOn: placeOf(routine), sets: routine.sets ?? SETS_DEFAULT, date: routine.date ?? null,
-      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, keepScore: step.keepScore ?? null, auto: followsWords(step) })),
+      steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null, keepScore: step.keepScore ?? null, onceAtEnd: !!step.onceAtEnd, auto: followsWords(step) })),
     });
   };
   /** Kitchen or gym: the stars follow the place's default until the parent types some; a gym workout is on all day. */
@@ -279,7 +279,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       ...(!editingId && gym && draft.justToday ? { date: getLocalDateOnly(), timezone: getResolvedTimeZone() } : {}),
       ...(gym ? ALL_DAY : { startsAt: draft.startsAt, endsAt: draft.endsAt }),
       points: Number(draft.points || 0), showsOn: draft.showsOn, sets: draft.sets,
-      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null, keepScore: gym ? step.keepScore ?? null : null })),
+      steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: gym ? null : step.onlyWhen ?? null, keepScore: gym ? step.keepScore ?? null : null, ...(gym ? { onceAtEnd: !!step.onceAtEnd } : {}) })),
     };
     const reply = editingId
       ? await send(`/api/routines/${encodeURIComponent(editingId)}`, "PUT", body)
@@ -505,6 +505,14 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                       onChange={event => setStep(index, { keepScore: KEEP_SCORE_CHOICES.find(choice => choice.value === event.target.value)?.value ?? null })}>
                       {KEEP_SCORE_CHOICES.map(choice => <option key={choice.label} value={choice.value ?? ""}>{choice.label}</option>)}
                     </NativeSelect>
+                  )}
+                  {/* A game played once: it shows after the last set, and the stars are paid when it's done. */}
+                  {gymDraft && (
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 pl-1 text-sm leading-tight text-muted-foreground lg:min-h-9">
+                      <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={!!step.onceAtEnd} aria-label={`Exercise ${index + 1} once at the end`}
+                        onChange={event => setStep(index, { onceAtEnd: event.target.checked })} />
+                      Once at the end
+                    </label>
                   )}
                 </div>
                 {iconFor === index && (

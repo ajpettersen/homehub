@@ -1,14 +1,14 @@
 // The gym screen (a paired screen whose role is "workout"): the kitchen wall
 // screen's look with a tab for each kind of workout dated today for the
 // screen's people, Workout and Run (AJ, 2026-12-24: "tabs to switch between
-// workout and run"), each showing all of that kind's workouts side by side,
-// then Music, the kitchen's own Music tab, playing only in this screen's room
+// workout and run"), each a part at a time with the kids beside it
+// (KioskGymWorkouts.tsx), then Music, the kitchen's own Music tab, playing only in this screen's room
 // (Settings → Wall screen → Screens). While the workouts are locked, loading
 // or there are none today, one Workouts tab stands for them. With an unlock
 // PIN set, the PIN guards only the workouts; music is open to anyone at the
 // screen. There's no clock bar (AJ, 2026-12-24: "remove the time and date at
 // the top, we have a clock down there"): the cards start at the top. Ten
-// minutes untouched, the workouts lock again and the screen rests on a big
+// minutes untouched (never from 6 to 10 AM Central, lib/gymHours.ts), the workouts lock again and the screen rests on a big
 // date and the weather now (with the music tile while music is on); a tap wakes it to
 // Workout whenever anyone has a workout on it today, else Run, else Music
 // (wakeTab). Leaving (only on a browser signed in to HomeHub) is the Exit
@@ -33,11 +33,11 @@ import { photoGlassVars } from "@/lib/kioskGlass";
 import { unlockKioskAudio } from "@/lib/kioskAudio";
 import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import {
-  gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab, PAD_SETTLE_MS, WEIGHT_PAD, weightDigits,
+  GYM_WEIGHTS_SHOWN, gymActivePlace, gymBarPlaces, kindsToday, restDue, wakeTab, PAD_SETTLE_MS, WEIGHT_PAD, weightDigits,
   type GymExercise, type GymLook, type GymWeather, type GymPlaceId, type GymTab, type GymToday, type GymWorkout, type GymWorkoutKind,
 } from "@/lib/gymScreen";
 import {
-  announceKidBest, bestToBeatLine, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
+  announceKidBest, announceKidFinished, atEndGame, bestToBeatLine, endGameSet, kindsWithKids, padDisplay, padValue, scoreSavedLine, scoreText, shownKindWithKids,
   type GymKidExercise, type GymKidWorkout, type ScoreAnswer,
 } from "@/lib/gymKids";
 import { workoutKindIcon } from "./gymKindIcon";
@@ -50,6 +50,7 @@ import { personStyle } from "@/lib/personColors";
 import { KioskAvatar } from "./KioskAvatar";
 import { KioskGymLock } from "./KioskGymLock";
 import { KioskGymRest } from "./KioskGymRest";
+import type { OnCheck } from "./KioskGymSections";
 import { KioskGymWorkouts } from "./KioskGymWorkouts";
 import { ExitContext } from "./KioskHoldToExit";
 import { GLASS, useScreenShape } from "./kioskLayout";
@@ -89,6 +90,8 @@ export interface GymScreenState {
   problem: string | null;
   /** The weather now for the resting screen (GET /api/kiosk/gym/weather); null with no weather place set. */
   weather?: GymWeather | null;
+  /** What to say about saving the parents' checks, if anything ("Not saved yet. Trying again…"). */
+  checkLine?: string | null;
 }
 
 /** A kid's score saved (answer) or undone (the best after), for the screen to show. */
@@ -98,7 +101,7 @@ export type OnUndoScore = (workout: GymKidWorkout, exercise: GymKidExercise, sco
 /** How long Undo stays for a score just saved (the server allows 15 s; this leaves room for the round trip). */
 const SCORE_UNDO_SHOW_MS = 13_000;
 
-export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onToggle, onKidSet, onKidScore, onUndoScore, onWeight, onTouch, onRest }: {
+export function KioskGymScreen({ state, music, photoPath, preview = false, startResting = false, onUnlock, onLock, onCheck, onKidSet, onKidScore, onUndoScore, onWeight, onTouch, onRest }: {
   state: GymScreenState;
   /** Where Music reads and sends: the gym routes, or the preview's sample. */
   music: MusicSource;
@@ -110,7 +113,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   /** Resolves to null once the workouts are open, else what to say. */
   onUnlock: (pin: string) => Promise<string | null>;
   onLock: () => void;
-  onToggle: (workout: GymWorkout, done: boolean) => Promise<string | null>;
+  /** Checks off a part of the parents' workout (the last one finishes it), or takes it back; shown at once. */
+  onCheck: OnCheck;
   /** A kid's set done (true) or taken back (false); resolves to the server's answer. */
   onKidSet: OnKidSet;
   /** A kid's score for an exercise that keeps one; resolves to the server's answer. */
@@ -186,6 +190,13 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
       announceKidBest({ name: workout.kidName, kidColor: workout.kidColor, exercise: exercise.text, value: scoreText(answer.kind, answer.value) });
     }
     setSaved({ id, workout, exercise, scoreId: answer.scoreId, line: scoreSavedLine(answer, workout.kidName) });
+    // The only game at the end, played: that finishes the workout (its trophy would say the same).
+    const whole = kids.find(entry => entry.id === workout.id);
+    if (whole && atEndGame(whole) && whole.exercises.filter(entry => entry.atEnd).length === 1 && whole.exercises.some(entry => entry.atEnd && entry.id === exercise.id)) {
+      void onKidSet(whole, endGameSet(whole), true).then(finish => {
+        if (finish.ok && finish.justFinished) announceKidFinished({ name: whole.kidName, kidColor: whole.kidColor, stars: finish.pointsEarned, workout: whole.name, from: null });
+      });
+    }
     return null;
   };
   const undoScore = async () => {
@@ -282,7 +293,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           {/* With the keyboard up the tab bar steps aside, so Music keeps rows of results above the keys (any tap on a
               button there closes the keyboard, and it comes back). */}
           <GymScoreContext.Provider value={openScore}>
-          <GymWeightContext.Provider value={onWeight && !state.locked ? openWeight : null}>
+          <GymWeightContext.Provider value={GYM_WEIGHTS_SHOWN && onWeight && !state.locked ? openWeight : null}>
           <main className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-3">
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
@@ -292,10 +303,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
                   ? state.kids === null
                     ? <Waiting problem={null} />
                     : kids.length > 0
-                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" compact={shape.compact} onToggle={onToggle} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
+                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" compact={shape.compact} onCheck={onCheck} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
                       : <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} compact={shape.compact} onToggle={onToggle} onKidSet={onKidSet} />
+                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} compact={shape.compact} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}

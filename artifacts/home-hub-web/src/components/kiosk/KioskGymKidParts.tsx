@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Loader2, Plus, Trophy } from "lucide-react";
 import {
-  announceKidFinished, scoreChipText, setLooks, setTap, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
+  announceKidFinished, atEndGame, endGameSet, hasEndGame, scoreChipText, setLooks, setTap, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
 } from "@/lib/gymKids";
 import { starsChipName } from "@/lib/kioskCelebrate";
 import { KioskAvatar } from "./KioskAvatar";
@@ -73,7 +73,7 @@ export function KidCardHeader({ workout, type, shape = "after", width = null, mi
   onSet: OnKidSet;
   still?: boolean;
 }) {
-  const place = workout.points > 0 && width !== null && fitsAfterSets(workout.sets, width, starBadgeFitPx(workout.points)) ? "sets" : shape;
+  const place = workout.points > 0 && width !== null && fitsAfterSets(workout.sets + (hasEndGame(workout) ? 1 : 0), width, starBadgeFitPx(workout.points)) ? "sets" : shape;
   const beside = place === "beside";
   // Where the stars fly when the congratulations can't show (KioskStarBurst finds it by first name).
   const stars = workout.points > 0 ? (
@@ -155,29 +155,22 @@ export function KidNoExercises({ type, still = false }: { type: GymType; still?:
   return <li className={`py-1 text-foreground/75 ${type.detail}`} aria-hidden={still || undefined}>No exercises today. Just do the sets!</li>;
 }
 
-/**
- * A kid's sets, under their name: Set 1, Set 2, Set 3, a finger's size each, then `trailing` (what it's worth),
- * wrapping onto another row when the card is narrow. One size in every state. `still`: a measuring copy (no taps).
- */
-export function KidSets({ workout, onSet, still = false, trailing }: { workout: GymKidWorkout; onSet: OnKidSet; still?: boolean; trailing?: ReactNode }) {
-  const looks = setLooks(workout);
+/** Tapping a set (or the game after them): asks the server, and says it when that finished the workout. One at a time. */
+export function useKidSetTap(workout: GymKidWorkout, onSet: OnKidSet) {
   const [busy, setBusy] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const buttons = useRef<Record<number, HTMLButtonElement | null>>({});
-
   useEffect(() => {
     if (!problem) return;
     const timer = window.setTimeout(() => setProblem(null), 6_000);
     return () => window.clearTimeout(timer);
   }, [problem]);
-
-  const tap = async (set: number) => {
-    if (still || busy !== null) return;
+  const tap = async (set: number, button: HTMLElement | null) => {
+    if (busy !== null) return;
     const wanted = setTap(workout, set);
     if (!wanted) return;
     setProblem(null);
     setBusy(set);
-    const rect = buttons.current[set]?.getBoundingClientRect() ?? null;
+    const rect = button?.getBoundingClientRect() ?? null;
     let answer: SetAnswer;
     try {
       answer = await onSet(workout, set, wanted.done);
@@ -196,14 +189,42 @@ export function KidSets({ workout, onSet, still = false, trailing }: { workout: 
       });
     }
   };
+  return { tap, busy, problem };
+}
+
+/** The line over the game at the end, in place of the sets' exercises. */
+export function KidGameLine({ type, still = false }: { type: GymType; still?: boolean }) {
+  return <li className={`py-1 font-semibold text-foreground/85 ${type.detail}`} aria-hidden={still || undefined}>Last one! Play it once, then tap the trophy.</li>;
+}
+
+/**
+ * A kid's sets, under their name: Set 1, Set 2, Set 3, a finger's size each, then `trailing` (what it's worth),
+ * wrapping onto another row when the card is narrow. A workout that ends in a game has a trophy
+ * after its sets. One size in every state. `still`: a measuring copy (no taps).
+ */
+export function KidSets({ workout, onSet, still = false, trailing }: { workout: GymKidWorkout; onSet: OnKidSet; still?: boolean; trailing?: ReactNode }) {
+  const looks = setLooks(workout);
+  const { tap, busy, problem } = useKidSetTap(workout, onSet);
+  const buttons = useRef<Record<number, HTMLButtonElement | null>>({});
+  const press = (set: number) => { if (!still) void tap(set, buttons.current[set] ?? null); };
+  const game = endGameSet(workout);
+  const gameLook: SetLook = workout.finished ? "done" : atEndGame(workout) ? "next" : "later";
 
   return (
     <div className="relative shrink-0 pb-2 pt-1" aria-hidden={still || undefined}>
       <div className="flex flex-wrap items-center" style={{ gap: SET_GAP_PX }} role={still ? undefined : "group"} aria-label={still ? undefined : `${workout.kidName}'s sets`}>
         {looks.map((look, index) => (
           <SetButton key={index} set={index + 1} look={look} saving={busy === index + 1} still={still}
-            buttonRef={element => { buttons.current[index + 1] = element; }} onTap={() => void tap(index + 1)} workout={workout} />
+            buttonRef={element => { buttons.current[index + 1] = element; }} onTap={() => press(index + 1)} workout={workout} />
         ))}
+        {hasEndGame(workout) && (
+          <button ref={element => { buttons.current[game] = element; }} type="button" onClick={() => press(game)} tabIndex={still ? -1 : undefined}
+            disabled={!still && (gameLook !== "next" || busy === game)} style={SET_BUTTON} data-testid="gym-game-done"
+            aria-label={gameLook === "done" ? "Last game done" : gameLook === "next" ? "Last game: tap when it's done" : "Last game, after the sets"}
+            className={`flex shrink-0 items-center justify-center rounded-2xl transition-colors ${LOOKS[gameLook]}`}>
+            {busy === game ? <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" /> : <Trophy className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />}
+          </button>
+        )}
         {trailing}
       </div>
       {/* Over the list's first lines for a moment, never wider than the card: the card keeps its height. */}

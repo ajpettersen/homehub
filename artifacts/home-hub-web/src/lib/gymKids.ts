@@ -19,7 +19,11 @@ export type ScoreKind = "highest" | "fastest" | "longest";
  * One exercise: a routine step's words and picture (components/kiosk/routineIcons.ts), and `score` when a parent
  * switched "Keep score" on for it: its kind and the kid's best so far (null before the first).
  */
-export interface GymKidExercise { id: string; text: string; icon: string; score?: { kind: ScoreKind; best: number | null } }
+export interface GymKidExercise {
+  id: string; text: string; icon: string; score?: { kind: ScoreKind; best: number | null };
+  /** Once at the end (owner, 2026-12-29): not part of the sets; it shows after the last one, and finishing it pays the stars. */
+  atEnd?: boolean;
+}
 
 /** A kid's workout today, as GET /api/kiosk/gym/kids sends it (first names only, no ids of people). */
 export interface GymKidWorkout {
@@ -30,10 +34,12 @@ export interface GymKidWorkout {
   /** Stars for finishing every set. */
   points: number;
   sets: number;
-  /** Sets done today: 0 up to `sets` (all once finished). */
+  /** Sets done today: 0 up to `sets` (all once finished; all and not finished: the game at the end is left). */
   setsDone: number;
   finished: boolean;
   exercises: GymKidExercise[];
+  /** Whether it ends in a game, on a copy whose list leaves it out (cardWorkout). */
+  endGame?: boolean;
 }
 
 export interface GymKidsToday { today: string; workouts: GymKidWorkout[] }
@@ -48,6 +54,23 @@ export function setsDoneOf(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "f
   return Math.max(0, Math.min(sets, Math.floor(workout.setsDone) || 0));
 }
 
+// ── The game once at the end ──
+/** Whether the workout ends in a game (or any exercise) done once. */
+export const hasEndGame = (workout: Pick<GymKidWorkout, "exercises" | "endGame">): boolean => workout.endGame ?? workout.exercises.some(exercise => exercise.atEnd);
+/** Every set done and the game left to play. */
+export const atEndGame = (workout: Pick<GymKidWorkout, "exercises" | "endGame" | "sets" | "setsDone" | "finished">): boolean =>
+  !workout.finished && hasEndGame(workout) && setsDoneOf(workout) >= Math.max(1, Math.floor(workout.sets) || 1);
+/** The game's place after the sets: what the server calls its "set". */
+export const endGameSet = (workout: Pick<GymKidWorkout, "sets">): number => Math.max(1, Math.floor(workout.sets) || 1) + 1;
+/** What there is to do now: the sets' exercises, then only the game, and all of it once finished (a score can still be beaten). */
+export function exercisesNow(workout: GymKidWorkout): GymKidExercise[] {
+  if (workout.finished) return workout.exercises;
+  const game = atEndGame(workout);
+  return workout.exercises.filter(exercise => !!exercise.atEnd === game);
+}
+/** The workout as its card draws it: what there is to do now. */
+export const cardWorkout = (workout: GymKidWorkout): GymKidWorkout => (hasEndGame(workout) ? { ...workout, endGame: true, exercises: exercisesNow(workout) } : workout);
+
 /** Each set's button, Set 1 first. A finished workout's are all done: nothing to take back at the screen. */
 export function setLooks(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "finished">): SetLook[] {
   const sets = Math.max(1, Math.floor(workout.sets) || 1);
@@ -59,8 +82,9 @@ export function setLooks(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "fin
   });
 }
 
-/** What tapping Set `set` asks the server: the next set done, the last one done taken back, or nothing (any other). */
-export function setTap(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "finished">, set: number): { done: boolean } | null {
+/** What tapping Set `set` (or the game after them) asks the server: the next set done, the last one done taken back, or nothing (any other). */
+export function setTap(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "finished" | "exercises" | "endGame">, set: number): { done: boolean } | null {
+  if (set === endGameSet(workout)) return atEndGame(workout) ? { done: true } : null;
   const look = setLooks(workout)[set - 1];
   return look === "next" ? { done: true } : look === "undo" ? { done: false } : null;
 }
@@ -70,8 +94,8 @@ export function afterTap<T extends GymKidWorkout>(workout: T, done: boolean): T 
   const sets = Math.max(1, Math.floor(workout.sets) || 1);
   const now = setsDoneOf(workout);
   if (workout.finished) return workout;
-  // The last set shows done only once the server says the workout is finished (and has paid).
-  const next = done ? Math.min(sets - 1, now + 1) : Math.max(0, now - 1);
+  // What finishes it (the last set, or the game after it) shows done only once the server says so (and has paid).
+  const next = done ? Math.min(hasEndGame(workout) ? sets : sets - 1, now + 1) : Math.max(0, now - 1);
   return next === now ? workout : { ...workout, setsDone: next };
 }
 
@@ -111,15 +135,16 @@ export function setAnswerOf(status: number, body: unknown): SetAnswer {
 export function answerHere(workout: GymKidWorkout, set: number, done: boolean): SetAnswer {
   const sets = Math.max(1, Math.floor(workout.sets) || 1);
   const now = setsDoneOf(workout);
-  const answer = (setsDone: number, justFinished = false) => ({
-    ok: true as const, sets, setsDone, finished: setsDone >= sets, justFinished, pointsEarned: justFinished ? Math.max(0, workout.points) : 0,
+  const total = sets + (hasEndGame(workout) ? 1 : 0);
+  const answer = (done: number, justFinished = false) => ({
+    ok: true as const, sets, setsDone: Math.min(done, sets), finished: done >= total, justFinished, pointsEarned: justFinished ? Math.max(0, workout.points) : 0,
   });
-  if (workout.finished) return done ? answer(sets) : { ok: false, problem: "", reload: true };
-  if (set < 1 || set > sets) return { ok: false, problem: "", reload: true };
+  if (workout.finished) return done ? answer(total) : { ok: false, problem: "", reload: true };
+  if (set < 1 || set > total) return { ok: false, problem: "", reload: true };
   if (done ? set <= now : set > now) return answer(now);
   if (set !== (done ? now + 1 : now)) return { ok: false, problem: "", reload: true };
   const next = done ? now + 1 : now - 1;
-  return answer(next, next >= sets);
+  return answer(next, next >= total);
 }
 
 /** The workout once the server answered: its count and finished as the server has them. */
