@@ -67,7 +67,15 @@ export interface NewsEvent {
   time: string | null;
   /** When it starts, minutes since midnight; null all day. */
   minutes: number | null;
+  /** Set only when the whole title is "Mia's birthday" or "Mia's birthday party": whose, in lower case. */
+  birthday?: BirthdayTitle;
 }
+interface BirthdayTitle { of: string; party: boolean }
+
+/** Family events read out for one day, and occasions in the bulletin, at most (lib/kioskNewsShow.ts): what's past that covers for nothing. */
+export const TODAY_MAX = 12;
+export const TOMORROW_MAX = 3;
+export const OCCASIONS_MAX = 3;
 
 /** What the calendar can honestly say about a day: "unknown" while it isn't loaded, isn't connected or a calendar failed. */
 export type CalendarWord = "events" | "clear" | "some" | "unknown";
@@ -205,6 +213,7 @@ export function newsEvent(event: KioskEvent, kids: readonly Person[], day: strin
   if (who.includes(null)) return null;
   let title = sayable(event.title);
   if (!title) return null;
+  const birthday = birthdayTitle(title);
   // Only words the news knows; for a kid's sport, what comes after "vs" or "at" is dropped instead.
   if (!onlyKnownWords(title, "event", kids.map(kid => kid.name))) {
     const plain = named ? title.replace(named, " ").replace(/^[\s:,–—-]+/, "").replace(/\s+/g, " ") : title;
@@ -228,7 +237,7 @@ export function newsEvent(event: KioskEvent, kids: readonly Person[], day: strin
     time = timeWords(start);
     minutes = start.getHours() * 60 + start.getMinutes();
   }
-  return { title, who: who as string[], family, named: who.some(name => new RegExp(`(?<!\\p{L})${name!}(?!\\p{L})`, "iu").test(title)), time, minutes };
+  return { title, who: who as string[], family, named: who.some(name => new RegExp(`(?<!\\p{L})${name!}(?!\\p{L})`, "iu").test(title)), time, minutes, ...(birthday ? { birthday } : {}) };
 }
 
 /** On that day, still ahead (an all-day one counts all day). */
@@ -257,7 +266,7 @@ function dayEvents(input: NewsInput, day: string): { events: NewsEvent[]; leftOu
     const event = newsEvent(raw, kids, day);
     if (!event) { leftOut++; if (raw.kind !== "work") unsaid++; continue; }
     // The same thing at the same time for another kid: said once, with everyone's names.
-    const same = events.find(other => other.title.toLowerCase() === event.title.toLowerCase() && other.time === event.time);
+    const same = events.find(other => other.title.toLowerCase() === event.title.toLowerCase() && other.time === event.time && other.birthday?.of === event.birthday?.of);
     if (same) { same.family ||= event.family; same.who = same.family ? [] : [...new Set([...same.who, ...event.who])]; }
     else events.push(event);
   }
@@ -483,64 +492,94 @@ const GROWN_UP_NEWS = /(?<!\p{L})(?:suspen\p{L}*|ban|banned|dies?|dead|deadly|dy
 const KID_NEWS = /(?<!\p{L})(?:wins?|won|beats?|beating|victory|scor(?:e|es|ed|ing)|goals?|touchdowns?|dunks?|home runs?|hat trick|shutout|overtime|comeback|streak|record|playoffs?|championship|champions?|title|gold|medals?|all-stars?|buzzer-beater|undefeated)(?!\p{L})/iu;
 const PUZZLING = /(?<!\p{L})(?:contract|extension|trad(?:e|es|ed)|sign(?:s|ed)|waive[sd]?|agent|agency|draft|coordinator|coach(?:es|ing)?|front office|owner(?:ship)?|expansion|sources?|reports?|analysis|power rankings?|takeaways|preview|fantasy|seed(?:ing)?|roster|cap|vs|mock|prospects?|portal|recruit\p{L}*|roe|cta|rbi|era)(?!\p{L})|[?:;$]/iu;
 
-/** Whose birthday a title is about, in lower case ("" when it doesn't say), or null when it isn't about one. */
-function birthdayOf(title: string, who: readonly string[]): string | null {
-  if (!/(?<!\p{L})birthday(?!\p{L})/iu.test(title)) return null;
-  return (/([\p{L}'’-]+?)['’]s\s+(?:\d+\p{L}*\s+)?birthday/iu.exec(title)?.[1] ?? (who.length === 1 ? who[0]! : "")).toLowerCase();
+/** Whose birthday the title is, only when it says so and says nothing else: "Mia's 9th birthday", "Mia's birthday party". A party for Mia to go to, "Aunt Mia's birthday" and "Mia's birthday bowling" are something else. */
+function birthdayTitle(title: string): BirthdayTitle | null {
+  const found = /^([\p{L}'’-]+)['’]s\s+(?:\d+\p{L}*\s+)?birthday(\s+party)?$/iu.exec(title.trim());
+  return found ? { of: found[1]!.replace(/’/g, "'").toLowerCase(), party: !!found[2] } : null;
 }
+
 // ── One thing, one segment (the owner, 2026-12-29: "Don't cover the same thing twice in one show") ──
 //
 // The same event can reach the news from several places: the calendar, a typed
-// countdown, a reminder, the holidays list, something sent in. What stays is
-// the one that says the most; the rest are left out here, before a word of the
-// show is written. Two things are the same when their own words are (without
-// "the", "day" or a kid's name) and they're about the same day and kids.
+// countdown, a reminder, the holidays list, something sent in. One is left out
+// here only when everything it says is said by another that stays: the same
+// thing, the same day, the same people, and the same time if it has one. When
+// that isn't certain both are said: a missed event or a wrong time is worse
+// than hearing something twice.
 
-const SMALL_WORDS = new Set("a an and the of for to at in on with his her your my our their is be will it its day days today tomorrow tonight time family kids everyone s first big up".split(" "));
+const SMALL_WORDS = new Set("a an and the of for to at in on with his her your my our their is be will it its day days today tomorrow tonight time family kids everyone s happy merry".split(" "));
 function ownWords(text: string, names: readonly string[]): Set<string> {
   const people = new Set(names.map(name => name.toLowerCase()));
   return new Set((text.toLowerCase().replace(/['’]s\b/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => !SMALL_WORDS.has(word) && !people.has(word)).map(word => (word.length > 3 ? word.replace(/s$/, "") : word)));
 }
-/** All of the shorter one's words are in the longer one: two words or more, or everything either says. */
-function sameThing(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  const [few, many] = a.size <= b.size ? [a, b] : [b, a];
-  return few.size > 0 && (few.size >= 2 || many.size === 1) && [...few].every(word => many.has(word));
+/** Every word of `extra` is in `kept`, so it says nothing more. One word alone ("Hockey") isn't enough unless it's all either says. */
+function repeats(extra: ReadonlySet<string>, kept: ReadonlySet<string>): boolean {
+  return extra.size > 0 && (extra.size >= 2 || kept.size === 1) && [...extra].every(word => kept.has(word));
 }
-const SCHOOL_CHANGE = /(?<!\p{L})(?:no school|late start|early (?:release|dismissal)|(?:winter|spring|christmas|holiday|thanksgiving|school) (?:break|vacation)|(?:last|first) day of school|back to school)(?!\p{L})/iu;
+const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(name => b.includes(name));
+
+/** What an item says beyond who, when and "there is": nothing it can be left out without. */
+const ITEM_FILL = new Set(["has", "have", "there", "whole"]);
+const CLOCK = /(?<![\p{L}\p{N}:])(\d{1,2}(?::\d{2})?)(?:\s*([ap])\.?m\b\.?)?(?![\p{L}\p{N}:])/giu;
+/** Every time in the text is this one ("5:30 PM"), whatever else it says. */
+function onlyAt(text: string, time: string | null): boolean {
+  const [clock, half] = (time === "noon" ? "12 PM" : time ?? "").split(" ");
+  return [...text.matchAll(CLOCK)].every(([, said, ap]) => said!.replace(/:00$/, "") === clock && (!ap || ap.toUpperCase() === half?.[0]));
+}
+type Change = "off" | "late" | "early";
+const CHANGES: ReadonlyArray<readonly [Change, RegExp]> = [["off", /(?<!\p{L})no school(?!\p{L})/iu], ["late", /(?<!\p{L})late start(?!\p{L})/iu], ["early", /(?<!\p{L})early (?:release|dismissal)(?!\p{L})/iu]];
+/** The one school change a text is about when that's all it says (who it's for, a time or a reason is more), else null. */
+function plainChange(text: string): Change | null {
+  const found = CHANGES.find(([, words]) => words.test(text));
+  if (!found) return null;
+  return [...ownWords(text.replace(found[1], " "), [])].every(word => word === "school" || ITEM_FILL.has(word)) ? found[0] : null;
+}
 
 function eachOnce(facts: NewsFacts): NewsFacts {
   const names = facts.shoutouts.map(kid => kid.who);
   const words = (text: string) => ownWords(text, names);
-  const today = new Date(`${facts.date}T12:00:00Z`).getUTCDay();
-  const near = (days: number) => [days === 0 ? "today|tonight|this (?:morning|afternoon|evening)" : "tomorrow", DAYS[(today + days) % 7]].join("|");
-  /** A sentence that names a day must name this one. */
-  const aboutDay = (text: string, days: number) => !new RegExp(`(?<!\\p{L})(?:today|tonight|tomorrow|yesterday|last night|this (?:morning|afternoon|evening)|${DAYS.join("|")})(?!\\p{L})`, "iu").test(text) || new RegExp(`(?<!\\p{L})(?:${near(days)})(?!\\p{L})`, "iu").test(text);
-
-  // Birthdays: the bulletin says it, with the party's time when there is one. An entry that only repeats it goes.
-  const birthdays = new Set<string>();
-  let { today: here, tomorrow: next } = facts;
-  const occasions = facts.occasions.filter(entry => {
-    const whose = entry.birthday?.toLowerCase();
-    return !whose || (!birthdays.has(whose) && birthdays.add(whose));
-  }).map(entry => {
-    if (!entry.birthday) return entry;
-    const whose = entry.birthday.toLowerCase();
-    const party = (list: NewsEvent[]) => list.find(event => event.time && /\bparty\b/i.test(event.title) && birthdayOf(event.title, event.who) === whose);
-    const [now, then] = [party(here), party(next)];
-    const more = now ? ` The party is at ${now.time}!` : then ? ` The party is tomorrow at ${then.time}!` : "";
-    return more && lineOk(entry.text + more) ? { ...entry, text: entry.text + more } : entry;
-  });
-  const newBirthday = (title: string, who: readonly string[]) => {
-    const whose = birthdayOf(title, who);
-    if (whose === null) return true;
-    if (birthdays.has(whose)) return false;
-    birthdays.add(whose);
-    return true;
+  const kidsIn = (text: string) => names.filter(name => new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, "iu").test(text));
+  const dow = new Date(`${facts.date}T12:00:00Z`).getUTCDay();
+  const DAY_WORDS = `today|tonight|tomorrow|yesterday|last night|this (?:morning|afternoon|evening)|${DAYS.join("|")}`;
+  /** The text without its day words when it names this day and no other, else null: a day that isn't named isn't known. */
+  const onlyOn = (text: string, days: number, minutes: number | null = null): string | null => {
+    let named = false;
+    const rest = text.replace(new RegExp(`(?<!\\p{L})(?:${DAY_WORDS})(?!\\p{L})`, "giu"), found => {
+      const word = found.toLowerCase();
+      const fits = word === DAYS[(dow + days) % 7]!.toLowerCase() || (days === 1 && word === "tomorrow") || (days === 0 && (word === "today"
+        || (minutes !== null && (word === "this morning" ? minutes < 720 : word === "this afternoon" ? minutes >= 720 && minutes < 1020 : (word === "tonight" || word === "this evening") && minutes >= 1020))));
+      named ||= fits;
+      return fits ? " " : found;
+    });
+    return named && !new RegExp(`(?<!\\p{L})(?:${DAY_WORDS})(?!\\p{L})`, "iu").test(rest) ? rest : null;
   };
-  // Holidays: the bulletin again.
-  const holiday = (title: string, days: number) => occasions.some(entry => !entry.birthday && entry.daysAway === days && sameThing(words(title), words(entry.text)));
-  here = here.filter(event => newBirthday(event.title, event.who) && (event.time !== null || !holiday(event.title, 0)));
-  next = next.filter(event => newBirthday(event.title, event.who) && (event.time !== null || (!holiday(event.title, 1) && !here.some(other => other.time === null && sameThing(words(other.title), words(event.title))))));
+
+  // Birthdays and holidays: the bulletin says them, with the time of the birthday's own party when there is one.
+  let { today: here, tomorrow: next } = facts;
+  const parties = new Set<NewsEvent>();
+  const occasions = facts.occasions.filter((entry, i, all) => all.findIndex(other => other.text === entry.text) === i).map((entry, i) => {
+    const whose = entry.birthday?.toLowerCase();
+    if (!whose || i >= OCCASIONS_MAX) return entry;
+    const party = [...here, ...next].find(event => event.time && event.birthday?.party && event.birthday.of === whose && !parties.has(event)
+      // Another Mia's party that only Leo goes to isn't this one's.
+      && (event.family || event.who.length === 0 || event.who.some(name => name.toLowerCase() === whose)));
+    if (!party) return entry;
+    const day = next.includes(party) ? "tomorrow " : entry.daysAway === 0 ? "" : "today ";
+    const text = `${entry.text} The party is ${day}at ${party.time}!`;
+    if (!lineOk(text)) return entry;
+    parties.add(party);
+    return { ...entry, text };
+  });
+  const bulletin = occasions.slice(0, OCCASIONS_MAX);
+  const saidBirthday = (birthday: BirthdayTitle | null | undefined, days: number) => !!birthday && !birthday.party && bulletin.some(entry => entry.daysAway === days && entry.birthday?.toLowerCase() === birthday.of);
+  const saidHoliday = (title: string, days: number) => bulletin.some(entry => !entry.birthday && entry.daysAway === days && repeats(ownWords(title, []), ownWords(entry.text, [])));
+  const inBulletin = (event: NewsEvent, days: number) => parties.has(event) || (event.time === null && (saidHoliday(event.title, days)
+    || (saidBirthday(event.birthday, days) && (event.family || event.who.length === 0 || event.who.some(name => name.toLowerCase() === event.birthday!.of)))));
+  const partyDays = [here, next].map(list => list.filter(event => parties.has(event)).map(event => event.birthday!.of));
+  here = here.filter(event => !inBulletin(event, 0));
+  next = next.filter(event => !inBulletin(event, 1)
+    // Its second day, for the same people.
+    && !(event.time === null && here.slice(0, TODAY_MAX).some(other => other.time === null && other.title.toLowerCase() === event.title.toLowerCase() && other.birthday?.of === event.birthday?.of && other.family === event.family && sameNames(other.who, event.who))));
 
   // A reminder for the same kids says what to do about it ("Library book in your backpack" on library book day).
   const reminders = facts.reminders.reduce<NewsFacts["reminders"]>((all, reminder) => {
@@ -550,28 +589,50 @@ function eachOnce(facts: NewsFacts): NewsFacts {
     return all;
   }, []);
   here = here.filter(event => event.time !== null || event.who.length === 0
-    || !event.who.every(kid => reminders.some(reminder => reminder.who.split(/, | and /).includes(kid) && sameThing(words(event.title), words(reminder.title)))));
+    || !event.who.every(kid => reminders.some(reminder => reminder.who.split(/, | and /).includes(kid) && repeats(words(event.title), words(reminder.title)))));
 
-  const changed = facts.dayOff !== null || facts.tomorrowSchool !== null || facts.schoolAhead.length > 0 || (facts.school !== null && facts.school.kind !== "day");
+  // The school changes the show has a line for, and how many days off each is.
+  const covered: Array<{ kind: Change; days: number }> = [
+    ...(facts.kind === "noSchool" && facts.dayOff && facts.dayOff.reason !== "summer" ? [{ kind: "off" as const, days: 0 }] : []),
+    ...(facts.school?.kind === "late" || facts.school?.kind === "early" ? [{ kind: facts.school.kind, days: 0 }] : []),
+    ...(facts.tomorrowSchool && !(facts.tomorrowSchool === "off" && facts.dayOff) ? [{ kind: facts.tomorrowSchool, days: 1 }] : []),
+    ...facts.schoolAhead.flatMap(({ kind, day }) => { const at = DAYS.findIndex(name => day === `on ${name}`); return at < 0 ? [] : [{ kind, days: (at - dow + 7) % 7 }]; }),
+  ];
   const heard = new Set<string>();
   const items = facts.items.filter(item => {
     const text = item.text.join(" ");
-    if (heard.has(text.toLowerCase())) return false;
-    heard.add(text.toLowerCase());
-    if (item.kid) return true;
-    if (changed && SCHOOL_CHANGE.test(text)) return false;
-    // The family calendar says whose it is and when.
-    return !([[here, 0], [next, 1]] as const).some(([list, days]) => aboutDay(text, days) && list.some(event => { const own = words(event.title); return own.size > 0 && (own.size >= 2 || event.time === null) && [...own].every(word => words(text).has(word)); }));
+    const key = `${item.kid ?? ""}:${text.toLowerCase()}`;
+    if (heard.has(key)) return false;
+    heard.add(key);
+    // A result or a team's news is never what the calendar says.
+    if (item.kid || item.kind === "score" || item.kind === "team") return true;
+    if (covered.some(({ kind, days }) => { const rest = onlyOn(text, days); return rest !== null && plainChange(rest) === kind; })) return false;
+    // Whose, which day and what are all on the calendar, and it says nothing more.
+    const kids = kidsIn(text);
+    return !([[here.slice(0, TODAY_MAX), 0], [next.slice(0, TOMORROW_MAX), 1]] as const).some(([list, days]) => list.some(event => {
+      const rest = onlyOn(text, days, event.minutes);
+      return rest !== null && onlyAt(text, event.time) && (event.family ? kids.length === 0 : kids.length > 0 && kids.every(kid => event.who.includes(kid)))
+        && repeats(new Set([...words(rest.replace(CLOCK, " "))].filter(word => !ITEM_FILL.has(word))), words(event.title));
+    }));
   });
-  // Tonight's game, when what was sent in is already about it.
-  const game = facts.game && items.some(item => { const text = item.text.join(" "); return /\b(?:today|tonight|this (?:afternoon|evening))\b/i.test(text) && text.toLowerCase().includes(facts.game!.team.toLowerCase()); }) ? null : facts.game;
+  // Tonight's game, when what was sent in says it's then.
+  const sports = [...items.filter(item => item.kind === "score" && !item.kid), ...items.filter(item => item.kind === "team")].slice(0, 2).map(item => item.text.join(" "));
+  const game = facts.game && sports.some(text => /\b(?:today|tonight|this (?:afternoon|evening))\b/i.test(text) && text.toLowerCase().includes(facts.game!.team.toLowerCase())
+    && [...text.matchAll(/\bat (\d{1,2}(?::\d{2})?)(?![\d:])/gi)].some(found => found[1]!.replace(/:00$/, "") === facts.game!.time.split(" ")[0])) ? null : facts.game;
 
-  const counted: Array<Set<string>> = [];
+  const counted: Array<{ own: Set<string>; kids: string[]; days: number }> = [];
   const countdowns = facts.countdowns.filter(({ name, days }) => {
     const own = words(name);
-    if ((SCHOOL_CHANGE.test(name) && changed) || counted.some(other => sameThing(other, own)) || !newBirthday(name, [])) return false;
-    if (days <= 1 && (holiday(name, days) || (days ? next : here).some(event => sameThing(own, words(event.title))))) return false;
-    counted.push(own);
+    const kids = kidsIn(name);
+    const birthday = birthdayTitle(name);
+    if (saidBirthday(birthday, days) || (birthday?.party && partyDays[days]?.includes(birthday.of))) return false;
+    const change = plainChange(name);
+    if (change && covered.some(entry => entry.kind === change && entry.days === days)) return false;
+    // "Winter break", the day it starts.
+    if (days === 0 && facts.kind === "noSchool" && /^(?:winter|spring) break$/i.test(name) && name.toLowerCase().startsWith(facts.dayOff?.reason ?? "?")) return false;
+    if (counted.some(other => other.days === days && sameNames(other.kids, kids) && repeats(own, other.own))) return false;
+    if (days <= 1 && (saidHoliday(name, days) || (days ? next.slice(0, TOMORROW_MAX) : here.slice(0, TODAY_MAX)).some(event => (kids.length === 0 || (!event.family && sameNames(event.who, kids))) && repeats(own, words(event.title))))) return false;
+    counted.push({ own, kids, days });
     return true;
   });
   return { ...facts, occasions, today: here, tomorrow: next, reminders, items, game, countdowns };

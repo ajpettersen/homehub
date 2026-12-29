@@ -2,7 +2,7 @@ import type { ChantGame, ShowLine, ShowRole } from "./kioskGameChant.ts";
 import { hypeStepMs, networkLine } from "./kioskGameHype.ts";
 import { CHALLENGES, INTERVIEWS, JOKES, PREDICTIONS, TALES, TRIVIA } from "./kioskNewsBits.ts";
 import { DAY_OFF_IDEAS, SCHOOL_AHEAD, SCHOOL_CHANGES_TOMORROW, SCHOOL_TOMORROW, breakLines } from "./kioskNewsDaysOff.ts";
-import { joinWords, lineOk, type NewsEvent, type NewsFacts, type NewsItem, type Shout, type Sky } from "./kioskNewsFacts.ts";
+import { OCCASIONS_MAX, TODAY_MAX, TOMORROW_MAX, joinWords, lineOk, type NewsEvent, type NewsFacts, type NewsItem, type Shout, type Sky } from "./kioskNewsFacts.ts";
 import * as words from "./kioskNewsPhrases.ts";
 import { saysName } from "./kioskWakeName.ts";
 import { isMorningRoutine, routineMinutes } from "./routineWindow.ts";
@@ -178,11 +178,8 @@ export function newsSeconds(lines: ReadonlyArray<{ text: string; pauseMs?: numbe
 }
 /** Bonus chores named in one show at most. */
 const GRABS_MAX = { school: 2, dayOff: 3 } as const;
-/** Family headlines read out for one day at most. */
-const TODAY_MAX = 12;
 /** A kid's big day tomorrow. */
 const SPECIAL = /(?<!\p{L})(?:concert|recital|performance|play|show|games?|match|meet|tournament|field trip|(?:spirit|picture|pajama|field) day|science fair|book fair|parade|birthday|party)(?!\p{L})/iu;
-const TOMORROW_MAX = 3;
 /** On a school day, events from here are "after school", and from 5 PM "tonight". Minutes since midnight. */
 const AFTER_SCHOOL_MIN = 14 * 60 + 30;
 const TONIGHT_MIN = 17 * 60;
@@ -586,7 +583,7 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
     reminders: facts.reminders.map((reminder, i) => piece(NEED.reminders, i % 2 ? ["host", `${reminder.who}: ${reminder.title}.`] : ["cohost", i ? `${reminder.who}: ${reminder.title}.` : fill(daily(words.REMINDERS), reminder)])),
     breakfast: school ? (facts.school?.breakfast ? [piece(DETAIL, ["rookie", fill(daily(words.SCHOOL_BREAKFAST), { meal: facts.school.breakfast })])] : [])
       : facts.breakfast ? [piece(NEED.dinner + 0.1, ["rookie", fill(daily(words.BREAKFAST), { meal: facts.breakfast })])] : [],
-    occasions: facts.occasions.slice(0, 3).map((occasion, i) => piece(NEED.weather - 0.1, i ? [i % 2 ? "cohost" : "host", occasion.text] : ["host", `${daily(words.OCCASION_LEADS[occasion.daysAway === 0 ? "today" : "tomorrow"])} ${occasion.text}`])),
+    occasions: facts.occasions.slice(0, OCCASIONS_MAX).map((occasion, i) => piece(NEED.weather - 0.1, i ? [i % 2 ? "cohost" : "host", occasion.text] : ["host", `${daily(words.OCCASION_LEADS[occasion.daysAway === 0 ? "today" : "tomorrow"])} ${occasion.text}`])),
     today, afterSchool, tonight,
     dinner: facts.dinner ? [piece(NEED.dinner, ["rookie", fill(daily(words.DINNER), { meal: facts.dinner })])] : [],
     results,

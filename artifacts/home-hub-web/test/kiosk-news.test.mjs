@@ -541,7 +541,7 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
   assert.match(lines, /Mia is 9 today! The party is at 2 PM!/);
   assert.deepEqual(facts.countdowns, []);
   assert.ok((lines.match(/Mia/g) ?? []).length <= 2, `the bulletin and perhaps her shoutout: ${lines}`);
-  assert.ok(!facts.tomorrow.some(e => e.who.includes("Mia")) && facts.tomorrow.some(e => e.who.includes("Leo")));
+  assert.deepEqual(facts.tomorrow.map(e => [e.who, e.time]), [[["Leo"], null], [["Mia"], "2 PM"]], "a second party has its own line, and Leo's birthday is his");
 }
 
 // ── Grandma and Grandpa may be said; who watches the kids, stays over or is away never is ──

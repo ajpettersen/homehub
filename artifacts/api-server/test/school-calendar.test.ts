@@ -113,6 +113,8 @@ assert.deepEqual(cleanMark({ kind: "late", allDay: true, start: "2027-01-01", en
 {
   const reason = (title: string) => classifySchoolTitle(title).find(kind => kind.kind === "off")?.reason ?? null;
   assert.deepEqual(["Winter Break - No School", "Spring Break", "No School - Teacher Workshop", "No School - Labor Day", "No School", "No School - Conferences"].map(reason), ["winter", "spring", "teacher", "holiday", null, null]);
+  // A day kept in case of snow isn't a snow day, and one spring holiday isn't spring break.
+  assert.deepEqual(["Snow Day - No School", "Snow Day (if needed)", "Built-in Snow Day", "Potential Snow Day", "No School - Snow Day Makeup", "Spring Holiday - No School", "Spring Holidays"].map(reason), ["snow", null, null, null, null, "holiday", "spring"]);
   const mark = { kind: "off", allDay: true, start: "2026-12-21", end: "2026-12-24", time: null, delayMinutes: null };
   assert.equal(cleanMark({ ...mark, reason: "winter" })?.reason, "winter");
   assert.ok(!("reason" in cleanMark({ ...mark, reason: "Mia's surgery" })!), "a stored copy can't bring any other word");

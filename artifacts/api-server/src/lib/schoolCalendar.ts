@@ -16,14 +16,16 @@ export type SchoolDayKind = "off" | "late" | "early";
 export type DayOffReason = "winter" | "spring" | "summer" | "break" | "holiday" | "teacher" | "snow";
 /** The reason a "no school" title gives, or null: only words that leave no doubt. */
 export function dayOffReason(title: string): DayOffReason | null {
-  const time = String.raw`[- ]?(?:break|vacation|recess|holidays?)\b`;
-  if (/\bsnow day\b/i.test(title)) return "snow";
+  // "Spring holiday" is one day; "spring holidays" are the break.
+  const time = String.raw`[- ]?(?:holiday )?(?:break|vacation|recess|holidays)\b`;
+  // A day kept in case of snow, or given back for one, isn't a snow day.
+  if (/\bsnow day\b/i.test(title) && !/\b(?:if|unless|built[- ]?in|make[- ]?up|potential|possible|possibly|tentative|maybe|may be|contingency|reserved?|bank(?:ed)?|unused|extra|backup)\b|\?/i.test(title)) return "snow";
   if (new RegExp(String.raw`(?<!mid[- ]?)\b(?:winter|christmas)${time}`, "i").test(title)) return "winter";
   if (new RegExp(String.raw`\b(?:spring|easter)${time}`, "i").test(title)) return "spring";
   if (new RegExp(String.raw`\bsummer${time}`, "i").test(title)) return "summer";
   if (new RegExp(String.raw`\b(?:mid-?winter|fall|autumn|thanksgiving|holiday|february|mid-?term|semester)${time}`, "i").test(title)) return "break";
   if (/\bteachers?['’]? (?:work|prep|planning|in-?service|workshop|development|professional|duty|records|day)|\bstaff (?:development|work|in-?service)\b|\bprofessional (?:development|learning)\b|\b(?:pd|p\.d\.) day\b|\bworkshop day\b/i.test(title)) return "teacher";
-  if (/\b(?:labor|memorial|presidents'?|president's|independence|new year'?s|christmas|thanksgiving|veterans'?|indigenous peoples'?|columbus) day\b|\bmartin luther king\b|\bmlk\b|\bjuneteenth\b|\bgood friday\b|\bschool holiday\b/i.test(title)) return "holiday";
+  if (/\b(?:labor|memorial|presidents'?|president's|independence|new year'?s|christmas|thanksgiving|veterans'?|indigenous peoples'?|columbus) day\b|\bmartin luther king\b|\bmlk\b|\bjuneteenth\b|\bgood friday\b|\b(?:school|winter|spring|easter|christmas|summer|fall|autumn|thanksgiving|february) holiday\b/i.test(title)) return "holiday";
   return null;
 }
 const DAY_OFF_REASONS: readonly DayOffReason[] = ["winter", "spring", "summer", "break", "holiday", "teacher", "snow"];

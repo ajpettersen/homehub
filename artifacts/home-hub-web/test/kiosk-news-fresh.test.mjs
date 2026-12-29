@@ -198,6 +198,121 @@ const shows = new Map();
   assert.match(both, /Mia and Leo|Leo and Mia/);
 }
 
+// ── When it isn't certain two things are the same, both are said (review of PR #332) ──
+{
+  const date = "2027-01-20"; // a Wednesday
+  const tomorrow = add(date, 1);
+  const base = dayInput(date);
+  const at = (day, time) => `${day}T${time}:00`;
+  const told = (events, summary = {}, rest = {}) => {
+    const facts = newsFacts({ ...base, ...rest, summary: { ...base.summary, reminders: [], upForGrabs: [], countdowns: [], calendar: { ...base.summary.calendar, events }, ...summary } });
+    return { facts, all: show.newsShow(facts).lines.map(line => line.text).join("\n") };
+  };
+  const has = (all, ...patterns) => { for (const pattern of patterns) assert.match(all, pattern, all); };
+  const birthday = (who, daysAway, age = 8) => ({ id: `${who}${daysAway}`, kind: "birthday", text: `${who} turns ${age} ${daysAway ? "tomorrow" : "today"}!`, daysAway, names: [who] });
+  const countdown = (name, daysLeft) => ({ id: name + daysLeft, name, date, daysLeft, emoji: null, source: "countdown" });
+  const item = (text, kind = "local", more = {}) => ({ kind, text: [text], ...more });
+
+  // 1. The same kind of thing for two kids.
+  has(told([event("Picture day", date, ["3"]), event("Picture day", tomorrow, ["4"])]).all, /Today is picture day for Mia!/, /tomorrow: Picture day for Leo/);
+  has(told([event("Mia's birthday", date, ["3"]), event("Leo's birthday", tomorrow, ["4"])]).all, /today for Mia: Birthday/, /Birthday for Leo/);
+  const same = told([event("Mia's birthday", date, ["3"]), event("Leo's birthday", date, ["4"])]);
+  has(same.all, /Mia/, /Leo/);
+  has(told([event("Art camp", date, ["3"]), event("Art camp", tomorrow, ["4", "5"])]).all, /for Mia: Art camp/, /Art camp for Leo and Zuri/);
+  assert.equal(told([event("Art camp", date, ["3"]), event("Art camp", tomorrow, ["3"])]).facts.tomorrow.length, 0, "its second day");
+  has(told([], { countdowns: [countdown("Mia's camp", 3), countdown("Leo's camp", 6)] }).all, /Mia's camp/, /Leo's camp/);
+  has(told([], { countdowns: [countdown("Summer camp", 3), countdown("Summer camp", 6)] }).all, /3 days/, /6 days/);
+
+  // 2. A timed one goes only when its own time is in the bulletin.
+  has(told([event("Mia's birthday party", at(date, "14:00"), ["3"]), event("Mia's birthday party", at(date, "18:00"), ["3"])], { occasions: [birthday("Mia", 0)] }).all, /The party is at 2 PM!/, /Mia: Birthday party, at 6 PM/);
+  has(told([event("Grandpa's birthday", date, ["0"]), event("Grandpa's birthday party", at(date, "17:00"), ["0"])]).all, /All day today for the whole family: Grandpa's birthday!/, /Grandpa's birthday party, at 5 PM/);
+  for (const occasions of [[], [birthday("Mia", 0)]]) has(told([event("Mia's birthday", date, ["3"]), event("Mia's birthday bowling", at(date, "17:00"), ["3"])], { occasions }).all, /[Bb]irthday bowling, at 5 PM/);
+  // More birthdays than the bulletin has room for.
+  const many = told([event("Zuri's birthday party", at(date, "17:00"), ["5"])], { occasions: ["Dana", "Pat", "Mia", "Zuri"].map(who => birthday(who, 0)) });
+  has(many.all, /Zuri: Birthday party, at 5 PM/);
+
+  // 3. The party's own day, and only the kid's own party.
+  has(told([event("Mia's birthday party", at(date, "14:00"), ["3"])], { occasions: [birthday("Mia", 1)] }).all, /Mia will be 8 tomorrow! The party is today at 2 PM!/);
+  has(told([event("Mia's birthday party", at(tomorrow, "14:00"), ["3"])], { occasions: [birthday("Mia", 1)] }).all, /Mia will be 8 tomorrow! The party is tomorrow at 2 PM!/);
+  for (const [title, who] of [["Birthday party", ["3"]], ["Leo's birthday party", ["3", "4"]], ["Mia's birthday party", ["4"]]]) {
+    const { all, facts } = told([event(title, at(date, "14:00"), who)], { occasions: [birthday("Mia", 0)] });
+    assert.doesNotMatch(all, /The party is/, title);
+    assert.equal(facts.today.length, 1, title);
+    has(all, /2 PM/);
+  }
+
+  // 4. What was sent in goes only when the calendar says all of it.
+  const game = [event("Hockey game", at(date, "18:00"), ["3"])];
+  for (const [text, stays] of [["Mia has a hockey game tonight at 6.", false], ["Mia has a hockey game today.", false], ["The varsity hockey team won its game 4 to 2.", true], ["Mia has a hockey game.", true], ["There is a hockey game tonight at 6.", true],
+    ["Leo has a hockey game tonight at 6.", true], ["Mia has a hockey game tonight at 7.", true], ["Mia has a hockey game this morning.", true], ["Mia has a hockey game tomorrow.", true], ["Mia has a hockey game tonight at the new rink.", true]]) {
+    assert.equal(told(game, {}, { items: [item(text)] }).facts.items.length, stays ? 1 : 0, text);
+  }
+  for (const kind of ["score", "team"]) assert.equal(told(game, {}, { items: [item("Mia has a hockey game tonight at 6.", kind)] }).facts.items.length, 1, kind);
+  const night = [event("Family movie night", at(date, "19:00"), ["0"])];
+  assert.equal(told(night, {}, { items: [item("The whole family has movie night tonight at 7.")] }).facts.items.length, 0);
+  assert.equal(told(night, {}, { items: [item("The library has a movie night tonight at 7.")] }).facts.items.length, 1);
+  const twins = [item("They played a great game.", "score", { kid: "Mia", outcome: "win" }), item("They played a great game.", "score", { kid: "Leo", outcome: "win" })];
+  assert.equal(told([], {}, { items: twins }).facts.items.length, 2, "two kids' results in the same words");
+  // The team's game keeps its time unless what was sent in has it.
+  const wolves = { teamShort: "Wolves", sport: "basketball", startsAt: new Date(at(date, "19:00")).toISOString() };
+  assert.ok(told([], { game: wolves }, { items: [item("The Wolves play a big one tonight.", "team")] }).facts.game);
+  assert.equal(told([], { game: wolves }, { items: [item("The Wolves play tonight at 7.", "team")] }).facts.game, null);
+
+  // 5. Another school change isn't the one the show says.
+  const days = [{ date: add(date, 2), kind: "off", time: null, delayMinutes: null }];
+  const school = { ...base.summary.school, days };
+  for (const [text, stays] of [["There's no school on Friday.", false], ["There is a late start on Friday.", true], ["No school on Monday.", true], ["The middle school has no school on Friday.", true], ["Early release tomorrow.", true], ["No school this month on two Mondays.", true]]) {
+    assert.equal(told([], { school }, { items: [item(text, "school")] }).facts.items.length, stays ? 1 : 0, text);
+  }
+  const late = { ...school, days: [{ date, kind: "late", time: null, delayMinutes: 120 }] };
+  assert.equal(told([], { school: late }, { items: [item("There's a late start today.", "school")] }).facts.items.length, 0);
+  assert.equal(told([], { school: late }, { items: [item("There's an early release today.", "school")] }).facts.items.length, 1);
+  assert.deepEqual(told([], { school, countdowns: [countdown("No school", 2), countdown("Winter break", 5)] }).facts.countdowns.map(entry => entry.name), ["Winter break"]);
+
+  // 6. A holiday's greeting is its countdown's last day.
+  for (const [greeting, name] of [["Merry Christmas!", "Christmas"], ["Happy Valentine's Day!", "Valentine's Day"], ["Happy Thanksgiving!", "Thanksgiving"]]) {
+    const holiday = { occasions: [{ id: "h", kind: "holiday", text: greeting, daysAway: 0, names: [] }] };
+    assert.deepEqual(told([], { ...holiday, countdowns: [countdown(name, 0)] }).facts.countdowns, [], name);
+    assert.equal(told([], { ...holiday, countdowns: [countdown(`${name} party`, 0)] }).facts.countdowns.length, 1, `${name} party`);
+  }
+
+  // Three kids and a few titles, over and over: every event is still there, with its kid, day and time.
+  let seed = 7;
+  const pick = n => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0, Math.floor((seed / 4294967296) * n));
+  const titles = ["Picture day", "Art camp", "Hockey game", "Birthday party", "Library book day", "Field trip"];
+  let checked = 0;
+  for (let round = 0; round < 3_000; round++) {
+    const events = Array.from({ length: 2 + pick(5) }, () => {
+      const day = pick(2) ? tomorrow : date;
+      const kid = KIDS[pick(3)];
+      const title = pick(4) ? titles[pick(titles.length)] : `${KIDS[pick(3)].name}'s birthday${pick(2) ? " party" : ""}`;
+      return event(title, pick(2) ? at(day, `${9 + pick(9)}:00`.padStart(5, "0")) : day, [kid.id]);
+    });
+    const occasions = KIDS.filter(() => pick(4) === 0).map(kid => birthday(kid.name, pick(2)));
+    const items = pick(2) ? [item(`${KIDS[pick(3)].name} has a hockey game today at ${1 + pick(8)}.`)] : [];
+    const { facts } = told(events, { occasions }, { items });
+    const said = facts.occasions.map(entry => entry.text).join(" ");
+    for (const raw of events) {
+      const [kid, isToday] = [raw.people[0].name, raw.allDay ? raw.start === date : raw.start.slice(0, 10) === new Date(at(date, "12:00")).toISOString().slice(0, 10)];
+      const own = new RegExp(`^${kid}'s `);
+      const title = raw.title.replace(own, "").toLowerCase();
+      const hour = raw.allDay ? null : new Date(raw.start).getHours();
+      const time = hour === null ? null : hour === 12 ? "noon" : `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`;
+      const kept = list => list.some(entry => entry.who.includes(kid) && entry.title.toLowerCase() === title && entry.time === time);
+      const party = own.test(raw.title) && time && /party$/.test(raw.title) && facts.occasions.some(entry => entry.birthday === kid && entry.text.endsWith(`The party is ${isToday ? (entry.daysAway ? "today " : "") : "tomorrow "}at ${time}!`));
+      const day = own.test(raw.title) && !time && /birthday$/.test(raw.title) && facts.occasions.some(entry => entry.birthday === kid && entry.daysAway === (isToday ? 0 : 1));
+      const again = !isToday && !time && kept(facts.today);
+      assert.ok(kept(isToday ? facts.today : facts.tomorrow) || party || day || again, `${raw.title} for ${kid}, ${isToday ? "today" : "tomorrow"} ${time}: ${said} ${JSON.stringify([facts.today, facts.tomorrow])}`);
+      checked++;
+    }
+    for (const sent of items) {
+      const [, kid, hour] = /^(\w+).* at (\d)/.exec(sent.text[0]);
+      assert.ok(facts.items.length === 1 || facts.today.some(entry => entry.title === "Hockey game" && entry.who.includes(kid) && entry.time === `${hour} PM`), sent.text[0]);
+    }
+  }
+  console.log(`${checked} events for three kids: every one still said`);
+}
+
 // ── Without a reason, or a school calendar, nothing is claimed ──
 {
   const date = "2027-01-18";
@@ -215,7 +330,7 @@ const shows = new Map();
 {
   for (const [title, reason] of Object.entries({
     "Winter Break - No School": "winter", "Christmas Vacation": "winter", "Spring Break": "spring", "Thanksgiving Break": "break", "Mid-Winter Break": "break", "MEA Break": null, "No School": null, "No School - Teacher Workshop": "teacher", "Staff Development Day - No School": "teacher",
-    "PD Day": "teacher", "Labor Day - No School": "holiday", "MLK Day, No School": null, "Martin Luther King Jr. Day": "holiday", "Snow Day": "snow", "Snow makeup day": null, "No School: Conferences": null, "Summer Vacation": "summer",
+    "PD Day": "teacher", "Labor Day - No School": "holiday", "MLK Day, No School": null, "Martin Luther King Jr. Day": "holiday", "Snow Day": "snow", "Snow makeup day": null, "Snow day if needed": null, "Snow Day (built-in)": null, "Built-in snow day": null, "Snow day makeup": null, "Potential snow day": null, "Snow day?": null, "Presidents' Day (snow day if needed)": "holiday", "Snow Day - No School": "snow", "Spring Holiday": "holiday", "Spring Holidays": "spring", "Winter Holiday Break": "winter", "No School: Conferences": null, "Summer Vacation": "summer",
   })) if (title !== "MLK Day, No School") assert.equal(dayOffReason(title), reason, title);
   assert.equal(dayOffReason("MLK Day, No School"), "holiday");
   const body = path => { const source = readFileSync(new URL(path, import.meta.url), "utf8"); const at = source.indexOf("export function dayOffReason"); return source.slice(at, source.indexOf("\n}\n", at)); };
