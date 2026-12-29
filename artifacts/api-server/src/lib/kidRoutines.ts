@@ -15,7 +15,9 @@
  *
  * A gym exercise may keep score (migration 0155, `keeps_score`): its highest
  * number, fastest time or longest time, for the kid's personal best (lib/kidExerciseScores.ts).
- * Kitchen steps never do.
+ * Kitchen steps never do. One may also be "once at the end" (migration 0162,
+ * `once_at_end`): left out of the sets, done once after the last one, and the
+ * stars are paid when it's done instead of with the last set.
  *
  * Kept free of the logger so tests can bundle it.
  */
@@ -84,7 +86,8 @@ export interface RoutineInput {
    */
   date?: string | null;
   /** keepScore undefined: not said (a replace that leaves it out keeps the kid's setting for those words). */
-  steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null; keepScore?: ScoreKind | null }[];
+  /** onceAtEnd undefined: not said (a change that leaves it out keeps what the same words had). */
+  steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null; keepScore?: ScoreKind | null; onceAtEnd?: boolean }[];
 }
 
 /** What a gym exercise keeps score of (migration 0155): the highest number, the fastest time or the longest time. */
@@ -95,6 +98,9 @@ export interface RoutineInput {
 export function cleanRoutineText(value: string): string {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
 }
+
+/** A gym workout needs something in its sets. */
+export const ONLY_END_GAMES = "Leave at least one exercise that isn't once at the end";
 
 export const SCORE_KINDS = ["highest", "fastest", "longest"] as const;
 export type ScoreKind = typeof SCORE_KINDS[number];
@@ -182,8 +188,11 @@ export function parseRoutineInput(body: unknown, opts: { today?: string } = {}):
       : absent(step.keepScore) ? null : isScoreKind(step.keepScore) ? step.keepScore : "bad";
     if (keepScore === "bad") return { ok: false, error: "Keep score is off, highest score, fastest time or longest time" };
     // The gym screen has no snowy-or-cold-day exercises: a gym workout's steps never keep it. Only gym exercises keep score.
-    steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen, keepScore: gym ? keepScore : null });
+    if (step.onceAtEnd !== undefined && step.onceAtEnd !== null && typeof step.onceAtEnd !== "boolean") return { ok: false, error: "Once at the end is on or off" };
+    const onceAtEnd = !gym ? false : typeof step.onceAtEnd === "boolean" ? step.onceAtEnd : undefined;
+    steps.push({ text, icon, onlyWhen: gym ? null : onlyWhen, keepScore: gym ? keepScore : null, ...(onceAtEnd === undefined ? {} : { onceAtEnd }) });
   }
+  if (gym && steps.every(step => step.onceAtEnd)) return { ok: false, error: ONLY_END_GAMES };
   return { ok: true, value: { memberId, memberIds, name, days, startsAt, endsAt, points, showsOn, sets, steps, date } };
 }
 
@@ -217,7 +226,7 @@ export async function childOf(ex: Executor, householdId: number, memberId: numbe
   return child ?? null;
 }
 
-interface StepRow { id: number; text: string; icon: string; onlyWhen: string | null; keepScore: ScoreKind | null }
+interface StepRow { id: number; text: string; icon: string; onlyWhen: string | null; keepScore: ScoreKind | null; onceAtEnd: boolean }
 
 /**
  * A step's keeps_score (migration 0155), read out of the row as JSON like 0151's columns: null before the
@@ -225,20 +234,22 @@ interface StepRow { id: number; text: string; icon: string; onlyWhen: string | n
  * whose inserts would then name it.
  */
 const KEEPS_SCORE = sql<string | null>`to_jsonb(${kidRoutineStepsTable}) ->> 'keeps_score'`;
+/** A step's once_at_end (migration 0162), the same way: false before it. */
+export const ONCE_AT_END = sql<boolean>`coalesce((to_jsonb(${kidRoutineStepsTable}) ->> 'once_at_end')::boolean, false)`;
 const scoreKindOf = (value: unknown): ScoreKind | null => isScoreKind(value) ? value : null;
 
 async function stepsFor(ex: Executor, routineIds: number[]) {
   if (!routineIds.length) return new Map<number, StepRow[]>();
   const rows = await ex.select({
     id: kidRoutineStepsTable.id, routineId: kidRoutineStepsTable.routineId, text: kidRoutineStepsTable.text,
-    icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE,
+    icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE, onceAtEnd: ONCE_AT_END,
   }).from(kidRoutineStepsTable)
     .where(inArray(kidRoutineStepsTable.routineId, routineIds))
     .orderBy(asc(kidRoutineStepsTable.routineId), asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
   const by = new Map<number, StepRow[]>();
   for (const row of rows) {
     const list = by.get(row.routineId) ?? [];
-    list.push({ id: row.id, text: row.text, icon: row.icon, onlyWhen: row.onlyWhen ?? null, keepScore: scoreKindOf(row.keepScore) });
+    list.push({ id: row.id, text: row.text, icon: row.icon, onlyWhen: row.onlyWhen ?? null, keepScore: scoreKindOf(row.keepScore), onceAtEnd: row.onceAtEnd });
     by.set(row.routineId, list);
   }
   return by;
@@ -347,6 +358,14 @@ async function canWriteScore(ex: Executor): Promise<boolean> {
   return result.rows.length > 0;
 }
 
+/** Whether migration 0162's once_at_end is there to write (asked only when a save has one). */
+export async function canWriteOnceAtEnd(ex: Executor): Promise<boolean> {
+  const result = await ex.execute(sql`SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'kid_routine_steps' AND column_name = 'once_at_end' LIMIT 1`);
+  return result.rows.length > 0;
+}
+export const setOnceAtEnd = (tx: Executor, stepId: number, on: boolean) => tx.execute(sql`UPDATE kid_routine_steps SET once_at_end = ${on} WHERE id = ${stepId}`);
+
 /** Writes saved steps' keeps_score (only those that keep score: the column's default is null). */
 async function writeScores(tx: Tx, saved: Array<{ id: number }>, steps: Array<{ keepScore: ScoreKind | null }>): Promise<void> {
   for (const [i, step] of saved.entries()) {
@@ -367,7 +386,7 @@ function routineJson(routine: RoutineRow, steps: StepRow[]) {
     showsOn: routine.showsOn,
     sets: routine.sets,
     date: routine.onDate ?? null,
-    steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen, keepScore: step.keepScore })),
+    steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen, keepScore: step.keepScore, onceAtEnd: step.onceAtEnd })),
   };
 }
 export type RoutineJson = ReturnType<typeof routineJson>;
@@ -385,7 +404,7 @@ export type SaveResult =
   /** `copies`: the same routine made for the other kids a new one was for (none for a change). */
   | { kind: "ok"; routine: RoutineJson; copies: RoutineJson[] }
   | { kind: "missing" } | { kind: "noKid" } | { kind: "tooMany" }
-  /** A gym workout before migration 0151, or an exercise that keeps score before 0155. */
+  /** A gym workout before migration 0151, an exercise that keeps score before 0155, or one once at the end before 0162. */
   | { kind: "needsMigration" };
 
 type RoutineFields = Omit<RoutineInput, "memberIds" | "steps">;
@@ -409,7 +428,9 @@ async function insertRoutine(tx: Tx, householdId: number, fields: RoutineFields,
   }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen });
   const scored = place.showsOn === "gym" ? steps.map(step => ({ keepScore: step.keepScore ?? null })) : steps.map(() => ({ keepScore: null }));
   await writeScores(tx, saved, scored);
-  return routineJson({ ...routine, ...place }, saved.map((step, i) => ({ ...step, keepScore: scored[i].keepScore })));
+  const atEnd = steps.map(step => place.showsOn === "gym" && step.onceAtEnd === true);
+  for (const [i, step] of saved.entries()) if (atEnd[i]) await setOnceAtEnd(tx, step.id, true);
+  return routineJson({ ...routine, ...place }, saved.map((step, i) => ({ ...step, keepScore: scored[i].keepScore, onceAtEnd: atEnd[i] })));
 }
 
 /** Where it shows and its sets as stored: before 0151, the kitchen's with the default sets whatever was asked. */
@@ -438,6 +459,7 @@ export async function saveRoutine(
     const withPlace = await canWritePlace(tx);
     if (!withPlace && args.input.showsOn !== "kitchen") return { kind: "needsMigration" };
     if (args.input.steps.some(step => step.keepScore) && !(await canWriteScore(tx))) return { kind: "needsMigration" };
+    if (args.input.steps.some(step => step.onceAtEnd) && !(await canWriteOnceAtEnd(tx))) return { kind: "needsMigration" };
     // A one-day workout needs 0154's on_date; one is only ever made, never set on a change.
     const date = args.id === undefined ? args.input.date ?? null : null;
     if (date && !(await hasApiColumns(tx))) return { kind: "needsMigration" };
@@ -496,13 +518,15 @@ export async function saveRoutine(
     }
     const onDate = place.showsOn === "gym"
       ? (await tx.select({ onDate: ON_DATE }).from(kidRoutinesTable).where(eq(kidRoutinesTable.id, routine.id)))[0]?.onDate ?? null : null;
-    const old = (await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE })
+    const old = (await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen, keepScore: KEEPS_SCORE, onceAtEnd: ONCE_AT_END })
       .from(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id))
       .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id))).map(step => ({ ...step, keepScore: scoreKindOf(step.keepScore) }));
     // What each step keeps score of as stored: none for the kitchen's (a workout moved to the kitchen loses it).
     const kinds = settled.get(args.input.memberId)!;
     const wantScore = (i: number): ScoreKind | null => place.showsOn === "gym" ? kinds[i] ?? null : null;
     // Same steps (only the name, days, window, points, place or sets changed): keep them, and today's ticks.
+    // Once at the end, not said: what the same words had.
+    const wantEnd = args.input.steps.map(step => place.showsOn === "gym" && (step.onceAtEnd ?? old.find(had => had.text === step.text)?.onceAtEnd ?? false));
     const same = old.length === args.input.steps.length && old.every((step, i) => step.text === args.input.steps[i].text && step.icon === args.input.steps[i].icon);
     if (same) {
       // Only a step's "snowy or cold days" option changed: update it in place, keeping today's ticks.
@@ -518,6 +542,10 @@ export async function saveRoutine(
           await tx.execute(sql`UPDATE kid_routine_steps SET keeps_score = ${keepScore} WHERE id = ${step.id}`);
           step.keepScore = keepScore;
         }
+        if (step.onceAtEnd !== wantEnd[i]) {
+          await setOnceAtEnd(tx, step.id, wantEnd[i]);
+          step.onceAtEnd = wantEnd[i];
+        }
       }
       return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, old), copies: [] };
     }
@@ -528,7 +556,8 @@ export async function saveRoutine(
     // Scores are kept by the exercise's words, not these rows: rewriting the steps keeps every best.
     const scored = steps.map((_, i) => ({ keepScore: wantScore(i) }));
     await writeScores(tx, steps, scored);
-    return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, steps.map((step, i) => ({ ...step, keepScore: scored[i].keepScore }))), copies: [] };
+    for (const [i, step] of steps.entries()) if (wantEnd[i]) await setOnceAtEnd(tx, step.id, true);
+    return { kind: "ok", routine: routineJson({ ...routine, ...place, onDate }, steps.map((step, i) => ({ ...step, keepScore: scored[i].keepScore, onceAtEnd: wantEnd[i] }))), copies: [] };
   });
 }
 
@@ -568,7 +597,7 @@ export async function copyRoutine(
     if (count + kids.length > ROUTINES_MAX) return { kind: "tooMany" };
     const steps = ((await stepsFor(tx, [routine.id])).get(routine.id) ?? []).map(step => ({
       text: step.text, icon: step.icon as RoutineIcon, onlyWhen: step.onlyWhen === "snow_or_cold" ? "snow_or_cold" as const : null,
-      keepScore: step.keepScore,
+      keepScore: step.keepScore, onceAtEnd: step.onceAtEnd,
     }));
     // A gym copy needs 0151's columns, which a gym routine to copy from already shows are there.
     const withPlace = routine.showsOn !== "kitchen" || await canWritePlace(tx);
@@ -878,7 +907,11 @@ export async function startRoutine(
  * One exercise on a kid's gym card. `score` only on one that keeps score (migration 0155): its kind and the kid's
  * best so far (null before the first), never the history or another kid's.
  */
-export interface GymKidExercise { id: string; text: string; icon: string; score?: { kind: ScoreKind; best: number | null } }
+export interface GymKidExercise {
+  id: string; text: string; icon: string; score?: { kind: ScoreKind; best: number | null };
+  /** Done once, after the last set (migration 0162); only there when it is. */
+  atEnd?: true;
+}
 
 /** A kid's workout on the gym screen today: one of their routines marked for the gym. */
 export interface GymKidWorkout {
@@ -889,16 +922,16 @@ export interface GymKidWorkout {
   name: string;
   points: number;
   sets: number;
-  /** Sets done today, 0 up to `sets` (all of them once it's finished). */
+  /** Sets done today, 0 up to `sets`. All of them and not finished: the once-at-the-end game is left. */
   setsDone: number;
   finished: boolean;
   /** Today's exercises in order, as a kitchen routine's steps (a snowy-or-cold-days one only on such a day). Never ticked one by one. */
   exercises: GymKidExercise[];
 }
 
-/** Sets done as the screen sees them: all once finished, else at most one short (a parent may have lowered the count since). */
-function setsShown(stored: number, sets: number, finished: boolean): number {
-  return finished ? sets : Math.max(0, Math.min(stored, sets - 1));
+/** Sets done as the screen sees them: all once finished or with a game left for the end, else at most one short (a parent may have lowered the count since). */
+function setsShown(stored: number, sets: number, finished: boolean, endGame: boolean): number {
+  return finished ? sets : Math.max(0, Math.min(stored, endGame ? sets : sets - 1));
 }
 
 /**
@@ -937,14 +970,40 @@ export async function gymKidWorkouts(ex: Executor, householdId: number, today: s
     name: routine.name,
     points: routine.points,
     sets: routine.sets,
-    setsDone: setsShown(done.get(routine.id) ?? 0, routine.sets, finished.has(routine.id)),
+    setsDone: setsShown(done.get(routine.id) ?? 0, routine.sets, finished.has(routine.id), (steps.get(routine.id) ?? []).some(step => step.onceAtEnd)),
     finished: finished.has(routine.id),
     exercises: (steps.get(routine.id) ?? []).filter(step => stepShowsToday(step.onlyWhen, snowOrCold))
       .map(step => ({
         id: String(step.id), text: step.text, icon: step.icon,
         ...(step.keepScore ? { score: { kind: step.keepScore, best: bests.get(bestKey(routine.memberId, exerciseKey(step.text), step.keepScore)) ?? null } } : {}),
+        ...(step.onceAtEnd ? { atEnd: true as const } : {}),
       })),
   }));
+}
+
+/**
+ * A kid's day in the progress log (migration 0162, lib/gymKidProgress.ts reads
+ * it), which outlives the workout. Its last set taken back: not started. In a
+ * savepoint, so before 0162 the tap still counts.
+ */
+async function logGymDay(tx: Tx, householdId: number, routine: Pick<RoutineRow, "id" | "memberId" | "name" | "sets">, day: string, state: { setsDone: number; finished: boolean; stars: number }): Promise<void> {
+  try {
+    await tx.transaction(async save => {
+      if (state.setsDone === 0) {
+        await save.execute(sql`DELETE FROM gym_kid_workout_log WHERE routine_id = ${routine.id} AND day = ${day}::date AND finished_at IS NULL`);
+        return;
+      }
+      await save.execute(sql`
+        INSERT INTO gym_kid_workout_log (household_id, member_id, routine_id, day, title, external_id, sets, sets_done, started_at, finished_at, stars)
+        SELECT ${householdId}, ${routine.memberId}, r.id, ${day}::date, r.name, to_jsonb(r) ->> 'external_id', ${routine.sets}, ${state.setsDone}, now(),
+          CASE WHEN ${state.finished}::boolean THEN now() END, ${state.stars}
+        FROM kid_routines r WHERE r.id = ${routine.id}
+        ON CONFLICT (routine_id, day) DO UPDATE SET member_id = EXCLUDED.member_id, title = EXCLUDED.title, external_id = EXCLUDED.external_id,
+          sets = EXCLUDED.sets, sets_done = EXCLUDED.sets_done, finished_at = EXCLUDED.finished_at, stars = EXCLUDED.stars, updated_at = now()`);
+    });
+  } catch (err) {
+    if (!isMissingTable(err)) throw err;
+  }
 }
 
 export type SetResult =
@@ -964,7 +1023,9 @@ export type SetResult =
  * changes nothing. The routine row is locked for the change, so a double tap
  * can't finish it twice. The last set finishes the workout and pays its stars
  * at once, once a day, through the kitchen routines' own payout
- * (finishRoutineDay); after that its sets stay done.
+ * (finishRoutineDay); after that its sets stay done. With a game once at the
+ * end (migration 0162) the last set doesn't finish it: the game does, as one
+ * more "set" (`sets` + 1) that can't be taken back, and pays then.
  */
 export async function markGymSet(
   ex: Executor,
@@ -982,18 +1043,26 @@ export async function markGymSet(
     if (already) {
       return args.done ? { kind: "ok", ...about, setsDone: routine.sets, finished: true, justFinished: false, pointsEarned: 0 } : { kind: "finished" };
     }
-    if (args.set < 1 || args.set > routine.sets) return { kind: "order" };
+    const [endStep] = await tx.select({ id: kidRoutineStepsTable.id }).from(kidRoutineStepsTable)
+      .where(and(eq(kidRoutineStepsTable.routineId, routine.id), ONCE_AT_END)).limit(1);
+    const total = routine.sets + (endStep ? 1 : 0);
+    if (args.set < 1 || args.set > total) return { kind: "order" };
     const [row] = await tx.select({ done: kidRoutineSetsTable.done }).from(kidRoutineSetsTable)
       .where(and(eq(kidRoutineSetsTable.routineId, routine.id), eq(kidRoutineSetsTable.day, args.day))).limit(1);
-    const done = setsShown(row?.done ?? 0, routine.sets, false);
+    const done = setsShown(row?.done ?? 0, routine.sets, false, !!endStep);
     const unchanged = { kind: "ok" as const, ...about, setsDone: done, finished: false, justFinished: false, pointsEarned: 0 };
     if (args.done ? args.set <= done : args.set > done) return unchanged;
     if (args.set !== (args.done ? done + 1 : done)) return { kind: "order" };
     const next = args.done ? done + 1 : done - 1;
-    await tx.insert(kidRoutineSetsTable).values({ routineId: routine.id, day: args.day, done: next })
-      .onConflictDoUpdate({ target: [kidRoutineSetsTable.routineId, kidRoutineSetsTable.day], set: { done: next, updatedAt: new Date() } });
-    if (next < routine.sets) return { ...unchanged, setsDone: next };
+    const setsDone = Math.min(next, routine.sets);
+    await tx.insert(kidRoutineSetsTable).values({ routineId: routine.id, day: args.day, done: setsDone })
+      .onConflictDoUpdate({ target: [kidRoutineSetsTable.routineId, kidRoutineSetsTable.day], set: { done: setsDone, updatedAt: new Date() } });
+    if (next < total) {
+      await logGymDay(tx, args.householdId, routine, args.day, { setsDone, finished: false, stars: 0 });
+      return { ...unchanged, setsDone };
+    }
     const pointsEarned = await finishRoutineDay(tx, args.householdId, routine, args.day);
+    await logGymDay(tx, args.householdId, routine, args.day, { setsDone, finished: true, stars: pointsEarned });
     return { kind: "ok", ...about, setsDone: routine.sets, finished: true, justFinished: true, pointsEarned };
   });
 }

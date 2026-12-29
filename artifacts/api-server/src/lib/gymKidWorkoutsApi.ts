@@ -35,6 +35,7 @@ import {
   ROUTINE_SETS_MAX, ROUTINES_MAX, STEP_TEXT_MAX, STEPS_MAX, childOf, countRoutines, dayBit, lockHouseholdRoutines, realDate, type Executor, type RoutineIcon,
 } from "./kidRoutines";
 import { DATE_AHEAD_DAYS } from "./kidRoutines";
+import { canWriteOnceAtEnd, ONCE_AT_END, ONLY_END_GAMES, setOnceAtEnd } from "./kidRoutines";
 import { cleanRoutineText, isScoreKind, SCORE_KINDS, type ScoreKind } from "./kidRoutines";
 import { rememberKeepScore, settleKeepScore } from "./kidExerciseScores";
 import { guessRoutineIcon } from "./routineIconGuess";
@@ -57,7 +58,7 @@ export interface GymWorkoutInput {
   days: number;
   date: string | null;
   /** keepScore undefined: not said, so the kid's setting for those words stays (settleKeepScore); null: off. */
-  exercises: Array<{ text: string; icon: RoutineIcon; keepScore?: ScoreKind | null }>;
+  exercises: Array<{ text: string; icon: RoutineIcon; keepScore?: ScoreKind | null; onceAtEnd?: boolean }>;
   /** undefined = not given (keep), null = none. */
   externalId: string | null | undefined;
 }
@@ -148,8 +149,10 @@ export function parseGymWorkout(body: unknown, now = new Date()): Parsed {
     else if (item.keepScore === null || item.keepScore === "off") keepScore = null;
     else if (isScoreKind(item.keepScore)) keepScore = item.keepScore;
     else return { ok: false, error: `exercises: keepScore is one of off, ${SCORE_KINDS.join(", ")} (or leave it out to keep the kid's setting)` };
-    exercises.push(keepScore === undefined ? { text, icon } : { text, icon, keepScore });
+    if (!absent(item.onceAtEnd) && typeof item.onceAtEnd !== "boolean") return { ok: false, error: "exercises: onceAtEnd is true or false (or leave it out)" };
+    exercises.push({ text, icon, ...(keepScore === undefined ? {} : { keepScore }), ...(typeof item.onceAtEnd === "boolean" ? { onceAtEnd: item.onceAtEnd } : {}) });
   }
+  if (exercises.every(step => step.onceAtEnd)) return { ok: false, error: `exercises: ${ONLY_END_GAMES.toLowerCase()}` };
   const externalId = cleanExternalId(input.externalId);
   if (externalId === false) return { ok: false, error: EXTERNAL_ID_RULE };
   return { ok: true, value: { memberIds, title, sets, stars, days, date, exercises, externalId } };
@@ -173,7 +176,7 @@ async function requireReady(ex: Executor) {
 }
 
 interface Row { id: number; memberId: number; memberName: string; title: string; days: number; stars: number; sets: number; date: string | null; externalId: string | null }
-interface Exercise { id: number; text: string; icon: string; position: number; keepScore: ScoreKind | null }
+interface Exercise { id: number; text: string; icon: string; position: number; keepScore: ScoreKind | null; onceAtEnd: boolean }
 /** "off" or how a kid's score is kept for an exercise (migration 0155). */
 export type KeepScoreJson = ScoreKind | "off";
 
@@ -189,7 +192,7 @@ export interface GymWorkoutJson {
   days: string[];
   /** YYYY-MM-DD for a one-day workout, else null. */
   date: string | null;
-  exercises: Array<{ id: string; text: string; icon: string; keepScore: KeepScoreJson }>;
+  exercises: Array<{ id: string; text: string; icon: string; keepScore: KeepScoreJson; onceAtEnd: boolean }>;
   externalId: string | null;
 }
 
@@ -212,6 +215,7 @@ async function exercisesOf(ex: Executor, ids: number[]): Promise<Map<number, Exe
   const rows = await ex.select({
     id: kidRoutineStepsTable.id, routineId: kidRoutineStepsTable.routineId, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon,
     position: kidRoutineStepsTable.position, keepScore: sql<string | null>`to_jsonb(${kidRoutineStepsTable}) ->> 'keeps_score'`,
+    onceAtEnd: ONCE_AT_END,
   })
     .from(kidRoutineStepsTable).where(inArray(kidRoutineStepsTable.routineId, ids))
     .orderBy(asc(kidRoutineStepsTable.routineId), asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
@@ -228,7 +232,7 @@ async function toJson(ex: Executor, rows: Row[]): Promise<GymWorkoutJson[]> {
   return rows.map(row => ({
     id: String(row.id), memberId: String(row.memberId), memberName: row.memberName, title: row.title, sets: row.sets, stars: row.stars,
     days: dayNames(row.days), date: row.date,
-    exercises: (exercises.get(row.id) ?? []).map(step => ({ id: String(step.id), text: step.text, icon: step.icon, keepScore: step.keepScore ?? "off" })),
+    exercises: (exercises.get(row.id) ?? []).map(step => ({ id: String(step.id), text: step.text, icon: step.icon, keepScore: step.keepScore ?? "off", onceAtEnd: step.onceAtEnd })),
     externalId: row.externalId,
   }));
 }
@@ -252,7 +256,9 @@ export type WriteResult =
   | { kind: "ok"; created: boolean; changed: boolean; workouts: GymWorkoutJson[] }
   | { kind: "noKid" } | { kind: "tooMany" } | { kind: "missing" } | { kind: "taken" } | { kind: "oneKid" }
   /** Keep score was asked for before migration 0155. */
-  | { kind: "needsScores" };
+  | { kind: "needsScores" }
+  /** Once at the end was asked for before migration 0162. */
+  | { kind: "needsEndGames" };
 
 /** Keep score turned on needs 0155; off or left out works without it. */
 async function scoresAllowed(tx: Executor, input: GymWorkoutInput): Promise<boolean> {
@@ -295,7 +301,10 @@ async function insertOne(tx: Executor, householdId: number, memberId: number, in
   await tx.execute(sql`UPDATE kid_routines SET on_date = ${input.date}::date, external_id = ${externalId} WHERE id = ${routine.id}`);
   const steps = await tx.insert(kidRoutineStepsTable).values(input.exercises.map((step, position) => ({ routineId: routine.id, position, text: step.text, icon: step.icon })))
     .returning({ id: kidRoutineStepsTable.id });
-  for (const [i, step] of steps.entries()) if (kinds[i]) await setKeepScore(tx, step.id, kinds[i]);
+  for (const [i, step] of steps.entries()) {
+    if (kinds[i]) await setKeepScore(tx, step.id, kinds[i]);
+    if (input.exercises[i].onceAtEnd) await setOnceAtEnd(tx, step.id, true);
+  }
   if (externalId !== null) {
     const paid = await tx.execute(sql`SELECT day::text AS day FROM kid_routine_external_days
       WHERE household_id = ${householdId} AND external_id = ${externalId} AND member_id = ${memberId}
@@ -356,10 +365,18 @@ async function updateOne(tx: Executor, row: Row, input: GymWorkoutInput, kinds: 
       await setKeepScore(tx, step.id, kinds[position] ?? null);
       changed = true;
     }
+    const onceAtEnd = input.exercises[position].onceAtEnd;
+    if (onceAtEnd !== undefined && step.onceAtEnd !== onceAtEnd) {
+      await setOnceAtEnd(tx, step.id, onceAtEnd);
+      changed = true;
+    }
   }
   if (add.length) {
     const made = await tx.insert(kidRoutineStepsTable).values(add.map(step => ({ routineId: row.id, ...step }))).returning({ id: kidRoutineStepsTable.id });
-    for (const [i, step] of made.entries()) if (kinds[add[i].position]) await setKeepScore(tx, step.id, kinds[add[i].position]);
+    for (const [i, step] of made.entries()) {
+      if (kinds[add[i].position]) await setKeepScore(tx, step.id, kinds[add[i].position]);
+      if (input.exercises[add[i].position].onceAtEnd) await setOnceAtEnd(tx, step.id, true);
+    }
     changed = true;
   }
   return changed;
@@ -398,6 +415,7 @@ export async function createGymWorkout(ex: Executor, args: { householdId: number
     if (externalId !== null && (await readRows(tx, args.householdId, sql`r.external_id = ${externalId}`)).length) return { kind: "taken" };
     if ((await countRoutines(tx, args.householdId, now)) + input.memberIds.length > ROUTINES_MAX) return { kind: "tooMany" };
     if (!(await scoresAllowed(tx, input))) return { kind: "needsScores" };
+    if (input.exercises.some(step => step.onceAtEnd) && !(await canWriteOnceAtEnd(tx))) return { kind: "needsEndGames" };
     const ids: number[] = [];
     for (const memberId of input.memberIds) {
       const kinds = await keepScoresFor(tx, args.householdId, memberId, input);
@@ -416,6 +434,7 @@ export async function replaceGymWorkout(ex: Executor, args: { householdId: numbe
     if (!row) return { kind: "missing" };
     if (!(await allChildren(tx, args.householdId, input.memberIds))) return { kind: "noKid" };
     if (!(await scoresAllowed(tx, input))) return { kind: "needsScores" };
+    if (input.exercises.some(step => step.onceAtEnd) && !(await canWriteOnceAtEnd(tx))) return { kind: "needsEndGames" };
     const kinds = await keepScoresFor(tx, args.householdId, input.memberIds[0], input);
     let changed = false;
     if (row.memberId !== input.memberIds[0]) {
@@ -441,6 +460,7 @@ export async function putGymWorkoutByExternalId(ex: Executor, args: { householdI
     const adding = input.memberIds.filter(memberId => !byKid.has(memberId));
     if (adding.length && (await countRoutines(tx, args.householdId, now)) + adding.length > ROUTINES_MAX) return { kind: "tooMany" };
     if (!(await scoresAllowed(tx, input))) return { kind: "needsScores" };
+    if (input.exercises.some(step => step.onceAtEnd) && !(await canWriteOnceAtEnd(tx))) return { kind: "needsEndGames" };
     const kindsByKid = new Map<number, Array<ScoreKind | null>>();
     for (const memberId of input.memberIds) kindsByKid.set(memberId, await keepScoresFor(tx, args.householdId, memberId, input));
     let changed = false;

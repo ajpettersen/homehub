@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { getKioskScope, requireWorkoutScreen } from "../lib/kioskAccess";
-import { allowGymSetTap, gymKidWorkouts, markGymSet } from "../lib/kidRoutines";
+import { allowGymSetTap, gymKidWorkouts, markGymSet, ROUTINE_SETS_MAX } from "../lib/kidRoutines";
 import { allowScore, deleteScore, rememberScore, saveScore, takeUndo } from "../lib/kidExerciseScores";
 import { recordActivity } from "../lib/householdActivity";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -54,13 +54,14 @@ router.get("/kiosk/gym/kids", requireWorkoutScreen, async (req, res) => {
   }
 });
 
-// A set done (the next one) or taken back (the last one done). Body: { timezone, done }.
+// A set done (the next one) or taken back (the last one done). Body: { timezone, done }. A workout with a game once
+// at the end (migration 0162) takes it as one more set after its last.
 router.post("/kiosk/gym/kids/:id/sets/:set", requireWorkoutScreen, async (req, res) => {
   try {
     const scope = getKioskScope(res);
     const id = idParam(req.params.id);
     const set = Number(req.params.set);
-    if (id === null || !Number.isInteger(set) || set < 1 || set > 5) {
+    if (id === null || !Number.isInteger(set) || set < 1 || set > ROUTINE_SETS_MAX + 1) {
       res.status(400).json({ error: "Invalid set" });
       return;
     }

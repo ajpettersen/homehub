@@ -4,6 +4,7 @@ import { db, kioskGymSettingsTable } from "@workspace/db";
 import { getKioskScope } from "./kioskAccess";
 import { hashPassword, verifyPassword } from "./passwords";
 import type { PlaybackPlace } from "./musicControl";
+import { GYM_IDLE_MS, gymIdleAt } from "./gymHours";
 
 // The gym screen's lock and its music rooms (migration 0148,
 // kiosk_gym_settings). A household admin sets both on the screen's row in
@@ -17,9 +18,10 @@ import type { PlaybackPlace } from "./musicControl";
 // read the screen's settings through withGymSettings, which never checks the
 // lock. The right PIN opens a window for that screen id that closes 10
 // minutes after the last touch (a "still here" call or any workout command;
-// polling never keeps it open). "Lock" closes it at once. Unlocks and wrong
-// tries live in memory: a deploy or restart locks every gym screen's
-// workouts again and forgets the misses, like the exit PIN's.
+// polling never keeps it open), and never between 6 and 10 AM Central (owner,
+// 2026-12-29; lib/gymHours.ts). "Lock" closes it at once. Unlocks live in
+// memory and, since migration 0162, in the screen's row (`unlocked_until`), so
+// a deploy doesn't lock the workouts mid-workout; wrong tries are memory only.
 //
 // Its own PIN and its own miss counter, per screen: never the household's
 // exit PIN (lib/kioskExitPin.ts) or its lock, so a kid hammering the gym
@@ -28,8 +30,8 @@ import type { PlaybackPlace } from "./musicControl";
 
 export const GYM_PIN_MAX_MISSES = 5;
 export const GYM_PIN_LOCK_MS = 15 * 60_000;
-/** An unlock lasts this long after the last touch; fixed (no setting). */
-export const GYM_UNLOCK_MS = 10 * 60_000;
+/** An unlock lasts this long after the last touch, outside the morning hours; fixed (no setting). */
+export const GYM_UNLOCK_MS = GYM_IDLE_MS;
 /** Most Sonos rooms one gym screen plays in together (migration 0148 holds the same limit). */
 export const GYM_MAX_ROOMS = 8;
 
@@ -38,6 +40,8 @@ export class GymSettingsNeedMigration extends Error {}
 export interface GymSettings {
   pinHash: string | null;
   place: PlaybackPlace | null;
+  /** Until when the stored unlock lasts (migration 0162): read only by a server that hasn't seen this screen yet. */
+  unlockedUntil?: number | null;
 }
 
 export function gymPinProblem(pin: unknown): string | null {
@@ -74,10 +78,11 @@ function toPlace(row: { musicRoomIds: string[] | null; musicRoomNames: string[] 
  */
 export async function readGymSettings(screenId: string, householdId: number): Promise<GymSettings | null> {
   try {
-    const [row] = await db.select(SETTINGS_COLUMNS).from(kioskGymSettingsTable)
+    const [row] = await db.select({ ...SETTINGS_COLUMNS, unlockedUntil: sql<string | null>`to_jsonb(${kioskGymSettingsTable}) ->> 'unlocked_until'` })
+      .from(kioskGymSettingsTable)
       .where(sql`${kioskGymSettingsTable.screenId} = ${screenId} AND ${kioskGymSettingsTable.householdId} = ${householdId}`)
       .limit(1);
-    return row ? { pinHash: row.pinHash, place: toPlace(row) } : null;
+    return row ? { pinHash: row.pinHash, place: toPlace(row), unlockedUntil: row.unlockedUntil ? Date.parse(row.unlockedUntil) : null } : null;
   } catch (err) {
     if (missingTable(err)) return null;
     throw err;
@@ -146,6 +151,30 @@ export async function saveGymMusicPlace(householdId: number, screenId: string, p
 
 /** An open unlock: until when, and for which stored PIN (a new or cleared PIN ends it). */
 const unlocks = new Map<string, { until: number; pinHash: string }>();
+/** Screens whose unlock this server has opened or closed itself: their stored one is never read again. */
+const known = new Set<string>();
+/** When each screen's unlock was last stored, so a run of touches is one write a minute. */
+const storedAt = new Map<string, number>();
+const STORE_EVERY_MS = 60_000;
+
+/** Keeps the unlock in the screen's row, for after a restart. Never throws: before 0162, or on a database hiccup, memory still holds. */
+function storeUnlock(screenId: string, until: number | null): void {
+  // One at a time, so a "Lock" can't be overtaken by the unlock before it.
+  storing = storing.then(async () => {
+    await db.execute(sql`UPDATE kiosk_gym_settings SET unlocked_until = ${until === null ? null : new Date(until).toISOString()}::timestamptz WHERE screen_id = ${screenId}`);
+  }).catch(() => undefined);
+}
+let storing: Promise<unknown> = Promise.resolve();
+/** For tests: once every unlock so far is stored. */
+export const unlocksStored = () => storing;
+
+/** Closes an unlock here and in the row. */
+function closeUnlock(screenId: string): void {
+  unlocks.delete(screenId);
+  storedAt.delete(screenId);
+  known.add(screenId);
+  storeUnlock(screenId, null);
+}
 const misses = new Map<string, { count: number; lockedUntil: number }>();
 
 /**
@@ -154,13 +183,15 @@ const misses = new Map<string, { count: number; lockedUntil: number }>();
  * locks it (lockGymScreen): its PIN and misses are kept.
  */
 export function forgetGymScreen(screenId: string): void {
-  unlocks.delete(screenId);
+  closeUnlock(screenId);
   misses.delete(screenId);
 }
 
 /** For tests: forget every unlock and miss. */
 export function forgetGymLocks(): void {
   unlocks.clear();
+  known.clear();
+  storedAt.clear();
   misses.clear();
 }
 
@@ -173,6 +204,11 @@ export interface GymLockState {
 
 export function gymLockState(screenId: string, settings: GymSettings | null, now = Date.now()): GymLockState {
   if (!settings?.pinHash) return { pinSet: false, locked: false, remainingMs: null };
+  if (!known.has(screenId)) {
+    // The first look since a restart: an unlock still running in the row goes on.
+    known.add(screenId);
+    if (settings.unlockedUntil && settings.unlockedUntil > now) unlocks.set(screenId, { until: settings.unlockedUntil, pinHash: settings.pinHash });
+  }
   const open = unlocks.get(screenId);
   if (!open || open.until <= now || open.pinHash !== settings.pinHash) {
     if (open) unlocks.delete(screenId);
@@ -181,20 +217,24 @@ export function gymLockState(screenId: string, settings: GymSettings | null, now
   return { pinSet: true, locked: false, remainingMs: open.until - now };
 }
 
-/** Someone touched the screen (or used it): an open unlock lasts another 10 minutes. Never opens one. */
+/** Someone touched the screen (or used it): an open unlock lasts another 10 minutes, or past the morning hours. Never opens one. */
 export function touchGymUnlock(screenId: string, settings: GymSettings | null, now = Date.now()): GymLockState {
   const state = gymLockState(screenId, settings, now);
   const open = unlocks.get(screenId);
   if (state.pinSet && !state.locked && open) {
-    open.until = now + GYM_UNLOCK_MS;
-    return { ...state, remainingMs: GYM_UNLOCK_MS };
+    open.until = gymIdleAt(now);
+    if (now - (storedAt.get(screenId) ?? 0) >= STORE_EVERY_MS) {
+      storedAt.set(screenId, now);
+      storeUnlock(screenId, open.until);
+    }
+    return { ...state, remainingMs: open.until - now };
   }
   return state;
 }
 
 /** "Lock" on the screen: closed at once. */
 export function lockGymScreen(screenId: string): void {
-  unlocks.delete(screenId);
+  closeUnlock(screenId);
 }
 
 export function gymPinLocked(screenId: string, now = Date.now()): boolean {
@@ -220,7 +260,7 @@ export type GymUnlockResult = "ok" | "wrong" | "locked" | "not_set";
 
 /**
  * Checks a PIN typed at the gym screen. Right: the screen is unlocked for
- * GYM_UNLOCK_MS. 5 misses lock it for 15 minutes. As the exit PIN: the miss
+ * GYM_UNLOCK_MS (or the morning). 5 misses lock it for 15 minutes. As the exit PIN: the miss
  * is counted before anything is awaited, and taken back only when it's right,
  * so a burst of requests at once can't all get past the lock.
  */
@@ -238,7 +278,12 @@ export async function unlockGymScreen(
   if (!stored) { forgiveMiss(screenId); return "not_set"; }
   if (typeof pin === "string" && /^\d{4}$/.test(pin) && await verifyPassword(pin, stored)) {
     misses.delete(screenId);
-    unlocks.set(screenId, { until: now() + GYM_UNLOCK_MS, pinHash: stored });
+    const at = now();
+    const until = gymIdleAt(at);
+    unlocks.set(screenId, { until, pinHash: stored });
+    known.add(screenId);
+    storedAt.set(screenId, at);
+    storeUnlock(screenId, until);
     return "ok";
   }
   return gymPinLocked(screenId, now()) ? "locked" : "wrong";

@@ -120,6 +120,7 @@ const REFS: Ref[] = [
   { key: "kidJobs", label: "Kids' home jobs", table: "maintenance_kid_jobs", column: "member_id", scope: true },
   // Personal bests at the gym (migration 0155): every score moves to the kept copy, so both copies' history counts
   // and the best is worked out again from all of it (scores are rows, never one best stored per kid).
+  { key: "gymWorkoutLog", label: "Gym workouts done", table: "gym_kid_workout_log", column: "member_id", scope: true },
   { key: "exerciseScores", label: "Gym personal bests", table: "kid_exercise_scores", column: "member_id", scope: true },
   // Keep score choices per exercise: the kept copy's own choice wins where both have one for the same words.
   { key: "workoutWeights", label: "Logged gym weights", table: "workout_weights", column: "member_id", scope: true },

@@ -48,7 +48,11 @@ import {
   findByExternalId,
   setExternalId,
 } from "../lib/agentSync";
-import { recordWorkoutMove, workoutToday } from "../lib/workoutReminders";
+import { recordWorkoutMove, workoutTimezone, workoutToday } from "../lib/workoutReminders";
+import {
+  SECTION_FIELDS_RULE, SECTIONS_NOT_READY, SectionsNeedMigration, saveSectionFields, sectionedExercises, sectionFields,
+  sectionStates, withSectionFields, type SectionedExercise,
+} from "../lib/workoutSections";
 import { isWorkoutAnswer, pushedDate } from "../lib/workoutReminderRules";
 
 const router = Router();
@@ -170,12 +174,6 @@ async function authorizedWorkout(workoutId: number, householdId: number) {
   return row?.workout ?? null;
 }
 
-async function exerciseRows(workoutId: number) {
-  return db.select().from(workoutExercisesTable)
-    .where(eq(workoutExercisesTable.workoutId, workoutId))
-    .orderBy(asc(workoutExercisesTable.sortOrder), asc(workoutExercisesTable.id));
-}
-
 function formatExercise(exercise: typeof workoutExercisesTable.$inferSelect) {
   return {
     id: String(exercise.id),
@@ -191,11 +189,23 @@ function formatExercise(exercise: typeof workoutExercisesTable.$inferSelect) {
   };
 }
 
+/** With where it's done: its section (`sectionGuessed`: worked out, nobody said) and whether it's each side. */
+function formatSectioned(exercise: SectionedExercise) {
+  return { ...formatExercise(exercise), section: exercise.section, sectionGuessed: exercise.sectionGuessed, perSide: exercise.perSide };
+}
+
+/** One exercise as its workout has it (a guessed section depends on the others around it). */
+async function exerciseInWorkout(workoutId: number, exerciseId: number) {
+  const found = (await sectionedExercises(db, [workoutId])).get(workoutId)?.find(exercise => exercise.id === exerciseId);
+  return found ? formatSectioned(found) : null;
+}
+
 export async function formatWorkout(workout: typeof workoutsTable.$inferSelect, includeExercises = false) {
   const participantMap = await participantsFor([workout.id]);
   const externalIds = await externalIdsFor("workout", [workout.id]);
   const participants = participantMap.get(workout.id) ?? [];
-  const exercises = await exerciseRows(workout.id);
+  const byWorkout = await sectionedExercises(db, [workout.id]);
+  const exercises = byWorkout.get(workout.id) ?? [];
   return {
     id: String(workout.id),
     memberId: participants[0]?.id ?? String(workout.memberId),
@@ -216,7 +226,10 @@ export async function formatWorkout(workout: typeof workoutsTable.$inferSelect, 
     notes: workout.notes,
     externalId: externalIds.get(workout.id) ?? null,
     ...(includeExercises
-      ? { exercises: exercises.map(formatExercise) }
+      ? {
+          exercises: exercises.map(formatSectioned),
+          sections: (await sectionStates(db, [workout], byWorkout)).get(workout.id) ?? [],
+        }
       : { exerciseCount: exercises.length }),
     createdAt: workout.createdAt.toISOString(),
   };
@@ -246,7 +259,7 @@ async function ensureLibraryExercise(
 async function insertExercises(tx: any, workoutId: number, householdId: number, exercises: any[]) {
   for (const [sortOrder, exercise] of exercises.entries()) {
     const library = await ensureLibraryExercise(tx, householdId, exercise.name, exercise.muscleGroups);
-    await tx.insert(workoutExercisesTable).values({
+    const [created] = await tx.insert(workoutExercisesTable).values({
       workoutId,
       sortOrder,
       libraryExerciseId: library.id,
@@ -257,7 +270,8 @@ async function insertExercises(tx: any, workoutId: number, householdId: number, 
       weightLbs: exercise.weightLbs ?? null,
       durationSeconds: exercise.durationSeconds ?? null,
       notes: exercise.notes ?? null,
-    });
+    }).returning({ id: workoutExercisesTable.id });
+    await saveSectionFields(tx, created.id, exercise);
   }
 }
 
@@ -297,8 +311,12 @@ async function assertNoWorkoutDuplicate(
   }
 }
 
-/** Answers for an external id problem; false when the error is something else. */
+/** Answers for an external id problem, or a section sent before migration 0162; false when the error is something else. */
 function externalIdError(res: any, err: unknown): boolean {
+  if (err instanceof SectionsNeedMigration) {
+    res.status(503).json({ error: SECTIONS_NOT_READY });
+    return true;
+  }
   if (err instanceof ExternalIdTaken) {
     res.status(409).json({ error: "That externalId is already used by another workout" });
     return true;
@@ -389,6 +407,8 @@ router.post("/workouts", workoutParentsOnly, async (req, res) => {
     : parsed.data.memberId ? [parsed.data.memberId] : [];
   const workoutDate = dateOnly(parsed.data.workoutDate);
   if (!workoutDate || !participantIds.length) return badRequest(res, "participantIds are required");
+  const exercises = withSectionFields(parsed.data.exercises, req.body?.exercises);
+  if (!exercises) return badRequest(res, SECTION_FIELDS_RULE);
   const externalId = cleanExternalId(req.body?.externalId);
   if (externalId === false) return badRequest(res, EXTERNAL_ID_RULE);
   const completedAt = completedAtFrom(req.body?.completedAt);
@@ -413,14 +433,7 @@ router.post("/workouts", workoutParentsOnly, async (req, res) => {
         workoutId: created.id,
         memberId: member.id,
       })));
-      if (parsed.data.exercises?.length) {
-        await insertExercises(
-          tx,
-          created.id,
-          scope.householdId,
-          parsed.data.exercises,
-        );
-      }
+      if (exercises.length) await insertExercises(tx, created.id, scope.householdId, exercises);
       if (externalId) await setExternalId(tx, scope.householdId, "workout", created.id, externalId);
       return created;
     });
@@ -587,9 +600,7 @@ router.get("/workout-sessions", workoutParentsOnly, async (req, res) => {
 router.get("/workout-sessions/overdue", workoutParentsOnly, async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
-    const [preferences] = await db.select().from(workoutPreferencesTable)
-      .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
-    const today = householdDates(preferences?.timezone ?? "UTC").currentLocalDate;
+    const today = await workoutToday(scope.householdId);
     const rows = await db.selectDistinct({ workout: workoutsTable }).from(workoutsTable)
       .innerJoin(workoutParticipantsTable, eq(workoutsTable.id, workoutParticipantsTable.workoutId))
       .innerJoin(familyMembersTable, eq(workoutParticipantsTable.memberId, familyMembersTable.id))
@@ -608,6 +619,8 @@ router.post("/workout-sessions", workoutParentsOnly, async (req, res) => {
   if (!parsed.success) return badRequest(res, "Invalid workout session", parsed.error.flatten());
   const scheduledDate = dateOnly(parsed.data.scheduledDate);
   if (!scheduledDate) return badRequest(res, "scheduledDate must be a date-only value");
+  const exercises = withSectionFields(parsed.data.exercises, req.body?.exercises);
+  if (!exercises) return badRequest(res, SECTION_FIELDS_RULE);
   const externalId = cleanExternalId(req.body?.externalId);
   if (externalId === false) return badRequest(res, EXTERNAL_ID_RULE);
   try {
@@ -625,7 +638,7 @@ router.post("/workout-sessions", workoutParentsOnly, async (req, res) => {
         sessionStatus: "scheduled", sessionKind: "ad_hoc", durationMinutes: parsed.data.durationMinutes ?? null, notes: parsed.data.notes ?? null,
       }).returning();
       await tx.insert(workoutParticipantsTable).values(members.map(member => ({ workoutId: created.id, memberId: member.id })));
-      if (parsed.data.exercises?.length) await insertExercises(tx, created.id, scope.householdId, parsed.data.exercises);
+      if (exercises.length) await insertExercises(tx, created.id, scope.householdId, exercises);
       if (externalId) await setExternalId(tx, scope.householdId, "workout", created.id, externalId);
       return created;
     });
@@ -683,9 +696,7 @@ router.post("/workout-sessions/:id/status", workoutParentsOnly, async (req, res)
     if (existing.sessionStatus !== "scheduled") return badRequest(res, "Only scheduled workouts can have their status updated");
     let today: string | null = null;
     if (parsed.data.status === "dismissed") {
-      const [preferences] = await db.select().from(workoutPreferencesTable)
-        .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
-      today = householdDates(preferences?.timezone ?? "UTC").currentLocalDate;
+      today = await workoutToday(scope.householdId);
       if (!existing.scheduledDate || existing.scheduledDate >= today) {
         return badRequest(res, "Only overdue scheduled workouts can have their follow-up dismissed");
       }
@@ -844,6 +855,8 @@ router.post("/workouts/:id/exercises", workoutParentsOnly, async (req, res) => {
   if (!workoutId || !name || !groups.length || groups.some((group: unknown) => !muscleGroups.has(String(group)))) {
     return badRequest(res, "A valid name and muscleGroups are required");
   }
+  const fields = sectionFields(req.body);
+  if (!fields) return badRequest(res, SECTION_FIELDS_RULE);
   try {
     const scope = getApprovedHouseholdScope(res);
     if (!(await authorizedWorkout(workoutId, scope.householdId))) {
@@ -869,10 +882,12 @@ router.post("/workouts/:id/exercises", workoutParentsOnly, async (req, res) => {
         durationSeconds: parsed.data.durationSeconds ?? null,
         notes: parsed.data.notes ?? null,
       }).returning();
+      await saveSectionFields(tx, created.id, fields);
       return created;
     });
-    res.status(201).json(formatExercise(exercise));
+    res.status(201).json(await exerciseInWorkout(workoutId, exercise.id) ?? formatExercise(exercise));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     req.log.error(failure(err), "Failed to add workout exercise");
     res.status(500).json({ error: "Internal server error" });
   }
@@ -961,6 +976,8 @@ router.put("/workout-exercises/:id", workoutParentsOnly, async (req, res) => {
   if (!exerciseId || !parsed.success) return badRequest(res, "Invalid exercise update", parsed.success ? undefined : parsed.error.flatten());
   const name = parsed.data.name?.trim();
   if (parsed.data.name !== undefined && !name) return badRequest(res, "name can't be empty");
+  const fields = sectionFields(req.body);
+  if (!fields) return badRequest(res, SECTION_FIELDS_RULE);
   try {
     const scope = getApprovedHouseholdScope(res);
     const [row] = await db.select({ workoutId: workoutExercisesTable.workoutId })
@@ -971,6 +988,7 @@ router.put("/workout-exercises/:id", workoutParentsOnly, async (req, res) => {
     }
     const updated = await db.transaction(async tx => {
       await lockWorkoutExercises(tx, row.workoutId);
+      await saveSectionFields(tx, exerciseId, fields);
       const library = name || parsed.data.muscleGroups?.length
         ? await (async () => {
             const [current] = await tx.select({ name: workoutExercisesTable.name }).from(workoutExercisesTable)
@@ -994,8 +1012,9 @@ router.put("/workout-exercises/:id", workoutParentsOnly, async (req, res) => {
         .where(eq(workoutExercisesTable.id, exerciseId)).returning();
       return changed;
     });
-    res.json(formatExercise(updated));
+    res.json(await exerciseInWorkout(row.workoutId, exerciseId) ?? formatExercise(updated));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     req.log.error(failure(err), "Failed to update workout exercise");
     res.status(500).json({ error: "Internal server error" });
   }
@@ -1039,17 +1058,15 @@ router.put("/workout-sessions/by-external-id/:externalId", workoutParentsOnly, a
     : parsed.data.memberId ? [parsed.data.memberId] : [];
   const workoutDate = dateOnly(parsed.data.workoutDate);
   if (!workoutDate || !participantIds.length) return badRequest(res, "workoutDate and participantIds are required");
+  const exercises = withSectionFields(parsed.data.exercises, req.body?.exercises);
+  if (!exercises) return badRequest(res, SECTION_FIELDS_RULE);
   const status = req.body?.status ?? "completed";
   if (status !== "completed" && status !== "scheduled") return badRequest(res, "status must be completed or scheduled");
   const givenCompletedAt = completedAtFrom(req.body?.completedAt);
   if (givenCompletedAt === "bad") return badRequest(res, "completedAt must be a time that has already happened");
-  const today = new Date().toISOString().slice(0, 10);
-  const completedAt = status === "completed"
-    ? givenCompletedAt ?? (workoutDate < today ? new Date(`${workoutDate}T12:00:00Z`) : new Date())
-    : null;
-  const timezone = typeof req.body?.scheduledTimezone === "string" ? req.body.scheduledTimezone : "UTC";
+  const givenTimezone = typeof req.body?.scheduledTimezone === "string" ? req.body.scheduledTimezone : null;
   try {
-    Intl.DateTimeFormat(undefined, { timeZone: timezone });
+    if (givenTimezone !== null) Intl.DateTimeFormat(undefined, { timeZone: givenTimezone });
   } catch {
     return badRequest(res, "scheduledTimezone must be a valid IANA timezone");
   }
@@ -1063,6 +1080,10 @@ router.put("/workout-sessions/by-external-id/:externalId", workoutParentsOnly, a
     const members = await validateAdultIds(db, participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
     const memberIds = members.map(member => member.id);
+    const timezone = givenTimezone ?? await workoutTimezone(scope.householdId);
+    const completedAt = status === "completed"
+      ? givenCompletedAt ?? (workoutDate < await workoutToday(scope.householdId) ? new Date(`${workoutDate}T12:00:00Z`) : new Date())
+      : null;
     const result = await db.transaction(async tx => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`agent-workout:${scope.householdId}:${externalId}`}))`);
       const existingId = await findByExternalId(scope.householdId, "workout", externalId, tx);
@@ -1102,7 +1123,7 @@ router.put("/workout-sessions/by-external-id/:externalId", workoutParentsOnly, a
         await setExternalId(tx, scope.householdId, "workout", workout.id, externalId);
       }
       await tx.insert(workoutParticipantsTable).values(memberIds.map(memberId => ({ workoutId: workout.id, memberId })));
-      if (parsed.data.exercises?.length) await insertExercises(tx, workout.id, scope.householdId, parsed.data.exercises);
+      if (exercises.length) await insertExercises(tx, workout.id, scope.householdId, exercises);
       return { workout, created: !existing };
     });
     res.status(result.created ? 201 : 200).json(await formatWorkout(result.workout, true));
@@ -1380,7 +1401,8 @@ router.get("/workout-preferences", workoutParentsOnly, async (req, res) => {
     const scope = getApprovedHouseholdScope(res);
     const [preferences] = await db.select().from(workoutPreferencesTable)
       .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
-    const value = preferences ?? { ...defaultPreferences(), updatedAt: new Date(0) };
+    // The zone in use, not a stored "UTC" nobody picked: the app sends this back when it saves.
+    const value = { ...(preferences ?? { ...defaultPreferences(), updatedAt: new Date(0) }), timezone: await workoutTimezone(scope.householdId) };
     res.json({ ...value, updatedAt: value.updatedAt.toISOString(), ...householdDates(value.timezone) });
   } catch (err) {
     req.log.error(failure(err), "Failed to read workout preferences");
@@ -1418,7 +1440,7 @@ router.put("/workout-preferences", workoutParentsOnly, async (req, res) => {
       target: workoutPreferencesTable.householdId,
       set: { ...parsed.data, updatedAt: new Date() },
     }).returning();
-    res.json({ ...saved, updatedAt: saved.updatedAt.toISOString(), ...householdDates(saved.timezone) });
+    res.json({ ...saved, updatedAt: saved.updatedAt.toISOString(), ...householdDates(await workoutTimezone(scope.householdId)) });
   } catch (err) {
     req.log.error(failure(err), "Failed to save workout preferences");
     res.status(500).json({ error: "Internal server error" });
@@ -1435,7 +1457,8 @@ router.post("/ai/workout-week-plan", workoutParentsOnly, async (req, res) => {
     const members = await validateAdultIds(db, parsed.data.participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be an active adult in this household");
     const context = await householdContext(scope.householdId);
-    const preferences = parsed.data.preferences ?? context.preferences ?? defaultPreferences();
+    const asked = parsed.data.preferences ?? context.preferences ?? defaultPreferences();
+    const preferences = asked.timezone === "UTC" ? { ...asked, timezone: await workoutTimezone(scope.householdId) } : asked;
     let dates: { currentWeekStart: string; currentLocalDate: string };
     try {
       dates = householdDates(preferences.timezone);
@@ -1551,9 +1574,7 @@ router.post("/ai/workout-import", workoutParentsOnly, async (req, res) => {
       res.status(429).json({ error: "That's a lot of imports today. Try again tomorrow." });
       return;
     }
-    const [preferences] = await db.select().from(workoutPreferencesTable)
-      .where(eq(workoutPreferencesTable.householdId, scope.householdId)).limit(1);
-    const timezone = preferences?.timezone ?? "UTC";
+    const timezone = await workoutTimezone(scope.householdId);
     const pastedBy = adults.find(adult => adult.id === scope.linkedFamilyMemberId) ?? null;
     const adultIds = adults.map(adult => String(adult.id));
     const days = Array.from({ length: 7 }, (_, offset) => {
@@ -1645,6 +1666,9 @@ router.post("/workout-week-plan/save", workoutParentsOnly, async (req, res) => {
   if (parsed.data.items.some(item => new Set(item.participantIds).size !== item.participantIds.length)) {
     return badRequest(res, "Each planned workout must have unique participantIds");
   }
+  const rawItems = (req.body as { items?: Array<{ workout?: { exercises?: unknown } }> }).items ?? [];
+  const exercisesOf = parsed.data.items.map((item, index) => withSectionFields(item.workout.exercises, rawItems[index]?.workout?.exercises));
+  if (exercisesOf.some(list => !list)) return badRequest(res, SECTION_FIELDS_RULE);
   try {
     const scope = getApprovedHouseholdScope(res);
     const allParticipantIds = [...new Set(parsed.data.items.flatMap(item => item.participantIds))];
@@ -1653,7 +1677,7 @@ router.post("/workout-week-plan/save", workoutParentsOnly, async (req, res) => {
     const created = await db.transaction(async tx => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`workout-plan:${scope.householdId}`}))`);
       const results: Array<typeof workoutsTable.$inferSelect> = [];
-      for (const item of parsed.data.items) {
+      for (const [index, item] of parsed.data.items.entries()) {
         const workoutDate = dateOnly(item.workoutDate);
         if (!workoutDate) throw new Error("INVALID_DATE");
         const participantNumbers = item.participantIds.map(value => id(value)!);
@@ -1671,13 +1695,14 @@ router.post("/workout-week-plan/save", workoutParentsOnly, async (req, res) => {
           scheduledTimezone: parsed.data.timezone,
         }).returning();
         await tx.insert(workoutParticipantsTable).values(participantNumbers.map(memberId => ({ workoutId: workout.id, memberId })));
-        await insertExercises(tx, workout.id, scope.householdId, item.workout.exercises);
+        await insertExercises(tx, workout.id, scope.householdId, exercisesOf[index] || []);
         results.push(workout);
       }
       return results;
     });
     res.status(201).json(await Promise.all(created.map(workout => formatWorkout(workout, true))));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "A workout with the same date and title already exists" });
     if ((err as Error).message === "INVALID_DATE") return badRequest(res, "All workout dates must be date-only values");
     req.log.error(failure(err), "Failed to save workout week plan");
