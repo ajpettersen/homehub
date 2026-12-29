@@ -620,7 +620,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...calendarCountdowns,
       ], today),
       // The game-time chant: today's next game the family will be home for, as a team's short name,
-      // its sport and the start (lib/gameChant.ts), and from 17 minutes before it a supplied pregame show's
+      // its sport, the start and, for a late one, when its show opens (lib/gameChant.ts), and from two minutes before that a supplied pregame show's
       // lines (lib/gameShows.ts). Never a title, a calendar, or a show's id.
       game: await gameForScreen(scope.householdId, await pickupSettings, calendar?.events ?? [], gameSchedule, timeZone),
       calendar: calendar === null

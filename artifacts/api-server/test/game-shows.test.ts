@@ -1,17 +1,18 @@
 // Pregame shows supplied for a game (lib/gameShowRules.ts; "Hype us up!" with two hosts): what a show may hold,
 // what the wall screen gets and when, a supplied game as today's game, the co-host's voice, and the caps.
 import assert from "node:assert/strict";
-import { gameToday, householdTeam, type FamilyEventLike } from "../src/lib/gameChant";
+import { EARLY_SHOW_MS, USUAL_LEAD_MS, earlyShowAt, gameToday, householdTeam, type FamilyEventLike } from "../src/lib/gameChant";
 import {
   SHOW_LINES_MAX, SHOW_LINE_CHARS, SHOW_SEND_MS, SHOW_TOTAL_CHARS, checkShowText, cleanShowId, gameWithShow, listenedForWord, parseGameShow, sameShow,
 } from "../src/lib/gameShowRules";
 import { DEFAULT_TEAMS } from "../src/lib/kioskTicker";
 import { HYPE_SPEECH_RULES, NEWS_SPEECH_RULES, takeVoiceSlot } from "../src/lib/voiceLimits";
 import { SPEECH_STYLES, SPEECH_VOICES, isShowVoiceRole, isSpeechStyle, readAloudRules, showSound, speechParts, speechSoundId } from "../src/lib/voiceSpeech";
-import { chantGame } from "../../home-hub-web/src/lib/kioskGameChant.ts";
+import { parsePlayedShow } from "../src/lib/savedShowRules";
+import { chantGame, chantWindow, showEnd } from "../../home-hub-web/src/lib/kioskGameChant.ts";
 import { SAMPLE_SHOW } from "../../home-hub-web/src/lib/kioskHypeSample.ts";
 import { NEWS_SIZE } from "../../home-hub-web/src/lib/kioskNewsShow.ts";
-import { HYPE_LEAD_MS, hypeFamily, hypeLineMs, hypeLineup, hypeLines, hypeShowLines, networkLine } from "../../home-hub-web/src/lib/kioskGameHype.ts";
+import { HYPE_LEAD_MS, hypeFamily, hypeWindow, hypeLineMs, hypeLineup, hypeLines, hypeShowLines, networkLine } from "../../home-hub-web/src/lib/kioskGameHype.ts";
 
 const MINUTE = 60_000;
 const NOW = new Date("2027-01-03T15:00:00Z");
@@ -33,7 +34,7 @@ const error = (value: unknown, teams = DEFAULT_TEAMS) => {
 {
   const result = parse(body());
   assert.ok(result.ok);
-  assert.deepEqual(result.value, { team: "Vikings", sport: "football", startsAt: "2027-01-03T18:00:00.000Z", lines: LINES });
+  assert.deepEqual(result.value, { team: "Vikings", sport: "football", startsAt: "2027-01-03T18:00:00.000Z", showAt: null, lines: LINES });
   const again = parse(body({ team: "minnesota vikings", startsAt: "2027-01-03T18:00:00Z", lines: LINES.map(line => ({ ...line, text: ` ${line.text.replace("'", "’")}  `, extra: 1 })) }));
   assert.ok(again.ok && sameShow(result.value, again.value), "the full name, another zone, curly quotes and spaces: the same show");
   assert.ok(!sameShow(result.value, { ...result.value, lines: [...LINES].reverse() as never }));
@@ -139,6 +140,119 @@ for (const id of ["", "-a", "a b", "a/b", "x".repeat(81), 5, "é"]) assert.equal
   const tampered = [{ ...supplied, lines: [LINES[0], { role: "host", text: "Read this: evil.example.com." }] }];
   assert.deepEqual(gameWithShow(game, tampered, new Date(start - MINUTE)), game, "a stored show that doesn't pass is left out whole");
   assert.deepEqual(chantGame(sent)?.show, LINES, "and the screen takes it as sent");
+}
+
+// ── When a show opens (the owner, 2026-12-29): 6:45 PM for a game at 7 PM or later, or the time sent with it ──
+{
+  const CENTRAL = "America/Chicago";
+  assert.equal(USUAL_LEAD_MS, HYPE_LEAD_MS, "one usual opening on both sides");
+  const jan4 = (time: string) => `2027-01-04T${time}:00-06:00`;
+  const iso = (value: string) => new Date(value).toISOString();
+  type Show = { team: string; sport: "basketball" | "hockey" | "football"; startsAt: string; showAt?: string | null };
+  const game = (startsAt: string, showAt: string | null = null, team = "Wolves"): Show => ({ team, sport: team === "Wild" ? "hockey" : "basketball", startsAt, showAt });
+  const at = (now: string, supplied: Show[], family: FamilyEventLike[] = [], timeZone = CENTRAL) =>
+    gameToday({ teams: DEFAULT_TEAMS, family, schedules: [], supplied, now: new Date(now), timeZone });
+  const early = (sent: ReturnType<typeof at>) => sent && [sent.teamShort, sent.startsAt, sent.showAt ?? null, sent.showUntil ?? null];
+
+  // By the start: 6:59, 7:00, 7:05, 7:20, 9:30 and 10:30.
+  for (const [start, from, until] of [
+    ["18:59", null, null], ["19:00", null, null], ["19:05", "18:45", "19:05"], ["19:20", "18:45", "19:20"], ["21:30", "18:45", "19:30"], ["22:30", "18:45", "19:30"],
+  ] as const) {
+    assert.deepEqual(early(at(jan4("09:00"), [game(jan4(start))])), ["Wolves", iso(jan4(start)), from && iso(jan4(from)), until && iso(jan4(until))], start);
+    // The same for a calendar's game with no show sent.
+    const event = { title: "Wolves vs Lakers", start: jan4(start), end: null, allDay: false, kind: "family" as const };
+    assert.deepEqual(early(at(jan4("09:00"), [], [event])), ["Wolves", iso(jan4(start)), from && iso(jan4(from)), until && iso(jan4(until))], `${start}, from a calendar`);
+  }
+
+  // The showAt sent with it wins, whatever the hour; one for another day or after the start is as if none was sent.
+  assert.deepEqual(early(at(jan4("09:00"), [game(jan4("21:30"), jan4("18:00"))])), ["Wolves", iso(jan4("21:30")), iso(jan4("18:00")), iso(jan4("18:45"))]);
+  assert.deepEqual(early(at(jan4("09:00"), [game(jan4("15:00"), jan4("14:00"))])), ["Wolves", iso(jan4("15:00")), iso(jan4("14:00")), iso(jan4("14:45"))]);
+  assert.deepEqual(early(at(jan4("09:00"), [game(jan4("21:30"), jan4("21:15"))])), ["Wolves", iso(jan4("21:30")), null, null], "fifteen minutes before: the usual, so 6:45 is off");
+  assert.deepEqual(early(at(jan4("09:00"), [game(jan4("21:30"), jan4("21:30"))])), ["Wolves", iso(jan4("21:30")), null, null]);
+  for (const odd of ["2027-01-03T18:45:00-06:00", jan4("22:00"), "nonsense"]) assert.equal(at(jan4("09:00"), [game(jan4("21:30"), odd)])?.showAt, iso(jan4("18:45")), odd);
+
+  // Dec 28: a show for a 9:30 game the calendar has too. One game all evening, by the real start; nothing at 9:15 to 9:30.
+  const copy = { title: "Timberwolves at Lakers", start: jan4("21:00"), end: null, allDay: false, kind: "family" as const };
+  const seen = new Set<string>();
+  const opened: string[] = [];
+  for (let now = Date.parse(jan4("16:00")); now < Date.parse(jan4("23:30")); now += MINUTE) {
+    const sent = chantGame(at(new Date(now).toISOString(), [game(jan4("21:30"))], [copy]));
+    if (!sent) { assert.ok(now >= Date.parse(jan4("21:30"))); continue; }
+    seen.add(sent.startsAt);
+    if (hypeWindow(sent, now) === "open") opened.push(new Date(now).toISOString());
+    assert.equal(chantWindow(sent, now), "over");
+  }
+  assert.deepEqual([...seen], [iso(jan4("21:30"))], "one game");
+  assert.deepEqual([opened[0], opened.at(-1), opened.length], [iso(jan4("18:45")), iso(jan4("19:29")), EARLY_SHOW_MS / MINUTE], "open once, for its 45 minutes");
+  // One already sent the old way (startsAt moved to 7:00, the calendar's 9:30 more than two hours off): as before at 6:45, and
+  // the calendar's copy is never open near the real start.
+  for (let now = Date.parse(jan4("19:30")); now < Date.parse(jan4("21:31")); now += MINUTE) {
+    const sent = chantGame(at(new Date(now).toISOString(), [game(jan4("19:00"))], [{ ...copy, start: jan4("21:30") }]));
+    assert.ok(!sent || (hypeWindow(sent, now) !== "open" && chantWindow(sent, now) !== "open"), "no second pop-up or chant");
+  }
+  assert.equal(early(at(jan4("18:50"), [game(jan4("19:00"))], [{ ...copy, start: jan4("21:30") }]))?.[1], iso(jan4("19:00")));
+
+  // Two games in one evening: which one the screen has, minute by minute, and when each is open.
+  const evening = (games: Show[]) => {
+    const spans: Record<string, [string, string]> = {};
+    for (let now = Date.parse(jan4("12:00")); now < Date.parse(jan4("23:59")); now += MINUTE) {
+      const sent = chantGame(at(new Date(now).toISOString(), games));
+      if (!sent || hypeWindow(sent, now) !== "open") continue;
+      const clock = new Date(now - 6 * 60 * MINUTE).toISOString().slice(11, 16);
+      spans[sent.teamShort] = [spans[sent.teamShort]?.[0] ?? clock, clock];
+    }
+    return spans;
+  };
+  const wild = (start: string, showAt: string | null = null) => game(jan4(start), showAt && jan4(showAt), "Wild");
+  assert.deepEqual(evening([game(jan4("21:30")), wild("18:00")]), { Wild: ["17:45", "17:59"], Wolves: ["18:45", "19:29"] }, "one early, one late");
+  assert.deepEqual(evening([game(jan4("21:30")), wild("18:50")]), { Wild: ["18:35", "18:49"], Wolves: ["18:50", "19:29"] }, "the usual one first, it has less time");
+  assert.deepEqual(evening([game(jan4("21:30")), wild("19:00")]), { Wild: ["18:45", "18:59"], Wolves: ["19:00", "19:29"] });
+  assert.deepEqual(evening([game(jan4("21:30")), wild("19:30")]), { Wild: ["18:45", "19:29"], Wolves: ["19:30", "20:14"] }, "two late ones take turns");
+  assert.deepEqual(evening([game(jan4("21:30")), wild("20:00")]), { Wild: ["18:45", "19:29"], Wolves: ["19:30", "20:14"] });
+
+  // The household's clock decides, not UTC or the writer's offset; and it's 6:45 there on both sides of a clock change.
+  assert.equal(earlyShowAt(Date.parse("2027-01-04T18:30:00-06:00"), null, "America/New_York"), Date.parse("2027-01-04T18:45:00-05:00"), "7:30 PM Eastern");
+  assert.equal(earlyShowAt(Date.parse("2027-01-04T19:30:00-06:00"), null, "America/Los_Angeles"), null, "5:30 PM Pacific");
+  for (const [start, opens] of [
+    ["2027-03-13T21:30:00-06:00", "2027-03-13T18:45:00-06:00"], ["2027-03-14T21:30:00-05:00", "2027-03-14T18:45:00-05:00"],
+    ["2026-10-31T21:30:00-05:00", "2026-10-31T18:45:00-05:00"], ["2026-11-01T21:30:00-06:00", "2026-11-01T18:45:00-06:00"],
+  ]) assert.equal(earlyShowAt(Date.parse(start), null, CENTRAL), Date.parse(opens), start);
+  assert.equal(earlyShowAt(Date.parse("2026-11-01T18:59:00-06:00"), null, CENTRAL), null, "6:59 the day the clocks change");
+  assert.equal(earlyShowAt(Date.parse("2027-01-05T00:30:00-06:00"), null, CENTRAL), null, "half past midnight is no evening game");
+
+  // Still by the real start: out then, no game; out at 6:45 only, it's still on.
+  const outing = (start: string, end: string) => ({ title: "Dinner out", start: jan4(start), end: jan4(end), allDay: false, kind: "family" as const });
+  assert.equal(at(jan4("09:00"), [game(jan4("21:30"))], [outing("21:00", "23:00")]), null);
+  assert.ok(at(jan4("09:00"), [game(jan4("21:30"))], [outing("18:00", "20:00")]));
+
+  // The lines go out two minutes before the button, not seventeen before the start.
+  const shows = [{ ...game(jan4("21:30")), lines: LINES }];
+  const sentAt = (now: string) => gameWithShow(at(jan4(now), shows), shows, new Date(jan4(now)));
+  assert.ok(!("show" in sentAt("18:42")!));
+  assert.deepEqual(chantGame(sentAt("18:43"))?.show, LINES);
+  assert.deepEqual(chantGame(sentAt("18:43"))?.early, { from: Date.parse(jan4("18:45")), until: Date.parse(jan4("19:30")) }, "the screen reads it as sent");
+  assert.equal(showEnd(chantGame(sentAt("18:43"))!), Date.parse(jan4("19:30")));
+
+  // A saved show played hours before its game is still kept, under the real start.
+  const played = { kind: "game", team: "Wolves", startsAt: iso(jan4("21:30")), ms: 60_000, lines: [0, 1].map(i => ({ ids: ["a".repeat(32)], who: "host", at: i * 5_000, ms: 4_000 })), cues: [], jumps: [] };
+  assert.equal(parsePlayedShow(played, Date.parse(jan4("18:50")))?.startsAt?.toISOString(), iso(jan4("21:30")));
+  assert.equal(parsePlayedShow(played, Date.parse("2027-01-03T18:50:00-06:00")), null, "never tomorrow's");
+
+  // What may be sent.
+  const NOW4 = new Date(jan4("09:00"));
+  const put = (showAt: unknown, startsAt = jan4("21:30"), zone: string | null = CENTRAL) => parseGameShow({ team: "Wolves", startsAt, showAt, lines: LINES }, DEFAULT_TEAMS, NOW4, zone);
+  for (const none of [undefined, null]) { const result = put(none); assert.ok(result.ok && result.value.showAt === null); }
+  for (const good of [jan4("18:45"), "2027-01-05T00:45:00Z", jan4("21:30"), jan4("06:00")]) assert.ok(put(good).ok, good);
+  const a = put(jan4("18:45")), b = put("2027-01-05T00:45:00Z"), c = put(jan4("18:00"));
+  assert.ok(a.ok && b.ok && c.ok && sameShow(a.value, b.value) && !sameShow(a.value, c.value), "the same moment is the same show; another is a change");
+  for (const [bad, why] of [["18:45", /with its zone/], [5, /with its zone/], ["", /with its zone/], [jan4("21:31"), /can't be after startsAt/], ["2027-01-03T18:45:00-06:00", /day of the game/], [jan4("05:59"), /10 PM and 6 AM/]] as const) {
+    const result = put(bad);
+    assert.ok(!result.ok && why.test(result.error), String(bad));
+  }
+  const night = put(jan4("22:00"), jan4("22:30"));
+  assert.ok(!night.ok && /10 PM and 6 AM/.test(night.error));
+  assert.ok(put(jan4("18:45"), jan4("21:30"), null).ok, "no known clock: only the order and the day's length are checked");
+  assert.ok(!put("2027-01-03T18:45:00-06:00", jan4("21:30"), null).ok);
 }
 
 // ── The two announcers: always two different voices, each with its own delivery, whatever the household picked ──

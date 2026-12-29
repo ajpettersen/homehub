@@ -1,0 +1,13 @@
+-- An earlier show time for a pregame show (the owner, 2026-12-29: "For games
+-- at 7 PM or later, we want the pregame show available at 6:45 PM").
+-- game_shows.starts_at stays the real start of the game; "show_at" is when the
+-- "Hype us up!" button and its pop-up open instead of the usual 15 minutes
+-- before. Empty means HomeHub decides (api-server lib/gameChant.ts).
+--
+-- No CHECK against starts_at: the server before this one can still move a
+-- game's start without knowing about show_at. lib/gameShowRules.ts checks it
+-- when it's sent and lib/gameChant.ts again when it's read.
+--
+-- Until this is applied shows save and play as before, and sending showAt
+-- answers 503. One new empty column, additive only. Safe to run twice.
+ALTER TABLE "game_shows" ADD COLUMN IF NOT EXISTS "show_at" timestamp with time zone;

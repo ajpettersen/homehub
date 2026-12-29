@@ -13,7 +13,8 @@
 // not work, not itself a game). All-day events never count as being out: a birthday, a holiday
 // or "No school" isn't being away, and a trip usually has its own times.
 //
-// The screen gets { teamShort, sport, startsAt } for today's next game: never a title, an
+// The screen gets { teamShort, sport, startsAt } for today's next game (and, for a late one, when
+// its show opens: openWindows below): never a title, an
 // opponent, a calendar or a link (plus `skol: true` for a Vikings football game in the NFL's
 // months, for the game hype's last word). A game supplied with a pregame show (lib/gameShows.ts)
 // counts too, calendar or not, and routes/kiosk.ts then adds its lines. Never log titles or which team matched.
@@ -29,8 +30,15 @@ export interface GameToday {
   /** What the chant calls the team: "Wolves", "Vikings". */
   teamShort: string;
   sport: GameSport;
-  /** ISO time of the start. */
+  /** ISO time of the real start. */
   startsAt: string;
+  /**
+   * Only for a game whose show opens early (openWindows): when its button and pop-up come, and when
+   * they go. Such a game has nothing at its start. Missing otherwise: the usual fifteen minutes
+   * before the start, and the chant.
+   */
+  showAt?: string;
+  showUntil?: string;
   /**
    * Only for a Vikings football game while the NFL is in season by the household's month (the
    * hype cheers' "Skol!" rule, lib/voiceCheerSeason.ts): the game hype (lib/kioskGameHype.ts on
@@ -260,11 +268,79 @@ export interface FamilyEventLike extends CalendarEventLike { kind?: "family" | "
 export const SAME_GAME_MS = 2 * 60 * 60_000;
 
 /** A game a parent or the assistant supplied with a pregame show (lib/gameShows.ts): the team's short name, sport and start. */
-export interface SuppliedGame { team: string; sport: GameSport; startsAt: string }
+export interface SuppliedGame {
+  team: string; sport: GameSport; startsAt: string;
+  /** When its show opens, if the writer chose (migration 0163); without it the rules below decide. */
+  showAt?: string | null;
+}
+
+// ── When a game's show opens (the owner, 2026-12-29) ─────────────────────────
+//
+// "For games at 7 PM or later, we want the pregame show available at 6:45 PM." So the button and
+// its pop-up open:
+//   - at the time sent with the show (`showAt`), if there is one;
+//   - else at 6:45 PM on the household's clock, for a game at 7:00 PM or later;
+//   - else fifteen minutes before the start.
+// Opening more than fifteen minutes before the start is an "early" show: it stays 45 minutes (long
+// enough to finish dinner first, over well before a late game), never past the start, and then the
+// game is done with: nothing pops up or claps at the real start. A 7:00 game's 6:45 is the usual
+// fifteen minutes, so nothing about it changes. The start itself is never moved: copies of a game
+// merge, and "is the family home" is asked, by the real start.
+
+/** The usual opening before the start; the screen's own copy is HYPE_LEAD_MS (lib/kioskGameHype.ts on the web). */
+export const USUAL_LEAD_MS = 15 * 60_000;
+/** An early show stays on offer this long. */
+export const EARLY_SHOW_MS = 45 * 60_000;
+const LATE_GAME_MINUTE = 19 * 60;
+const LATE_GAME_SHOW_MINUTE = 18 * 60 + 45;
+
+/** Minutes past midnight on that clock. */
+export function minuteOfDay(timeZone: string, at: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
+  const part = (type: string) => Number(parts.find(item => item.type === type)?.value);
+  return part("hour") * 60 + part("minute");
+}
+
+/** When this game's show opens, if that's early; null for the usual fifteen minutes. */
+export function earlyShowAt(at: number, showAt: string | null | undefined, timeZone: string): number | null {
+  const day = dateInMaintenanceTimeZone(timeZone, new Date(at));
+  const chosen = showAt ? Date.parse(showAt) : Number.NaN;
+  // Another day's, or after the start: not a time for this game, so as if none was sent.
+  if (Number.isFinite(chosen) && chosen <= at && dateInMaintenanceTimeZone(timeZone, new Date(chosen)) === day) {
+    return chosen < at - USUAL_LEAD_MS ? chosen : null;
+  }
+  const minute = minuteOfDay(timeZone, at);
+  if (minute < LATE_GAME_MINUTE) return null;
+  // Back from the start by the clock's own minutes: no clock changes between 6:45 PM and midnight.
+  const opens = Math.floor(at / 60_000) * 60_000 - (minute - LATE_GAME_SHOW_MINUTE) * 60_000;
+  return opens < at - USUAL_LEAD_MS ? opens : null;
+}
+
+interface ShowWindow<T> { game: T; from: number; until: number; early: boolean }
+
+/**
+ * When each game's show is on offer. The screen has one game's button at a time, so early shows
+ * take turns: two late games would both open at 6:45, and the one that starts first goes first,
+ * then the other opens as that one's time ends.
+ */
+function openWindows<T extends { at: number; showAt?: string | null }>(games: readonly T[], timeZone: string): Array<ShowWindow<T>> {
+  const windows = games.map(game => {
+    const early = earlyShowAt(game.at, game.showAt, timeZone);
+    return { game, from: early ?? game.at - USUAL_LEAD_MS, until: early === null ? game.at : Math.min(game.at, early + EARLY_SHOW_MS), early: early !== null };
+  });
+  let free = Number.NEGATIVE_INFINITY;
+  for (const window of windows.filter(entry => entry.early).sort((a, b) => a.from - b.from || a.game.at - b.game.at)) {
+    window.from = Math.min(Math.max(window.from, free), window.game.at);
+    window.until = Math.min(window.game.at, window.from + EARLY_SHOW_MS);
+    free = window.until;
+  }
+  return windows;
+}
 
 /**
  * Today's next game (household's day, `timeZone`) that hasn't started, for a team in `teams`,
- * that no other family event covers. Null when there's none.
+ * that no other family event covers. Null when there's none. With several, the one whose show is
+ * open now (a usual one before an early one, which has longer), else the one whose show opens next.
  *
  * A game that started in the last two hours still counts when merging copies of the same game,
  * so once it starts, a copy of it ("Wolves watch party" at 7:30, "Wolves game" at the TV's 7:10)
@@ -287,7 +363,7 @@ export function gameToday(input: {
   const today = dateInMaintenanceTimeZone(input.timeZone, input.now);
   const nowMs = input.now.getTime();
   /** Whose time wins for one game: a supplied show's (checked for this very game), a schedule's, the family's. */
-  interface Found extends TeamMatch { at: number; source: 0 | 1 | 2 }
+  interface Found extends TeamMatch { at: number; source: 0 | 1 | 2; showAt?: string | null }
   const found: Found[] = [];
   // Today's, and kept up to two hours after the start, only so later copies of the same game merge into it.
   const counts = (at: number) => Number.isFinite(at) && at > nowMs - SAME_GAME_MS
@@ -308,7 +384,7 @@ export function gameToday(input: {
       const group = groups.find(entry => entry.short === game.team);
       // A team taken out of Settings since takes its supplied games with it.
       if (!group || !counts(at)) continue;
-      found.push({ short: group.short, sport: game.sport, order: group.order, at, source: 2, ...(group.vikings && game.sport === "football" ? { vikings: true as const } : {}) });
+      found.push({ short: group.short, sport: game.sport, order: group.order, at, source: 2, showAt: game.showAt, ...(group.vikings && game.sport === "football" ? { vikings: true as const } : {}) });
     }
   }
   if (found.length === 0) return null;
@@ -331,9 +407,16 @@ export function gameToday(input: {
   const home = (at: number) => !out.some(span => span.start <= at && at < span.end);
 
   // Only a game still ahead: one that started (with any copies merged into it) is over for the chant.
-  const next = games.filter(game => game.at > nowMs && home(game.at)).sort((a, b) => a.at - b.at || a.order - b.order)[0];
-  if (!next) return null;
+  const ahead = openWindows(games.filter(game => home(game.at)), input.timeZone).filter(entry => entry.game.at > nowMs)
+    .sort((a, b) => a.game.at - b.game.at || a.game.order - b.game.order);
+  const open = ahead.filter(entry => entry.from <= nowMs && nowMs < entry.until);
+  const window = open.find(entry => !entry.early) ?? open[0]
+    ?? ahead.filter(entry => entry.from > nowMs).sort((a, b) => a.from - b.from)[0] ?? ahead[0];
+  if (!window) return null;
+  const next = window.game;
   // "Skol!" only under the hype cheers' rule: the NFL's months (the household's), and only for the Vikings' own game.
   const skol = next.vikings === true && leaguesInSeasonInMonth(Number(today.slice(5, 7)) - 1).has("nfl");
-  return { teamShort: next.short, sport: next.sport, startsAt: new Date(next.at).toISOString(), ...(skol ? { skol: true as const } : {}) };
+  return { teamShort: next.short, sport: next.sport, startsAt: new Date(next.at).toISOString(),
+    ...(window.early ? { showAt: new Date(window.from).toISOString(), showUntil: new Date(window.until).toISOString() } : {}),
+    ...(skol ? { skol: true as const } : {}) };
 }

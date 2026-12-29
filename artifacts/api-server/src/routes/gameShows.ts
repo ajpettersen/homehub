@@ -3,8 +3,9 @@ import { db } from "@workspace/db";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { gameChantOn } from "../lib/gameChant";
-import { GameShowsNeedMigration, SHOWS_AHEAD_MAX, deleteGameShow, getGameShow, listGameShows, putGameShow } from "../lib/gameShows";
+import { GameShowsNeedMigration, SHOWS_AHEAD_MAX, ShowTimeNeedsMigration, deleteGameShow, getGameShow, listGameShows, putGameShow } from "../lib/gameShows";
 import { SHOW_ID_RULE, cleanShowId, parseGameShow, sameShow, showSeconds, type GameShow } from "../lib/gameShowRules";
+import { householdZones } from "../lib/householdClock";
 import { getTickerSettings } from "../lib/kioskTickerSettings";
 import { MODERATION_MODEL } from "../lib/voiceAi";
 import { GAME_SHOW_WRITE_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
@@ -19,6 +20,10 @@ const router = Router();
 function failed(req: { log: { error: (obj: unknown, msg: string) => void } }, res: Response, err: unknown, what: string) {
   if (err instanceof GameShowsNeedMigration) {
     res.status(503).json({ error: "Pregame shows aren't switched on yet (migration 0159). Try again after HomeHub's next update." });
+    return;
+  }
+  if (err instanceof ShowTimeNeedsMigration) {
+    res.status(503).json({ error: "showAt isn't switched on yet (migration 0163), so nothing was saved. Send the show without showAt, or try again after HomeHub's next update." });
     return;
   }
   req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, what);
@@ -74,7 +79,9 @@ router.put("/game-shows/:id", async (req, res) => {
       res.status(409).json({ error: "Games are off on the wall screen: turn on Sports and pick a team in Settings → Wall screen → Verse of the day." });
       return;
     }
-    const parsed = parseGameShow(req.body, settings.teams, new Date());
+    // Only showAt needs the household's clock. "UTC" is what an unset one reads as: not known.
+    const zone = (req.body as { showAt?: unknown } | undefined)?.showAt ? (await householdZones([scope.householdId])).get(scope.householdId) : undefined;
+    const parsed = parseGameShow(req.body, settings.teams, new Date(), zone && zone !== "UTC" ? zone : null);
     if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;
