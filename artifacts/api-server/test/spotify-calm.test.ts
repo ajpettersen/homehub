@@ -13,7 +13,7 @@ let ahead = 0;
 Date.now = () => realNow() + ahead;
 const pass = (ms: number) => { ahead += ms; };
 
-const { MUSIC_POLL, calmForScreen, forgetMusicCache, forgetPlayerCache, getMusicState, runMusicCommand } = await import("../src/lib/kioskMusic");
+const { MUSIC_POLL, calmForScreen, forgetMusicCache, forgetPlayerCache, getMusicState, runMusicCommand, spotifyPausedHere } = await import("../src/lib/kioskMusic");
 const { musicPoll } = await import("../src/lib/kioskMusicPoll");
 const { controlPlayback, controlPlaybackIn, pickPlaybackSource } = await import("../src/lib/musicControl");
 const { cleanRelayGroups, forgetRelayGroups, noteRelayGroups } = await import("../src/lib/sonosRelayNowPlaying");
@@ -369,6 +369,78 @@ await test("one account's own player limit: its commands wait, and nobody's read
   pass(30_000);
   await runMusicCommand(1, { kind: "next" }, config, store);
   assert.equal(count("POST /me/player/next"), 3);
+});
+
+await test("one account's limit of a day: a tap still gets another try within five minutes", async () => {
+  await kitchen();
+  state.refuse = 1; state.retryAfter = 86_400; state.refuseReason = "RATE_LIMITED"; state.refuseOnly = (method: string) => method !== "GET";
+  await assert.rejects(runMusicCommand(1, { kind: "next" }, config, store), isLimited);
+  assert.equal(spotifyWaitMs(1, "command"), 5 * 60_000);
+  pass(5 * 60_000 + 1);
+  await controlPlayback(1, { kind: "pause" }, deps);
+  assert.equal(count("PUT /me/player/pause"), 1);
+});
+
+await test("one account's refusal starts the 'it's over' count again", async () => {
+  await kitchen(); await limit(7_200);
+  const volume = () => runMusicCommand(1, { kind: "volume", percent: 30 }, config, store);
+  for (let i = 0; i < 3; i++) { await volume(); pass(50_000); }
+  Object.assign(state, { refuseReason: "RATE_LIMITED", retryAfter: 1, refuseOnly: null });
+  await assert.rejects(volume(), isLimited);
+  state.refuseOnly = (method: string) => method === "GET";
+  pass(40_000);
+  await volume();
+  assert.ok(spotifyLimited(), "over three minutes since the first one that worked, but one was refused since");
+  for (let i = 0; i < 4; i++) { pass(50_000); await volume(); }
+  assert.ok(!spotifyLimited());
+});
+
+await test("one household gets half of the shared tries, so another's tap still goes out", async () => {
+  await kitchen(); await limit(3_600);
+  let sent = 0;
+  for (let i = 0; i < 9; i++) await runMusicCommand(1, { kind: "volume", percent: 30 }, config, store).then(() => { sent++; }, error => assert.ok(isLimited(error)));
+  assert.equal(sent, 6);
+  // Household 2 has no token yet: its refresh is one of its tries too.
+  await runMusicCommand(2, { kind: "pause" }, config, store);
+  assert.equal(count("PUT /me/player/pause"), 1);
+  pass(30_001);
+  await runMusicCommand(1, { kind: "volume", percent: 30 }, config, store);
+});
+
+await test("limited, after HomeHub paused Spotify: Play, Next and volume go there, not to a group paused on Sonos", async () => {
+  const room = { id: "R1", name: "Den" };
+  const sonos = (playback: string) => ({ rooms: [room], groups: [{ id: "G1", coordinatorId: "R1", roomIds: ["R1"], playback, volume: 30, nowPlaying: { title: "Old" } }] }) as never;
+  const toSonos = { via: "sonos", roomId: "R1", groupId: "G1" };
+  const where = async (control: Parameters<typeof pickPlaybackSource>[0], playback = "paused") =>
+    pickPlaybackSource(control, { ...await getMusicState(1, config, store), pausedHere: spotifyPausedHere(1) }, sonos(playback), ["R1"]);
+  await kitchen(); await limit(3_600);
+  assert.deepEqual(await where({ kind: "play" }), toSonos, "nothing paused from here: as always");
+  await controlPlayback(1, { kind: "pause" }, deps);
+  for (const control of [{ kind: "play" }, { kind: "next" }, { kind: "volume", percent: 20 }] as const) assert.deepEqual(await where(control), { via: "spotify" }, control.kind);
+  assert.deepEqual(await where({ kind: "volume", percent: 20 }, "playing"), toSonos, "a group playing still comes first");
+  await controlPlayback(1, { kind: "volume", percent: 20 }, deps);
+  assert.deepEqual(await where({ kind: "play" }), { via: "spotify" }, "a volume in between changes nothing");
+  noteMusicChanged(1); // a Sonos command since
+  assert.deepEqual(await where({ kind: "play" }), toSonos);
+  await controlPlaybackIn(1, { roomIds: ["R9"], roomNames: ["Kitchen"] }, { kind: "pause" }, deps);
+  assert.deepEqual(await where({ kind: "play" }), toSonos, "the gym's own Pause is the gym's");
+  // Spotify can be asked: its own answer decides, as before.
+  await controlPlayback(1, { kind: "pause" }, deps); resetSpotifyLimit(); state.refuse = 0; state.player = null;
+  assert.deepEqual(await where({ kind: "play" }), toSonos);
+});
+
+await test("a slow command that finishes after something newer doesn't bring the old song back", async () => {
+  for (const newer of [() => runMusicCommand(1, { kind: "next" }, config, store), () => noteMusicChanged(1)]) {
+    fresh(); await kitchen(); await limit(3_600);
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    state.hold = (path: string) => (path === "/me/player/volume" ? held : null);
+    const slow = runMusicCommand(1, { kind: "volume", percent: 25 }, config, store);
+    while (!count("PUT /me/player/volume")) await new Promise(resolve => setTimeout(resolve, 5));
+    await newer();
+    release(); await slow;
+    assert.equal((await screen()).nowPlaying, null);
+  }
 });
 
 await test("another account connected while a look is under way: the old one's song and speakers aren't kept", async () => {

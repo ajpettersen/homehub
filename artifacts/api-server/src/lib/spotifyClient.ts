@@ -202,7 +202,7 @@ async function timedFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 async function tokenRequest(config: SpotifyAppConfig, params: Record<string, string>, householdId = 0, lane: SpotifyLane = "command"): Promise<SpotifyTokens> {
-  countSpotifyRequest("token");
+  countSpotifyRequest("token", householdId);
   const response = await timedFetch(`${ACCOUNTS_URL}/api/token`, {
     method: "POST",
     headers: {
@@ -398,11 +398,14 @@ export function parsePlaylists(body: unknown, limit = 12): MusicPlaylist[] {
 
 /** Where the refresh token lives (the database in the app; a fake in tests). */
 export interface SpotifyTokenStore {
-  /** `spotifyUserId`: the connected account's id, to tell its own playlists from others'. */
-  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; spotifyUserId?: string | null } | null>;
+  /**
+   * `spotifyUserId`: the connected account's id, to tell its own playlists from others'.
+   * `version` identifies the stored login; writes back pass it, so they never touch a newer connection.
+   */
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; spotifyUserId?: string | null; version?: unknown } | null>;
   /** Called when Spotify rotates the refresh token. */
-  saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
-  markNeedsReconnect(householdId: number): Promise<void>;
+  saveRefreshToken(householdId: number, refreshToken: string, version?: unknown): Promise<void>;
+  markNeedsReconnect(householdId: number, version?: unknown): Promise<void>;
 }
 
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();
@@ -454,15 +457,17 @@ async function accessTokenFor(householdId: number, config: SpotifyAppConfig, sto
     try {
       waitOutLimit(householdId, lane);
       const tokens = await refreshAccessToken(config, stored.refreshToken, householdId, lane);
-      // Another account was connected (or this one removed) meanwhile: these tokens are the old one's.
-      if (!current()) throw new SpotifyError("unavailable", "The Spotify connection changed meanwhile");
+      // First of all, so a rotated token is never lost. The store saves it only over the login this refresh
+      // loaded: another account connected meanwhile keeps its own.
       if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
-        await store.saveRefreshToken(householdId, tokens.refreshToken);
+        await store.saveRefreshToken(householdId, tokens.refreshToken, stored.version);
       }
+      // Another account was connected (or this one removed) meanwhile: this access token is the old one's.
+      if (!current()) throw new SpotifyError("unavailable", "The Spotify connection changed meanwhile");
       accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
       return tokens.accessToken;
     } catch (error) {
-      if (error instanceof SpotifyError && error.problem === "reconnect" && current()) await store.markNeedsReconnect(householdId);
+      if (error instanceof SpotifyError && error.problem === "reconnect" && current()) await store.markNeedsReconnect(householdId, stored.version);
       throw error;
     }
   })();
@@ -481,7 +486,7 @@ export interface SpotifySession {
 
 /** `lane`: who is asking, for when Spotify's limit is on (lib/spotifyLimit.ts). Anything nobody asked for is "background". */
 export function spotifySession(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore, lane: SpotifyLane = "background"): SpotifySession {
-  const send = async (method: string, path: string, body: unknown, token: string) => (countSpotifyRequest(spotifyRequestKind(method, path)), timedFetch(`${API_URL}${path}`, {
+  const send = async (method: string, path: string, body: unknown, token: string) => (countSpotifyRequest(spotifyRequestKind(method, path), householdId), timedFetch(`${API_URL}${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,

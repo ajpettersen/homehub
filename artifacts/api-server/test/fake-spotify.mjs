@@ -41,7 +41,7 @@ export function createFakeSpotifyState() {
     refuseOnly: null,
     /** The 429's `reason`, as Spotify's player errors carry one. */
     refuseReason: null,
-    /** Path → a promise the answer waits for (or null): a slow one. A refusal never waits. */
+    /** Path → a promise the answer waits for (or null): a slow one. A refusal never waits. Second argument: the method. */
     hold: null,
     /** Answer this HTTP status to everything instead (an outage). */
     down: null,
@@ -93,7 +93,7 @@ export function handleFakeSpotify(state) {
         res.writeHead(429, { "Content-Type": "application/json", ...(state.retryAfter === null ? {} : { "Retry-After": String(state.retryAfter) }) });
         return res.end(JSON.stringify({ error: { status: 429, message: "API rate limit exceeded", ...(state.refuseReason ? { reason: state.refuseReason } : {}) } }));
       }
-      await state.hold?.(path);
+      await state.hold?.(path, req.method);
       if (req.method === "GET" && path === "/search") {
         return json(res, 200, search(state, url.searchParams.get("q") ?? "", (url.searchParams.get("type") ?? "").split(",")));
       }

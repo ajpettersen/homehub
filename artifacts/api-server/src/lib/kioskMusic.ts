@@ -168,7 +168,7 @@ export function forgetMusicCache(householdId: number): void {
   playlistCache.delete(householdId);
   playlistFailures.delete(householdId);
   playlistLoads.delete(householdId);
-  for (const kept of [playerLooks, speakerLooks, lastPlayer, lastSpeakers]) kept.delete(householdId);
+  for (const kept of [playerLooks, speakerLooks, lastPlayer, lastSpeakers, pausedAtChange]) kept.delete(householdId);
   connections.set(householdId, connectionOf(householdId) + 1);
   forgetMusicChanges(householdId);
   commandTimes.delete(householdId);
@@ -394,6 +394,24 @@ function noteCommandShown(householdId: number, command: MusicCommand, before: Re
   }
 }
 
+/** The music change of a Pause HomeHub sent Spotify, moved along by Spotify controls since (noteSpotifyPaused). */
+const pausedAtChange = new Map<number, number>();
+
+/**
+ * Whether the music last touched here is Spotify's, paused by HomeHub: nothing played, moved or was controlled
+ * elsewhere since. While Spotify can't be asked, that's where the next control belongs (lib/musicControl.ts).
+ */
+export function spotifyPausedHere(householdId: number): boolean {
+  return pausedAtChange.get(householdId) === lastMusicChange(householdId).count;
+}
+
+/** After noteMusicChanged for `command`; `was`: spotifyPausedHere from just before it. */
+function noteSpotifyPaused(householdId: number, command: MusicCommand, was: boolean): void {
+  const elsewhere = "onDevice" in command && !!command.onDevice; // one place's own speaker (the gym's)
+  const starts = command.kind === "play_item" || command.kind === "transfer" || (command.kind === "play" && (!!command.playlistId || !!command.deviceId));
+  if (elsewhere ? was : command.kind === "pause" || (was && !starts)) pausedAtChange.set(householdId, lastMusicChange(householdId).count);
+}
+
 /** The last look, while Spotify asked for a break and it's still worth showing. */
 function standIn(householdId: number): LastLook {
   const now = Date.now();
@@ -583,7 +601,7 @@ function onDevice(deviceId: string | undefined, separator: "?" | "&"): string {
 export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
   takeCommandSlot(householdId);
   const now = Date.now();
-  const before = currentPlayer(householdId);
+  const connection = connectionOf(householdId);
 
   const session = spotifySession(householdId, config, store, "command");
   switch (command.kind) {
@@ -635,10 +653,16 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}${onDevice(command.onDevice, "&")}`);
       break;
   }
+  // Another account was connected meanwhile: this was the old one's.
+  if (connectionOf(householdId) !== connection) return;
+  // What's known now, not when the command left: something newer may have changed the music while it was under way.
+  const before = currentPlayer(householdId);
+  const wasPausedHere = spotifyPausedHere(householdId);
   // It worked: show that for a few seconds even if Spotify's next answer is from before it (lib/playbackHold.ts).
   if (command.kind === "pause") holdSpotifyPlayback(householdId, false);
   else if (command.kind === "play" || command.kind === "play_item" || command.kind === "transfer") holdSpotifyPlayback(householdId, true);
   // The next look at the player should show the change, not a cached copy.
   noteMusicChanged(householdId, { speakers: command.kind === "play" || command.kind === "play_item" || command.kind === "transfer" });
   noteCommandShown(householdId, command, before);
+  noteSpotifyPaused(householdId, command, wasPausedHere);
 }

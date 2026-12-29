@@ -1,4 +1,4 @@
-import { forgetPlayerCache, getMusicState, runMusicCommand, type LastLook, type MusicCommand, type MusicState } from "./kioskMusic";
+import { forgetPlayerCache, getMusicState, runMusicCommand, spotifyPausedHere, type LastLook, type MusicCommand, type MusicState } from "./kioskMusic";
 import { lastSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosStateCache, getSonosState, runSonosCommand, type SonosCommand, type SonosGroupState, type SonosState } from "./kioskSonos";
 import { SonosError, type PlayModes, type SonosAppConfig, type SonosRoom, type SonosTokenStore } from "./sonosClient";
@@ -35,8 +35,11 @@ export type ControlResult = PlaybackSource & { playModes?: PlayModes };
 
 const NO_MODES: PlayModes = { shuffle: false, repeat: "off" };
 
-/** `lastLook` set: Spotify couldn't be asked (its limit is on), so whether it plays, and where, isn't known. */
-type SpotifyView = (Pick<MusicState, "nowPlaying" | "speakers"> & { lastLook?: LastLook | null }) | null;
+/**
+ * `lastLook` set: Spotify couldn't be asked (its limit is on), so whether it plays, and where, isn't known.
+ * `pausedHere`: HomeHub paused Spotify itself, and nothing else was played or controlled since.
+ */
+type SpotifyView = (Pick<MusicState, "nowPlaying" | "speakers"> & { lastLook?: LastLook | null; pausedHere?: boolean }) | null;
 type SonosView = Pick<SonosState, "rooms" | "groups"> | null;
 
 /** "Kitchen + 1" is Spotify's name for the Kitchen leading a Sonos group. */
@@ -89,8 +92,9 @@ export function pickPlaybackSourceWhy(control: PlaybackControl, spotify: Spotify
     return toSonos(group, "playing_group");
   }
 
-  // Nothing playing on Sonos, and Spotify can't be asked: if anything plays, it's Spotify, so a Pause goes there.
-  if (control.kind === "pause" && spotify?.lastLook) return toSpotify("spotify");
+  // Nothing playing on Sonos, and Spotify can't be asked: if anything plays, it's Spotify, so a Pause goes there. And after
+  // HomeHub's own Pause there, so does what follows: not to some group on Sonos that was paused before it.
+  if (spotify?.lastLook && (control.kind === "pause" || spotify.pausedHere)) return toSpotify("spotify");
 
   // Nothing playing on Sonos. The group last played or paused here wins over a paused Spotify session on another
   // device (that session is often hours old); with no such group, a session paused elsewhere is resumed there.
@@ -147,7 +151,7 @@ async function readStates(householdId: number, deps: ControlDeps) {
   return Promise.all([
     deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store, { speakersMs: SPEAKERS_OK_MS })
       // Spotify asked for a break: what's on isn't known (`lastLook`), and the control itself may still try.
-      .then(state => (state.error && state.error.problem !== "rate_limited" ? null : state), () => null) : null,
+      .then(state => (state.error && state.error.problem !== "rate_limited" ? null : { ...state, pausedHere: spotifyPausedHere(householdId) }), () => null) : null,
     deps.sonos ? getSonosState(householdId, deps.sonos.config, deps.sonos.store).then(state => (state.error && !standsIn(state) ? null : state), () => null) : null,
   ] as const);
 }

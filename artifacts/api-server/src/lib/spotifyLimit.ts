@@ -14,7 +14,8 @@
 // (spotifyEasingIn). If Spotify then refuses, its next word is kept to the end.
 //
 // A person's player command can also be refused for that one account ("too
-// many plays in a row"): that household's commands wait, nobody else does.
+// many plays in a row"): that household's commands wait (a few minutes at most, so a tap always gets
+// another try), nobody else does.
 //
 // Memory only: after a restart the first request learns the limit again.
 // What's counted and logged is numbers only.
@@ -36,6 +37,8 @@ const TRY_AGAIN_MS = 5_000;
 const TRY_AGAIN_MAX_MS = 5 * 60_000;
 /** While limited, people's requests from every household together: at most this many in WINDOW_MS. */
 const TRIES_TOGETHER = 12;
+/** And at most this many of them from one household, so it can't use up everyone's. */
+const TRIES_EACH = 6;
 /** People's requests that worked while limited, this many over this long: the limit is over. */
 const OVER_AFTER_MS = 3 * 60_000;
 const OVER_AFTER_REQUESTS = 3;
@@ -49,7 +52,7 @@ let inARow = 0;
 const tries = new Map<string, { nextAt: number; refused: number; own: boolean }>();
 const tryKey = (householdId: number, lane: SpotifyLane) => `${householdId}:${lane}`;
 /** When people's requests went out while limited. */
-let sentWhileLimited: number[] = [];
+let sentWhileLimited: Array<{ at: number; householdId: number }> = [];
 /** People's requests that worked since the limit started, or since one was last refused. */
 let worked: { since: number; count: number } | null = null;
 /** Polling again before Spotify's own wait is over: slowly, until then. */
@@ -85,8 +88,10 @@ export function spotifyWaitMs(householdId: number, lane: SpotifyLane, now = Date
   const own = tried?.own ? Math.max(0, tried.nextAt - now) : 0;
   if (until <= now) return own;
   if (lane === "background") return until - now;
-  sentWhileLimited = sentWhileLimited.filter(at => now - at < WINDOW_MS);
-  const together = sentWhileLimited.length >= TRIES_TOGETHER ? sentWhileLimited[0] + WINDOW_MS - now : 0;
+  sentWhileLimited = sentWhileLimited.filter(sent => now - sent.at < WINDOW_MS);
+  // Full: until enough of them are over 30 seconds old.
+  const room = (sent: typeof sentWhileLimited, most: number) => (sent.length >= most ? sent[sent.length - most].at + WINDOW_MS - now : 0);
+  const together = Math.max(room(sentWhileLimited, TRIES_TOGETHER), room(sentWhileLimited.filter(sent => sent.householdId === householdId), TRIES_EACH));
   return Math.max(own, together, Math.min(until, tried?.nextAt ?? 0) - now, 0);
 }
 
@@ -110,9 +115,11 @@ export function noteSpotifyLimited(householdId: number, lane: SpotifyLane, retry
   if (lane !== "background") {
     const refused = (tries.get(tryKey(householdId, lane))?.refused ?? 0) + 1;
     const next = Math.min(TRY_AGAIN_MAX_MS, TRY_AGAIN_MS * 2 ** Math.min(10, refused - 1));
-    tries.set(tryKey(householdId, lane), { refused, own, nextAt: now + (own ? Math.max(next, retryAfterMs ?? 0) : next) });
+    tries.set(tryKey(householdId, lane), { refused, own, nextAt: now + (own ? Math.min(TRY_AGAIN_MAX_MS, Math.max(next, retryAfterMs ?? 0)) : next) });
   }
   if (own) {
+    // Refused all the same: the count of requests that worked starts again.
+    worked = null;
     report({ event: "spotify_limited", scope: "account", lane, waitSeconds: Math.round(spotifyWaitMs(householdId, lane, now) / 1000), requestsLast30s: recent(now).length });
     return;
   }
@@ -173,10 +180,10 @@ export function spotifyRequestKind(method: string, path: string): SpotifyRequest
   return "other";
 }
 
-/** One request is going to Spotify. Once an hour the last hour's counts are logged. */
-export function countSpotifyRequest(kind: SpotifyRequestKind, now = Date.now()): void {
+/** One request is going to Spotify, for this household. Once an hour the last hour's counts are logged. */
+export function countSpotifyRequest(kind: SpotifyRequestKind, householdId: number, now = Date.now()): void {
   recent(now).push(now);
-  if (until > now) sentWhileLimited.push(now);
+  if (until > now) sentWhileLimited.push({ at: now, householdId });
   if (hour && now - hour.since >= REPORT_EVERY_MS) {
     const counts = hour.counts;
     report({ event: "spotify_requests", minutes: Math.round((now - hour.since) / 60_000), total: Object.values(counts).reduce((sum, count) => sum + count, 0), ...counts });

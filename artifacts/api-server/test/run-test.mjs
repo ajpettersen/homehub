@@ -135,6 +135,7 @@ const allowedTests = new Set([
     "music-play-matrix.test.ts",
     "music-control.test.ts",
   "spotify-calm.test.ts",
+  "spotify-connection.integration.ts",
     "household-playlists.test.ts",
     "relay-now-playing.test.ts",
     "sonos-favorites.test.ts",
