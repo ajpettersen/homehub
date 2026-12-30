@@ -3,15 +3,16 @@
 // Back returns to everyone's (KioskGymWorkouts.tsx).
 
 import type { ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Maximize2 } from "lucide-react";
 
-/** The part of a card's top line that isn't another button. Nothing to open (one card on the page): only its words. */
+/** The part of a card's top line that isn't another button, with the sign that it opens. Nothing to open (one card on the page): only its words. */
 export function OpenBig({ label, onOpen, className = "", children }: { label: string; onOpen?: () => void; className?: string; children: ReactNode }) {
-  const look = `flex min-h-11 w-full min-w-0 flex-1 items-center text-left ${className}`;
+  const look = `flex min-h-11 w-full min-w-0 flex-1 items-center gap-1.5 text-left ${className}`;
   if (!onOpen) return <div className={look}><div className="min-w-0 flex-1">{children}</div></div>;
   return (
     <button type="button" onClick={onOpen} aria-label={`${label}: fill the screen`} data-testid="gym-open-big" className={`${look} rounded-xl active:bg-muted/40`}>
       <span className="block min-w-0 flex-1">{children}</span>
+      <Maximize2 className="h-4 w-4 shrink-0 text-foreground/60" aria-hidden />
     </button>
   );
 }

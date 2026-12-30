@@ -106,7 +106,7 @@ export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, c
   /** One of the parents' small cards, with the kids' whole workouts taking the rest. */
   const beside = (card: ReactNode) => (
     <div ref={areaRef} className={`flex h-full min-h-0 min-w-0 gap-1.5 ${upright ? "flex-col" : ""}`}>
-      <div className={`flex shrink-0 gap-1.5 ${upright ? "h-[4.5rem] flex-row-reverse items-center" : "w-[7.5rem] flex-col"}`}>{card}{bar}</div>
+      <div className={`flex shrink-0 gap-1.5 ${upright ? "h-[4.5rem] flex-row-reverse items-center" : "w-[7.5rem] flex-col"}`}>{card}{upright ? <div className="w-2/5 shrink-0">{bar}</div> : bar}</div>
       {shownKids.length > 0 && <KioskGymCards parents={null} kids={shownKids} onKidSet={onKidSet} onOpen={several ? onOpen : undefined} />}
     </div>
   );
@@ -156,7 +156,7 @@ function SideCard({ onOpen, label, testId, icon, title, text, upright, done = fa
   return (
     <button type="button" onClick={onOpen} aria-label={label} data-testid={testId}
       className={`flex items-center justify-center gap-3 rounded-2xl px-2 text-center ${upright ? "h-full flex-1" : "min-h-0 flex-1 flex-col"} active:bg-muted/40 ${GLASS}`}>
-      <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${done ? "bg-emerald-600 text-white" : "bg-primary/12 text-primary"}`}>{icon}</span>
+      <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${done ? "bg-emerald-600 text-white" : "bg-primary/12 text-primary"}`}>{icon}</span>
       <span className="break-words text-lg font-semibold leading-tight">{title}</span>
       <span className={`break-words ${QUIET} ${KIOSK_TEXT.meta}`}>{text}</span>
     </button>

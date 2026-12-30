@@ -281,7 +281,8 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
   // On the workouts the bar is a few small buttons in the corner (owner, 2026-12-29: the exercises as large as they can
   // be), and only what goes somewhere: the one kind of workout there is needs no button of its own.
   const smallBar = tab === "workouts" && (state.locked ? kids.length > 0 : !!state.today);
-  const small = "flex h-11 min-w-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-sm font-semibold";
+  // Words that wouldn't fit beside each other (the narrow column by a finished or locked workout) go under each other.
+  const small = `flex h-11 ${kinds.length > 1 ? "min-w-11" : "min-w-fit"} flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-sm font-semibold`;
   const corner = (
     <nav className="flex w-full shrink-0 flex-wrap gap-1" aria-label="Screens" data-testid="gym-corner-bar">
       {tabs.filter(place => kinds.length > 1 || place.id === "music").map(({ id, label, Icon }) => (
@@ -289,7 +290,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           className={`${small} ${active === id ? "bg-primary text-primary-foreground" : `text-foreground/80 ${GLASS}`}`}><Icon className="h-5 w-5 shrink-0" aria-hidden />{kinds.length > 1 ? null : label}</button>
       ))}
       {state.pinSet && !state.locked && <button type="button" onClick={lock} aria-label="Lock the workouts" className={`${small} text-foreground/80 ${GLASS}`}><Lock className="h-5 w-5 shrink-0" aria-hidden />{kinds.length > 1 ? null : "Lock"}</button>}
-      {exit && <button type="button" onClick={exit} aria-label="Exit the gym screen" data-testid="kiosk-exit-button" className={`${small} text-foreground/80 ${GLASS}`}><LogOut className="h-5 w-5 shrink-0" aria-hidden /></button>}
+      {exit && <button type="button" onClick={exit} aria-label="Exit the gym screen" data-testid="kiosk-exit-button" className={`${small} min-w-11! text-foreground/80 ${GLASS}`}><LogOut className="h-5 w-5 shrink-0" aria-hidden /></button>}
     </nav>
   );
   const lockButton = state.pinSet && !state.locked ? (

@@ -120,8 +120,8 @@ function useKidSetTap(workout: GymKidWorkout, onSet: OnKidSet) {
 }
 
 /** The line over the game at the end, in place of the sets' exercises. */
-export function KidGameLine() {
-  return <p className="shrink-0 pt-1 text-sm font-semibold leading-snug text-foreground/85">Last one! Play it once, then tap the trophy.</p>;
+export function KidGameLine({ big }: { big: boolean }) {
+  return <p className={`shrink-0 font-semibold leading-snug text-foreground/85 ${big ? "py-1.5 text-2xl" : "pt-1 text-lg"}`}>Last one! Play it once, then tap the trophy.</p>;
 }
 
 /** Set buttons, px: drawn this narrow at least, with what a finger needs around them (TAP_REACH). */
@@ -130,11 +130,11 @@ const SET_HEIGHT = 44;
 const SET_GAP = 3;
 /**
  * Only two sets ever take a tap: the next, and the last one done (to take it back). Each reaches over its neighbour that
- * takes none, away from the other, so both are a finger wide however narrow they're drawn.
+ * takes none, away from the other, so both are a finger wide however narrow they're drawn. Never up: the name above them opens the card.
  */
 const TAP_REACH: Partial<Record<SetLook, string>> = {
-  next: "z-10 before:absolute before:-bottom-0.5 before:-right-[18px] before:-top-1 before:left-0 before:content-['']",
-  undo: "z-10 before:absolute before:-bottom-0.5 before:-left-[18px] before:-top-1 before:right-0 before:content-['']",
+  next: "z-10 before:absolute before:-bottom-0.5 before:-right-[18px] before:top-0 before:left-0 before:content-['']",
+  undo: "z-10 before:absolute before:-bottom-0.5 before:-left-[18px] before:top-0 before:right-0 before:content-['']",
 };
 
 /** A kid's sets on one line. A workout that ends in a game has a trophy after its sets. One size in every state. */

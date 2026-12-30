@@ -169,7 +169,7 @@ export function KioskGymCards({ parents, kids, onKidSet, onOpen, big = false, fo
     if (!fits && per > 1) setPaged({ content, per: Math.min(per - 1, Math.ceil(per * 0.7)) });
   }, [fits, per, content]);
   return (
-    <div ref={ref} className="grid h-full min-h-0 min-w-0 flex-1 gap-1.5 tracking-[-0.01em]" data-testid="gym-cards"
+    <div ref={ref} className="grid h-full min-h-0 min-w-0 flex-1 gap-1.5" data-testid="gym-cards"
       style={{ "--gym-row": longest <= ROW_TAP_ROWS ? `${ROW_TAP}px` : "0px", "--gym-pad": `${alone ? ROW_PAD_BIG : ROW_PAD}em` } as CSSProperties}>
       {parents && (
         <div className="flex min-h-0 min-w-0 flex-col gap-1.5">
@@ -199,7 +199,7 @@ const KidCard = memo(function KidCard({ workout, label, per, onKidSet, onOpen, b
       // Done: the ring is drawn inside the card, since the screen's <main> clips anything above its top edge.
       className={`relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl px-2 ${GLASS} ${workout.finished ? "ring-2 ring-inset ring-emerald-500/50" : ""}`}>
       <KidCardHeader workout={card} label={label} onSet={onKidSet} onOpen={onOpen} big={big} />
-      {atEndGame(card) && <KidGameLine />}
+      {atEndGame(card) && <KidGameLine big={big} />}
       <GymList per={per} title={label}>
         {card.exercises.length === 0 ? <KidNoExercises /> : card.exercises.map(exercise => <KidExerciseRow key={exercise.id} workout={card} exercise={exercise} />)}
       </GymList>
@@ -217,7 +217,7 @@ export function GymList({ per, title, children }: { per: number; title: string; 
   const Icon = last ? ChevronLeft : ChevronRight;
   return (
     <>
-      <ol className="grid min-h-0 min-w-0 flex-1 grid-flow-col content-start gap-x-4 overflow-hidden" data-fit-box data-testid="gym-exercises" data-pages={pages}>
+      <ol className="grid min-h-0 min-w-0 flex-1 grid-flow-col content-start gap-x-4 overflow-hidden tracking-[-0.01em]" data-fit-box data-testid="gym-exercises" data-pages={pages}>
         {rows.slice(at * per, (at + 1) * per)}
       </ol>
       {pages > 1 && (

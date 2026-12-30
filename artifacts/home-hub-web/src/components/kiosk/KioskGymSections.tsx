@@ -8,7 +8,7 @@
 // ahead. An exercise's notes are a tap on its name away.
 
 import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Check, ChevronLeft, ChevronRight, Info, Maximize2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Info, X } from "lucide-react";
 import { GYM_WEIGHTS_SHOWN, type GymWorkout } from "@/lib/gymScreen";
 import type { SectionedGymExercise, SectionedGymWorkout } from "@/lib/gymChecks";
 import { EACH_SIDE_TEXT, SECTION_NAMES, currentSection, lastSection, sectionAmounts, shortExerciseName, type GymSection } from "@/lib/gymSections";
@@ -112,11 +112,11 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
     );
   };
   const controls = (
-    <div className={`flex shrink-0 items-center ${large ? "gap-3" : "gap-2"}`} role="group" aria-label="Parts of the workout" data-testid="gym-part-controls">
+    <div className={`flex shrink-0 items-center ${large ? "gap-3" : one ? "" : "w-full gap-[clamp(6px,5%,8px)]"}`} role="group" aria-label="Parts of the workout" data-testid="gym-part-controls">
       {!one && arrow(-1)}
       <button type="button" onClick={check} disabled={!workout.planned} aria-pressed={checked}
         aria-label={checked ? `${name} done. Tap to uncheck` : `Check off ${name}`} data-testid="gym-section-check"
-        className={`flex shrink-0 items-center justify-center rounded-xl ${large ? "h-16 w-24" : "h-11 w-[4.25rem]"} ${checked ? DONE_LOOK : "border-[3px] border-emerald-600 bg-background text-emerald-700/40 active:bg-emerald-500/30 dark:border-emerald-500 dark:text-emerald-400/45"}`}>
+        className={`flex items-center justify-center rounded-xl ${large ? "h-16 w-24 shrink-0" : `h-11 w-[4.25rem] ${one ? "shrink-0" : "min-w-11"}`} ${checked ? DONE_LOOK : "border-[3px] border-emerald-600 bg-background text-emerald-700/40 active:bg-emerald-500/30 dark:border-emerald-500 dark:text-emerald-400/45"}`}>
         <Check className={large ? "h-11 w-11" : "h-8 w-8"} strokeWidth={3.5} aria-hidden />
       </button>
       {!one && arrow(1)}
@@ -124,9 +124,9 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
   );
   // The part's name, once, with its sets and reps: one line, smaller when it's long, so nothing under it moves.
   const words = (
-    <h2 className={`w-full font-semibold leading-none ${large ? "text-[clamp(1.75rem,5.5vh,3rem)]" : "text-2xl"}`}>
+    <h2 className={`w-full font-semibold leading-none tracking-tight ${large ? "text-[clamp(1.75rem,5.5vh,3rem)]" : "text-2xl"}`}>
       <FitText min={0.5}>
-        {!one && name}{!one && amount && " "}{amount && <span className="font-bold tabular-nums text-primary">{amount}</span>}
+        {(!one || !amount) && name}{!one && amount && " "}{amount && <span className="font-bold tabular-nums text-primary">{amount}</span>}
       </FitText>
       {!one && !big && (
         // Which parts are done, and which this is.
@@ -159,10 +159,7 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
       ) : (
         <header className={`shrink-0 border-b border-border/60 pb-1 pt-1 ${one ? "flex items-center gap-1.5" : ""}`}>
           <OpenBig label="Parents" onOpen={onOpen && (() => onOpen("parents"))}>
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="block min-w-0 flex-1">{words}</span>
-              {onOpen && <Maximize2 className="h-4 w-4 shrink-0 text-foreground/60" aria-hidden />}
-            </span>
+            {words}
           </OpenBig>
           {controls}
         </header>
@@ -191,12 +188,13 @@ const shortSide = (words: string) => words.replace(EACH_SIDE_TEXT, "each");
 function ExerciseRow({ workout, exercise, amount, onNote }: { workout: SectionedGymWorkout; exercise: SectionedGymExercise; amount: string; onNote: (id: string) => void }) {
   const more = !!exercise.notes || !!exercise.weightLbs || shortExerciseName(exercise.name) !== exercise.name;
   const info = more && <>{"\u00a0"}<Info className="inline-block h-[0.55em] w-[0.55em] align-baseline text-foreground/45" aria-hidden /></>;
+  // With no amount the sign stays with the last word: alone on a line it looks like another exercise.
+  const all = shortExerciseName(exercise.name), cut = amount || !more ? all.length : all.lastIndexOf(" ") + 1;
   const words = (
     <span className="block min-w-0 flex-1 [overflow-wrap:var(--gym-break,break-word)] leading-[1.15]" data-fit-word>
-      <span className="font-semibold">{shortExerciseName(exercise.name)}</span>
+      <span className="font-semibold">{all.slice(0, cut)}</span>
       {amount && <>{" "}<span className="inline-block text-[0.85em] font-bold tabular-nums text-primary">{amount}{info}</span></>}
-      {/* After the last word: beside the words it would narrow every line. */}
-      {!amount && info}
+      {!amount && more && <span className="whitespace-nowrap"><span className="font-semibold">{all.slice(cut)}</span>{info}</span>}
     </span>
   );
   return (
