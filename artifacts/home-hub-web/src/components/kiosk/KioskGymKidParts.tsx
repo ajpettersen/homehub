@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Check, Loader2, Plus, Star, Trophy } from "lucide-react";
 import {
-  announceKidFinished, atEndGame, endGameSet, hasEndGame, scoreChipText, setLooks, setTap, amountParts, shortKidText, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook,
+  announceKidFinished, atEndGame, endGameSet, hasEndGame, scoreChipText, repeatsTap, setLooks, setTap, amountParts, shortKidText, type GymKidExercise, type GymKidWorkout, type SetAnswer, type SetLook, type SetPress,
 } from "@/lib/gymKids";
 import { starsChipName } from "@/lib/kioskCelebrate";
 import { FitText } from "./KioskFitText";
@@ -91,11 +91,18 @@ function useKidSetTap(workout: GymKidWorkout, onSet: OnKidSet) {
     const timer = window.setTimeout(() => setProblem(null), 6_000);
     return () => window.clearTimeout(timer);
   }, [problem]);
-  const tap = async (set: number, button: HTMLElement | null) => {
-    if (busy !== null) return;
+  const pressed = useRef<SetPress | null>(null);
+  const tap = async (press: SetPress, button: HTMLElement | null) => {
+    const { set } = press;
+    // Repeats count from the latest tap, so tapping on and on never takes back what the first one did.
+    if (busy !== null || repeatsTap(pressed.current, press)) {
+      if (pressed.current) pressed.current = { ...pressed.current, at: press.at };
+      return;
+    }
     const wanted = setTap(workout, set);
     if (!wanted) return;
     setProblem(null);
+    pressed.current = press;
     setBusy(set);
     const rect = button?.getBoundingClientRect() ?? null;
     let answer: SetAnswer;
@@ -104,6 +111,8 @@ function useKidSetTap(workout: GymKidWorkout, onSet: OnKidSet) {
     } catch {
       answer = { ok: false, problem: "Couldn't reach HomeHub. Try again.", reload: false };
     }
+    // A slow answer: a tap on its way as the button changes still means the old one.
+    if (answer.ok) pressed.current = { ...press, at: performance.now() };
     setBusy(null);
     if (!answer.ok) {
       if (answer.problem) setProblem(answer.problem);
@@ -158,8 +167,9 @@ function KidSets({ workout, onSet, big }: { workout: GymKidWorkout; onSet: OnKid
             : done ? `Set ${set} done${look === "undo" ? ". Tap to take it back" : ""}` : look === "next" ? `Set ${set}: tap when it's done` : `Set ${set}, after set ${index}`;
           const icon = big ? "h-8 w-8" : "h-5 w-5";
           return (
-            <button key={set} ref={element => { buttons.current[set] = element; }} type="button" onClick={() => { void tap(set, buttons.current[set] ?? null); }}
-              disabled={look === "done" || look === "later" || busy === set} aria-label={label} data-set-look={look} data-testid={set === game ? "gym-game-done" : undefined}
+            <button key={set} ref={element => { buttons.current[set] = element; }} type="button" onClick={event => { void tap({ set, x: event.clientX, y: event.clientY, at: event.timeStamp }, buttons.current[set] ?? null); }}
+              // Not disabled while it saves: a tap then has to be heard to be held off.
+              disabled={(look === "done" || look === "later") && busy !== set} aria-busy={busy === set} aria-label={label} data-set-look={look} data-testid={set === game ? "gym-game-done" : undefined}
               style={{ height, flex: last ? 1.35 : 1 }}
               className={`relative flex min-w-0 flex-col items-center justify-center rounded-xl leading-none transition-colors ${TAP_REACH[look] ?? ""} ${LOOKS[look]}`}>
               {busy === set ? <Loader2 className={`${icon} animate-spin`} aria-hidden="true" />

@@ -8,7 +8,7 @@ import {
 import {
   announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreSavedLine, scoreText, withBest,
 } from "../src/lib/gymKids.ts";
-import { amountParts, shortKidText } from "../src/lib/gymKids.ts";
+import { SET_SETTLE_MS, amountParts, repeatsTap, shortKidText } from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
 const workout = (setsDone, extra = {}) => ({
@@ -228,5 +228,14 @@ assert.deepEqual(amountParts(`Wall sit, 30${nb}sec`), ["Wall sit, ", `30${nb}sec
 assert.deepEqual(amountParts("20-sec plank"), ["", "20-sec", " plank"]);
 assert.deepEqual(amountParts("Arm circles"), ["Arm circles"]);
 for (const text of ["10 jumps, then 1:30 rest", "3 x 12", ""]) assert.equal(amountParts(text).join(""), text, "nothing is lost");
+
+// A quick double tap on a set is one tap; a later one takes it back; the next set, elsewhere, isn't held off.
+const press = (set, x, at) => ({ set, x, y: 70, at });
+assert.equal(repeatsTap(null, press(1, 260, 0)), false);
+assert.equal(repeatsTap(press(1, 260, 1000), press(1, 260, 1300)), true);
+assert.equal(repeatsTap(press(1, 260, 1000), press(1, 290, 1000 + SET_SETTLE_MS - 1)), true, "anywhere on the button");
+assert.equal(repeatsTap(press(1, 260, 1000), press(1, 260, 1000 + SET_SETTLE_MS)), false, "a meant tap undoes");
+assert.equal(repeatsTap(press(1, 285, 1000), press(2, 287, 1200)), true, "the same spot, another button by then");
+assert.equal(repeatsTap(press(1, 260, 1000), press(2, 314, 1200)), false);
 
 console.log("kiosk-gym-kids: ok");

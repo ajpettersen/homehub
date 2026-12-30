@@ -89,6 +89,16 @@ export function setTap(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "finis
   return look === "next" ? { done: true } : look === "undo" ? { done: false } : null;
 }
 
+/** A second tap this soon after one is the same tap (a kid's quick double tap), ms. */
+export const SET_SETTLE_MS = 600;
+/** Another button counts as the same one this near, px: the next set's touch area reaches over its neighbour (KidSets). */
+const SAME_SPOT = 30;
+export interface SetPress { set: number; x: number; y: number; /** When, as an event's timeStamp. */ at: number }
+/** Whether a tap only repeats the last one: soon after it, on the same button or the same spot (which may be another button by then). */
+export function repeatsTap(last: SetPress | null, tap: SetPress): boolean {
+  return !!last && tap.at - last.at < SET_SETTLE_MS && (tap.set === last.set || Math.hypot(tap.x - last.x, tap.y - last.y) < SAME_SPOT);
+}
+
 /** The card while the server answers a tap: one more set done, or one fewer. Finishing waits for the server. */
 export function afterTap<T extends GymKidWorkout>(workout: T, done: boolean): T {
   const sets = Math.max(1, Math.floor(workout.sets) || 1);
@@ -162,7 +172,7 @@ export interface KidFinished {
   kidColor: string | null;
   /** Stars it paid (0 when the routine is worth none). */
   stars: number;
-  /** The workout's name. */
+  /** The workout's name: only tells finishes apart, never shown or said. */
   workout: string;
   /** Where on the screen it happened (the last set's button), for the stars to fly from. */
   from: { x: number; y: number } | null;
