@@ -2517,7 +2517,9 @@ screen) or `workout` (a tablet in the gym). Things to know:
   **Resting screen:** the date big, then the weather now and today's high and
   low (`GET /api/kiosk/gym/weather`, workout screens only, open while locked,
   from the cached forecast; only temperature, code, day/night, high and low,
-  never the place, hours or alerts), and the music tile. **A kid's stars** sit beside the name. Fakes: `gym=real` / `gym=real-split`, `__gymFakeWeather`.
+  never the place, hours or alerts), and the music tile.
+  **A kid's star** is on the trophy or last set button. Fakes: `gym=real` /
+  `gym=real-split`, `__gymFakeWeather`.
   Every forecast read (`getKioskWeather`) is shared per place and waits a
   minute after a failure (`test:weather-cache`).
 - **The parents' workout is in parts** (owner, 2026-12-29; migration 0162,
@@ -2577,6 +2579,35 @@ screen) or `workout` (a tablet in the gym). Things to know:
 - `node dev/gym-speed.mjs <build>` (usage at its top) compares builds; its
   numbers are a slowed-down Mac's.
 - Tests: `test:kiosk-gym-light`, `test:themes`.
+- **The gym's workout tab is sized for reading from across the room** (owner,
+  2026-12-29). `useFitType` finds one type size for every card (12 to 48 px,
+  96 for a card alone); `mostType` in `KioskGymCards.tsx` works out an upper
+  limit from the words' widths first, so few sizes are tried on the page. It
+  must stay an upper limit. Names on one or two lines are preferred over
+  larger type on three.
+- No section buttons and no workout names on the cards. Back arrow, check and
+  forward arrow never move (`KioskGymSections.tsx`; double taps are held off
+  by `CHECK_SETTLE_MS` and `ARROW_SETTLE_MS`); in a narrow card they get a
+  little narrower, never under 44 px.
+- **A quick double tap on a kid's set or trophy is one tap** (`repeatsTap`,
+  `SET_SETTLE_MS` 600 ms, in `lib/gymKids.ts`): same button or same spot,
+  counted from the latest tap or the server's answer. A set button isn't
+  `disabled` while it saves, so those taps are heard and held off. The cheer
+  ignores taps for its first 600 ms too.
+- The cheer says "All done", never the workout's name; `KidFinished.workout`
+  only tells finishes apart. The spoken cheer has only the first name and
+  stars.
+- On this tab `KioskTabBar` and the "Kiosk mode" label are replaced by
+  `gym-corner-bar` under the parents' card (`smallBar` in
+  `KioskGymScreen.tsx`); its words go under each other when they don't fit
+  side by side.
+- A tap on a card's name, which carries an enlarge sign on every card, fills
+  the screen with it (`OpenBig` in `KioskGymBig.tsx`, `big` in
+  `KioskGymWorkouts.tsx`); it returns after 3 minutes, when the parents
+  finish, or after a kid's cheer.
+- One-line rows are kept to one line by height (`lines`), never `nowrap`:
+  nowrap words run over the row's floated picture unseen. The Info sign stays
+  with the last word or the amount, never alone on a line.
 - **Kids' workouts on the gym screen** (AJ, 2026-12-24; migration 0151,
   `kid_routines.shows_on` / `sets`, `kid_routine_sets`;
   `routes/kioskGymKids.ts`, `gymKidWorkouts` / `markGymSet` in

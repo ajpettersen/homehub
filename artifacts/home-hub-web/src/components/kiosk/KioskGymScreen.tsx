@@ -270,6 +270,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     setTab("workouts");
     setPicked(next);
   };
+  const lock = () => { onLock(); setTab("workouts"); setPicked(null); };
   const touch = () => {
     lastTouch.current = Date.now();
     gymPlace.lastTouch = lastTouch.current;
@@ -277,8 +278,23 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
     if (!resting) onTouch();
   };
 
+  // On the workouts the bar is a few small buttons in the corner (owner, 2026-12-29: the exercises as large as they can
+  // be), and only what goes somewhere: the one kind of workout there is needs no button of its own.
+  const smallBar = tab === "workouts" && (state.locked ? kids.length > 0 : !!state.today);
+  // Words that wouldn't fit beside each other (the narrow column by a finished or locked workout) go under each other.
+  const small = `flex h-11 ${kinds.length > 1 ? "min-w-11" : "min-w-fit"} flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-sm font-semibold`;
+  const corner = (
+    <nav className="flex w-full shrink-0 flex-wrap gap-1" aria-label="Screens" data-testid="gym-corner-bar">
+      {tabs.filter(place => kinds.length > 1 || place.id === "music").map(({ id, label, Icon }) => (
+        <button key={id} type="button" onClick={() => pick(id)} aria-label={label} aria-current={active === id ? "page" : undefined}
+          className={`${small} ${active === id ? "bg-primary text-primary-foreground" : `text-foreground/80 ${GLASS}`}`}><Icon className="h-5 w-5 shrink-0" aria-hidden />{kinds.length > 1 ? null : label}</button>
+      ))}
+      {state.pinSet && !state.locked && <button type="button" onClick={lock} aria-label="Lock the workouts" className={`${small} text-foreground/80 ${GLASS}`}><Lock className="h-5 w-5 shrink-0" aria-hidden />{kinds.length > 1 ? null : "Lock"}</button>}
+      {exit && <button type="button" onClick={exit} aria-label="Exit the gym screen" data-testid="kiosk-exit-button" className={`${small} min-w-11! text-foreground/80 ${GLASS}`}><LogOut className="h-5 w-5 shrink-0" aria-hidden /></button>}
+    </nav>
+  );
   const lockButton = state.pinSet && !state.locked ? (
-    <button key="lock" type="button" onClick={() => { onLock(); setTab("workouts"); setPicked(null); }} aria-label="Lock the workouts"
+    <button key="lock" type="button" onClick={lock} aria-label="Lock the workouts"
       className={tabButtonClass(false, shape.compact)}>
       <Lock className={KIOSK_NAV.icon[shape.compact ? "compact" : "normal"]} />
       <span className={`max-w-full whitespace-nowrap px-0.5 ${KIOSK_NAV.label}`}>Lock</span>
@@ -311,7 +327,7 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
               button there closes the keyboard, and it comes back). */}
           <GymScoreContext.Provider value={openScore}>
           <GymWeightContext.Provider value={GYM_WEIGHTS_SHOWN && onWeight && !state.locked ? openWeight : null}>
-          <main className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-3">
+          <main className={`min-h-0 flex-1 overflow-hidden ${smallBar ? "p-1.5" : "px-3 pb-2 pt-3"}`}>
             <KioskTabBoundary key={`${active}:${tabReset}`} glass={GLASS}>
               {tab === "workouts" && (
                 // Locked, the keypad stands for the workouts; with kids' workouts today, theirs show beside one
@@ -320,10 +336,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
                   ? state.kids === null
                     ? <Waiting problem={null} />
                     : kids.length > 0
-                      ? <KioskGymWorkouts today={null} kids={kids} kind="workout" onCheck={onCheck} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
+                      ? <KioskGymWorkouts bar={corner} today={null} kids={kids} kind="workout" onCheck={onCheck} onKidSet={onKidSet} onOpenLock={() => setKeypad(true)} />
                       : <KioskGymLock onUnlock={onUnlock} wide={shape.wide} compact={shape.compact} preview={preview} />
                   : state.today
-                    ? <KioskGymWorkouts today={state.today} kids={kids} kind={shown} startAt={backAt.current} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
+                    ? <KioskGymWorkouts bar={corner} today={state.today} kids={kids} kind={shown} startAt={backAt.current} onCheck={onCheck} checkLine={state.checkLine} onKidSet={onKidSet} />
                     : <Waiting problem={state.problem} />
               )}
               {tab === "music" && <MusicTab source={music} />}
@@ -394,10 +410,10 @@ export function KioskGymScreen({ state, music, photoPath, preview = false, start
           })()}
           {!keyboardUp && (
             <div className="relative shrink-0">
-              <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={[lockButton, exitButton]} />
+              {!smallBar && <KioskTabBar tabs={tabs} active={active} onPick={pick} compact={shape.compact} trailing={[lockButton, exitButton]} />}
               {/* The label fades in for a few seconds after a tap in the gap above the tabs, taking no room and no taps:
                   at the top it would sit on the cards' names and Done. */}
-              <KioskModeBar exitHint={false} inGap />
+              {!smallBar && <KioskModeBar exitHint={false} inGap />}
               {saved && (
                 // Over the bottom of the cards, clear of the tab bar (however tall) and its label: the line and Undo.
                 <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-3.5 flex justify-center px-4" data-testid="gym-score-saved">

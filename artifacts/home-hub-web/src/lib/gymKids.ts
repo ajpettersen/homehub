@@ -89,6 +89,16 @@ export function setTap(workout: Pick<GymKidWorkout, "sets" | "setsDone" | "finis
   return look === "next" ? { done: true } : look === "undo" ? { done: false } : null;
 }
 
+/** A second tap this soon after one is the same tap (a kid's quick double tap), ms. */
+export const SET_SETTLE_MS = 600;
+/** Another button counts as the same one this near, px: the next set's touch area reaches over its neighbour (KidSets). */
+const SAME_SPOT = 30;
+export interface SetPress { set: number; x: number; y: number; /** When, as an event's timeStamp. */ at: number }
+/** Whether a tap only repeats the last one: soon after it, on the same button or the same spot (which may be another button by then). */
+export function repeatsTap(last: SetPress | null, tap: SetPress): boolean {
+  return !!last && tap.at - last.at < SET_SETTLE_MS && (tap.set === last.set || Math.hypot(tap.x - last.x, tap.y - last.y) < SAME_SPOT);
+}
+
 /** The card while the server answers a tap: one more set done, or one fewer. Finishing waits for the server. */
 export function afterTap<T extends GymKidWorkout>(workout: T, done: boolean): T {
   const sets = Math.max(1, Math.floor(workout.sets) || 1);
@@ -162,7 +172,7 @@ export interface KidFinished {
   kidColor: string | null;
   /** Stars it paid (0 when the routine is worth none). */
   stars: number;
-  /** The workout's name. */
+  /** The workout's name: only tells finishes apart, never shown or said. */
   workout: string;
   /** Where on the screen it happened (the last set's button), for the stars to fly from. */
   from: { x: number; y: number } | null;
@@ -346,3 +356,12 @@ export function onKidBest(listener: BestListener): () => void {
   bestListeners.add(listener);
   return () => { bestListeners.delete(listener); };
 }
+
+/** An exercise as the gym screen draws it: "1 minute" is "1 min" there and "20-second" "20-sec", so the words can be larger. The number keeps its unit on the line. */
+export const shortKidText = (text: string): string =>
+  text.replace(/(\d)([ -]?)(minute|second)s?\b/gi, (_, digit: string, gap: string, unit: string) => `${digit}${gap === " " ? "\u00a0" : gap}${unit.toLowerCase() === "minute" ? "min" : "sec"}`)
+    // A number stays with what it counts ("10 jumping", not a line of its own).
+    .replace(/(\d) (?=[a-z])/gi, "$1\u00a0");
+
+/** The words cut around their numbers ("10", "30 sec"), which are every second part: what somebody looks for first. */
+export const amountParts = (text: string): string[] => text.split(/(\d+(?:[.:/]\d+)*(?:[ \u00a0-]?(?:min|sec)\b)?)/);

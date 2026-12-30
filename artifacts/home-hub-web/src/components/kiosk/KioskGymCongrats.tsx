@@ -3,7 +3,7 @@ import { Star } from "lucide-react";
 import { tabletWarm } from "@/lib/tabletWarm";
 import { celebrateStars, confettiCount, overlayUp, seeded, starsChipName } from "@/lib/kioskCelebrate";
 import { kioskPinPadOpen } from "@/lib/kioskPinPads";
-import { CONGRATS_MS, CONGRATS_WAIT_MS, congratsLine, onKidBest, onKidFinished, starsLine, type GymKidWorkout, type KidBest, type KidFinished } from "@/lib/gymKids";
+import { CONGRATS_MS, CONGRATS_WAIT_MS, SET_SETTLE_MS, congratsLine, onKidBest, onKidFinished, starsLine, type GymKidWorkout, type KidBest, type KidFinished } from "@/lib/gymKids";
 import { APPEAR_MAX_MS, GYM_CHARACTERS_KEY, chooseAppearance, everyKidDone, finishKey, type Appearance } from "@/lib/gymCharacters";
 import { localDate } from "@/lib/gymScreen";
 import { FitText } from "./KioskFitText";
@@ -149,6 +149,8 @@ const roomFor = (who: Appearance["who"]) => who === "all" ? "landscape:pr-[52%] 
 
 function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
+  // The second half of a double tap on the last set or the trophy lands here: it doesn't close this.
+  const [shownAt] = useState(() => performance.now());
   const [calm] = useState(() => ({ reduced: reducedMotion(), warm: tabletWarm() }));
   const who = finish.kind === "finish" ? finish.appearance?.who ?? null : null;
   // Only stars fall here (no paper confetti), about half as many as "Everyone's ready!": it's one kid's moment.
@@ -197,7 +199,7 @@ function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => voi
 
   return (
     <div ref={root} className={`fixed inset-0 z-[44] flex cursor-pointer flex-col items-center justify-center gap-5 overflow-hidden bg-background/80 text-center opacity-0 backdrop-blur-md ${who ? roomFor(who) : "px-8"}`}
-      role="status" aria-live="polite" onClick={onClose} data-testid="gym-congrats">
+      role="status" aria-live="polite" onClick={event => { if (event.timeStamp - shownAt >= SET_SETTLE_MS) onClose(); }} data-testid="gym-congrats">
       {pieces.map((piece, index) => (
         <span key={index} data-congrats-star className="pointer-events-none absolute top-0" style={{ left: `${piece.left}%` }} aria-hidden="true">
           <Star className="fill-amber-400 text-amber-500" style={{ width: piece.size, height: piece.size }} />
@@ -210,7 +212,8 @@ function CongratsView({ finish, onClose }: { finish: Waiting; onClose: () => voi
       <p data-congrats-title className={`relative max-w-full break-words font-bold leading-tight tracking-tight text-foreground [text-shadow:0_2px_12px_hsl(var(--background))] ${who ? "text-5xl" : "text-6xl"}`}>
         {finish.kind === "best" ? "New best!" : who ? <FitText min={0.8} wordMin={0.5}>{congratsLine(finish.name)}</FitText> : congratsLine(finish.name)}
       </p>
-      {finish.kind === "finish" && finish.workout && <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground">{finish.workout} · all done</p>}
+      {/* Never the workout's name (owner, 2026-12-29: this screen names none). */}
+      {finish.kind === "finish" && <p className="relative text-2xl font-medium text-muted-foreground">All done</p>}
       {finish.kind === "best" && (
         <p className="relative max-w-3xl break-words text-2xl font-medium text-muted-foreground" data-testid="gym-congrats-best">
           {finish.name} · {finish.exercise} · <span className="font-bold tabular-nums text-foreground">{finish.value}</span>
