@@ -12,7 +12,7 @@ import { defaultKind, peopleText, workoutsOfKind, type GymToday, type GymWorkout
 import { sectioned, unsectioned } from "@/lib/gymChecks";
 import { gymPlace, type GymPlace } from "@/lib/gymPlace";
 import type { GymSection } from "@/lib/gymSections";
-import type { GymKidWorkout } from "@/lib/gymKids";
+import { CONGRATS_MS, type GymKidWorkout } from "@/lib/gymKids";
 import { KioskGymCards } from "./KioskGymCards";
 import type { OnKidSet } from "./KioskGymKidParts";
 import type { OnCheck } from "./KioskGymSections";
@@ -24,8 +24,10 @@ import { useBoxSize } from "./useTextFit";
 const QUIET = "text-foreground/75";
 /** A part's check is seen this long before the next part comes: laying that out takes a slow tablet a moment. */
 const MOVE_ON_MS = 250;
+/** One card filling the screen goes back to everyone's after this long untouched. */
+const BIG_MS = 3 * 60_000;
 
-export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, checkLine = null, onKidSet, onOpenLock }: {
+export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, checkLine = null, onKidSet, onOpenLock, bar }: {
   /** Today's workouts for the screen's people (Settings → Wall screen → Screens), in the server's order; null while locked. */
   today: GymToday | null;
   /** The kids' workouts today, oldest first (open while locked). */
@@ -42,6 +44,8 @@ export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, c
   onKidSet: OnKidSet;
   /** While the parents' workouts are locked: opens the keypad. */
   onOpenLock?: () => void;
+  /** The way to Music, Lock and the other tabs, small: it goes under the parents' card, and away while one card fills the screen. */
+  bar: ReactNode;
 }) {
   const [areaRef, area] = useBoxSize<HTMLDivElement>();
   // What someone picked: a workout (when there are several) and a part of it. Nothing: the next to do.
@@ -67,15 +71,52 @@ export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, c
       onPick(last ? null : workoutId, null);
     }, MOVE_ON_MS);
   }, [onPick]);
+  // One card filling the screen, to read from across the room: the parents' ("parents") or a kid's.
+  const [big, setBig] = useState<string | null>(null);
+  const onOpen = useCallback((card: string) => {
+    // The cards change places under the finger.
+    swallowGhostTaps(document);
+    setBig(current => (current === null ? card : null));
+  }, []);
+  const bigKid = shownKids.find(kid => kid.id === big) ?? null;
+  const kidFinished = !!bigKid?.finished;
+  const allDone = parents.length > 0 && parents.every(workout => workout.done);
+  const several = shownKids.length + (parents.length > 0 ? 1 : 0) > 1;
+  const bigCard = !several ? null : bigKid ? "kid" : big === "parents" && parents.length > 0 ? "parents" : null;
+  useEffect(() => {
+    if (!bigCard) { setBig(null); return; }
+    let timer = 0;
+    const again = () => { window.clearTimeout(timer); timer = window.setTimeout(() => setBig(null), BIG_MS); };
+    again();
+    window.addEventListener("pointerdown", again, { capture: true });
+    return () => { window.clearTimeout(timer); window.removeEventListener("pointerdown", again, { capture: true }); };
+  }, [bigCard]);
+  // Finished while it filled the screen: back to everyone's, a kid's once they've been cheered. (Opened when already done, it stays.)
+  const before = useRef({ big, kidFinished, allDone });
+  useEffect(() => {
+    const was = before.current;
+    before.current = { big, kidFinished, allDone };
+    if (big === null || was.big !== big) return;
+    if (big === "parents" && allDone && !was.allDone) setBig(null);
+    if (!kidFinished || was.kidFinished) return;
+    const timer = window.setTimeout(() => setBig(null), CONGRATS_MS);
+    return () => window.clearTimeout(timer);
+  }, [big, kidFinished, allDone]);
   const upright = area.height > area.width;
   /** One of the parents' small cards, with the kids' whole workouts taking the rest. */
   const beside = (card: ReactNode) => (
-    <div ref={areaRef} className={`flex h-full min-h-0 min-w-0 gap-2 ${upright ? "flex-col" : ""}`}>
-      {card}
-      {shownKids.length > 0 && <KioskGymCards parents={null} kids={shownKids} onKidSet={onKidSet} />}
+    <div ref={areaRef} className={`flex h-full min-h-0 min-w-0 gap-1.5 ${upright ? "flex-col" : ""}`}>
+      <div className={`flex shrink-0 gap-1.5 ${upright ? "h-[4.5rem] flex-row-reverse items-center" : "w-[7.5rem] flex-col"}`}>{card}{bar}</div>
+      {shownKids.length > 0 && <KioskGymCards parents={null} kids={shownKids} onKidSet={onKidSet} onOpen={several ? onOpen : undefined} />}
     </div>
   );
 
+  /** No parents' card for the bar to go under: along the bottom. */
+  const withBar = (content: ReactNode) => <div className="flex h-full min-h-0 flex-col gap-1.5"><div className="min-h-0 flex-1">{content}</div>{bar}</div>;
+
+  if (bigKid && several) {
+    return <div ref={areaRef} className="flex h-full min-h-0 min-w-0"><KioskGymCards parents={null} kids={[bigKid]} onKidSet={onKidSet} onOpen={onOpen} big /></div>;
+  }
   if (!today) {
     // Locked: the parents' workout as one card that opens the keypad, then the kids'.
     return beside(
@@ -84,11 +125,11 @@ export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, c
     );
   }
   if (parents.length === 0 && shownKids.length === 0) {
-    return today.people.length === 0
+    return withBar(today.people.length === 0
       ? <Notice title="Whose workouts?" text="Pick whose workouts this screen shows in HomeHub: Settings → Wall screen → Screens." />
-      : <Notice title="Rest day" text={`Nothing is planned today for ${peopleText(today.people)}.`} />;
+      : <Notice title="Rest day" text={`Nothing is planned today for ${peopleText(today.people)}.`} />);
   }
-  if (parents.length > 0 && parents.every(workout => workout.done) && shownKids.length > 0 && !picked) {
+  if (allDone && shownKids.length > 0 && !picked) {
     const last = parents[parents.length - 1];
     return beside(
       <SideCard onOpen={() => setPicked({ workoutId: last.id, section: null })} label="Parents' workout is done. Tap to see it" testId="gym-parents-done" upright={upright}
@@ -96,12 +137,14 @@ export function KioskGymWorkouts({ today, kids, kind, startAt = null, onCheck, c
     );
   }
   const current = parents.find(workout => workout.id === picked?.workoutId) ?? parents.find(workout => !workout.done) ?? parents[parents.length - 1];
-  return (
+  const wide = bigCard === "parents";
+  const cards = (
     <div ref={areaRef} className="flex h-full min-h-0 min-w-0">
-      <KioskGymCards kids={shownKids} onKidSet={onKidSet}
+      <KioskGymCards kids={wide ? [] : shownKids} onKidSet={onKidSet} onOpen={several ? onOpen : undefined} big={wide} footer={current && !wide ? bar : null}
         parents={current ? { workout: current, others: parents, picked: picked?.workoutId === current.id ? picked.section : null, line: checkLine, onPick, onMoveOn, onCheck } : null} />
     </div>
   );
+  return current ? cards : withBar(cards);
 }
 
 /** The parents' workouts as one narrow card beside the kids': locked (it says nothing about them), or done. */
@@ -112,7 +155,7 @@ function SideCard({ onOpen, label, testId, icon, title, text, upright, done = fa
 }) {
   return (
     <button type="button" onClick={onOpen} aria-label={label} data-testid={testId}
-      className={`flex shrink-0 items-center justify-center gap-3 rounded-3xl px-3 text-center ${upright ? "h-[4.5rem] w-full" : "h-full w-[7.5rem] flex-col"} active:bg-muted/40 ${GLASS}`}>
+      className={`flex items-center justify-center gap-3 rounded-2xl px-2 text-center ${upright ? "h-full flex-1" : "min-h-0 flex-1 flex-col"} active:bg-muted/40 ${GLASS}`}>
       <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${done ? "bg-emerald-600 text-white" : "bg-primary/12 text-primary"}`}>{icon}</span>
       <span className="break-words text-lg font-semibold leading-tight">{title}</span>
       <span className={`break-words ${QUIET} ${KIOSK_TEXT.meta}`}>{text}</span>

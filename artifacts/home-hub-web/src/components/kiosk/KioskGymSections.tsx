@@ -4,15 +4,16 @@
 // sets and reps are said once at the top ("3 x 10 each side") when they're all
 // the same, then the exercises by their short names, and one check for the
 // part. Checking it goes on to the next part; the last one's check completes
-// the workout. The labels along the top go back (to uncheck a mistake) or
+// the workout. The arrows beside the check go back (to uncheck a mistake) or
 // ahead. An exercise's notes are a tap on its name away.
 
-import { memo, useEffect, useRef, useState } from "react";
-import { Check, Info, X } from "lucide-react";
-import { GYM_WEIGHTS_SHOWN, workoutTimeText, type GymWorkout } from "@/lib/gymScreen";
+import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
+import { Check, ChevronLeft, ChevronRight, Info, Maximize2, X } from "lucide-react";
+import { GYM_WEIGHTS_SHOWN, type GymWorkout } from "@/lib/gymScreen";
 import type { SectionedGymExercise, SectionedGymWorkout } from "@/lib/gymChecks";
-import { SECTION_NAMES, currentSection, lastSection, sectionAmounts, shortExerciseName, type GymSection } from "@/lib/gymSections";
-import { FitBlock } from "./KioskFitText";
+import { EACH_SIDE_TEXT, SECTION_NAMES, currentSection, lastSection, sectionAmounts, shortExerciseName, type GymSection } from "@/lib/gymSections";
+import { FitBlock, FitText } from "./KioskFitText";
+import { BackToAll, GYM_ROW, OpenBig } from "./KioskGymBig";
 import { GymList } from "./KioskGymCards";
 import { WeightChip } from "./KioskGymWeights";
 import { GLASS } from "./kioskLayout";
@@ -20,8 +21,10 @@ import { GLASS } from "./kioskLayout";
 /** Checks a part (null: the whole of a workout with no exercises listed), or takes the check back. Shown at once. */
 export type OnCheck = (workoutId: string, section: GymSection | null, done: boolean) => void;
 
-/** After a check the next part's sits in the same place: a double tap is held off it this long. */
+/** After a check the next part's sits in the same place, an arrow beside it: a double tap is held off them this long, and off the check after an arrow. */
 const CHECK_SETTLE_MS = 700;
+/** Between two arrow taps: a double tap moves one part, two taps meant move two. */
+const ARROW_SETTLE_MS = 500;
 const DONE_LOOK = "bg-emerald-600 text-white active:bg-emerald-700";
 
 /** The part to be on when nobody picked one: the next to do, else the last (whose check is the workout's). */
@@ -38,7 +41,7 @@ export function sectionShown(workout: SectionedGymWorkout, picked: GymSection | 
 }
 
 /** Drawn again only when something of its own changes: not for a kid's set. */
-export const KioskGymSections = memo(function KioskGymSections({ workout, others, picked, onPick, onMoveOn, onCheck, line, per, big }: {
+export const KioskGymSections = memo(function KioskGymSections({ workout, others, picked, onPick, onMoveOn, onCheck, onOpen, line, per, big, alone }: {
   workout: SectionedGymWorkout;
   /** Every one of the parents' workouts on this tab, when there's more than one. */
   others: GymWorkout[];
@@ -52,8 +55,12 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
   line: string | null;
   /** Exercises shown at a time. */
   per: number;
-  /** Alone on the screen: its header is bigger too. */
+  /** Fills the screen with this card, or, there, goes back to everyone's. */
+  onOpen?: (card: string) => void;
+  /** Filling the screen because somebody asked. */
   big: boolean;
+  /** Nobody else's workout is on the page: its header is bigger too. */
+  alone: boolean;
 }) {
   const sections = workout.sections.map(state => state.section);
   const { section, exercises } = sectionShown(workout, picked);
@@ -61,17 +68,25 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
   const amounts = sectionAmounts(exercises);
   const [noteId, setNoteId] = useState<string | null>(null);
   const note = exercises.find(exercise => exercise.id === noteId) ?? null;
-  const checkedAt = useRef(0);
-  // One part only (an older workout, a run): the workout's own name says more than "Weights".
+  // The part's name is said once, and the workout's nowhere (owner, 2026-12-29).
   const one = sections.length <= 1;
-  // "6:30 AM" and "45 min" never break across lines, and the title isn't said again under the workouts' own buttons.
-  const when = [workoutTimeText(workout.scheduledTime), workout.durationMinutes ? `${workout.durationMinutes} min` : null].filter(Boolean).map(words => words!.replace(/\s/g, "\u00a0"));
-  const title = [...(one || others.length > 1 ? [] : [workout.title]), ...when].join(" · ");
-  const name = one || !section ? workout.title : SECTION_NAMES[section];
+  const name = section && !one ? SECTION_NAMES[section] : "Workout";
 
-  const check = () => {
-    if (!workout.planned || Date.now() - checkedAt.current < CHECK_SETTLE_MS) return;
-    checkedAt.current = Date.now();
+  // The arrows and the check sit side by side and stay put while the parts change under them, so a double tap must
+  // count once: by when the finger came down (a slow tablet may hand over both taps late).
+  const pressed = useRef({ at: -Infinity, check: false });
+  const settled = (event: MouseEvent, isCheck: boolean) => {
+    const wait = isCheck || pressed.current.check ? CHECK_SETTLE_MS : ARROW_SETTLE_MS;
+    if (event.timeStamp - pressed.current.at < wait) {
+      // Tapping and tapping the check never goes further than one part.
+      if (isCheck && pressed.current.check) pressed.current.at = event.timeStamp;
+      return false;
+    }
+    pressed.current = { at: event.timeStamp, check: isCheck };
+    return true;
+  };
+  const check = (event: MouseEvent) => {
+    if (!workout.planned || !settled(event, true)) return;
     onCheck(workout.id, section, !checked);
     // Checked: on to the next part. Taken back: stay on it.
     // The last part's check finishes the workout.
@@ -79,59 +94,88 @@ export const KioskGymSections = memo(function KioskGymSections({ workout, others
     else onMoveOn(workout.id, section, section === lastSection(sections));
   };
 
+  const large = big || alone;
+  const amount = large ? amounts.header : shortSide(amounts.header);
+  // Back, check, ahead, together (owner, 2026-12-29): the arrow only moves on, the check checks and moves on. Fixed sizes
+  // from the card's left edge (its right edge on the big card), so they never move between parts.
+  const at = section ? sections.indexOf(section) : 0;
+  const arrow = (step: -1 | 1) => {
+    const to = sections[at + step];
+    const Icon = step < 0 ? ChevronLeft : ChevronRight;
+    return (
+      <button type="button" disabled={!to} onClick={event => { if (settled(event, false)) onPick(workout.id, to); }}
+        aria-label={to ? `${step < 0 ? "Back" : "Ahead"} to ${SECTION_NAMES[to]}` : step < 0 ? "No part before this one" : "No part after this one"}
+        data-testid={step < 0 ? "gym-part-back" : "gym-part-next"}
+        className={`flex shrink-0 items-center justify-center rounded-xl text-foreground/75 ring-1 ring-inset ring-foreground/20 active:bg-muted disabled:opacity-30 ${large ? "h-16 w-16" : "h-11 w-11"}`}>
+        <Icon className={large ? "h-9 w-9" : "h-6 w-6"} strokeWidth={2.5} aria-hidden />
+      </button>
+    );
+  };
+  const controls = (
+    <div className={`flex shrink-0 items-center ${large ? "gap-3" : "gap-2"}`} role="group" aria-label="Parts of the workout" data-testid="gym-part-controls">
+      {!one && arrow(-1)}
+      <button type="button" onClick={check} disabled={!workout.planned} aria-pressed={checked}
+        aria-label={checked ? `${name} done. Tap to uncheck` : `Check off ${name}`} data-testid="gym-section-check"
+        className={`flex shrink-0 items-center justify-center rounded-xl ${large ? "h-16 w-24" : "h-11 w-[4.25rem]"} ${checked ? DONE_LOOK : "border-[3px] border-emerald-600 bg-background text-emerald-700/40 active:bg-emerald-500/30 dark:border-emerald-500 dark:text-emerald-400/45"}`}>
+        <Check className={large ? "h-11 w-11" : "h-8 w-8"} strokeWidth={3.5} aria-hidden />
+      </button>
+      {!one && arrow(1)}
+    </div>
+  );
+  // The part's name, once, with its sets and reps: one line, smaller when it's long, so nothing under it moves.
+  const words = (
+    <h2 className={`w-full font-semibold leading-none ${large ? "text-[clamp(1.75rem,5.5vh,3rem)]" : "text-2xl"}`}>
+      <FitText min={0.5}>
+        {!one && name}{!one && amount && " "}{amount && <span className="font-bold tabular-nums text-primary">{amount}</span>}
+      </FitText>
+      {!one && !big && (
+        // Which parts are done, and which this is.
+        <span className="mt-1 flex h-1.5 items-center gap-1.5" aria-hidden data-testid="gym-part-dots">
+          {workout.sections.map(state => <span key={state.section} className={`h-1.5 rounded-full ${state.section === section ? "w-4" : "w-1.5"} ${state.checkedAt ? "bg-emerald-600" : state.section === section ? "bg-primary" : "bg-foreground/30"}`} />)}
+        </span>
+      )}
+    </h2>
+  );
   return (
-    <section aria-label={workout.title} data-testid="gym-workout" data-section={section ?? ""}
-      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl px-2.5 pb-1.5 pt-2 ${GLASS}`}>
+    <section aria-label="Parents" data-testid="gym-workout" data-section={section ?? ""}
+      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl px-2 ${GLASS}`}>
       {others.length > 1 && (
-        <div className="mb-1.5 flex shrink-0 flex-wrap gap-1.5" role="group" aria-label="Today's workouts">
-          {others.map(other => (
-            <button key={other.id} type="button" aria-label={`${other.title}${other.done ? ", done" : ""}`} aria-pressed={other.id === workout.id} onClick={() => onPick(other.id, null)}
-              className={`relative flex min-h-12 min-w-0 flex-[1_1_max(4rem,20%)] items-center justify-center rounded-2xl px-1 py-1 text-sm font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60 ring-1 ring-inset ring-foreground/20"}`}>
+        <div className="mt-1 flex shrink-0 flex-wrap gap-1" role="group" aria-label="Today's workouts">
+          {others.map((other, i) => (
+            <button key={other.id} type="button" aria-label={`Workout ${i + 1}${other.done ? ", done" : ""}`} aria-pressed={other.id === workout.id} onClick={() => onPick(other.id, null)}
+              className={`relative flex min-h-11 min-w-11 flex-1 items-center justify-center rounded-xl text-lg font-medium leading-tight ${other.id === workout.id ? "bg-primary/15 ring-2 ring-inset ring-primary" : "bg-muted/60 ring-1 ring-inset ring-foreground/20"}`}>
               {other.done && <DoneMark />}
-              <span className="min-w-0 break-words">{other.title}</span>
+              {i + 1}
             </button>
           ))}
         </div>
       )}
-      {!one && (
-        // Four across, or two by two in a narrow card.
-        <div className="flex shrink-0 flex-wrap gap-1.5" role="tablist" aria-label="Parts of the workout">
-          {workout.sections.map(state => {
-            const on = state.section === section;
-            return (
-              <button key={state.section} type="button" role="tab" aria-selected={on} onClick={() => onPick(workout.id, state.section)}
-                aria-label={`${SECTION_NAMES[state.section]}${state.checkedAt ? ", done" : ""}`}
-                className={`relative flex h-11 min-w-0 flex-[1_1_clamp(20%,calc((370px_-_100%)*999),45%)] items-center justify-center rounded-xl font-semibold ${big ? "text-lg" : "text-[15px]"} ${on ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground/80 ring-1 ring-inset ring-foreground/20 active:bg-muted"}`}>
-                {SECTION_NAMES[state.section]}
-                {state.checkedAt && <DoneMark />}
-              </button>
-            );
-          })}
+      {big ? (
+        <div className="flex shrink-0 items-center gap-3 border-b border-border/60 py-1.5">
+          {onOpen && <BackToAll onBack={() => onOpen("parents")} />}
+          <div className="min-w-0 flex-1">{words}</div>
+          {controls}
         </div>
+      ) : (
+        <header className={`shrink-0 border-b border-border/60 pb-1 pt-1 ${one ? "flex items-center gap-1.5" : ""}`}>
+          <OpenBig label="Parents" onOpen={onOpen && (() => onOpen("parents"))}>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="block min-w-0 flex-1">{words}</span>
+              {onOpen && <Maximize2 className="h-4 w-4 shrink-0 text-foreground/60" aria-hidden />}
+            </span>
+          </OpenBig>
+          {controls}
+        </header>
       )}
-      {/* The check keeps to the top, so a longer header in the next part doesn't move it under a finger. */}
-      <header className="flex shrink-0 items-start gap-2 border-b border-border/60 py-1.5">
-        <div className="min-w-0 flex-1 self-center">
-          <h2 className={`font-semibold leading-tight ${big ? "text-[clamp(2rem,5.5vh,3rem)]" : "text-[22px]"}`}>
-            {name}{amounts.header && <>{" "}<span className="inline-block font-bold tabular-nums text-primary">{amounts.header}</span></>}
-          </h2>
-          {line ? <p role="status" className="mt-0.5 rounded-lg bg-foreground px-2 py-0.5 text-sm font-semibold text-background" data-testid="gym-not-saved">{line}</p>
-            : title && <p className="text-sm font-medium leading-snug text-foreground/75">{title}</p>}
-        </div>
-        <button type="button" onClick={check} disabled={!workout.planned} aria-pressed={checked}
-          aria-label={checked ? `${name} done. Tap to uncheck` : `Check off ${name}`} data-testid="gym-section-check"
-          className={`flex shrink-0 items-center justify-center rounded-2xl ${big ? "h-16 w-16" : "h-14 w-14"} ${checked ? DONE_LOOK : "border-[3px] border-emerald-600 bg-background/70 text-emerald-700/35 active:bg-emerald-500/20 dark:border-emerald-500 dark:text-emerald-400/40"}`}>
-          <Check className={big ? "h-10 w-10" : "h-9 w-9"} strokeWidth={3.5} aria-hidden />
-        </button>
-      </header>
+      {line && <p role="status" className="mt-0.5 shrink-0 rounded-lg bg-foreground px-2 py-0.5 text-sm font-semibold text-background" data-testid="gym-not-saved">{line}</p>}
       {exercises.length === 0 && <p className="shrink-0 py-3 text-foreground/75">No exercises listed for this one.</p>}
-      <GymList key={`${workout.id}:${section}`} per={per} title={workout.title}>
-        {exercises.map((exercise, i) => <ExerciseRow key={exercise.id} workout={workout} exercise={exercise} amount={amounts.rows[i]} onNote={setNoteId} />)}
+      <GymList key={`${workout.id}:${section}`} per={per} title="Parents">
+        {exercises.map((exercise, i) => <ExerciseRow key={exercise.id} workout={workout} exercise={exercise} amount={large ? amounts.rows[i] : shortSide(amounts.rows[i])} onNote={setNoteId} />)}
       </GymList>
       {note && <Details exercise={note} onClose={() => setNoteId(null)} />}
     </section>
   );
-}, (before, after) => before.per === after.per && before.big === after.big && before.picked === after.picked && before.line === after.line
+}, (before, after) => before.per === after.per && before.big === after.big && before.alone === after.alone && before.onOpen === after.onOpen && before.picked === after.picked && before.line === after.line
   && before.onPick === after.onPick && before.onMoveOn === after.onMoveOn && before.onCheck === after.onCheck
   && JSON.stringify([before.workout, before.others]) === JSON.stringify([after.workout, after.others]));
 
@@ -140,23 +184,29 @@ const DoneMark = () => (
   <span className="absolute -right-0.5 -top-1 flex h-[1.15rem] w-[1.15rem] items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-3 w-3" strokeWidth={4} aria-hidden /></span>
 );
 
+/** "each side" as "each" where the line is short: the exercise's name says which side. */
+const shortSide = (words: string) => words.replace(EACH_SIDE_TEXT, "each");
+
 /** One exercise, in the kids' rows' look (KioskGymKidParts.tsx KidExerciseRow). */
 function ExerciseRow({ workout, exercise, amount, onNote }: { workout: SectionedGymWorkout; exercise: SectionedGymExercise; amount: string; onNote: (id: string) => void }) {
   const more = !!exercise.notes || !!exercise.weightLbs || shortExerciseName(exercise.name) !== exercise.name;
+  const info = more && <>{"\u00a0"}<Info className="inline-block h-[0.55em] w-[0.55em] align-baseline text-foreground/45" aria-hidden /></>;
   const words = (
-    <span className="block min-w-0 flex-1 [overflow-wrap:var(--gym-break,break-word)] leading-snug [text-wrap-mode:var(--gym-wrap)]" data-fit-word>
+    <span className="block min-w-0 flex-1 [overflow-wrap:var(--gym-break,break-word)] leading-[1.15]" data-fit-word>
       <span className="font-semibold">{shortExerciseName(exercise.name)}</span>
-      {amount && <>{" "}<span className="inline-block text-[0.85em] font-medium tabular-nums text-foreground/75">{amount}</span></>}
+      {amount && <>{" "}<span className="inline-block text-[0.85em] font-bold tabular-nums text-primary">{amount}{info}</span></>}
+      {/* After the last word: beside the words it would narrow every line. */}
+      {!amount && info}
     </span>
   );
   return (
-    <li className="flex min-w-0 items-center gap-2 border-b border-border/50 last:border-b-0">
+    <li className={`flex min-w-0 items-center gap-2 ${GYM_ROW}`}>
       {more ? (
         <button type="button" onClick={() => onNote(exercise.id)} aria-label={`${exercise.name}: notes`}
-          className="flex h-full min-w-0 flex-1 items-center gap-1 py-[0.28em] text-left active:bg-muted/40">
-          {words}<Info className="h-[clamp(14px,0.7em,24px)] w-[clamp(14px,0.7em,24px)] shrink-0 text-foreground/45" aria-hidden />
+          className="flex h-full min-h-[var(--gym-row)] min-w-0 flex-1 items-center py-[var(--gym-pad)] text-left active:bg-muted/40">
+          {words}
         </button>
-      ) : <span className="flex min-w-0 flex-1 items-center py-[0.28em]">{words}</span>}
+      ) : <span className="flex min-w-0 flex-1 items-center py-[var(--gym-pad)]">{words}</span>}
       {GYM_WEIGHTS_SHOWN && <span className="relative shrink-0 text-lg"><WeightChip workout={workout} exercise={exercise} still={false} /></span>}
     </li>
   );

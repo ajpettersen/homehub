@@ -8,6 +8,7 @@ import {
 import {
   announceKidBest, beatsBest, bestToBeatLine, onKidBest, padDisplay, padValue, scoreAnswerHere, scoreAnswerOf, scoreChipText, scoreSavedLine, scoreText, withBest,
 } from "../src/lib/gymKids.ts";
+import { amountParts, shortKidText } from "../src/lib/gymKids.ts";
 import { kidWorkoutsFromApp } from "../src/lib/gymPreview.ts";
 
 const workout = (setsDone, extra = {}) => ({
@@ -215,5 +216,17 @@ assert.equal(scoreAnswerOf(200, { ok: true, scoreId: "1", kind: "longest", value
   ] }], [{ id: 3, name: "Holden", role: "child", color: "#2D6A4F" }], "2026-12-24");
   assert.deepEqual(made[0].exercises.map(exercise => exercise.score ?? null), [{ kind: "highest", best: null }, { kind: "fastest", best: null }, null], "the preview shows + Score");
 }
+
+// What the screen draws: short units, a number kept with what it counts, and the numbers picked out.
+const nb = "\u00a0";
+assert.equal(shortKidText("Dribble with your left hand, 1 minute"), `Dribble with your left hand, 1${nb}min`);
+assert.equal(shortKidText("20-second plank"), "20-sec plank");
+assert.equal(shortKidText("Crow hops, 5 each way"), `Crow hops, 5${nb}each way`);
+assert.equal(shortKidText("Push-ups in one minute"), "Push-ups in one minute", "no number, no change");
+assert.equal(shortKidText("10 minuteman lunges"), `10${nb}minuteman lunges`, "only the whole word");
+assert.deepEqual(amountParts(`Wall sit, 30${nb}sec`), ["Wall sit, ", `30${nb}sec`, ""]);
+assert.deepEqual(amountParts("20-sec plank"), ["", "20-sec", " plank"]);
+assert.deepEqual(amountParts("Arm circles"), ["Arm circles"]);
+for (const text of ["10 jumps, then 1:30 rest", "3 x 12", ""]) assert.equal(amountParts(text).join(""), text, "nothing is lost");
 
 console.log("kiosk-gym-kids: ok");

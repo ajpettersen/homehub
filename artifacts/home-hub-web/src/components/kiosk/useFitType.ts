@@ -2,8 +2,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useFontsReady } from "./useTextFit";
 
 /** A way to lay the box out, set on it directly. `weight`: how much its type counts for (1 unless given). */
-export interface Arrangement { apply: (box: HTMLElement) => void; weight?: number; /** No larger type than this can hold (worked out, not looked at), px. */ most?: number }
+export interface Arrangement { apply: (box: HTMLElement) => void; weight?: number; /** No larger type than this can hold (worked out, not looked at), px. */ most?: number; /** Only sizes at which nothing takes more lines than this. */ lines?: number }
 
+/** A line of a word box (data-fit-word), em: its leading-[1.15]. */
+const LINE = 1.15;
 /** Changing the layout has to earn it: the one on screen counts this much more. */
 const STAY = 1.05;
 /** Sizes that settled differently after a fit (a font, a wrapped header) fit again at most this many times. */
@@ -33,9 +35,10 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
     if (!box) return;
     const boxes = [...box.querySelectorAll<HTMLElement>("[data-fit-box]")];
     const words = [...box.querySelectorAll<HTMLElement>("[data-fit-word]")];
+    let lines = Infinity;
     const holds = (px: number) => {
       box.style.fontSize = `${px}px`;
-      return boxes.every(part => part.clientHeight > 0 && part.scrollHeight <= part.clientHeight + 1) && words.every(line => line.scrollWidth <= line.clientWidth + 1);
+      return boxes.every(part => part.clientHeight > 0 && part.scrollHeight <= part.clientHeight + 1) && words.every(line => line.scrollWidth <= line.clientWidth + 1 && line.clientHeight <= (lines + 0.4) * LINE * px);
     };
     // A word that breaks fits any line, so while looking they don't: one too wide sticks out and is seen.
     let breaks = false;
@@ -63,12 +66,15 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       if (before && tries[before.at]) {
         breakWords(before.breaks);
         tries[before.at].apply(box);
+        lines = tries[before.at].lines ?? Infinity;
         // Still the largest it holds (a font may have arrived since).
         if ((before.px >= max || !holds(before.px + 1)) && holds(before.px)) return done(before.at, before.px);
       }
       const stay = shown.current.of === tries.length ? shown.current.at : -1;
       let best = { score: 0, px: min, at: 0 };
-      const order = tries.map((_, at) => at).sort((a, b) => Number(b === stay) - Number(a === stay) || a - b);
+      // The likeliest first: a good one early puts the rest out without a look.
+      const promise = (way: Arrangement) => (way.weight ?? 1) * Math.min(max, way.most ?? max);
+      const order = tries.map((_, at) => at).sort((a, b) => Number(b === stay) - Number(a === stay) || promise(tries[b]) - promise(tries[a]) || a - b);
       const look = () => {
         for (const at of order) {
           const weight = (tries[at].weight ?? 1) * (at === stay ? STAY : 1);
@@ -76,7 +82,13 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
           let low = Math.max(min, Math.floor(best.score / weight) + 1), high = Math.min(max, tries[at].most ?? max);
           if (low > high) continue;
           tries[at].apply(box);
-          if (!holds(low)) continue;
+          lines = tries[at].lines ?? Infinity;
+          // Worked out closely, the most is often it, or one over.
+          let found = false;
+          for (let looks = 0; tries[at].most !== undefined && looks < 2 && high >= low && !found; looks++) {
+            if (holds(high)) { found = true; low = high; } else high--;
+          }
+          if (!found && (low > high || !holds(low))) continue;
           while (low < high) {
             const middle = Math.ceil((low + high) / 2);
             if (holds(middle)) low = middle; else high = middle - 1;
@@ -88,6 +100,7 @@ export function useFitType<T extends HTMLElement>(content: string, max: number, 
       look();
       if (!best.score) { breakWords(true); look(); }
       tries[best.at]?.apply(box);
+      lines = tries[best.at]?.lines ?? Infinity;
       done(best.at, best.px);
     };
     fit();

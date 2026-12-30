@@ -346,3 +346,12 @@ export function onKidBest(listener: BestListener): () => void {
   bestListeners.add(listener);
   return () => { bestListeners.delete(listener); };
 }
+
+/** An exercise as the gym screen draws it: "1 minute" is "1 min" there and "20-second" "20-sec", so the words can be larger. The number keeps its unit on the line. */
+export const shortKidText = (text: string): string =>
+  text.replace(/(\d)([ -]?)(minute|second)s?\b/gi, (_, digit: string, gap: string, unit: string) => `${digit}${gap === " " ? "\u00a0" : gap}${unit.toLowerCase() === "minute" ? "min" : "sec"}`)
+    // A number stays with what it counts ("10 jumping", not a line of its own).
+    .replace(/(\d) (?=[a-z])/gi, "$1\u00a0");
+
+/** The words cut around their numbers ("10", "30 sec"), which are every second part: what somebody looks for first. */
+export const amountParts = (text: string): string[] => text.split(/(\d+(?:[.:/]\d+)*(?:[ \u00a0-]?(?:min|sec)\b)?)/);
