@@ -54,16 +54,18 @@ export const PENNY_HELLOS: readonly string[] = [
   "And I'm Penny Playbook, asking the tough questions before breakfast.",
 ];
 
+/** Penny's tagline, every morning (the owner, 2026-12-31): in her goodbye, or on its own just before Big Walt's. */
+export const TAGLINE = "Work hard, make someone smile.";
 /** Penny's goodbye, when she opened, and Big Walt's. */
 export const GOODBYES: readonly string[] = [
-  "That's the news. I'm Penny Playbook. Go make tomorrow's headlines. Bo, close it out.",
-  "And that's your family news. Work hard, be decent to people. Bo, last word.",
-  "That's everything on my rundown. The rest of the day is up to you. Bo?",
-  "That's our show. You're officially better informed than most grown-ups. Bo, take it.",
-  "And that's the full report. Do something today worth reporting. Bo, wrap it up.",
-  "We're out of time and out of excuses. Go get it. Over to you, Bo.",
-  "That's the last page. I'm Penny Playbook, and you're up to speed. Bo, finish it.",
-  "The desk is clear. Good luck out there today. Bo, any final thoughts?",
+  `That's the news. I'm Penny Playbook. ${TAGLINE} Bo, close it out.`,
+  `And that's your family news. ${TAGLINE} Bo, last word.`,
+  `That's everything on my rundown. ${TAGLINE} Bo?`,
+  `That's our show. You're officially better informed than most grown-ups. ${TAGLINE} Bo, take it.`,
+  `And that's the full report. ${TAGLINE} Bo, wrap it up.`,
+  `We're out of time and out of excuses. ${TAGLINE} Over to you, Bo.`,
+  `That's the last page. I'm Penny Playbook. ${TAGLINE} Bo, finish it.`,
+  `The desk is clear. ${TAGLINE} Bo, any final thoughts?`,
 ];
 export const WALT_GOODBYES: readonly string[] = [
   "That's the news, folks. I'm Big Walt. Play smart out there. Bo, bring it in.",

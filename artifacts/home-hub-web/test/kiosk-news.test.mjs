@@ -304,6 +304,7 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
       const size = show.NEWS_SIZE[facts.kind === "school" ? "school" : "dayOff"];
       assert.ok(lines.length <= size.lines && seconds(lines) <= size.seconds, `${today} ${name}: ${lines.length} lines, ${seconds(lines)} s`);
       assert.ok(phrases.SIGN_OFFS.includes(lines.at(-1).text) && lines.at(-1).role === "rookie", "Bo always has the last word");
+      assert.equal(lines.filter(line => line.role === "host" && line.text.includes("Work hard, make someone smile.")).length, 1, `Penny's tagline, once: ${text(lines)}`);
       assert.match(lines[0].text, /^Live from the Sample News Network! It's the family news!$/);
       const first = lines.findIndex(line => schoolLine(line.text));
       if (facts.school) assert.ok(first === 2 || (first === 3 && !/calendar|degrees/i.test(lines[2].text)), `school first: ${text(lines)}`);

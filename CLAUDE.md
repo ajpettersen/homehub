@@ -1260,7 +1260,9 @@ feeds Home's Tomorrow tile. Never log a line.
   sense of humor (Penny the sharp anchor, Walt the deadpan old pro, Bo sure of
   himself and wrong). No baby talk, and trivia a grown-up might miss, checked
   and unchanging. `INTERVIEWS` and `CHALLENGES` are shorter lists on purpose
-  (61+), still about once a year each. **Penny's raised hand** (`PennyArm`,
+  (61+), still about once a year each. Penny's tagline, "Work hard, make
+  someone smile." (`TAGLINE`; the owner, 2026-12-31), is said once every
+  morning: in her goodbye, or just before Walt's. **Penny's raised hand** (`PennyArm`,
   news, pregame and gym) is an open five-finger wave or a fist around a prop
   (`pennyProp`, by date, every other day), never one finger
   (`test:kiosk-game-stage`).
