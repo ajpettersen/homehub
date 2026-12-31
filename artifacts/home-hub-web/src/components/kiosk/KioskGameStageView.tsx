@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Square } from "lucide-react";
 import { hypeVoiceLevel } from "@/lib/kioskAudio";
 import {
-  MOUTH_MS, STAGE_H, STAGE_NAMES, STAGE_W, mouthFor, mouthPattern, networkName, stageCamera, stageColours,
+  MOUTH_MS, STAGE_H, STAGE_NAMES, STAGE_W, mouthFor, mouthPattern, networkName, pennyProp, stageCamera, stageColours,
   type GameStage, type MouthShape,
 } from "@/lib/kioskGameStage";
 import type { ShowRole } from "@/lib/kioskGameChant";
@@ -114,6 +114,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs,
   const c = stageColours(stage.teamShort);
   const network = networkName(familyName, stage.news);
   const [raised, setRaised] = useState(false);
+  const prop = useMemo(() => pennyProp(new Date()), [up]); // eslint-disable-line react-hooks/exhaustive-deps
   const who = line?.who ?? null;
   const isTalking = (role: ShowRole) => talking && (who === role || who === "all");
 
@@ -184,7 +185,7 @@ export default function KioskGameStageView({ stage, familyName, onStop, leaveMs,
             <StageSet c={c} sport={stage.sport} lift={box.lift} news={stage.news} />
             <Character who="rookie" talking={isTalking("rookie")} raised={raised} calm={calm} rookieIn={rookieIn}
               body={<RookieBody c={c} sport={stage.sport} />} arm={<RookieArm c={c} />} />
-            <Character who="host" talking={isTalking("host")} raised={raised} calm={calm} body={<PennyBody />} arm={<PennyArm />} />
+            <Character who="host" talking={isTalking("host")} raised={raised} calm={calm} body={<PennyBody />} arm={<PennyArm prop={prop} />} />
             <Character who="cohost" talking={isTalking("cohost")} raised={raised} calm={calm} body={<WaltBody c={c} />} arm={<WaltArm />} />
             <StageDesk c={c} sport={stage.sport} news={stage.news} family={network.replace(/ (?:Sports|News) Network$/, "")} />
           </div>

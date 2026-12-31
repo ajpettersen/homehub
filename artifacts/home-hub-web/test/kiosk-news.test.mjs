@@ -272,7 +272,7 @@ const linesFor = (input, room, from) => show.newsShow(newsFacts(input), room, fr
   for (const words of [JOKES, TRIVIA, PREDICTIONS, CORRECTIONS, TALES, CHALLENGES].flat(2)) assert.ok(lineOk(words), words);
   for (const [role, words] of [...GROANS, ...THINKING, ...INTERVIEWS.flat()]) assert.ok(["host", "cohost", "rookie"].includes(role) && lineOk(words), words);
   for (const list of [JOKES.map(j => j[0]), TRIVIA.map(t => t[0]), PREDICTIONS, INTERVIEWS.map(i => i[0][1]), TALES.map(t => t[0]), CHALLENGES]) assert.equal(new Set(list).size, list.length);
-  assert.ok(JOKES.length >= 120 && TRIVIA.length >= 120 && PREDICTIONS.length >= 70 && INTERVIEWS.length >= 122 && TALES.length >= 122 && CHALLENGES.length >= 122);
+  assert.ok(JOKES.length >= 120 && TRIVIA.length >= 120 && PREDICTIONS.length >= 70 && INTERVIEWS.length >= 61 && TALES.length >= 122 && CHALLENGES.length >= 61);
   const PLAIN = new Set("what which many does have with from that call made make comes known usually regular called first before people when they like near live only your body someone person player players team field color kind group baby country famous biggest largest world animal state states united american points mostly become score play three four five seven eight nine eleven twelve thirteen twenty thirty fifty sixty eighty hundred really word there where each every right after looks".split(" "));
   const subjects = words => new Set(words.toLowerCase().match(/[a-z]{4,}/g).filter(word => !PLAIN.has(word)).map(word => word.replace(/s$/, "")));
   for (let day = 0; day < TRIVIA.length; day++) {

@@ -27,6 +27,14 @@ export const STAGE_NAMES: Readonly<Record<StageWho, string>> = {
 
 export interface StageLine { who: StageWho; text: string; /** Part of the family's lineup: everyone jumps while it's said. */ lineup?: true }
 
+/** What Penny has in her raised hand: an open wave, or something she's holding. */
+export type PennyProp = "wave" | "microphone" | "mug" | "clipboard" | "notes";
+/** A wave every other day, a prop on the days between: from the date alone, so a show looks the same each time it's played that day. */
+const PENNY_PROPS: readonly PennyProp[] = ["wave", "microphone", "wave", "mug", "wave", "clipboard", "wave", "notes"];
+export function pennyProp(at: Date): PennyProp {
+  return PENNY_PROPS[Math.floor(Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000) % PENNY_PROPS.length]!;
+}
+
 export interface GameStage {
   up: boolean;
   teamShort: string;

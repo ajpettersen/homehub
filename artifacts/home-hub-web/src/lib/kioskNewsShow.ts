@@ -364,12 +364,12 @@ function shoutLine(shout: Shout): string {
   switch (shout.kind) {
     case "earned": return `You earned ${starWords(shout.stars)} in the last seven days!`;
     case "goal": return `You have enough stars for a big goal${shout.title ? `: ${shout.title}` : ""}!`;
-    case "toGo": return `You're ${starWords(shout.stars)} away from a goal${shout.title ? `: ${shout.title}` : ""}! Keep shining!`;
+    case "toGo": return `You're ${starWords(shout.stars)} away from a goal${shout.title ? `: ${shout.title}` : ""}! Keep going.`;
     case "enough": return "You've earned enough stars for a reward!";
     case "done": return `You already finished the ${ROUTINE(shout.morning)} today!`;
-    case "streak": return `You've finished the ${ROUTINE(shout.morning)} ${shout.times} times in a row! What a streak!`;
-    case "grew": return `Your Invest money has grown by ${moneyWords(shout.cents)}! Hooray for being patient!`;
-    case "give": return "You have money set aside in the Give jar to help others. What a big heart!";
+    case "streak": return `You've finished the ${ROUTINE(shout.morning)} ${shout.times} times in a row! That's a real streak.`;
+    case "grew": return `Your Invest money has grown by ${moneyWords(shout.cents)}. That's what patience pays.`;
+    case "give": return "You have money set aside in the Give jar to help others. That says a lot about you.";
   }
 }
 /** What a kid's shoutouts are about, by turns; "done" isn't in it, since a routine finished between two plays would change the day's shoutout. */
