@@ -274,7 +274,7 @@ export const NEWS_FIXED_LINES: readonly string[] = [
   ...words.HELLOS, ...words.SLOW_HELLOS, ...words.PENNY_HELLOS, ...words.CALENDAR_LEADS,
   ...words.JOKE_LEADS, ...words.TALE_LEADS, ...words.CHALLENGE_DONE, ...words.CORRECTIONS,
   ...[...words.GROANS, ...words.MORE_GROANS, ...words.THINKING, ...words.MORE_THINKING].map(([, text]) => text),
-  ...words.GOODBYES, ...words.WALT_GOODBYES, ...words.SIGN_OFFS,
+  words.TAGLINE, ...words.GOODBYES, ...words.WALT_GOODBYES, ...words.SIGN_OFFS,
 ];
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -600,7 +600,7 @@ function segments(facts: NewsFacts, day: number, from: BitCursors): Record<Segme
     ],
     tomorrow,
     countdown: facts.countdowns.map(({ name, days }, i) => piece(NEED.dinner + 0.2, [i ? "host" : "cohost", days === 0 ? `The big countdown says today is the day: ${name}!` : i ? `And ${name}: ${days === 1 ? "one day" : `${days} days`} to go!` : fill(daily(words.COUNTDOWN), { days: days === 1 ? "just one day" : `${days} days`, name })])),
-    goodbye: [piece(0, [lead, half(lead === "host" ? words.GOODBYES : words.WALT_GOODBYES)], ["rookie", daily(words.SIGN_OFFS)])],
+    goodbye: [piece(0, ...(lead === "host" ? [["host", half(words.GOODBYES)] as const] : [["host", words.TAGLINE] as const, ["cohost", half(words.WALT_GOODBYES)] as const]), ["rookie", daily(words.SIGN_OFFS)])],
   };
 }
 const WALT_THINKING = words.THINKING.filter(([role]) => role === "cohost");
