@@ -12,7 +12,7 @@ registerHooks({
   },
 });
 const {
-  STAGE_FLOORS, STAGE_NAMES, TEAM_COLOURS, gameStage, mouthFor, mouthPattern, networkName, stageCamera, stageColours, stageDown, stageJump, stageLine, stageQuiet, stageUp,
+  STAGE_FLOORS, STAGE_NAMES, TEAM_COLOURS, gameStage, mouthFor, mouthPattern, networkName, pennyProp, stageCamera, stageColours, stageDown, stageJump, stageLine, stageQuiet, stageUp,
 } = await import("../src/lib/kioskGameStage.ts");
 const { overlayOverShow, overlayUp } = await import("../src/lib/kioskCelebrate.ts");
 const { chantGame, chantKey, chantedLately, chantMemoryAfter, readChantMemory } = await import("../src/lib/kioskGameChant.ts");
@@ -124,6 +124,15 @@ assert.equal(new Set(Object.values(STAGE_NAMES)).size, 4);
   for (const [file, pattern] of [["KioskDepartures", /z-\[45\]/], ["KioskExitPinPad", /data-kiosk-overlay className="fixed inset-0 z-50/]]) assert.match(source(`components/kiosk/${file}.tsx`), pattern);
   assert.match(view, /min-h-16 min-w-36/, "Stop is at least 56 px");
   const art = source("components/kiosk/kioskGameStageArt.tsx");
+  // Penny's raised hand is never one finger on its own: open with all five, or closed around a prop.
+  const hand = art.slice(art.indexOf("export const PennyArm"), art.indexOf("// ── Big Walt"));
+  assert.equal((hand.match(/<path data-finger /g) ?? []).length, 5);
+  assert.match(hand, /prop === "wave" \? \(\s*<g data-penny-hand="open">/);
+  assert.match(hand, /\{PENNY_PROPS\[prop\]\}/);
+  const props = Array.from({ length: 8 }, (_, i) => pennyProp(new Date(2026, 11, 28 + i, 7)));
+  assert.equal(props.filter(prop => prop === "wave").length, 4, "a prop every other day");
+  assert.deepEqual([...new Set(props)].sort(), ["clipboard", "microphone", "mug", "notes", "wave"]);
+  assert.equal(pennyProp(new Date(2026, 11, 28, 6)), pennyProp(new Date(2026, 11, 28, 21)), "the same all day");
   const moves = source("components/kiosk/kioskGameStage.css");
   for (const [name, text] of [["view", view], ["art", art], ["css", moves]]) {
     assert.ok(!/filter|blur|url\(|<image|<video|https?:/i.test(text.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "")), `${name}: no filters, pictures or videos`);

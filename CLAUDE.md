@@ -1255,6 +1255,15 @@ feeds Home's Tomorrow tile. Never log a line.
   `summary.school.days[].reason` is one fixed word (`dayOffReason`, the same
   function in `schoolCalendar.ts` and `kioskSchool.ts`, compared by the test),
   never a title.
+- **Family news tone** (owner, 2026-12-31: "a little more mature or
+  sophisticated"): written for ages nine to eleven, a sports desk with a dry
+  sense of humor (Penny the sharp anchor, Walt the deadpan old pro, Bo sure of
+  himself and wrong). No baby talk, and trivia a grown-up might miss, checked
+  and unchanging. `INTERVIEWS` and `CHALLENGES` are shorter lists on purpose
+  (61+), still about once a year each. **Penny's raised hand** (`PennyArm`,
+  news, pregame and gym) is an open five-finger wave or a fist around a prop
+  (`pennyProp`, by date, every other day), never one finger
+  (`test:kiosk-game-stage`).
 - **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
   `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
   top five headlines (headline and description, words only) for up to three

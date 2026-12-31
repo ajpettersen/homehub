@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChantSport } from "@/lib/kioskGameChant";
-import { STAGE_FLOORS, STAGE_H, STAGE_W, type StageColours } from "@/lib/kioskGameStage";
+import { STAGE_FLOORS, STAGE_H, STAGE_W, type PennyProp, type StageColours } from "@/lib/kioskGameStage";
 import { useFontsReady } from "./useTextFit";
 
 // The pregame show's drawings (lib/kioskGameStage.ts): a face, a jacket or a
@@ -17,6 +17,7 @@ function Layer({ children }: { children: ReactNode }) {
 }
 
 const INK = "#22103f";
+const PENNY_SKIN = "#eba67c";
 
 function Eyes({ x, y, gap, r = 17, skin }: { x: number; y: number; gap: number; r?: number; skin: string }) {
   const lid = Math.max(r, 18);
@@ -85,12 +86,70 @@ export const PennyBody = memo(function PennyBody() {
     </Layer>
   );
 });
-export const PennyArm = memo(function PennyArm() {
+/** What Penny's holding, around the hand at (350, 430). Behind her fingers, so it's in her grip. */
+const PENNY_PROPS: Readonly<Record<Exclude<PennyProp, "wave">, ReactNode>> = {
+  microphone: (
+    <g transform="rotate(14 350 430)">
+      <path d="M341 392h18l-4 74h-10z" fill={INK} />
+      <rect x="337" y="384" width="26" height="12" rx="4" fill="#ffc62f" />
+      <circle cx="350" cy="364" r="25" fill="#8d93a6" />
+      <path d="M327 356h46M325 367h50M330 378h40M340 341v46M350 339v48M360 341v46" stroke="#5d6377" strokeWidth="3" />
+    </g>
+  ),
+  mug: (
+    <>
+      <path d="M368 402q30 0 26 26-4 22-30 18" stroke="#ffc62f" strokeWidth="10" fill="none" />
+      <path d="M318 388h56l-4 62q-1 8-10 8h-28q-9 0-10-8z" fill="#ffc62f" />
+      <ellipse cx="346" cy="388" rx="28" ry="8" fill="#5a2a0c" />
+      <path d="M336 372q-8-10 0-20t0-18M354 372q-8-10 0-20t0-18" stroke="#fff" strokeWidth="5" strokeLinecap="round" fill="none" opacity=".75" />
+    </>
+  ),
+  clipboard: (
+    <g transform="rotate(8 350 420)">
+      <rect x="312" y="342" width="76" height="98" rx="7" fill="#9a6238" />
+      <rect x="319" y="354" width="62" height="80" fill="#fff" />
+      <rect x="333" y="335" width="34" height="16" rx="5" fill="#8d93a6" />
+      <path d="M328 368l8 8M336 368l-8 8M362 408l8 8M370 408l-8 8" stroke="#c8213f" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="334" cy="404" r="6" stroke="#0e7c74" strokeWidth="4" fill="none" />
+      <path d="M342 372q26 0 22 26M343 400q8-10 14-10" stroke={INK} strokeWidth="3.5" strokeLinecap="round" fill="none" />
+    </g>
+  ),
+  notes: (
+    <g transform="rotate(-6 350 420)">
+      <path d="M318 354l66 8-8 78-66-8z" fill="#cfd6e4" />
+      <path d="M314 346h66v88h-66z" fill="#fff" />
+      <path d="M322 360h50" stroke="#22262e" strokeWidth="7" />
+      <path d="M322 374h50M322 385h44M322 396h50" stroke="#8a93a6" strokeWidth="3.5" />
+    </g>
+  ),
+};
+
+/**
+ * Her raised hand: an open wave, or a fist around a prop. Never one finger on
+ * its own (the owner, 2026-12-31: it looked like a rude gesture, and it did):
+ * test/kiosk-game-stage.test.mjs keeps it to five fingers or a grip.
+ */
+export const PennyArm = memo(function PennyArm({ prop }: { prop: PennyProp }) {
   return (
     <Layer>
-      <path d="M322 540q30-40 28-96" stroke="#17a398" strokeWidth="38" strokeLinecap="round" fill="none" />
-      <circle cx="350" cy="430" r="23" fill="#eba67c" />
-      <path d="M350 420v-36" stroke="#eba67c" strokeWidth="14" strokeLinecap="round" />
+      <path d="M322 540q30-40 28-90" stroke="#17a398" strokeWidth="38" strokeLinecap="round" fill="none" />
+      {prop === "wave" ? (
+        <g data-penny-hand="open">
+          <path data-finger d="M336 422L320 384" stroke={PENNY_SKIN} strokeWidth="13" strokeLinecap="round" />
+          <path data-finger d="M346 416L341 371" stroke={PENNY_SKIN} strokeWidth="13" strokeLinecap="round" />
+          <path data-finger d="M357 416L363 373" stroke={PENNY_SKIN} strokeWidth="13" strokeLinecap="round" />
+          <path data-finger d="M366 422L383 388" stroke={PENNY_SKIN} strokeWidth="13" strokeLinecap="round" />
+          <path data-finger d="M334 436L308 420" stroke={PENNY_SKIN} strokeWidth="14" strokeLinecap="round" />
+          <rect x="327" y="406" width="47" height="46" rx="19" fill={PENNY_SKIN} />
+          <path d="M340 432q12 10 24 0" stroke="#c98058" strokeWidth="4" strokeLinecap="round" fill="none" />
+        </g>
+      ) : (
+        <g data-penny-hand="grip">
+          {PENNY_PROPS[prop]}
+          <rect x="326" y="412" width="48" height="42" rx="18" fill={PENNY_SKIN} />
+          <path d="M338 420v18M350 419v20M362 420v18" stroke="#c98058" strokeWidth="4" strokeLinecap="round" />
+        </g>
+      )}
     </Layer>
   );
 });

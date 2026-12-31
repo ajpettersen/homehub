@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { APPEAR_MAX_MS, APPEAR_MS, CHARACTER_OWNER, sayAppearance, type Appearance } from "@/lib/gymCharacters";
 import type { GymCharacter } from "@/lib/gymCharacterLines";
 import { hypeVoiceLevel, stopSpeaking } from "@/lib/kioskAudio";
-import { MOUTH_MS, STAGE_H, STAGE_NAMES, STAGE_W, mouthFor, mouthPattern, stageColours, type MouthShape } from "@/lib/kioskGameStage";
+import { MOUTH_MS, STAGE_H, STAGE_NAMES, STAGE_W, mouthFor, mouthPattern, pennyProp, stageColours, type MouthShape } from "@/lib/kioskGameStage";
 import { tabletWarm } from "@/lib/tabletWarm";
 import { PennyArm, PennyBody, RookieArm, RookieBody, WaltArm, WaltBody } from "./kioskGameStageArt";
 
@@ -44,7 +44,7 @@ const BLINK_MS = 160;
 
 const colours = stageColours("");
 const BODY: Readonly<Record<GymCharacter, ReactNode>> = { host: <PennyBody />, cohost: <WaltBody c={colours} />, rookie: <RookieBody c={colours} sport="other" /> };
-const ARM: Readonly<Record<GymCharacter, ReactNode>> = { host: <PennyArm />, cohost: <WaltArm />, rookie: <RookieArm c={colours} /> };
+const ARM: Readonly<Record<Exclude<GymCharacter, "host">, ReactNode>> = { cohost: <WaltArm />, rookie: <RookieArm c={colours} /> };
 
 /** `--u`: how big one unit of the picture is. */
 const u = (units: number) => `calc(var(--u) * ${units})`;
@@ -56,6 +56,7 @@ function setMouth(face: Element, shape: MouthShape): void {
 export default function KioskGymCharacter({ appearance, onGone }: { appearance: Appearance; onGone: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [calm] = useState(() => tabletWarm() || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const [prop] = useState(() => pennyProp(new Date()));
   const gone = useRef(onGone);
   gone.current = onGone;
   const trio = appearance.who === "all";
@@ -165,7 +166,7 @@ export default function KioskGymCharacter({ appearance, onGone }: { appearance: 
             <div className="pointer-events-none absolute inset-0">
               <div className="absolute" style={{ left: u(-BOX[who].x), top: u(-TOP), width: u(STAGE_W), height: u(STAGE_H) }}>
                 {BODY[who]}
-                <div data-gym-arm className="absolute inset-0" style={{ transformOrigin: ELBOW[who] }}>{ARM[who]}</div>
+                <div data-gym-arm className="absolute inset-0" style={{ transformOrigin: ELBOW[who] }}>{who === "host" ? <PennyArm prop={prop} /> : ARM[who]}</div>
               </div>
             </div>
           </div>
